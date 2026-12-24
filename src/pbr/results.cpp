@@ -626,22 +626,29 @@ void ResultsWriter::events(const std::vector<Event>& rows) {
     f << format_row(row);
   };
   const bool begun = std::exchange(events_begun_, true);
-  if (begun && column_added) {  // the column comes to the rows written before it
-    f.flush();
-    std::filesystem::resize_file(w_->folder() / "events.csv", 0);
-    f.seekp(0);
-  }
-  if (!begun || column_added) {
-    Row header(kEventsHeader.begin(), kEventsHeader.end());
-    if (event_signals_) header.emplace_back("signal");
+  Row header(kEventsHeader.begin(), kEventsHeader.end());
+  if (event_signals_) header.emplace_back("signal");
+  if (!begun) {
     f << format_row(header);
-    for (const auto& e : events_) put(e);
-    events_.clear();
+  } else if (column_added) {
+    // The column comes to the rows written before it: they are read back one at a time and written beside the folder,
+    // and the new file takes the old one's place.
+    f.close();
+    const auto at = w_->folder() / "events.csv";
+    const auto made = w_->folder().parent_path() / (w_->folder().filename().string() + ".events");
+    std::ofstream out(made, std::ios::binary | std::ios::trunc);
+    out << format_row(header);
+    Rows was("events.csv", open_file(at));
+    for (Row row; was.next(row);) {
+      row.emplace_back();
+      out << format_row(row);
+    }
+    out.close();
+    if (!out) throw Error("cannot write events.csv");
+    std::filesystem::rename(made, at);
+    f.open(at, std::ios::binary | std::ios::app);
   }
-  for (const auto& e : rows) {
-    put(e);
-    if (!event_signals_) events_.push_back(e);
-  }
+  for (const auto& e : rows) put(e);
   f.flush();
 }
 

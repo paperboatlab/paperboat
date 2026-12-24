@@ -82,6 +82,21 @@ struct WriteOptions {
 void write_file(const fs::path& file, std::string_view bytes, const WriteOptions& options = {});
 inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
 
+// A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
+// folders): one left by a process that died, or older than two minutes, is taken over; held again by this process, it is
+// not waited for twice; where the disk has no room for it, the work goes on without.
+class DirLock {
+ public:
+  explicit DirLock(const fs::path& dir);
+  ~DirLock();
+  DirLock(const DirLock&) = delete;
+  DirLock& operator=(const DirLock&) = delete;
+
+ private:
+  std::string key_;
+  bool owner_ = false;
+};
+
 // The system's reason for a failed write, in words ("the disk is full").
 std::string plain_errno(int error);
 

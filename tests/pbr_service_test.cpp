@@ -872,11 +872,17 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
   };
   const auto first = helpers();
   REQUIRE(first.size() == 1);
+  const auto killed = std::chrono::steady_clock::now();
   ::kill(first[0], SIGKILL);
   for (int i = 0; i < 100; ++i, std::this_thread::sleep_for(100ms)) {
     const auto now = helpers();
     if (now.size() == 1 && now[0] != first[0] && hello().contains("pbr")) break;
   }
+  // should any of the rest fail: what paperboatd did after the kill, which the log taken above does not have
+  INFO("after " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - killed).count()
+                << " ms paperboatd " << (alive(pid) ? "runs" : "is gone") << ", its helpers " << json(helpers()).dump()
+                << ", its log:\n"
+                << log());
   CHECK(hello().contains("pbr"));
   CHECK(over_http(pbr_sock, {.route = "hello"}).status == 200);
   // an open pbr connection keeps paperboatd from its idle exit (3 s here); closed, it goes, and the helper with it
@@ -905,10 +911,10 @@ struct Daemon {
   TempDir dir;
   fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
   int pid = -1;
-  explicit Daemon(const std::string& idle_exit = "0") {
+  explicit Daemon(const std::string& idle_exit = "0", const fs::path& bin = kBin) {
     fs::create_directories(sock.parent_path());
     pid = paperboat::ProcessRunner::run_detached(
-        {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", idle_exit},
+        {(bin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", idle_exit},
         {}, {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}}, dir.path / "daemon.log");
     REQUIRE(pid > 0);
   }
@@ -921,6 +927,21 @@ struct Daemon {
   int helper() const {
     for (const int p : children(pid))
       if (name_of(p).find("paperboat-pbr") != std::string::npos) return p;
+    return -1;
+  }
+  std::string log() const { return slurp(dir.path / "daemon.log"); }
+  // the helper that took `was`'s place, once paperboatd lists it (-1: none did). paperboatd is asked nothing before a
+  // new one is there, as a request would itself keep an idle one from going
+  int next_helper(int was) const {
+    for (int i = 0; i < 100; ++i, std::this_thread::sleep_for(100ms)) {
+      const int now = helper();
+      if (now <= 0 || now == was) continue;
+      try {
+        paperboat::ControlClient c(sock, false);
+        if (c.call("hello").contains("pbr")) return now;
+      } catch (...) {
+      }
+    }
     return -1;
   }
   bool serving() const {
@@ -968,6 +989,69 @@ bool gone(int pid) {
 }
 
 }  // namespace
+
+TEST_CASE("pbr service: a helper that cannot be started is tried again, not given up on", "[pbr-service]") {
+  TempDir bin;
+  for (const char* name : {"paperboatd", "paperboat-pbr"}) fs::copy_file(kBin / name, bin.path / name);
+  Daemon d("0", bin.path);
+  d.wait_serving();
+  const int first = d.helper();
+  REQUIRE(first > 0);
+  fs::rename(bin.path / "paperboat-pbr", bin.path / "away");
+  ::kill(first, SIGKILL);
+  for (int i = 0; i < 100 && d.log().find("cannot start") == std::string::npos; ++i) std::this_thread::sleep_for(100ms);
+  INFO(d.log());
+  REQUIRE(d.log().find("cannot start") != std::string::npos);
+  fs::rename(bin.path / "away", bin.path / "paperboat-pbr");
+  const int next = d.next_helper(first);
+  INFO(d.log());
+  CHECK(next > 0);
+}
+
+// A process paperboatd starts at the wrong moment takes a copy of the helper's end of the pair with it (a Mac cannot
+// make the pair close-on-exec at once), and the pair then does not end with the helper.
+TEST_CASE("pbr service: a helper that dies is started again while another process holds its end of the pair", "[pbr-service]") {
+  TempDir bin;
+  fs::copy_file(kBin / "paperboatd", bin.path / "paperboatd");
+  const fs::path holders = bin.path / "holders";
+  spit(bin.path / "paperboat-pbr", "#!/bin/sh\nsleep 60 &\necho $! >> '" + holders.string() + "'\nexec '" +
+                                       (kBin / "paperboat-pbr").string() + "' \"$@\"\n");
+  fs::permissions(bin.path / "paperboat-pbr", fs::perms::owner_all);
+  struct Holders {  // stopped by their pids, however the test ends
+    fs::path file;
+    ~Holders() {
+      std::istringstream pids(slurp(file));
+      for (int pid = 0; pids >> pid;)
+        if (pid > 1) ::kill(pid, SIGKILL);
+    }
+  } stop_holders{holders};
+  Daemon d("0", bin.path);
+  d.wait_serving();
+  const int first = d.helper();
+  REQUIRE(first > 0);
+  ::kill(first, SIGKILL);
+  const int next = d.next_helper(first);
+  INFO(d.log());
+  CHECK(next > 0);
+}
+
+// A results window that sits open says nothing for longer than the idle time; when the helper dies, its connections
+// count as none at once.
+TEST_CASE("pbr service: a helper that dies while only its connections held paperboatd is started again", "[pbr-service]") {
+  Daemon d("3");
+  d.wait_serving();
+  const int first = d.helper();
+  REQUIRE(first > 0);
+  const int held = connect_to(d.pbr_sock);
+  REQUIRE(held >= 0);
+  std::this_thread::sleep_for(4500ms);
+  ::kill(first, SIGKILL);
+  const int next = d.next_helper(first);
+  ::close(held);
+  INFO(d.log());
+  CHECK(next > 0);
+  CHECK(alive(d.pid));
+}
 
 TEST_CASE("pbr service: paperboatd stopping takes its helper with it, however it stops", "[pbr-service]") {
   SECTION("on SIGTERM") {
@@ -3048,21 +3132,21 @@ TEST_CASE("pbr service: thin keeps each bucket's first, lowest, highest and last
     }
     return out;
   };
-  auto x = [](std::initializer_list<std::pair<double, double>> points) {
+  auto x = [](std::initializer_list<std::pair<double, std::optional<double>>> points) {
     Points out;
-    for (const auto& [t, v] : points) out.emplace_back(t, bits(v));
+    for (const auto& [t, v] : points) out.emplace_back(t, v ? bits(*v) : "null");
     return out;
   };
   const double nan = std::numeric_limits<double>::quiet_NaN();
 
   auto one = thinned({{"buckets", "1"}});
   CHECK(one.size() == 3);  // the text column is not thinned
-  CHECK(one["x"] == x({{0, 1}, {2, -2}, {6, 9}, {7, 0}}));
+  CHECK(one["x"] == x({{0, 1}, {2, -2}, {5, std::nullopt}, {6, 9}, {7, 0}}));  // no value at t = 5: the line breaks
   CHECK(one["n"] == Points{{0, "0"}, {7, "7"}});
   CHECK(one["on"] == Points{{0, "false"}, {1, "true"}, {7, "false"}});
   // [0, 3.5) and [3.5, 7]: the NaN is the second's first sample, never its lowest or highest
   CHECK(thinned({{"buckets", "2"}, {"columns", "x"}})["x"] ==
-        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {6, 9}, {7, 0}}));
+        x({{0, 1}, {1, 5}, {2, -2}, {3, 3}, {4, nan}, {5, std::nullopt}, {6, 9}, {7, 0}}));
   // a sample on an edge is the upper bucket's: [1, 3), [3, 5), [5, 7]
   CHECK(thinned({{"buckets", "3"}, {"columns", "n"}, {"from", "1"}, {"to", "7"}})["n"] ==
         Points{{1, "1"}, {2, "2"}, {3, "3"}, {4, "4"}, {5, "5"}, {7, "7"}});
@@ -3169,7 +3253,8 @@ TEST_CASE("pbr service: a large table is thinned from its column cache as its CS
             .status == 422);
   CHECK(was[7].first["values"]["x"].is_number());
   CHECK(was[6].first["values"]["x"] != was[6].second["values"]["x"]);
-  CHECK(read[0].at("x").size() == 3);  // one bucket: the first row is also the lowest; the highest and the last
+  // one bucket: the first row is also the lowest; then the highest and the last, a break before each
+  CHECK(read[0].at("x").size() == 5);
   CHECK(fs::is_regular_file(cache));
 
   fs::remove(cache);
@@ -3463,6 +3548,43 @@ TEST_CASE("pbr service: the difference of large tables is the same from their co
   }
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(csv) / "index.json"));
   CHECK(fs::is_regular_file(cache / pbr::sha256_hex(other) / "index.json"));
+}
+
+// A line is broken where nobody measured: a gap far shorter than a bucket is one sample with no value, at its first t.
+TEST_CASE("pbr service: a long table's thinned trace breaks where cells are missing", "[pbr-service]") {
+  Writing w;
+  // x is t but for none at t = 200 000 to 200 002, in a table long enough for the column cache; whole has them all
+  std::string gapped = "t,x\n", whole = "t,x\n";
+  for (int i = 0; i < 400'000; ++i) {
+    const std::string t = std::to_string(i);
+    gapped += t + "," + (i >= 200'000 && i < 200'003 ? "" : t) + "\n";
+    whole += t + "," + t + "\n";
+  }
+  REQUIRE(gapped.size() > (std::size_t{4} << 20));
+  file_of(w.root.path, "gap.pbr", {{"tables/main.csv", gapped}});
+  file_of(w.root.path, "whole.pbr", {{"tables/main.csv", whole}});
+  // the samples with no value: each one's t, between samples that have one on both sides of the gap
+  auto breaks = [&](const std::string& route, std::map<std::string, std::string> query) {
+    query.insert({"buckets", "100"});
+    const Answer a = w.call("GET", route, {}, query);
+    INFO(route << ": " << a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    const auto traced = points(a.body)["x"];
+    auto t = [&](std::size_t i) { return std::bit_cast<double>(std::stoull(traced.at(i).first, nullptr, 16)); };
+    std::vector<double> out;
+    for (std::size_t i = 0; i < traced.size(); ++i)
+      if (traced[i].second == "null") {
+        out.push_back(t(i));
+        CHECK(t(i - 1) < 200'000);
+        CHECK(t(i + 1) > 200'002);
+      }
+    return out;
+  };
+  const std::vector<double> once = {200'000};
+  CHECK(breaks("results/thin", {{"path", "gap.pbr"}, {"table", "main"}}) == once);
+  CHECK(breaks("results/thin", {{"path", "whole.pbr"}, {"table", "main"}}).empty());
+  CHECK(breaks("results/difference", {{"a", "gap.pbr"}, {"b", "whole.pbr"}, {"signal", "x"}}) == once);
+  CHECK(breaks("results/difference", {{"a", "whole.pbr"}, {"b", "gap.pbr"}, {"signal", "x"}}) == once);
 }
 
 namespace {

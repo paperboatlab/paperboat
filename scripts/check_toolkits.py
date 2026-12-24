@@ -63,8 +63,8 @@ def version_key(v: str) -> tuple:
 def toolkits(index: Path) -> list[dict]:
     """Each toolkit package of the index as `paperboat toolkit list` shows it: the newest version's repository and
     blocks, every version's tag and commit."""
-    entries = [tomllib.loads(f.read_text())
-               for f in [*index.glob("packages/*/*.toml"), *index.glob("packages/*/*/paperboat-package.toml")]]
+    entries = [tomllib.loads(f.read_text()) for tree in ("packages", "packages-2")  # check_index.py's TREES
+               for f in [*index.glob(f"{tree}/*/*.toml"), *index.glob(f"{tree}/*/*/paperboat-package.toml")]]
     out: dict[str, dict] = {}
     for e in sorted(entries, key=lambda e: version_key(e["package"]["version"])):
         for a in e.get("addon", []):

@@ -107,6 +107,12 @@ TEST_CASE("process: run_sync passes the working directory and the environment") 
   fs::remove_all(dir);
 }
 
+TEST_CASE("process: run_sync gives the child its input on stdin, and the end of it") {
+  const auto r = ProcessRunner::run_sync(sh("cat", "findstr x*"), {}, {}, 10s, SIGKILL, "a line\n");
+  CHECK(trimmed(r.stdout_text) == "a line");
+  CHECK(r.ok());
+}
+
 TEST_CASE("process: run_sync stops a command that runs past its timeout") {
   const auto start = std::chrono::steady_clock::now();
   const auto r = ProcessRunner::run_sync(sleeper(20), {}, {}, 300ms);

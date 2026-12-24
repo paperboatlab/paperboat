@@ -4,9 +4,11 @@
 // except those with enabled = false.
 // Folders, in order: the ones shipped with paperboat (share/paperboat/runtimes), the user's
 // ($PAPERBOAT_HOME/runtimes), $PAPERBOAT_RUNTIMES_PATH (':'-separated), and any an app or toolkit adds.
+// paperboatd reads them again when what they hold has changed.
 
 #include "paperboat/manifest.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,9 +28,21 @@ class Catalog {
   // "julia", "julia@1.11", "julia@1.11.6": the newest match, or nullptr.
   const Manifest* resolve(std::string_view spec) const;
 
+  // Whether add_dir's folders hold other manifest files than it read (one added, removed or changed since): what this
+  // catalog knows is old.
+  bool stale() const;
+  // The same folders, read as they are now (what add() put in is not).
+  Catalog reread() const;
+
  private:
+  // Every manifest file under a folder, with what tells it has changed
+  using Files = std::map<fs::path, std::pair<fs::file_time_type, std::uintmax_t>>;
+  static Files files_in(const fs::path& dir);
+
   std::vector<Manifest> manifests_;
   std::vector<std::string> errors_;
+  std::vector<fs::path> dirs_;  // add_dir's, in order, missing ones too
+  Files files_;                 // theirs, as add_dir read them
 };
 
 // The default folders, in order (missing ones skipped by add_dir).

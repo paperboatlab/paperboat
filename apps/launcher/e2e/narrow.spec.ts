@@ -49,7 +49,7 @@ test.beforeAll(async () => {
   writeFileSync(
     join(data, 'apps.toml'),
     '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "furuta-lab/rotary-pendulum-bench"\ndescription = "Stations of the lab"\n' +
-      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 47470\n',
+      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 27470\n',
   );
   // an app that brings the Stations page, as Simplicial does
   writeFileSync(
@@ -68,7 +68,7 @@ test.beforeAll(async () => {
     index = join(home, 'furuta-lab'),
     version = join(index, 'packages/pendulum');
   for (const d of [join(release, 'bin'), served, join(version, '0.1.0')]) mkdirSync(d, {recursive: true});
-  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 47471\n';
+  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 27471\n';
   writeFileSync(join(release, 'app.toml'), manifest);
   writeFileSync(join(release, 'bin/serve'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(release, 'bin/serve'), 0o755);

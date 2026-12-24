@@ -62,6 +62,10 @@ struct Manifest {
   std::string image_ref;     // "ghcr.io/paperboatlab/paperboat-runtime-julia:1.11.6-r1"
   std::string image_digest;  // "sha256:<64 hex>": what runs; the tag is for humans
   std::vector<std::string> arch;
+  // [image] cannot = { rootless_docker = "…" }: a program that refuses to run as root (pb#695). A rootless docker runs a
+  // container as its root, so a session or a station isn't started there: this is said instead. Exec's command is the
+  // caller's own, and runs.
+  std::string cannot_rootless_docker;
   // Who must have signed the digest (cosign keyless): a certificate identity regexp, e.g. the
   // publishing workflow; "" = no signature expected (upstream images, pinned by digest only). Checked in CI
   // when the digest is pinned (scripts/check_runtime_signers.py) and kept for audit; never on a user's machine.

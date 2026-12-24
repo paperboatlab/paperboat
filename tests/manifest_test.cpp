@@ -204,6 +204,19 @@ TEST_CASE("[cancel] keep names the runtime's own processes, which runtime.cancel
   CHECK(omc->cancel_keep == std::vector<std::string>{"omc"});  // omc, behind serve.pl, works in the work folder too
 }
 
+TEST_CASE("[image] cannot: omc says it can't run in rootless Docker, in one place (pb#695)", "[manifest]") {
+  CHECK(parse_manifest(kMinimal).cannot_rootless_docker.empty());
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n[image]\nref='x:1'\n";
+  CHECK(parse_manifest(base + "cannot={rootless_docker='no'}\n").cannot_rootless_docker == "no");
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot={docker='no'}\n"), ContainsSubstring("image.cannot.docker: unknown key (rootless_docker)"));
+  CHECK_THROWS_WITH(parse_manifest(base + "cannot='no'\n"), ContainsSubstring("image.cannot"));
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* omc = c.resolve("omc");
+  REQUIRE(omc);
+  CHECK(omc->cannot_rootless_docker == "OpenModelica can't run in rootless Docker, which runs it as root. Use Podman, or Docker with its own daemon.");
+}
+
 TEST_CASE("the build image is an exec-only runtime, container only, and offered only once pinned (pb#300)", "[catalog]") {
   const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "wasm-build" / "runtime.toml");
   CHECK(m.name == "wasm-build");
@@ -341,6 +354,23 @@ TEST_CASE("isolation defaults are the strictest", "[policy]") {
     CHECK_FALSE(has(f, "--userns=keep-id"));
     CHECK(has(f, "/home/u/Cloud/Drive/hub:/work/project:ro"));
     CHECK(has(f, "--cap-drop=all"));
+  }
+  SECTION("a folder with a ':' in its path is mounted with --mount: -v would split the path there (pb#204)") {
+    spec.project = "/home/u/lab: run 2";
+    spec.policy.writable_project = true;
+    spec.readonly_paths = {".paperboat"};
+    const auto f = isolation_flags(spec, "podman", false);
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2,dst=/work/project"));
+    CHECK(has(f, "type=bind,src=/home/u/lab: run 2/.paperboat,dst=/work/project/.paperboat,ro"));
+    CHECK(has(f, "/state/leases/L/ipc:/run/pb:rw"));  // no ':', no change
+    spec.project = "/home/u/a:\"b\",c";               // --mount reads its fields as CSV
+    CHECK(has(isolation_flags(spec, "docker", false), "type=bind,\"src=/home/u/a:\"\"b\"\",c\",dst=/work/project"));
+    spec.project.clear();  // SELinux's label is --mount's relabel
+    spec.deps = "/data: 1/deps/tiny/none";
+    spec.ipc = "/data: 1/leases/L/ipc";
+    const auto g = isolation_flags(spec, "podman", true);
+    CHECK(has(g, "type=bind,src=/data: 1/deps/tiny/none,dst=/work/deps,relabel=shared"));
+    CHECK(has(g, "type=bind,src=/data: 1/leases/L/ipc,dst=/run/pb,relabel=private"));
   }
   SECTION("a policy only weakens what it names") {
     spec.policy.network = true;
