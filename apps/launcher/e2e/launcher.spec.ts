@@ -892,11 +892,14 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   await box.fill('pkg add');
   await expect(page.locator('.search-row').first()).toContainText('package add');
   await expect(keys).toContainText('fill in');
-  await box.fill('list');
+  await box.fill('about');
+  await expect(page.locator('.search-row').first()).toContainText('about');
   await expect(keys).toContainText('run');
   // Tab keeps the picked row's heading alone, its name in the field, and again shows them all
+  await box.fill('list');
   const rows = page.getByRole('dialog').getByRole('option'),
     headings = page.locator('.search-group');
+  await expect(rows.first()).toContainText('list');
   await expect.poll(() => headings.count()).toBeGreaterThan(1);
   const first = (await headings.first().textContent()) ?? '';
   const all = await rows.count();
