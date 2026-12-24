@@ -6293,7 +6293,7 @@ std::string bare_key(const std::string& k) { return k.substr(0, k.find(' ', 12))
 fs::path serials_file() { return paths::home() / "index-serials.toml"; }
 std::int64_t seen_serial(const std::string& index) {
   std::error_code ec;
-  if (!fs::exists(serials_file(), ec)) return 0;
+  if (!fs::is_regular_file(serials_file(), ec)) return 0;  // a folder there: read as empty on btrfs, an error on ext4
   return toml::parse_file(serials_file().string())[index].value_or(std::int64_t{0});
 }
 // Written by every read that sees a newer serial, so under its own lock, from a temp file of this process's own (pb#367:
@@ -6302,7 +6302,7 @@ void write_whole(const fs::path& to, const std::string& text, const std::string&
 void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   const FileLock writing(serials_file().string() + ".lock");
   std::error_code ec;
-  toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
+  toml::table t = fs::is_regular_file(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
   std::ostringstream text;
