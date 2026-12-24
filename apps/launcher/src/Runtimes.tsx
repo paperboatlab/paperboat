@@ -524,6 +524,9 @@ function Packages({
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
   const [late, setLate] = useState(''); // why the search shows the last copy, or none
+  // a package was updated or removed while this shows: a session may still use the old one. A new one needs no restart
+  const [stale, setStale] = useState(false);
+  const lastRef = useRef<InstalledPackage[]>([]);
   // Scoped registry lookup cache (never shared across HubScopes).
   const lookedRef = useRef(new Map<string, RegistryDetail | null>());
   const epochRef = useRef(scopeEpoch);
@@ -541,7 +544,12 @@ function Packages({
       setError('');
       void client.run(`package list ${rt.name}`, {signal: ac.signal}).then(j => {
         if (ac.signal.aborted || epochRef.current !== myEpoch) return;
-        if (j.state === 'done') return setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []);
+        if (j.state === 'done') {
+          const now = (j.result as {packages: InstalledPackage[]}).packages ?? [];
+          if (lastRef.current.some(was => now.find(p => p.name === was.name)?.version !== was.version)) setStale(true);
+          lastRef.current = now;
+          return setPkgs(now);
+        }
         setPkgs(null);
         setError(j.error ?? 'failed');
       });
@@ -692,15 +700,12 @@ function Packages({
           typeVersion: true,
         }}
       />
-      {pkgs && (
+      {pkgs && (stale || reg.note) && (
         <div className="detail-card-foot">
-          Restart a running app or notebook to use a package you just added.
-          {reg.note && (
-            <>
-              <br />
-              {reg.note}
-            </>
-          )}
+          <div>
+            {stale && <div>Restart a running app or notebook that still uses an old or removed package.</div>}
+            {reg.note}
+          </div>
         </div>
       )}
     </div>

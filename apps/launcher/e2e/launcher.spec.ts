@@ -98,7 +98,7 @@ test.beforeAll(async () => {
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
   // before an add (on a scratch copy, mktempdir) changes nothing. While there is a file `refuse`, both the check and
-  // Pkg.rm say what is in it and fail
+  // Pkg.rm say what is in it and fail. What it has is 1.10.0, or the version in the file `newer`
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
@@ -106,7 +106,7 @@ test.beforeAll(async () => {
       'case "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
-      'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n' +
+      `sed "s/^/PKG /;s/$/ $(cat '${join(home, 'newer')}' 2>/dev/null || echo 1.10.0)/" "$f"\n` +
       // Pkg's own word for a package it was told to develop from a folder, or add from a Git address
       'grep -qx DevPkg "$f" && echo "FROM DevPkg folder /home/me/DevPkg"\n' +
       'grep -qx GitPkg "$f" && echo "FROM GitPkg git https://example.org/GitPkg.jl.git"\nexit 0\n',
@@ -643,6 +643,34 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await pick('System', 'Default');
   await page.setViewportSize({width: 1440, height: 900});
   held.end();
+});
+
+test('runtimes: a package just added asks for no restart; one updated or removed does', async () => {
+  const restart = page.getByText('Restart a running app or notebook that still uses an old or removed package.');
+  const packages = async () => {
+    await page.getByRole('tab', {name: /Running/}).click();
+    await page.getByRole('tab', {name: /Packages/}).click();
+    await expect(page.locator('.pk-pkg', {hasText: 'DataFrames'})).toContainText('1.10.0');
+    await expect(restart).toHaveCount(0);
+  };
+  await page.keyboard.press('Alt+3');
+  await page.locator('.item-row', {hasText: 'julia'}).click();
+  await packages();
+  await page.getByRole('tab', {name: TABS.add}).click();
+  await page.locator('.pk-row', {hasText: 'Plots'}).getByRole('button', {name: 'Add'}).click();
+  await expect(page.locator('.pk-row', {hasText: 'Plots'})).toContainText('added');
+  await expect(restart).toHaveCount(0);
+  await page.getByRole('tab', {name: TABS.installed}).click();
+  await page.getByRole('button', {name: 'Remove Plots'}).click();
+  await expect(page.locator('.pk-pkg', {hasText: 'Plots'})).toHaveCount(0);
+  await expect(restart).toBeVisible();
+  await shot('package-removed');
+  await packages();
+  writeFileSync(join(home, 'newer'), '1.11.0'); // updated in a terminal, say
+  await page.getByRole('button', {name: 'Reload'}).click();
+  await expect(page.locator('.pk-pkg', {hasText: 'DataFrames'})).toContainText('1.11.0');
+  await expect(restart).toBeVisible();
+  rmSync(join(home, 'newer'));
 });
 
 test('runtimes: every other wait has the folding paper next to its words too, and it holds still under reduced motion', async () => {
