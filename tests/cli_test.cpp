@@ -5423,7 +5423,9 @@ TEST_CASE("package install: a pin another version two packages hold names both (
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("you have 1 (from own-a, own-b): paperboat package remove own-a, then paperboat package remove own-b"));
   REQUIRE(cli({"package", "remove", "own-a"}, {}, kNative).ok());
-  REQUIRE(cli({"package", "remove", "own-b"}, {}, kNative).ok());
+  r = cli({"package", "remove", "own-b"}, {}, kNative);  // failed once on a Mac, in a run of all these tests
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
