@@ -216,7 +216,10 @@ pid_t spawn_pbr(int child_end) {
   posix_spawnattr_setsigmask(&attr, &none);
   posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
   pid_t pid = -1;
-  const int r = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  const int r = [&] {
+    const posix::ForkTurn turn;
+    return ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  }();
   posix_spawn_file_actions_destroy(&actions);
   posix_spawnattr_destroy(&attr);
   if (r != 0) errno = r;

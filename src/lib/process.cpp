@@ -181,7 +181,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
   }
   const int in = input.empty() ? -1 : filled_pipe(input);
 
-  pid_t pid = !input.empty() && in < 0 ? -1 : fork();
+  pid_t pid = !input.empty() && in < 0 ? -1 : posix::fork_in_turn();
   if (pid < 0) {
     if (in >= 0) close(in);
     close(pipe_out[0]);
@@ -379,7 +379,7 @@ int ProcessRunner::run_stream(
 int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {
   if (args.empty() || fd < 0) return -1;
   const Exec e(args, {});
-  const pid_t pid = fork();
+  const pid_t pid = posix::fork_in_turn();
   if (pid != 0) return pid;  // the parent: its pid, or -1
   setpgid(0, 0);
   dup2(fd, STDIN_FILENO);
@@ -406,7 +406,7 @@ int ProcessRunner::run_detached(
     fs::create_directories(log_file.parent_path(), ec);
   }
 
-  pid_t pid = fork();
+  pid_t pid = posix::fork_in_turn();
   if (pid < 0) return -1;
   if (pid > 0) {
     // Parent returns child pid
