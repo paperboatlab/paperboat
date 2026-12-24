@@ -1595,6 +1595,10 @@ struct FileLock {
 // lock would take a new update's journal for its own.
 // A hub's settings file: <hub>/.paperboat/hub.toml
 fs::path hub_toml_path(const fs::path& root) { return paperboat::hub::config_path(root); }
+// What is said of a hub whose hub.toml can't be read: the file, and why.
+Failure hub_unreadable(const fs::path& root, const std::string& why) {
+  return say("paperboat.msg.hub-unreadable", {{"file", hub_toml_path(root).string()}, {"error", why}}, 2);
+}
 
 // A hub (paperboat#259, P7.2): a folder with .paperboat/hub.toml, its id and name.
 struct HubInfo {
@@ -5554,13 +5558,22 @@ int package_doctor(Args& a) {
   const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
-  json from_hubs = json::array();  // what came from a hub (paperboat#259), and whether its folder is still there
+  json from_hubs = json::array();  // what came from a hub (paperboat#259), whether its folder is still there, and why it can't be read
   for (const auto& r : load_all().packages)
     if (r["hub"].is_string()) {
-      std::error_code hec;
       const std::string hub_path = r["hub_path"].value_or(std::string()), pkg = r["name"].value_or(std::string()), hub_name = r["hub_name"].value_or(std::string());
-      const bool gone = hub_path.empty() || !fs::is_regular_file(hub_toml_path(fs::path(hub_path)), hec);
+      bool gone = hub_path.empty();
+      std::string unread;  // its hub.toml is there and can't be read: not gone (#977)
+      try {
+        gone = gone || !paperboat::hub::hub_text(hub_path);
+      } catch (const paperboat::hub::HubError& e) {
+        unread = hub_unreadable(hub_path, e.reason).what();
+      }
       from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())}, {"path", hub_path}, {"gone", gone}});
+      if (!unread.empty()) {
+        from_hubs.back()["problem"] = unread;
+        problem(pkg + " came from hub " + hub_name + ": " + unread, "it keeps working as installed");
+      }
       if (gone) problem(pkg + " came from hub " + hub_name + ", whose folder isn't at " + hub_path + " any more",
                         "it keeps working as installed; open the hub where it is now to follow it, or remove " + pkg);
     }
@@ -5797,7 +5810,7 @@ int package_doctor(Args& a) {
   for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   for (const auto& h : from_hubs)
-    if (!h["gone"].get<bool>())  // a gone one is a problem, said above
+    if (!h["gone"].get<bool>() && !h.contains("problem"))  // a gone one, or one that can't be read, is a problem, said above
       std::cout << h["name"].get<std::string>() << " " << h["version"].get<std::string>() << " came from hub " << h["hub"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
@@ -6046,7 +6059,7 @@ std::string hub_toml_text(const fs::path& root, const std::string& folder) {
   try {
     if (const auto text = paperboat::hub::hub_text(root)) return *text;
   } catch (const paperboat::hub::HubError& e) {
-    throw say("paperboat.msg.hub-unreadable", {{"file", hub_toml_path(root).string()}, {"error", e.reason}}, 2);
+    throw hub_unreadable(root, e.reason);
   }
   throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
 }
@@ -9950,23 +9963,38 @@ struct Brought {
 Brought brought_by(const paperboat::hub::Listed& h) {
   const State s = load_all();
   const auto kinds = declared_kinds();
-  // what each hub's hub.toml [packages] asks for; one that can't be read asks for nothing
+  // what a hub's hub.toml [packages] asks for: nothing where there is none; thrown when it can't be read (#977)
   const auto asked_by = [](const std::string& folder) {
     std::set<std::string> names;
     try {
-      const toml::table t = toml::parse_file(hub_toml_path(fs::path(folder)).string());
+      const auto text = paperboat::hub::hub_text(folder);
+      if (!text) return names;
+      const toml::table t = toml::parse(*text);
       if (const auto* pk = t["packages"].as_table())
         for (const auto& [k, v] : *pk)
           if (k.str() != "inherit_user") names.insert(std::string(k.str()));
-    } catch (const std::exception&) {
+    } catch (const paperboat::hub::HubError& e) {
+      throw hub_unreadable(folder, e.reason);
+    } catch (const toml::parse_error& e) {
+      throw hub_unreadable(folder, std::string(e.description()));
     }
     return names;
   };
   std::map<std::string, std::string> others;  // package → another hub on the list that asks for it
-  for (const auto& o : paperboat::hub::listed_hubs())
-    if (folder_key(o.path) != folder_key(h.path))
+  std::string unread;                         // why another hub's can't be read: it may ask for any package, so none goes
+  for (const auto& o : paperboat::hub::listed_hubs()) {
+    if (folder_key(o.path) == folder_key(h.path)) continue;
+    try {
       for (const auto& name : asked_by(o.path)) others.emplace(name, o.name);
-  const auto wanted = asked_by(h.path);
+    } catch (const Failure& e) {
+      if (unread.empty()) unread = e.what();
+    }
+  }
+  std::set<std::string> wanted;
+  try {
+    wanted = asked_by(h.path);
+  } catch (const Failure&) {  // its own: what it brought is in the record
+  }
   Brought out;
   std::map<std::string, const toml::table*> go;
   for (const auto& r : s.packages) {
@@ -9975,7 +10003,7 @@ Brought brought_by(const paperboat::hub::Listed& h) {
     if (!mine && !wanted.contains(name)) continue;
     const std::string why = !pin.empty()            ? "it comes with " + app_label(pin)
                             : others.contains(name) ? others.at(name) + " asks for it too"
-                            : mine                  ? ""
+                            : mine                  ? unread
                             : !from.empty()         ? "it came from " + r["hub_name"].value_or(std::string())
                                                     : "you installed it yourself";
     if (why.empty()) go.emplace(name, &r);
