@@ -1,6 +1,6 @@
 # Screenshots
 
-Every app and the Launcher can capture its own window, mark it up and copy or save it. A mark put on a part of the window stays with that part, so a screenshot can be taken again later with its marks in place. The steps are in [Take a screenshot](../guides/organise/screenshot.md).
+The windows, tools and files of **Screenshot and annotate…**, which every app and the Launcher have. [[guides/organise/screenshot|Take a screenshot]] goes through the steps.
 
 > [!note] Picture: paperboat-screenshots-marks
 > **Shows:** one picture with every kind of mark.
@@ -9,68 +9,74 @@ Every app and the Launcher can capture its own window, mark it up and copy or sa
 > **Alt:** A picture of Julix with a number, a letter, an arrow, a box, a text, a dimmed surrounding, a blacked-out line and a pen stroke.
 > **Caption:** Every kind of mark in one picture.
 
-## Commands
+## The commands
 
-In the **View** menu (**Launcher** in the Launcher) and the command search:
+In the menu **View** of an app, and in the search ({kbd}`Ctrl K`) everywhere:
 
-- **Screenshot and annotate…**: ask what to capture, capture, open the annotate window. **New…** there asks again.
-- **Screenshot the window to the clipboard**: the window as it is, at its own size, without notifications or the pointer, as a PNG.
-- **Retake the last screenshot**: capture again with the same choices and put each mark back on its part.
-
-## The capture dialog
-
-| Choice | Values |
+| Command | What it does |
 | --- | --- |
-| What | The window; A panel (picked on the frozen capture); A region (dragged on it) |
-| Theme | Light, Dark, Light and dark (the window switches for a moment) |
-| Size | The window's own; The docs' size, 1440 × 900 |
-| Leave out | Toasts, the pointer and this dialog (on at first) |
+| **Screenshot and annotate…** | Asks what to take, takes it, and opens it for marks |
+| **Screenshot the window to the clipboard** | Copies the window as it is, as a PNG, without a question |
+| **Retake the last screenshot** | Takes the last one again and puts the marks back |
 
-{kbd}`Enter` captures, {kbd}`Esc` cancels. With **A panel** or **A region**, {kbd}`Enter` takes the whole window.
+## What to take
 
-In a browser tab the browser asks to share the tab at each capture, and nothing leaves your computer. In a Paperboat window there is no prompt, and only that window is captured. If nothing could be captured, a dialog offers **Try again**, **Change the choices…** and **Close**.
-
-## The annotate window
-
-With both themes captured, **Light** and **Dark** switch between the two images. A click or a drag places a mark by hand. Hold {kbd}`Ctrl` ({kbd}`⌘` on a Mac) to see the part under the pointer and its name; a click then puts the mark on that part.
-
-| Tool | Key | What it does |
+| Choice | Values | At first |
 | --- | --- | --- |
-| Select | {kbd}`V` | Pick a mark to move or resize it; {kbd}`Del` deletes it |
-| Focus | {kbd}`F` | Keep parts lit and dim the rest; drag for an area |
-| Number | {kbd}`N` | Number a part |
-| Letter | {kbd}`L` | Letter a part |
-| Arrow | {kbd}`A` | Click the start, then the point |
-| Box | {kbd}`B` | Box a part or an area |
-| Text | {kbd}`T` | A callout beside a part |
-| Redact | {kbd}`R` | Hide a part or an area |
-| Crop | {kbd}`C` | Cut the image to a part or an area |
-| Pen | {kbd}`P` | Draw freehand |
-| Undo | {kbd}`Ctrl Z` | Take back the last change to the marks |
+| **What** | **The window**; **A panel**, which you click; **A region**, which you drag | The window |
+| **Theme** | **Light**, **Dark**, **Light and dark** | The one that shows |
+| **Size** | The size of the window, or 1440 × 900 | The window's |
+| **Leave out** | Notifications, the pointer and this dialog | On |
 
-{kbd}`Esc` returns to Select. **Marks** lists each mark with what it is on, a callout's text, an optional **Legend** and **Delete**. The foot has **New…**, **Retake**, **Copy** ({kbd}`Ctrl C`), **Save…** ({kbd}`Ctrl S`) and **Close**.
+For the other theme or the other size, the window changes for a moment and then changes back.
 
-## Retake
+An app in a Paperboat window takes only itself, never the rest of the screen. In a browser tab, the browser asks you each time whether the page may see itself. The picture stays on your computer in both cases.
 
-The live window is captured again and each mark goes back to its part. A mark whose part is gone waits, dashed, with **Put it on a part…**, **Keep it where it was** and **Delete**; **Save…** waits until none waits.
+## The tools
 
-## Save
+| Tool | Key | How | Can hold on to a part |
+| --- | --- | --- | --- |
+| **Select** | {kbd}`V` | Click a mark. Drag it to move it, or drag its handles | |
+| **Focus** | {kbd}`F` | Drag an area. The rest is dimmed | Yes |
+| **Number** | {kbd}`N` | Click. The next number is used | |
+| **Letter** | {kbd}`L` | Click. The next letter is used | |
+| **Arrow** | {kbd}`A` | Drag from the start to the point. {kbd}`Shift` keeps to steps of 45° | |
+| **Box** | {kbd}`B` | Drag a frame | Yes |
+| **Text** | {kbd}`T` | Click, then type | |
+| **Redact** | {kbd}`R` | Drag an area. What is in it can't be brought back from the picture | Yes |
+| **Crop** | {kbd}`C` | Drag what should stay | Yes |
+| **Pen** | {kbd}`P` | Draw. Its colour and its size are beside the tools | |
 
-| Field | Meaning |
+A mark that holds on to a part of the window follows it when you retake. To make one, hold {kbd}`Ctrl` ({kbd}`⌘` on a Mac): the part under the pointer gets an outline, and a click takes it. With the keyboard, the arrow keys choose a part and {kbd}`Enter` takes it.
+
+**Marks** at the right lists them all, each with a field for a legend. {kbd}`Del` removes the chosen one, and {kbd}`Ctrl Z` takes back the last change.
+
+## The keys below
+
+| Key | What it does |
 | --- | --- |
-| Name | Letters, digits, `-`, `_`, `.`; starts as the app, the date and the time |
-| Folder | `screenshots/` in the open folder or hub |
-| Format | WebP or PNG |
-| Themes | The ones captured |
-| Scene | Save the scene beside the images, so it can be retaken (on at first) |
+| **New…** | Starts over with other choices |
+| **Retake** | Takes the window again, with the same choices and marks |
+| **Copy** {kbd}`Ctrl C` | Puts the picture on the clipboard, as a PNG |
+| **Save…** {kbd}`Ctrl S` | Writes files, as below |
+| **Close** | Closes. If marks are neither saved nor copied, you are asked first |
 
-It writes `<name>-light` and `<name>-dark` images, one per theme taken, and `<name>.scene.toml`. A name already there asks **Replace** first; Malachite sends the old files to the hub's trash. **Save…** is greyed with no folder open, in an example and in the Launcher.
+After a retake, a mark whose part is gone waits with a dashed outline. In the list it has **Put it on a part…**, **Keep it where it was** and **Delete**, and **Save…** is grey until none waits.
 
-## The scene file
+## What Save writes
 
-`<name>.scene.toml` is the screenshot as a recipe in the format of **Shots**, the tool the docs' screenshots are made with: the app, name, size (left out when 1440 × 900), themes, how to open the window and each mark with its part. Steps that set the window up first, such as opening a file, are not recorded; add them by hand. `shots run screenshots/<name>.scene.toml` takes the same screenshot again without a window on screen.
+The files go into the folder `screenshots` of the open folder or hub:
+
+| File | What it is |
+| --- | --- |
+| `<name>-light.webp`, `<name>-dark.webp` | The picture in each theme that was taken. PNG is the other format |
+| `<name>.scene.toml` | The *scene*, if you leave its switch on |
+
+The name begins as the app and the time, such as `julix-2026-12-24-2115`. It may have letters, digits, `-`, `_` and `.`. If files of that name are there, you are asked before they are replaced.
+
+The scene describes the picture as text: the app, the size, the themes, and each mark with the part it holds on to. `shots run`, the tool that the pictures of this guide are made with, reads it and takes the same picture without a window on the screen. What you did before the picture, such as opening a file, isn't in it. You can add that by hand.
 
 ## See also
 
-- [Take a screenshot](../guides/organise/screenshot.md)
-- [Shortcuts](shortcuts.md)
+- **Topics:** [[guides/organise/screenshot|Take a screenshot]]
+- **Reference:** [[reference/shortcuts|Keyboard shortcuts]]
