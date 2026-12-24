@@ -28,7 +28,7 @@ rules as data are the [kinds registry](kinds/). MUST and SHOULD are used as in t
 | Bodies | JSON (`application/json`, UTF-8) unless a route says CSV, columns frames (2) or raw bytes |
 | Streaming | Every data route streams (a 300 MB file keeps the service's memory flat). `part` answers `Range`. Server-Sent Events for `events` |
 | Hash trailer | `part` and `export` send a `Paperboat-Hash: sha256:…` trailer, the hash of the bytes sent, checked as they streamed |
-| Writes | A `POST`, `PUT`, `PATCH` or `DELETE` MUST carry `Paperboat-Pbr: 0` and a JSON, CSV or columns body, so a form or a link from another site can't trigger one |
+| Writes | A `POST`, `PUT`, `PATCH` or `DELETE` MUST carry `Paperboat-Pbr: 0`, so a form or a link from another site can't trigger one; its body is JSON, CSV or columns, and an import's the file's own bytes |
 | Downloads | Go out as `Content-Disposition: attachment` with `X-Content-Type-Options: nosniff` |
 
 paperboatd starts the service (a helper process it starts, watches and stops with itself), lists it in
@@ -112,7 +112,7 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], limits }`: `served` is true for the kinds with routes (results only in 1.0) |
+| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], features, limits }`: `served` is true for the kinds with routes (results only in 1.0). `features` names what an earlier service may not serve, `difference` (`results/difference`), `export` and `import` (`dir=` and `name=` among them): a client offers none of these where the name, or the key, is missing |
 | `GET head?path=` | `{ path, form: "zip"\|"folder", kind, label, icon, title, state: "complete"\|"writing"\|"stopped", created, version, kind_version, origin: { app, app_version, saved }, opens, edited, edits: { marks, data }, etag, bytes }`; reads only the first zip entry. `opens` is the app it opens in (the kind's `opens`), `edits.data` counts the `data` and `subset` marks, `edited` is container.md 2.8's rule |
 | `POST heads` | `{ paths: […] }` → `{ heads: [head or { path, error }] }`, for Files' listings and the Launcher |
 | `GET manifest?path=&as=` | the manifest as JSON, or with `as=toml` its exact text. `ETag: "sha256:…"` is the hash of `manifest.toml`'s bytes, which edits take as `If-Match` |
@@ -127,7 +127,7 @@ answers 422 `version`.
 | `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
 | `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
-| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
+| `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. Where cells are missing between two of these samples, one with no value (the frame's mask) stands between them, at the `t` of the first missing cell, so a line drawn of them breaks there, also when the gap is shorter than a bucket. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
 | `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
 | `GET results/records?path=&part=&offset=&limit=` | `{ part, rows: [object], next }` for `events.csv`, `parameters.csv` or `log.csv`: each row an object by column (`t` a number, the rest as the file's cells, missing `null`); `next` the offset of the next page or `null` |
 | `GET sources?path=` | `{ sources: [{ path, role, sha256, bytes, copied, state: "current"\|"stale"\|"missing" }] }`: each `[[source]]`, `copied` the path of its copy or `null` (read it with `part`) |
@@ -203,7 +203,7 @@ A transform (scale, filter, a formula) is not an op: the caller computes the val
 | Route | Does |
 | --- | --- |
 | `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule. `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
-| `POST import?as=&target=&from=&init=` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target` and answers its head |
+| `POST import?as=&target=&from=&init=`, or `name=&dir=` for `target` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target`, or under a free name made as `POST write` makes it from `name` (`dir` is `runs` unless said), never over a file, and answers its head |
 
 Pictures (PNG, SVG, Copy picture) stay the kit's: drawn in the page from what the plot shows.
 
@@ -212,7 +212,7 @@ Pictures (PNG, SVG, Copy picture) stay the kit's: drawn in the page from what th
 | Route | Does |
 | --- | --- |
 | `GET compare?a=&b=` | `{ tables: [{ id, identical }], signals: [{ id, in: "both"\|"a"\|"b", same_unit, max_diff, at, first_diff }], reference }`: `identical` is true when both files' table hashes are equal (and never of an edited table, unless an undo put it back, container.md 5.7); per signal in both, the largest absolute difference and the `t` of it, and the first `t` they differ (`null` when equal); `reference` is `null`, or with a reference result (`[results] reference = true`) `{ pass, signals: [{ id, pass }] }` by its tolerance, for `paperboat check` and QA |
-| `GET results/difference?a=&b=&signal=&from=&to=&buckets=` | the difference trace: `b` on `a`'s `t` by `b`'s interpolation, thinned as `thin` |
+| `GET results/difference?a=&b=&signal=&from=&to=&buckets=` | the difference trace: `b` on `a`'s `t` by `b`'s interpolation, thinned as `thin`; where it has no value at a row of `a` (`a` or `b` has none there), a gap, given as `thin` gives one |
 
 The overlay itself is the plot's: one `thin` per file.
 
@@ -245,6 +245,8 @@ when its file has changed, so what is copied in or removed from outside is seen 
 | `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
 | `pbr edit <file> --undo [<edit>]` | `POST undo` |
 | `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
+| `pbr convert <file.csv\|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]` | `POST import`; by default beside its source, never over a file |
 
 Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
 
@@ -389,3 +391,12 @@ What the approved design and the owner's answers left open:
 - A CSV to import may have short or long rows and blank lines; a column with anything but numbers in it is text. A
   name's brackets become parentheses, an id holding none, and a name met again is `name_2`.
 - A CSV export is in the tables' own time unit, which every table exported must share.
+- A MAT export holds each column with its own table's times; a missing cell is NaN and a text signal is left out. Text
+  past ASCII is written as UTF-8, which SciPy reads. CI reads the file back with SciPy.
+- Import › MAT: each variable over time a signal, each constant a parameter; `x[1]`, `x[2]`, … that are a whole block
+  are one signal of that shape (a CSV's too). With `_init.xml`, its variability decides: parameters and constants to
+  `parameters.csv` (Strings too), discrete variables to a `changes` table, the `start` of a fixed one beside the
+  parameters as `initial`, and `modelName` as `[results] model`.
+- `as=pbr` is a subset, so its `signals` are whole signals and a range has both ends; `csv` and `mat` take a signal's
+  id or an element's. `POST export` of a `pbr` is `POST subset`; of a `csv` or `mat`, `{ path, as, signals, from, to,
+  target }` answers `{ path, bytes, sha256 }`. An import also takes `title`, `app` and `units` (JSON, by column).

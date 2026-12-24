@@ -1224,6 +1224,28 @@ TEST_CASE("pbr: event columns and signal keys must agree with the declared resul
   }
 }
 
+TEST_CASE("pbr: a signal column that comes late reaches the events already written", "[pbr]") {
+  TempDir tmp;
+  const fs::path target = tmp.path / "events.pbr";
+  pbr::ResultsWriter w(target, pbr::Value{});
+  w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+  // what a cell may be: missing, empty, and text with the dialect's own characters
+  w.events({{.t = 0.5, .kind = "mode", .name = "a,b", .value = "", .note = "said \"go\"\nthen stopped"}});
+  w.events({{.kind = "monitor"}});
+  w.events({{.t = 1, .kind = "mode", .name = "c", .signal = std::string("x")}});
+  w.events({{.t = 2, .kind = "mode", .name = "d"}});
+  w.close();
+  const auto r = pbr::Results::open(target);
+  CHECK(r.container.read("events.csv") ==
+        "t,kind,name,value,note,signal\n"
+        "0.5,mode,\"a,b\",\"\",\"said \"\"go\"\"\nthen stopped\",\n"
+        ",monitor,,,,\n"
+        "1,mode,c,,,x\n"
+        "2,mode,d,,,\n");
+  CHECK(r.check().at("events.csv") == "ok");
+  CHECK(std::distance(fs::directory_iterator(tmp.path), fs::directory_iterator{}) == 1);  // nothing left beside it
+}
+
 TEST_CASE("pbr: results 1.1 lowest kind_version, canonical signal key order and subset per-signal events", "[pbr]") {
   TempDir tmp;
 
@@ -1668,6 +1690,8 @@ TEST_CASE("pbr: Export › CSV writes the signals on one time base, as the kit d
   // a range, both ends in; a time that is NaN is no row
   CHECK(exported(file, {.signals = {"motor.w", "c"}, .from = 0.5, .to = 1}) ==
         "t (s),motor.w (rad/s),c\n0.5,NaN,2\n1,2,\n1,3,\n");
+  // a signal of a shape is each of its elements, once
+  CHECK(exported(file, {.signals = {"pos", "pos[2]"}, .to = 0.5}) == "t (s),Position[1] (m),Position[2] (m)\n0,0,\n0.5,1,\n");
   // an element is its signal's name with its index; a missing cell is empty
   CHECK(exported(file, {.signals = {"pos[2]", "pos[1]"}, .to = 0.5}) ==
         "t (s),Position[2] (m),Position[1] (m)\n0,,0\n0.5,,1\n");
@@ -1716,9 +1740,20 @@ TEST_CASE("pbr: Import › CSV makes a results file of a CSV, units from its hea
   pbr::import_csv(csv_of(csv), tmp.path / "again.pbr");
   CHECK(exported(tmp.path / "again.pbr") == csv);
 
-  // a header's unit, a column with no name, brackets (an id holds none), short and long rows
-  pbr::import_csv(csv_of("time, f(x) (1) ,,pos[1] (m)\n0,1,2,3,4\n1\n"), tmp.path / "heads.pbr");
-  CHECK(exported(tmp.path / "heads.pbr") == "t (s),f(x) (1),c2,pos(1) (m)\n0,1,2,3\n1,,,\n");
+  // a header's unit, a column with no name, short and long rows
+  pbr::import_csv(csv_of("time, f(x) (1) ,\n0,1,2,3,4\n1\n"), tmp.path / "heads.pbr");
+  CHECK(exported(tmp.path / "heads.pbr") == "t (s),f(x) (1),c2\n0,1,2\n1,,\n");
+
+  // a whole block of elements is one signal of its shape; a part of one keeps its names, its id without brackets
+  pbr::import_csv(csv_of("t,v[2],\"R[1,1]\",v[1],\"R[1,2]\",q[2],x[1].y\n0,2,3,1,4,5,6\n"), tmp.path / "blocks.pbr");
+  const auto blocks = pbr::Results::open(tmp.path / "blocks.pbr");
+  std::vector<std::string> made;
+  for (const auto* s : blocks.signals)
+    made.push_back(s->string_or("id") + " " + s->string_or("name", "-") + " " + std::to_string(pbr::element_ids(*s).size()));
+  CHECK(made == std::vector<std::string>{"v - 2", "R - 2", "q(2) q[2] 1", "x(1).y x[1].y 1"});
+  REQUIRE(blocks.signal("R"));
+  CHECK(blocks.signal("R")->at("shape").size() == 2);
+  CHECK(blocks.container.read("tables/main.csv") == "t,v[1],v[2],\"R[1,1]\",\"R[1,2]\",q(2),x(1).y\n0,1,2,3,4,5,6\n");
 }
 
 TEST_CASE("pbr: Import › CSV refuses a CSV without its times, and writes nothing", "[pbr][convert]") {
@@ -1730,4 +1765,255 @@ TEST_CASE("pbr: Import › CSV refuses a CSV without its times, and writes nothi
   CHECK_THROWS_WITH(pbr::import_csv(csv_of("t\n0\n"), file), "a CSV to import needs a time column and another");
   CHECK_THROWS_AS(pbr::import_csv(csv_of(""), file), pbr::Error);
   CHECK(fs::is_empty(tmp.path));
+}
+
+namespace {
+
+// The kit's signals of Export › MAT (test/pbr/resultsExport.test.ts), each on a table of its own, with its parameters
+// and, beside them, a text signal and an i64 and a bool with a missing cell.
+fs::path mat_run(const fs::path& dir) {
+  const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+  auto signal = [](const std::string& id, const std::string& table, const std::string& unit = {},
+                   const std::string& type = {}) {
+    pbr::Value s;
+    s.set("id", id);
+    s.set("table", table);
+    if (!unit.empty()) s.set("unit", unit);
+    if (!type.empty()) s.set("type", type);
+    return s;
+  };
+  pbr::Value results, manifest;
+  results.set("signal", pbr::Value::array({signal("motor.w", "a", "rad/s"), signal("ctrl.u", "b", "V"), signal("1st", "c"),
+                                           signal("motor_w", "d"), signal("s", "a", "", "text"),
+                                           signal("n", "e", "µm", "i64"), signal("on", "e", "", "bool")}));
+  manifest.set("results", results);
+  pbr::ResultsWriter w(dir / "mat.pbr", manifest);
+  auto& a = w.open_table("a", {"t", "motor.w", "s"});
+  const double times[] = {0, 0.5, 1, 1}, speeds[] = {-0.0, nan, 2.5, inf};
+  for (int i = 0; i < 4; ++i) a.append({times[i], speeds[i], std::string("x")});
+  auto& b = w.open_table("b", {"t", "ctrl.u"});
+  b.append({0.0, 12.0});
+  b.append({1.0, 7.0});
+  w.open_table("c", {"t", "1st"}).append({0.0, 1.0});
+  w.open_table("d", {"t", "motor_w"});
+  auto& e = w.open_table("e", {"t", "n", "on"});
+  e.append({0.0, std::int64_t{-3}, true});
+  e.append({1.0, std::monostate{}, false});
+  e.append({2.0, std::int64_t{5}, std::monostate{}});
+  w.parameters({{.kind = "parameter", .name = "motor.J", .value = 0.0125, .type = "f64"},
+                {.kind = "setting", .name = "solver", .value = std::string("rk45"), .type = "text"}});
+  w.close();
+  return dir / "mat.pbr";
+}
+
+std::string mat_of(const fs::path& file, pbr::Export what = {}) {
+  std::string out;
+  what.created = "2026-12-09T12:00:00Z";
+  pbr::export_mat(pbr::Results::open(file), what, [&](std::string_view s) {
+    out += s;
+    return true;
+  });
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: Export › MAT writes a MATLAB v7 file, each variable compressed", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path file = mat_run(tmp.path);
+  const std::string mat = mat_of(file);
+  CHECK(mat.starts_with("MATLAB 5.0 MAT-file, Platform: paperboat, Created on: 2026-12-09T12:00:00Z"));
+  REQUIRE(mat.size() > 128);
+  CHECK(mat.substr(124, 4) == std::string("\x00\x01IM", 4));
+  auto u32 = [&](std::size_t at) {
+    std::uint32_t x = 0;
+    for (int k = 0; k < 4; ++k) x |= std::uint32_t{static_cast<unsigned char>(mat.at(at + static_cast<std::size_t>(k)))} << (8 * k);
+    return x;
+  };
+  std::size_t variables = 0, at = 128;
+  for (; at < mat.size(); at += 8 + u32(at + 4), ++variables) CHECK(u32(at) == 15);
+  CHECK(at == mat.size());
+  CHECK(variables == 7);  // motor.w, ctrl.u, 1st, motor_w, n, on and the parameters: the text signal is left out
+  CHECK_THROWS_WITH(mat_of(file, {.signals = {"s"}}), "s is text: a MAT file's signals are numbers");
+  CHECK_THROWS_WITH(mat_of(file, {.signals = {"none"}}), "no signal none");
+}
+
+TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert][scipy]") {
+  const char* env = std::getenv("PYTHON");
+  const std::string python = env && *env ? env : "python3";
+  if (std::system(("\"" + python + "\" -c \"import scipy.io\" >/dev/null 2>&1").c_str()) != 0) {
+    if (std::getenv("REQUIRE_SCIPY")) FAIL("SciPy is meant to be here");
+    SKIP("SciPy is not installed");
+  }
+  TempDir tmp, scripts;
+  const fs::path file = mat_run(tmp.path);
+  std::ofstream(scripts.path / "read.py") << R"py(
+import json, sys, math
+import numpy, scipy.io
+m = scipy.io.loadmat(sys.argv[1], squeeze_me=True, struct_as_record=False)
+def num(x):
+    x = float(x)
+    if math.isnan(x): return "NaN"
+    if math.isinf(x): return "Inf" if x > 0 else "-Inf"
+    if x == 0 and math.copysign(1, x) < 0: return "-0"
+    return x
+def arr(a): return [num(v) for v in numpy.atleast_1d(a)]
+def text(x): return x if isinstance(x, str) else "".join(str(c) for c in x.ravel())
+out = {}
+for k, v in m.items():
+    if k.startswith("__"): continue
+    if k == "parameters":
+        out[k] = {f: (getattr(v, f) if isinstance(getattr(v, f), str) else num(getattr(v, f))) for f in v._fieldnames}
+    else:
+        out[k] = {"fields": list(v._fieldnames), "time": arr(v.time), "values": arr(v.values), "unit": text(v.unit)}
+print(json.dumps(out))
+)py";
+  auto read = [&](const pbr::Export& what) {
+    std::ofstream(tmp.path / "run.mat", std::ios::binary) << mat_of(file, what);
+    const std::string command = "\"" + python + "\" -I \"" + (scripts.path / "read.py").string() + "\" \"" +
+                                (tmp.path / "run.mat").string() + "\" > \"" + (tmp.path / "out.json").string() + "\"";
+    REQUIRE(std::system(command.c_str()) == 0);
+    return read_json<json>(tmp.path / "out.json");
+  };
+  auto variable = [](const json& time, const json& values, const std::string& unit) {
+    return json{{"fields", {"time", "values", "unit"}}, {"time", time}, {"values", values}, {"unit", unit}};
+  };
+  const json all = read({});
+  CHECK(all == json{{"motor_w", variable({0, 0.5, 1, 1}, {"-0", "NaN", 2.5, "Inf"}, "rad/s")},
+                    {"ctrl_u", variable({0, 1}, {12, 7}, "V")},
+                    {"x1st", variable({0}, {1}, "")},
+                    {"motor_w_2", variable(json::array(), json::array(), "")},
+                    {"n", variable({0, 1, 2}, {-3, "NaN", 5}, "µm")},
+                    {"on", variable({0, 1, 2}, {1, 0, "NaN"}, "")},
+                    {"parameters", {{"motor_J", 0.0125}, {"solver", "rk45"}}}});
+  // the columns asked, in the order asked, over the range
+  const json some = read({.signals = {"on", "motor.w"}, .from = 0.5, .to = 1});
+  CHECK(some.at("on") == variable({1}, {0}, ""));
+  CHECK(some.at("motor_w") == variable({0.5, 1, 1}, {"NaN", 2.5, "Inf"}, "rad/s"));
+  CHECK(some.size() == 3);  // and the parameters
+}
+
+namespace {
+
+// A dsres file as Dymola writes one (binNormal): the variables' names, where dataInfo puts each, and the data by row.
+struct DsresFile {
+  std::vector<std::string> names, descriptions;
+  std::vector<std::pair<std::int32_t, std::int32_t>> info;  // matrix, index (negated: below 0)
+  std::vector<std::vector<double>> data1, data2;            // by variable, the time first
+  std::string bytes() const {
+    std::string out;
+    auto matrix = [&](const std::string& name, std::int32_t type, std::int32_t rows, std::int32_t cols,
+                      const std::string& data) {
+      for (const std::int32_t x : {type, rows, cols, 0, static_cast<std::int32_t>(name.size() + 1)})
+        out.append(reinterpret_cast<const char*>(&x), 4);
+      out += name;
+      out.push_back('\0');
+      out += data;
+    };
+    auto chars = [&](const std::string& name, const std::vector<std::string>& texts) {
+      std::size_t width = 1;
+      for (const auto& text : texts) width = std::max(width, text.size());
+      std::string data;
+      for (std::size_t k = 0; k < width; ++k)
+        for (const auto& text : texts) data.push_back(k < text.size() ? text[k] : ' ');
+      matrix(name, 51, static_cast<std::int32_t>(texts.size()), static_cast<std::int32_t>(width), data);
+    };
+    auto numbers = [&](const std::string& name, const std::vector<std::vector<double>>& by_variable) {
+      std::string data;
+      for (const auto& column : by_variable)
+        data.append(reinterpret_cast<const char*>(column.data()), column.size() * 8);
+      const std::size_t times = by_variable.empty() ? 0 : by_variable[0].size();
+      matrix(name, 0, static_cast<std::int32_t>(times), static_cast<std::int32_t>(by_variable.size()), data);
+    };
+    chars("Aclass", {"Atrajectory", "1.1", "", "binNormal"});
+    chars("name", names);
+    chars("description", descriptions);
+    std::string where;
+    for (int column = 0; column < 4; ++column)
+      for (const auto& [m, index] : info) {
+        const std::int32_t x = column == 0 ? m : column == 1 ? index
+                                                             : 0;
+        where.append(reinterpret_cast<const char*>(&x), 4);
+      }
+    matrix("dataInfo", 20, static_cast<std::int32_t>(info.size()), 4, where);
+    numbers("data_1", data1);
+    numbers("data_2", data2);
+    return out;
+  }
+};
+
+const fs::path kImport = PBR_IMPORT;
+
+}  // namespace
+
+TEST_CASE("pbr: Import › MAT makes the kit's .pbr of OpenModelica's and Dymola's results", "[pbr][convert]") {
+  for (const char* name : {"om_res.mat", "dymola_dsres.mat"}) {
+    INFO(name);
+    TempDir tmp;
+    pbr::import_dsres(slurp(kImport / name), {}, tmp.path / "motor.pbr",
+                      {.title = "Motor", .app = "simplicial", .created = "2026-12-09T12:00:00Z"}, pbr::Form::folder);
+    for (const char* part : {"manifest.toml", "parameters.csv", "tables/main.csv"})
+      CHECK(slurp(tmp.path / "motor.pbr" / part) == slurp(kImport / "motor" / part));
+  }
+}
+
+TEST_CASE("pbr: Import › MAT with OpenModelica's _init.xml keeps what it says of each variable", "[pbr][convert]") {
+  TempDir tmp;
+  pbr::import_dsres(slurp(kImport / "om_res.mat"), slurp(kImport / "motor_init.xml"), tmp.path / "motor.pbr");
+  const auto r = pbr::Results::open(tmp.path / "motor.pbr");
+  CHECK(r.manifest().at("results").at("model").as_string() == "Motor");
+  // the discrete one has a table of its own, with a row only where it changes: not at the event's second row
+  CHECK(r.container.read("tables/changes.csv") == "t,motor.w\n0,0\n0.125,1.5\n0.25,2.75\n0.375,3.5\n0.5,3.875\n");
+  CHECK(r.container.read("tables/main.csv") ==
+        "t,motor.i,motor.tau\n0,10,-10\n0.125,6.5,-6.5\n0.25,4.25,-4.25\n0.25,-1,1\n0.375,-0.5,0.5\n0.5,-0.25,0.25\n");
+  CHECK(r.table("changes")->string_or("kind") == "changes");
+  CHECK(r.signal("motor.w")->string_or("description") == "Speed & direction");
+  CHECK_FALSE(r.signal("motor.w")->contains("display_unit"));  // the unit itself is not another to show it in
+  CHECK(r.signal("motor.tau")->string_or("unit") == "N.m");    // what the XML leaves out is the file's
+  CHECK(r.container.read("parameters.csv") ==
+        "kind,name,value,type,unit,path,description\n"
+        "parameter,motor.J,0.0125,f64,kg.m2,,Inertia\n"
+        "parameter,motor.k,0.05,f64,N.m/A,,Motor constant\n"
+        "parameter,motor.kind,\"DC, brushed\",text,,,The motor's kind\n"
+        "initial,motor.w,0,f64,rad/s,,Speed & direction\n");
+}
+
+TEST_CASE("pbr: Import › MAT reads arrays as shapes, and Booleans and integers by their types", "[pbr][convert]") {
+  DsresFile f;
+  f.names = {"time", "x[2]", "x[1]", "on", "off", "n", "gains[1]", "gains[2]"};
+  f.descriptions = {"[s]", "Position [m]", "Position [m]", "", "", "Count", "", ""};
+  f.info = {{0, 1}, {2, 2}, {2, 3}, {2, 4}, {2, -4}, {2, 5}, {1, 2}, {1, -2}};
+  f.data1 = {{0, 1}, {3, 3}};
+  f.data2 = {{0, 1}, {20, 21}, {10, 11}, {0, 1}, {4, 5}};
+  const std::string xml =
+      R"(<fmiModelDescription modelName="M"><ModelVariables>)"
+      R"(<ScalarVariable name="on" variability="discrete"><Boolean /></ScalarVariable>)"
+      R"(<ScalarVariable name="off" variability="discrete"><Boolean /></ScalarVariable>)"
+      R"(<ScalarVariable name="n" variability="discrete"><Integer start="4" fixed="true" /></ScalarVariable>)"
+      R"(<![CDATA[ <ScalarVariable name="x[1]" variability="discrete"> ]]></ModelVariables></fmiModelDescription>)";
+  TempDir tmp;
+  pbr::import_dsres(f.bytes(), xml, tmp.path / "arrays.pbr");
+  const auto r = pbr::Results::open(tmp.path / "arrays.pbr");
+  CHECK(r.signal("x")->at("shape").items().at(0).as_int() == 2);
+  CHECK(r.signal("x")->string_or("unit") == "m");
+  CHECK(r.container.read("tables/main.csv") == "t,x[1],x[2]\n0,10,20\n1,11,21\n");
+  CHECK(r.container.read("tables/changes.csv") == "t,on,off,n\n0,0,1,4\n1,1,0,5\n");
+  CHECK(r.container.read("parameters.csv") ==
+        "kind,name,value,type,unit,path,description\n"
+        "parameter,gains[1],3,f64,,,\nparameter,gains[2],-3,f64,,,\n"
+        "initial,n,4,i64,,,Count\n");
+
+  // nothing is written of a file that is not what it says
+  const fs::path out = tmp.path / "no.pbr";
+  const std::string bytes = f.bytes();
+  CHECK_THROWS_AS(pbr::import_dsres(bytes.substr(0, bytes.size() - 9), {}, out), pbr::Error);
+  CHECK_THROWS_AS(pbr::import_dsres("not a MAT file at all, however long it is", {}, out), pbr::Error);
+  CHECK_THROWS_WITH(pbr::import_dsres(bytes, "<xml/>", out),
+                    "not an _init.xml of OpenModelica: it has no ScalarVariable");
+  CHECK_THROWS_AS(pbr::import_dsres(bytes, "<ScalarVariable name=", out), pbr::Error);
+  DsresFile past = f;
+  past.info[1] = {2, 99};
+  CHECK_THROWS_WITH(pbr::import_dsres(past.bytes(), {}, out), "x[2]: dataInfo points past data_2");
+  CHECK_FALSE(fs::exists(out));
+  CHECK_FALSE(fs::exists(tmp.path / ".no.pbr.writing"));
 }

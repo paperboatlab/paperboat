@@ -33,7 +33,8 @@ class Writes {
   bool writing(const std::filesystem::path& folder) const;                        // is this folder one being written?
   // A path for a new file by the naming rule (api.md 2.3), its time `created`, held for the caller until release(), so
   // that no other new file takes it meanwhile.
-  std::string reserve(const Root& root, const std::string& dir, const std::string& name, const std::string& created);
+  std::string reserve(const Root& root, const std::string& dir, const std::string& name, const std::string& created,
+                      const std::string& extension = ".pbr");
   void release(const Root& root, const std::string& path);
   std::size_t unfinished() const;
   void expire(Time now);
@@ -42,8 +43,8 @@ class Writes {
   struct Write;
   std::shared_ptr<Write> find(const std::string& id, const Root& root);
   void drop(const std::string& id);
-  std::string free_path(const Root& root, const std::string& dir, const std::string& name,
-                        const std::string& created) const;  // with mutex_ held
+  std::string free_path(const Root& root, const std::string& dir, const std::string& name, const std::string& created,
+                        const std::string& extension = ".pbr") const;  // with mutex_ held
   // What retention is about to delete, a path of `root`: watchers are told why it went.
   std::function<void(const std::string&)> going(const Root& root);
   Bell& bell_;
@@ -51,6 +52,26 @@ class Writes {
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Write>> writes_;
   std::set<std::filesystem::path> reserved_;
+};
+
+// A new file's name by the naming rule, held from take() until this goes: the file is there by then, or was not made.
+class NameHeld {
+ public:
+  NameHeld(Writes& names, const Root& root) : names_(names), root_(root) {}
+  NameHeld(const NameHeld&) = delete;
+  NameHeld& operator=(const NameHeld&) = delete;
+  ~NameHeld() {
+    if (!path_.empty()) names_.release(root_, path_);
+  }
+  std::string take(const std::string& dir, const std::string& name, const std::string& created,
+                   const std::string& extension = ".pbr") {
+    return path_ = names_.reserve(root_, dir, name, created, extension);
+  }
+
+ private:
+  Writes& names_;
+  const Root& root_;
+  std::string path_;
 };
 
 }  // namespace paperboat::pbrd

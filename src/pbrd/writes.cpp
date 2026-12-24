@@ -422,19 +422,19 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
 }
 
 std::string Writes::free_path(const Root& root, const std::string& dir, const std::string& name,
-                              const std::string& created) const {
+                              const std::string& created, const std::string& extension) const {
   const std::string stem = (dir.empty() ? std::string() : dir + "/") + file_name(name) + " " + local_stamp(created);
   for (int n = 1;; ++n) {
-    std::string path = stem + (n > 1 ? " (" + std::to_string(n) + ")" : "") + ".pbr";
+    std::string path = stem + (n > 1 ? " (" + std::to_string(n) + ")" : "") + extension;
     const fs::path at = root.dir / fs::path(path);
     if (!there(at) && !there(writing_folder(at)) && !reserved_.contains(at)) return path;
   }
 }
 
 std::string Writes::reserve(const Root& root, const std::string& dir, const std::string& name,
-                            const std::string& created) {
+                            const std::string& created, const std::string& extension) {
   std::lock_guard lock(mutex_);
-  std::string path = free_path(root, dir, name, created);
+  std::string path = free_path(root, dir, name, created, extension);
   reserved_.insert(root.dir / fs::path(path));
   return path;
 }

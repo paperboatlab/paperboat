@@ -54,9 +54,10 @@ struct Fake final : Backend {
       return a;
     }
     if (installed) return {false, name_ + " is installed but not running", false, false, true, name_ + " info failed: Cannot connect", vm, arch};
-    return {ok_, ok_ ? "fake" : "fake is down", true, false, false, "", vm, arch};
+    return {ok_, ok_ ? "fake" : "fake is down", rootless, false, false, "", vm, arch};
   }
   bool installed = false;  // here, but not running (set before the manager probes)
+  bool rootless = true;    // set before the manager probes
   std::atomic<bool> probe_times_out = false;
   std::function<void()> while_probing;  // during a probe, before it answers (set before another thread may probe)
   std::string vm, arch;    // what it runs in ("Colima"), its CPU
@@ -719,6 +720,25 @@ TEST_CASE("on a Mac, podman with no machine yet: backends says so with its comma
   CHECK(b[0]["available"] == false);
   CHECK(b[0]["reason"] == "podman has no machine yet: run `paperboat runtime machine init` (it downloads 936 MB and takes 11 GB of disk)");
   CHECK(mac.podman->machine_starts == 0);
+}
+
+TEST_CASE("a runtime that refuses root isn't started on a rootless docker (pb#695)", "[manager]") {
+  Manifest m = manifest("norootful");
+  m.cannot_rootless_docker = "It can't run in rootless Docker.";
+  const bool rootless = GENERATE(true, false);
+  MacRig rig(false, true, m, "linux", [&](Fake& podman, Fake& docker) {
+    podman.installed = true;  // docker is what would run it
+    docker.rootless = rootless; }, {}, true);
+  if (rootless) {
+    for (const char* mode : {"session", "station"})
+      CHECK_THROWS_WITH(rig.manager->acquire(rig.req(mode, "norootful"), 1), m.cannot_rootless_docker);
+    CHECK(rig.docker->starts + rig.docker->pulls == 0);
+    CHECK(rig.manager->ps().empty());
+    CHECK(rig.manager->acquire(rig.req("exec", "norootful"), 1)["backend"] == "docker");  // the caller's command
+    CHECK(rig.manager->acquire(rig.req("session"), 1)["backend"] == "docker");  // one that runs as root
+  } else {
+    CHECK(rig.manager->acquire(rig.req("session", "norootful"), 1)["backend"] == "docker");
+  }
 }
 
 // A runtime with no release for the Mac (omc, [native] cannot) is refused as its manifest says (#680): podman first, its
@@ -1480,6 +1500,34 @@ TEST_CASE("volumes lists the package volumes; prune removes those of projects th
   CHECK(fs::exists(l["deps"].get<std::string>()));
   rig.manager->prune(false);
   CHECK_FALSE(fs::exists(l["deps"].get<std::string>()));
+}
+
+TEST_CASE("prune keeps the volume of a project on a disk that isn't mounted (pb#202)", "[manager]") {
+  Rig rig;
+  const fs::path disk = rig.state / "disk";  // where a disk is mounted
+  fs::create_directories(disk / "proj");
+  auto r = rig.req("julia", "session");
+  r.project = disk / "proj";
+  const json l = rig.manager->acquire(r, 1);
+  rig.manager->release(l["id"], 1);
+  const fs::path record = fs::path(l["deps"].get<std::string>()) / "project.txt";
+  std::string project, mount;
+  {
+    std::ifstream f(record);
+    std::getline(f, project);
+    std::getline(f, mount);
+  }
+  CHECK_FALSE(mount.empty());
+  // the disk unmounted: where it was mounted is an empty folder, no mount point
+  std::ofstream(record) << project << "\n"
+                        << fs::canonical(disk).string() << "\n";
+  fs::remove_all(disk / "proj");
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  fs::remove_all(disk);  // or the folder goes with it (/run/media, /Volumes)
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  std::ofstream(record) << project << "\n";  // a volume from before the mount point was recorded
+  CHECK(rig.manager->prune(false)["removed"].empty());
+  CHECK(fs::exists(record));
 }
 
 // A user's machine never runs cosign (owner, pb#357): the pinned digest fixes the image's content, and the signer is
@@ -2827,4 +2875,94 @@ TEST_CASE("a background lease has the lowest priority and every limit of another
   CHECK(has(native->command(s), "PAPERBOAT_PRECOMPILE=" + (s.deps / s.precompile_request).string()));
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(s), "PAPERBOAT_PRECOMPILE=/work/deps/.paperboat-precompile-x"));
   fs::remove_all(s.deps);
+}
+
+// paperboatd read its runtime folders once: a runtime added while it ran was unknown until it restarted (#478)
+TEST_CASE("a runtime added, changed or removed in a folder is known to the next request", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-runtimes-");
+  const fs::path file = dir / "runtimes" / "tiny" / "runtime.toml";
+  const auto write = [&](const std::string& version) {
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "name = \"tiny\"\nversion = \"" << version
+                        << "\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[image]\nref = \"example.org/tiny:1\"\n"
+                           "digest = \"sha256:"
+                        << std::string(64, 'a') << "\"\n";
+  };
+  Catalog c;
+  c.add_dir(dir / "runtimes");  // not there yet, as <home>/runtimes before a first `addon add runtime`
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  Manager m(std::move(c), std::move(b), o);
+  AcquireRequest r;
+  r.runtime = "tiny";
+  r.mode = "exec";
+  r.command = {"true"};
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), "unknown runtime \"tiny\" (known: none)");
+
+  write("1.0.0");
+  CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.0");  // asked for first: no `runtime list` needed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.0");
+
+  write("1.0.10");  // changed
+  CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  fs::remove_all(file.parent_path());
+  CHECK(m.runtimes()["runtimes"].empty());
+  CHECK_THROWS_WITH(m.acquire(r, 1), ContainsSubstring("unknown runtime \"tiny\""));
+  CHECK_NOTHROW(m.cancel(m.ps()[0]["id"], 1));  // what runs keeps the manifest it was started with
+  m.stop_all();
+  fs::remove_all(dir);
+}
+
+namespace {
+// PATH for one test case
+struct OnlyOnPath {
+  std::string before = std::getenv("PATH") ? std::getenv("PATH") : "";
+  explicit OnlyOnPath(const fs::path& dir) { ::setenv("PATH", dir.c_str(), 1); }
+  ~OnlyOnPath() { ::setenv("PATH", before.c_str(), 1); }
+};
+}  // namespace
+
+// An engine's program was looked up once, when its backend was made: podman installed afterwards was found only by the
+// next paperboatd (#692)
+TEST_CASE("an engine installed while paperboatd runs is found when somebody asks", "[manager]") {
+  const fs::path dir = temp_dir("pb-manager-standin-");
+  const OnlyOnPath path(dir);
+  Catalog c;
+  Manifest julia = manifest("julia");
+  julia.mounts["lib"] = "/opt/pb";  // the real backend's command names it
+  c.add(julia);
+  ManagerOptions o;
+  o.system = "linux";
+  o.daemon_id = "boot:42";
+  o.state = dir / "state";
+  o.backend_order = {"podman"};
+  const auto make = [&] {
+    std::vector<std::unique_ptr<Backend>> b;
+    b.push_back(make_oci_backend("podman", "", false, false));
+    return std::make_unique<Manager>(c, std::move(b), o);
+  };
+  auto listing = make(), leasing = make();
+  AcquireRequest r;
+  r.runtime = "julia";
+  CHECK(listing->backends()[0]["installed"] == false);
+  CHECK_THROWS_WITH(leasing->acquire(r, 1), ContainsSubstring("there is no podman"));
+
+  std::ofstream(dir / "podman") << "#!/bin/sh\n"
+                                   "case \"$1\" in\n"
+                                   "  info) echo '{\"host\":{\"security\":{}},\"version\":{\"Version\":\"5.0.0\"}}' ;;\n"
+                                   "  ps) echo '[]' ;;\n"
+                                   "esac\n";
+  fs::permissions(dir / "podman", fs::perms::owner_all);
+  CHECK(listing->runtimes()["runtimes"][0]["backends"]["podman"]["usable"] == true);  // `runtime list`
+  CHECK(listing->backends()[0]["available"] == true);
+  CHECK(leasing->acquire(r, 1)["backend"] == "podman");  // and a lease, with no list before it
+  leasing->stop_all();
+  fs::remove_all(dir);
 }

@@ -66,7 +66,7 @@ test.beforeAll(async () => {
   chmodSync(join(demo, 'bin/demo'), 0o755);
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nlaunch = "bin/demo"\nport = 47411\n' +
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nlaunch = "bin/demo"\nport = 27411\n' +
       'uses = ["demo-kit"]\npackages = { plots = "0.4.1" }\n',
   );
   writeFileSync(join(data, 'indexes.toml'), '');

@@ -99,6 +99,29 @@ TEST_CASE("isolation defaults hold inside a real container", "[podman]") {
   CHECK_FALSE(fs::exists(project / "new.txt"));
 }
 
+TEST_CASE("a project whose path has a ':' is mounted (pb#204)", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  d.start();
+  const fs::path project = d.root / R"(lab: "A", run 2)";  // the ',' and '"' too: --mount reads its fields as CSV
+  fs::create_directories(project / ".paperboat");
+  std::ofstream(project / "data.txt") << "42\n";
+  auto c = d.client();
+  const auto [code, out] = exec(*c, {{"runtime", any_runtime().name},
+                                     {"project", project.string()},
+                                     {"policy", {{"writable_project", true}}},
+                                     {"readonly_paths", {".paperboat"}},
+                                     {"command", {"sh", "-c",
+                                                  "cat /work/project/data.txt; echo > /work/project/new.txt; "
+                                                  "echo > /work/project/.paperboat/x || echo kept"}}});
+  INFO(out << d.log());
+  CHECK(code == 0);
+  CHECK_THAT(out, ContainsSubstring("42"));
+  CHECK_THAT(out, ContainsSubstring("kept"));
+  CHECK(fs::exists(project / "new.txt"));
+  CHECK_FALSE(fs::exists(project / ".paperboat" / "x"));
+}
+
 TEST_CASE("julia and omc run from their pinned images", "[podman]") {
   NEED_PODMAN();
   Daemon d;

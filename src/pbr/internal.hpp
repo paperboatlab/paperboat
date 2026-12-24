@@ -71,6 +71,21 @@ Change filled(Change change);
 void add_mark(Value& manifest, const Change& change, Value mark);
 std::vector<std::string> results_unknown(const Container& c);  // what a reader of results 1.0 doesn't know (results.cpp)
 
+// ---- what an import makes of the columns it is given (convert.cpp) ----
+
+struct Imported {  // a column: its name as the source spells it, its unit, type ("" for f64) and table
+  std::string name, unit, type, table;
+};
+struct ImportedSignal {
+  std::string id, name;  // the name only where the id is not the source's: an id holds no bracket (results.md)
+  std::vector<std::int64_t> shape;   // none for a scalar
+  std::vector<std::size_t> columns;  // the columns it is, row-major
+};
+// Each column a signal of its own, but `x[1]`, `x[2]` and `R[1,1]` … that are a whole block of one unit, type and
+// table: one signal of that shape, where the first of them is.
+std::vector<ImportedSignal> imported_signals(const std::vector<Imported>& columns);
+Value signal_entry(const ImportedSignal& signal, const Imported& of);  // its [[results.signal]]
+
 // The kinds registry's files, embedded when the library is built (kinds.cpp.in): each kind's name and its TOML.
 struct KindFile {
   const char* name;

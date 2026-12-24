@@ -1,0 +1,26 @@
+<?xml version = "1.0" encoding="UTF-8"?>
+<!-- What OpenModelica writes beside a result, cut to what Import › MAT reads: the motor of om_res.mat, its speed
+     taken as discrete so that both kinds of table come out of it. -->
+<fmiModelDescription
+  fmiVersion="1.0"
+  modelName="Motor"
+  generationTool="OpenModelica Compiler">
+  <DefaultExperiment startTime="0.0" stopTime="0.5" stepSize="0.125" tolerance="1e-06" solver="dassl" />
+  <ModelVariables>
+    <ScalarVariable name="motor.w" valueReference="1000" description="Speed &amp; direction" variability="discrete">
+      <Real start="0.0" fixed="true" unit="rad/s" displayUnit="rad/s" />
+    </ScalarVariable>
+    <ScalarVariable name="motor.i" valueReference="1001" variability="continuous">
+      <Real start="10" fixed="false" unit="A" />
+    </ScalarVariable>
+    <ScalarVariable name="motor.J" valueReference="2000" description="Inertia" variability="parameter">
+      <Real start="1.0" fixed="true" unit="kg.m2" />
+    </ScalarVariable>
+    <ScalarVariable name="motor.k" valueReference="2001" variability="parameter">
+      <Real start="1.0" fixed="true" unit="N.m/A" />
+    </ScalarVariable>
+    <ScalarVariable name="motor.kind" valueReference="3000" description="The motor&apos;s kind" variability="parameter">
+      <String start="DC, brushed" fixed="true" />
+    </ScalarVariable>
+  </ModelVariables>
+</fmiModelDescription>

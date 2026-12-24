@@ -500,6 +500,10 @@ void update_hub_key(const fs::path& root, const std::string& key, const std::str
 
 fs::path hubs_list_file() { return paths::home() / "hubs.toml"; }
 
+// The list of hubs and the list of trusted ones are each read, changed and written as one step, under this lock: two commands
+// at once, or a command and a Malachite, would else each write the list without the other's change.
+fs::path lists_lock() { return paths::home() / "hubs.lock"; }
+
 std::vector<KnownHub> load_known() {
   const fs::path f = hubs_list_file();
   std::error_code ec;
@@ -540,6 +544,7 @@ void save_known(const std::vector<KnownHub>& list) {
 }
 
 void remember_hub(const std::string& id, const fs::path& root) {
+  const DirLock lock(lists_lock());
   std::error_code ec;
   const fs::path canon = fs::weakly_canonical(fs::absolute(root), ec);
   const std::string path_str = ec ? fs::absolute(root).lexically_normal().string() : canon.string();
@@ -557,6 +562,7 @@ void remember_hub(const std::string& id, const fs::path& root) {
 }
 
 void forget_hub(const std::string& id) {
+  const DirLock lock(lists_lock());
   std::vector<KnownHub> next;
   for (auto& k : load_known())
     if (k.id != id) next.push_back(std::move(k));
@@ -608,6 +614,7 @@ bool is_trusted(const std::string& id, const std::string& root) {
 
 // Trust the hub in `root` claiming `id` (once).
 void trust_hub(const std::string& id, const std::string& root) {
+  const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string at = canonical_folder(root);
   json hubs = json::array();
@@ -620,6 +627,7 @@ void trust_hub(const std::string& id, const std::string& root) {
 
 // The hub in `root` trusted no more (and what it was asked about its packages: asked again in a hub that comes back).
 void untrust_hub(const std::string& root) {
+  const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string at = canonical_folder(root);
   json hubs = json::array(), asked = json::array();
@@ -634,6 +642,7 @@ void untrust_hub(const std::string& root) {
 
 // A hub moved: its trust, and what it was asked, go with it from its old folder to its new one.
 void move_trust(const std::string& id, const std::string& from, const std::string& to) {
+  const DirLock lock(lists_lock());
   Trust t = read_trust();
   const std::string was = canonical_folder(from), now = canonical_folder(to);
   const auto here = [&](const json& x) { return x["id"] == id && (x["path"] == was || x["path"] == fs::absolute(from).lexically_normal().string()); };

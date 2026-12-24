@@ -164,7 +164,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   if (!format) r.fail("paperboat-package", "missing (the format version: paperboat-package = 1)");
   if (!format->is_integer()) r.fail("paperboat-package", "must be a number");
   const int64_t f = *format->value<int64_t>();
-  if (f != 1) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
+  if (f != kPackageFormat) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
   p.format = 1;
 
   const auto* pkg_node = t.get("package");
