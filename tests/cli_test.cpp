@@ -11535,15 +11535,15 @@ struct Listener {
   ~Listener() {
     if (t.joinable()) t.detach();  // ends when the daemon stops
   }
-  // the next event, waiting up to 10 s
-  json next() {
+  // the next event, waiting up to 10 s; `about`: the next that names that package, past any other
+  json next(const std::string& about = "") {
     for (int i = 0; i < 100; ++i) {
       {
         std::lock_guard lock(m);
-        if (!events.empty()) {
+        while (!events.empty()) {
           json e = events.front();
           events.erase(events.begin());
-          return e;
+          if (about.empty() || e.value("package", "") == about) return e;
         }
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -11662,13 +11662,14 @@ TEST_CASE("a command refused while another changes packages sends packages.faile
   auto remove = std::async(std::launch::async, [&] { return cli({"package", "remove", "tools"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "remove:" + go.string()}}); });
   for (int i = 0; i < 200 && slurp(lock).find("package remove") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   CHECK(cli({"addon", "add", "demo-kit", "kit-b"}, {}, {{"PAPERBOAT_FROM", "launcher"}}).exit_code == 2);
-  const json e = l.next();
+  // its own event: on a busy machine a paperboatd that a test before this one left can pass on the install's only now
+  json e = l.next("kit-b");
   std::ofstream(go) << "";  // whatever it sent, the remove is let go before anything is checked
   CHECK(remove.get().ok());
   REQUIRE(e.is_object());
   CHECK(e["event"] == "packages.failed");
   CHECK(e["package"] == "kit-b");
-  CHECK_THAT(e["why"].get<std::string>(), ContainsSubstring("paperboat package remove tools is running"));
+  CHECK_THAT(e.value("why", ""), ContainsSubstring("paperboat package remove tools is running"));
   CHECK(e["from"] == "launcher");
   CHECK(cli({"daemon", "stop"}).ok());
   remove_app("demo");
