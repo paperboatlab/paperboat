@@ -133,7 +133,7 @@ export function discoverHubPstFiles(
 ): DiscoveredPstStation[] {
   const resolved = resolveHubRoot(hubRoot);
   const root = resolved.ok ? resolved.root : realpathSync(resolve(hubRoot));
-  const ignored = hubIgnoreTest(opts.ignore ?? (resolved.ok ? resolved.meta.ignore : ''), false);
+  const ignored = hubIgnoreTest(opts.ignore ?? (resolved.ok ? resolved.meta.ignore : ''), false, folds(root));
   const maxDepth = opts.maxDepth ?? 8;
   const maxFiles = opts.maxFiles ?? 500;
   const includeAbs = opts.includeAbsolutePath ?? true;
@@ -218,14 +218,21 @@ export function classifyHubFileCategory(posixRel: string): HubFileCategory {
   return 'others';
 }
 
+/** A name as the hub's history has it: an accent that a Mac writes as a character of its own is one with its letter there. */
+const composed = (name: string) => (process.platform === 'darwin' ? name.normalize('NFC') : name);
+
+/** Whether a hub's disk takes `A` and `a` for one name: its settings are there by another name, too. */
+const folds = (root: string) => existsSync(join(root, HUB_META_DIR, HUB_TOML_NAME.toUpperCase()));
+
 /**
  * A hub's `ignore` as a test of one hub-relative path, with Git's meaning: `dir/` only a folder, a pattern with a `/` anchored
  * at the root, else any name at any depth; `*` and `?` within a name, `**` across; `!` takes a path back in, but not one under
- * an ignored folder. Malachite's `ignoreTest` (server/hub.ts) and the CLI's `hub.cpp` say the same, case as typed.
+ * an ignored folder. Malachite's `ignoreTest` (server/hub.ts) and the CLI's `hub.cpp` say the same.
  * `above: false` asks about the path alone, for a walk that has looked at every folder above it on the way down.
+ * `folding`: `A` and `a` are one letter, for a hub whose disk takes them for one name, as a Mac's does.
  */
-export function hubIgnoreTest(patterns: string, above = true): (rel: string, dir?: boolean) => boolean {
-  const rules = patterns
+export function hubIgnoreTest(patterns: string, above = true, folding = false): (rel: string, dir?: boolean) => boolean {
+  const rules = composed(patterns)
     .split(/\s+/)
     .filter(p => p && !p.startsWith('#'))
     .map(raw => {
@@ -253,7 +260,7 @@ export function hubIgnoreTest(patterns: string, above = true): (rel: string, dir
         )
         .join('');
       // by character (`u`): `?` is one, whatever it takes to write it
-      return {not, dir, re: new RegExp(anchored ? `^${re}$` : `^(?:.*/)?${re}$`, 'u')};
+      return {not, dir, re: new RegExp(anchored ? `^${re}$` : `^(?:.*/)?${re}$`, folding ? 'iu' : 'u')};
     });
   const one = (rel: string, dir: boolean) => {
     let out = false;
@@ -262,6 +269,7 @@ export function hubIgnoreTest(patterns: string, above = true): (rel: string, dir
   };
   return (rel, dir = false) => {
     if (!rules.length) return false;
+    rel = composed(rel);
     if (above) {
       const parts = rel.split('/');
       for (let i = 1; i < parts.length; i++) if (one(parts.slice(0, i).join('/'), true)) return true;
@@ -309,7 +317,7 @@ export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: nu
   const checked = resolveHubRoot(hubRoot);
   if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
   const {root, meta} = checked;
-  const ignored = hubIgnoreTest(meta.ignore, false);
+  const ignored = hubIgnoreTest(meta.ignore, false, folds(root));
   const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root), false);
   const limit = Number.isFinite(opts.recentLimit) ? Math.min(100, Math.max(1, Math.trunc(opts.recentLimit as number))) : 20;
   const latest = (opts.now ?? Date.now()) + FUTURE_MS;
