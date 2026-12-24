@@ -865,6 +865,14 @@ json info_json(const HubInfo& h) {
   return j;
 }
 
+// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
+std::string typed(const std::string& s) {
+  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
+  std::string out = "'";
+  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return out + "'";
+}
+
 HubInfo find_hub(const std::string& word) {
   const auto all = list_infos();
   std::error_code ec;
@@ -940,7 +948,7 @@ std::string default_hub_folder(const std::string& name) {
 
 void need_hub(const HubInfo& h) {
   if (h.missing)
-    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + h.name + " <folder> points to where it is now", 2,
+    throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + typed(h.name) + " <folder> points to where it is now", 2,
                    json{{"missing", true}});
   if (h.not_hub)
     throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + h.name + " --in " + h.shown +
@@ -1209,14 +1217,6 @@ void follow_move(const std::string& listed_id, const std::string& hub_id, const 
   remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
 }
 
-// A word of a command that is typed again as it is printed: in quotes where the shell would read it as something else.
-std::string typed(const std::string& s) {
-  if (!s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:@%+=,") == std::string::npos) return s;
-  std::string out = "'";
-  for (const char c : s) out += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return out + "'";
-}
-
 // A move that what is kept for the hub couldn't follow is undone: the folder goes back, or the copy made on another disk goes,
 // and what says the new folder already (of the three, only the last failed) says the old one again.
 [[noreturn]] void undo_move(const std::string& name, const std::string& listed_id, const std::string& hub_id, const fs::path& from, const fs::path& to,
@@ -1247,8 +1247,9 @@ std::string typed(const std::string& s) {
     say_old();
     throw HubError(stays, 1);
   }
-  // it can't go back: the list still names the old folder, so the hub is found again by pointing at it
-  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(name) + " " + typed(to.string()) + " points to it", 1);
+  // it can't go back: the list still names the old folder, so the hub is found again by pointing at it (by its id: a hub whose
+  // folder is gone has that folder's name)
+  throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(listed_id) + " " + typed(to.string()) + " points to it", 1);
 }
 
 // ── a move or a restore that was stopped part way ──
