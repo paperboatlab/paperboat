@@ -11688,6 +11688,7 @@ TEST_CASE("a command refused while another changes packages sends packages.faile
   Listener l(kHome / "run" / "control.sock");
 
   const fs::path go = kHome / "go-remove", lock = kHome / "packages" / "write.lock";
+  fs::remove(go);  // an earlier test leaves one: with it there, the remove would not pause
   auto remove = std::async(std::launch::async, [&] { return cli({"package", "remove", "tools"}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "remove:" + go.string()}}); });
   for (int i = 0; i < 200 && slurp(lock).find("package remove") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   CHECK(cli({"addon", "add", "demo-kit", "kit-b"}, {}, {{"PAPERBOAT_FROM", "launcher"}}).exit_code == 2);
