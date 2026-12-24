@@ -11,6 +11,7 @@
 #include <netinet/in.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1705,6 +1706,12 @@ fs::path launcher_socket() {
 #endif
 }
 
+// A socket of this user's own, never a link or another's one left where a Launcher's is looked for (pb#103).
+bool own_socket(const fs::path& p) {
+  struct stat st{};
+  return ::lstat(p.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) && st.st_uid == ::getuid();
+}
+
 // An app's page: a Paperboat window when the Launcher is here, else the browser, said on stderr. A running Launcher is
 // asked on its socket, with no second Chromium to start (one with no usable sandbox dies before it hands --open
 // over). Else the Launcher runs with --open and starts; one that dies at once (that sandbox): the browser.
@@ -1712,7 +1719,7 @@ void open_url(const std::string& url, const std::string& title = "") {
   not_the_sessions();
   const char* forced = std::getenv("PAPERBOAT_LAUNCHER");
   const bool browser = forced && std::string(forced) == "browser";
-  if (const fs::path sock = launcher_socket(); !browser && !sock.empty() && fs::exists(sock)) try {
+  if (const fs::path sock = launcher_socket(); !browser && own_socket(sock)) try {
       ControlClient c(sock, false);
       c.timeout(5000);  // a Launcher behind a modal dialog: as one gone
       c.call("open", {{"url", url}, {"title", title}});
