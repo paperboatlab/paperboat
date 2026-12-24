@@ -358,6 +358,7 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   r.readonly_paths = a.value("readonly_paths", std::vector<std::string>{});
   r.scope = a.value("scope", std::string());
   r.source = a.value("source", std::string());
+  r.own = a.value("own", false);
   r.backend = a.value("backend", std::string());
   r.owner = a.value("owner", fallback_owner);
   r.allow_unpinned = a.value("allow_unpinned", false);
@@ -409,7 +410,7 @@ json package_event(const std::string& op, const json& args) {
 
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
   if (op == "hello" || op == "ping") {
-    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths"})}};
+    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths", "own"})}};
     if (g_pbr.up) {  // while its pbr service runs (docs/control.md)
       r["features"].push_back("pbr");
       r["pbr"] = {{"socket", g_pbr.socket.string()}, {"version", PAPERBOAT_VERSION}};

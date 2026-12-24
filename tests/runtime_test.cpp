@@ -538,6 +538,60 @@ TEST_CASE("station mode", "[runtime]") {
   }
 }
 
+// A window has the station open; its file is edited, and a run from the command line asks for a runtime of its own (#917).
+// In the window's, the module was read before the edit, and a second load registers its types over the window's.
+TEST_CASE("a station's own runtime has the files as they are now, and the open window's goes on with its own", "[runtime]") {
+  const auto runtime = GENERATE(std::string("python"), std::string("julia"));
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
+  INFO(runtime << " on " << backend);
+  Rig rig(runtime, backend, "station");
+  const bool julia = runtime == "julia";
+  const auto factor = [&](const std::string& k) {
+    std::ofstream(rig.project / (julia ? "Factor.jl" : "factor.py")) << (julia ? "module Factor\nconst K = " + k + "\nend\n" : "K = " + k + "\n");
+  };
+  const std::string station = julia ? "station.jl" : "station.py";
+  std::ofstream(rig.project / station) << (julia ? R"jl(
+push!(LOAD_PATH, @__DIR__)
+import Factor
+struct Times end
+step(::Times, u) = Factor.K .* u
+PaperboatRuntime.register("times", Times; definition = Dict("inputs" => ["u"], "outputs" => ["y"]))
+)jl"
+                                                 : R"py(
+import paperboat_runtime as pb
+from factor import K
+
+class Times:
+    def step(self, u):
+        return [K * x for x in u]
+
+pb.register("times", Times, definition={"inputs": ["u"], "outputs": ["y"]})
+)py");
+  const auto made = [&](RuntimeClient& rt) { return rt.request("new", {{"type", "times"}})["instance"].get<int>(); };
+  const auto step = [&](RuntimeClient& rt, int id) { return rt.request("call", {{"instance", id}, {"method", "step"}, {"args", {{3.0}}}}); };
+
+  factor("1.0");
+  rig.rt->request("load", {{"path", station}});
+  CHECK(step(*rig.rt, made(*rig.rt)) == json::array({3.0}));
+
+  factor("5.0");
+  const json own = rig.control->call("acquire", {{"runtime", runtime}, {"mode", "station"}, {"backend", backend}, {"project", rig.project.string()}, {"own", true}});
+  CHECK(own["id"] != rig.lease["id"]);
+  {
+    RuntimeClient run(own["ipc"].get<std::string>(), std::chrono::seconds(180));
+    run.request("load", {{"path", station}});
+    CHECK(step(run, made(run)) == json::array({15.0}));
+  }
+  CHECK(step(*rig.rt, made(*rig.rt)) == json::array({3.0}));  // the window's, a block made after the run too
+  rig.control->call("release", {{"lease", own["id"]}});
+  const json left = rig.control->call("ps");  // the run's is stopped, not kept warm (Julia's image may still be built in one)
+  INFO(left.dump(1));
+  const auto listed = [&](const json& id) { return std::ranges::any_of(left, [&](const json& l) { return l["id"] == id; }); };
+  CHECK_FALSE(listed(own["id"]));
+  CHECK(listed(rig.lease["id"]));
+}
+
 // The exec transport (paperboat#1), as on a Mac: the container's /run/pb is a tmpfs of its own, which no host socket
 // reaches; paperboatd listens at the lease's runtime.sock in its place and relays each client through `podman exec`.
 // The runtime offers its socket alone, the interrupt's files stay in the container, and the lease's end leaves no exec.
