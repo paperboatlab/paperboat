@@ -6,8 +6,9 @@ import {existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} f
 import {tmpdir} from 'node:os';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
+import {toGuestList} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
@@ -121,6 +122,19 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
                 {id: 'l2', runtime: 'julia@1.11', project: '/other/hub', deps: '/other/deps', state: 'running'},
               ];
             if (key === 'about') return {version: '0.11.0', home: '/home/secret'};
+            if (key === 'list')
+              return [
+                {id: 'package:kit', kind: 'package', label: 'Kit', description: '', alias: [], installed: true, from: 'paperboat'},
+                {
+                  id: 'package:mine',
+                  kind: 'package',
+                  label: '/home/secret/mine',
+                  description: '',
+                  alias: [],
+                  installed: true,
+                  from: 'yours',
+                },
+              ];
             return [];
           },
         },
@@ -136,7 +150,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   const base = `${origin}/h/h1`;
 
   // Unauthenticated requests MUST fail closed with 401.
-  for (const ep of ['/health', '/overview', '/apps', '/stations', '/packages', '/runtimes', '/console/commands']) {
+  for (const ep of ['/health', '/overview', '/apps', '/stations', '/packages', '/list', '/runtimes', '/console/commands']) {
     assert.equal((await fetch(`${base}/api/launcher${ep}`)).status, 401, ep);
   }
   assert.equal(
@@ -194,6 +208,11 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
 
   const pkgs = await getJson('/packages');
   assert.equal(pkgs.status.packages[0].source, 'packages/p1');
+
+  assert.deepEqual(
+    (await getJson('/list')).rows.map((r: {id: string}) => r.id),
+    ['package:kit'],
+  );
 
   const runtimes = await getJson('/runtimes');
   assert.equal(runtimes.instances.length, 1);
@@ -361,4 +380,136 @@ test('toGuestOverview keeps the whitelisted fields and nothing else', () => {
   assert.deepEqual(guest.recent, [{path: 'a.md', category: 'notes', modifiedAt: '2026-12-01T00:00:00.000Z', size: 1}]);
   assert.equal(toGuestOverview(null, 'Lab'), null);
   assert.equal(toGuestOverview({id: 'x'}, 'Lab'), null);
+});
+
+test('toGuestList: what the server has of Paperboat and of this hub, field by field; nothing of the host, another hub or an unknown source', t => {
+  const hub = mkdtempSync(join(tmpdir(), 'pb-share-list-'));
+  t.after(() => rmSync(hub, {recursive: true, force: true}));
+  mkdirSync(join(hub, 'other'));
+  const row = (id: string, more = {}) => ({
+    id,
+    kind: 'package',
+    label: id,
+    description: 'd',
+    alias: ['w'],
+    installed: true,
+    from: 'paperboat',
+    ...more,
+  });
+  const rows = toGuestList(
+    [
+      row('package:kit', {
+        package: 'kit',
+        path: '/srv/ada/kit',
+        version: '1.0.0',
+        index: 'lab',
+        source: 'index:lab kit@1.0.0',
+        new_field: {path: '/srv'},
+      }),
+      row('solid.pad', {kind: 'action', on: ['face', 7], app: 'solid', alias: ['pull', {x: 1}]}),
+      row('package:rig', {from: 'hub', hub: join(hub, 'other', '..'), package: 'rig'}),
+      row('package:not-here', {installed: false}),
+      row('package:maybe', {installed: 'true'}),
+      row('package:mine', {from: 'yours'}),
+      row('package:another-hub', {from: 'hub', hub: join(hub, 'other')}),
+      row('package:hub-gone', {from: 'hub', hub: '/no/such/hub'}),
+      row('package:no-hub', {from: 'hub'}),
+      row('package:no-source', {from: undefined}),
+      null,
+      'text',
+    ],
+    hub,
+  );
+  const guest = (id: string, more = {}) => ({
+    id,
+    kind: 'package',
+    label: id,
+    description: 'd',
+    alias: ['w'],
+    on: [],
+    app: '',
+    package: '',
+    installed: true,
+    ...more,
+  });
+  assert.deepEqual(rows, [
+    guest('package:kit', {package: 'kit'}),
+    guest('solid.pad', {kind: 'action', on: ['face'], app: 'solid', alias: ['pull']}),
+    guest('package:rig', {package: 'rig'}),
+  ]);
+  assert.deepEqual(toGuestList([row('package:rig', {from: 'hub', hub})]), [], 'a share with no folder has no packages of its own');
+  assert.deepEqual(toGuestList({error: 'no'}, hub), []);
+});
+
+test("a guest's list from the real CLI: Paperboat's and the hub's packages, not the host's own", {skip: !existsSync(realCli)}, async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-share-rows-'));
+  const saved = {...process.env};
+  t.after(() => {
+    for (const name of ['rig', 'thesis-tools']) paperboat('package', 'remove', name); // their examples are read-only
+    process.env = saved;
+    rmSync(base, {recursive: true, force: true});
+  });
+  const write = (file: string, text: string, mode = 0o644) => {
+    mkdirSync(dirname(file), {recursive: true});
+    writeFileSync(file, text, {mode});
+  };
+  const pkg = (name: string, more = '') => `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "1.0.0"\n${more}`;
+  const example = `[[addon]]\nkind = "example"\nname = "pole"\nsource = { path = "examples/pole" }\n`;
+  const data = join(base, 'shipped');
+  const index = join(base, 'paperboats-index');
+  write(join(data, 'apps.toml'), '');
+  write(join(data, 'indexes.toml'), `[[index]]\nname = "own"\nsource = "${index}"\n`);
+  write(join(index, 'index.toml'), 'paperboat-index = 1\nname = "own"\n');
+  write(join(index, 'packages/kit/1.0.0.toml'), pkg('kit', 'label = "Kit"\ndescription = "Tools."\n'));
+  write(join(index, 'packages/absent/1.0.0.toml'), pkg('absent'));
+  process.env = {
+    ...saved,
+    HOME: join(base, 'user'),
+    PAPERBOAT_HOME: join(base, 'user', 'data'),
+    PAPERBOAT_RUNTIME_DIR: join(base, 'run'),
+    PAPERBOAT_DATA_DIR: data,
+    PAPERBOAT_GITHUB_API: 'file:///nowhere',
+  };
+  const paperboat = (...args: string[]) => execFileSync(realCli, args, {env: process.env, encoding: 'utf8'});
+  const root = join(base, 'user', 'Études de Léa');
+  mkdirSync(root, {recursive: true});
+  paperboat('hub', 'new', 'Furuta Lab', '--in', root);
+  for (const [folder, name] of [
+    [join(root, 'packages', 'rig'), 'rig'],
+    [join(base, 'user', 'thesis-tools'), 'thesis-tools'],
+  ]) {
+    write(join(folder, 'paperboat-package.toml'), pkg(name, example));
+    write(join(folder, 'examples/pole/example.toml'), 'kind = "flow"\napp = "simplicial"\nname = "Pole"\n');
+  }
+  const mine = join(base, 'user', 'my-app');
+  write(join(mine, 'app.toml'), 'name = "mine"\nlabel = "My unpublished app"\ndescription = "Mine."\nlaunch = "serve"\nport = 27265\n');
+  write(join(mine, 'serve'), '#!/bin/sh\n', 0o755);
+  paperboat('package', 'install', 'kit');
+  paperboat('package', 'install', '--from', join(root, 'packages', 'rig'), '--hub', root);
+  paperboat('package', 'install', '--from', join(base, 'user', 'thesis-tools'));
+  paperboat('app', 'install', 'mine', '--from', mine);
+  const host = JSON.parse(paperboat('list', '--json')).map((r: {id: string}) => r.id);
+  for (const id of ['package:kit', 'package:absent', 'example:rig/pole', 'example:thesis-tools/pole', 'app:mine'])
+    assert.ok(host.includes(id), `the host's own list has ${id}: ${host}`);
+
+  const shared = (folder: string) =>
+    createLauncherService(
+      {id: 'h1', name: 'Furuta Lab', base: '/h/h1', ports: {malachite: 1}, token: 't', apps: []},
+      {root: folder, bin: realCli},
+    ).list();
+  const rows = (await shared(root)).rows.filter(r => r.kind !== 'runtime'); // the runtimes that ship are this build's
+  assert.deepEqual(
+    rows.map(r => r.id),
+    ['example:rig/pole', 'package:kit'],
+  );
+  const text = JSON.stringify(rows);
+  for (const word of [base, 'Études', 'thesis', 'unpublished', 'mine', 'own', 'absent', '1.0.0', 'from', 'hub'])
+    assert.ok(!text.includes(word), `a guest reads ${word}: ${text}`);
+  // in another hub that the host shares, this one's packages are the host's own
+  const other = join(base, 'user', 'other');
+  mkdirSync(other);
+  assert.deepEqual(
+    (await shared(other)).rows.filter(r => r.kind !== 'runtime').map(r => r.id),
+    ['package:kit'],
+  );
 });

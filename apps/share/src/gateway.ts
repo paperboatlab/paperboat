@@ -367,6 +367,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           sendJson(res, 200, await launcher.packages());
           return;
         }
+        if (sub === '/list' && read) {
+          sendJson(res, 200, await launcher.list());
+          return;
+        }
         if (sub === '/runtimes' && read) {
           sendJson(res, 200, await launcher.runtimes());
           return;

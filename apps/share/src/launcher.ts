@@ -16,6 +16,7 @@ import {
   type RawStation,
   type ScopedStation,
 } from '@paperboat/client';
+import {toGuestList} from './guest.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -302,6 +303,10 @@ export function createLauncherService(
       const status = await runCli(statusArgs).catch(() => ({packages: [], loose: [], waiting: [], kinds: []}));
       const checks = provider.root ? await runCli(['package', 'check', provider.root]).catch(() => []) : [];
       return scrub({hub: {id: hub.id, name: hub.name}, status, checks});
+    },
+
+    async list() {
+      return scrub({rows: toGuestList(await runCli(['list']).catch(() => null), provider.root)});
     },
 
     async runtimes() {
