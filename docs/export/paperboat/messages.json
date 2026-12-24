@@ -77,6 +77,19 @@
       "fix": "Run it again with what it names, as the usage line shows."
     },
     {
+      "id": "paperboat.msg.unknown-flag",
+      "level": "error",
+      "from": "server",
+      "title": "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}",
+      "params": {
+        "command": "the command",
+        "flag": "the flag as typed",
+        "near": "the flag it takes that is spelled most like it"
+      },
+      "meaning": "The command was given a flag it doesn't have, often a typo: it stopped before doing anything.",
+      "fix": "Run it again with the flag it names, or without; paperboat help <command> shows what it takes."
+    },
+    {
       "id": "paperboat.msg.usage",
       "level": "error",
       "from": "server",
@@ -632,6 +645,49 @@
       "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app installs the app packages of its kinds, and one built for another version of the app may not be loaded by this one. Paperboat before 0.6.0 didn't note which version it was installed for. app update installs it again when the app's version changes.",
+      "fix": "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "installed {kind} {name} again for {app} {now}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed, with no note of which version of the app it was for, was installed again for the version here now.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now",
+        "error": "why"
+      },
+      "meaning": "An app package that Paperboat before 0.6.0 installed couldn't be installed again for the app's version here now: the app may not load it.",
+      "fix": "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "level": "error",
       "from": "server",
@@ -744,17 +800,6 @@
       },
       "meaning": "Paperboat takes a lock so that two commands don't change the same thing at once, and couldn't take it.",
       "fix": "Check that the folder is writable and there is room on the disk."
-    },
-    {
-      "id": "paperboat.msg.update-running",
-      "level": "error",
-      "from": "server",
-      "title": "an update of {package} is running; try again when it is done",
-      "params": {
-        "package": "the package"
-      },
-      "meaning": "The package is being updated by another command.",
-      "fix": "Wait for it to end, then run this again."
     },
     {
       "id": "paperboat.msg.command-running",

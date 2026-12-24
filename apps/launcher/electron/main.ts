@@ -30,12 +30,10 @@ import {fileURLToPath} from 'node:url';
 import {
   CliError,
   cliTransport,
-  deleteHubPstFile,
   discoverHubPstFiles,
   matchSavedRemoteHub,
   parseRemoteHubUrl,
   remoteHubPartition,
-  renameHubPstFile,
   type RemoteHubConnection,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
@@ -45,19 +43,15 @@ import {displayMediaGrant} from './displayMedia.ts';
 import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
+import {renameHubStation, trashHubStation} from './hubStations.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
-import {withToolDirs} from './toolDirs.ts';
-
-// From the Finder or the Dock, launchd's PATH: where paperboatd and the CLI look too, so the CLI is found and every one
-// it starts finds node (QA of 0.6.0, NB5)
-const toolPath = withToolDirs(process.env.PATH, process.platform);
-if (toolPath !== undefined) process.env.PATH = toolPath;
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
-// launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin.
+// launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin. The CLI itself adds the folders of node,
+// brew and the engines for all it runs (paths::add_tool_dirs in src/lib/paths.cpp).
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
 // what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
@@ -730,14 +724,14 @@ ipcMain.handle('hub:stations:rename', (e, hubPath: unknown, oldRelPath: unknown,
   const checked = validateOpenHubFolder(hubPath);
   if (!checked.ok) throw new Error(checked.message);
   if (typeof oldRelPath !== 'string' || typeof newRelPath !== 'string') throw new Error('Invalid station path');
-  return renameHubPstFile(checked.path, oldRelPath, newRelPath);
+  return renameHubStation(checked.path, oldRelPath, newRelPath);
 });
 ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) => {
   launcherOnly(e);
   const checked = validateOpenHubFolder(hubPath);
   if (!checked.ok) throw new Error(checked.message);
   if (typeof relPath !== 'string') throw new Error('Invalid station path');
-  deleteHubPstFile(checked.path, relPath);
+  trashHubStation(checked.path, relPath);
   return {ok: true};
 });
 // after an update (pb#61): the new bundle starts once this one has quit; quitting closes every window as the

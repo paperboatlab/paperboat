@@ -46,7 +46,6 @@ const brought = (name: string, file: string) => {
 test.beforeAll(async () => {
   for (const d of [data, work, join(home, 'apps/demo/bin')]) mkdirSync(d, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '');
-  writeFileSync(join(data, 'indexes.toml'), '');
   // an app of the test's own with two kinds of packages; its handler does nothing but answer
   writeFileSync(join(home, 'apps/demo.toml'), 'version = "0.1.6"\nfrom = ""\n');
   writeFileSync(join(home, 'apps/demo/commands.toml'), 'cli = "bin/demo"\n');

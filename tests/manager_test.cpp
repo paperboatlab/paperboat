@@ -350,6 +350,23 @@ TEST_CASE("a station runtime released with stop ends at once", "[manager]") {
   CHECK(rig.podman->stopped.size() == 1);
 }
 
+// A run of a station beside a window that has it open computed with the modules the window's runtime had read (#917)
+TEST_CASE("a station runtime of one's own is given to nobody else, and ends with its release", "[manager]") {
+  Rig rig;
+  auto own = rig.req("julia", "station");
+  own.own = true;
+  const std::string window = rig.manager->acquire(rig.req("julia", "station"), 1)["id"];
+  const std::string mine = rig.manager->acquire(own, 2)["id"];
+  CHECK(mine != window);                                                              // not the one in use
+  CHECK(rig.manager->acquire(own, 3)["id"] != mine);                                  // nor another's own
+  CHECK(rig.manager->acquire(rig.req("julia", "station"), 4)["id"] == window);        // who doesn't ask shares as before
+  rig.manager->release(mine, 2);
+  for (const auto& l : rig.manager->ps()) CHECK(l["id"] != mine);  // stopped, not kept warm
+  rig.manager->drop_client(3);  // its client went without a word
+  CHECK(rig.manager->ps().size() == 1);
+  CHECK(rig.manager->ps()[0]["id"] == window);
+}
+
 TEST_CASE("a warm station runtime that exits is removed at once, never reused", "[manager]") {
   Rig rig;
   const std::string id = rig.manager->acquire(rig.req(), 1)["id"];
@@ -490,7 +507,9 @@ TEST_CASE("a program podman didn't find on paperboatd's PATH is said, with what 
   std::vector<json> events;
   Manager manager(std::move(c), std::move(b), o, [&](const json& e) { events.push_back(e); });
   const std::string sentence = "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again";
-  CHECK_THROWS_WITH(manager.acquire({.runtime = "julia"}, 1), sentence);
+  AcquireRequest req;
+  req.runtime = "julia";
+  CHECK_THROWS_WITH(manager.acquire(req, 1), sentence);
   CHECK(std::ranges::any_of(events, [&](const json& e) { return e["event"] == "runtime.failed" && e["error"] == sentence; }));
   CHECK(manager.empty());
   fs::remove_all(dir);
@@ -3013,6 +3032,23 @@ TEST_CASE("a runtime added, changed or removed in a folder is known to the next 
 
   write("1.0.10");  // changed
   CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
+
+  // a newer Paperboat's file, with a key this one doesn't know: the runtime stays as it was, and nothing says it is skipped (#914)
+  write("1.1.0");
+  std::string newer = "newkey = \"x\"\n";
+  {
+    std::ifstream in(file);
+    newer.append(std::istreambuf_iterator<char>(in), {});
+  }
+  std::ofstream(file) << newer;
+  for (int i = 0; i < 2; ++i) {  // and after the next change in the folder too
+    const auto list = m.runtimes();
+    REQUIRE(list["runtimes"].size() == 1);
+    CHECK(list["runtimes"][0]["id"] == "tiny@1.0.10");
+    CHECK(list["errors"].size() == static_cast<std::size_t>(i));
+    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "newkey = \"x\"\n";  // one never read before is skipped, as ever
+  }
+  CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.10");
 
   fs::remove_all(file.parent_path());
   CHECK(m.runtimes()["runtimes"].empty());

@@ -263,7 +263,7 @@ std::vector<Removed> prune(const fs::path& root, std::chrono::hours unused, bool
     if (ec || now - when < (cwasm ? std::chrono::duration_cast<fs::file_time_type::duration>(unused)
                                   : std::chrono::duration_cast<fs::file_time_type::duration>(std::chrono::hours(24))))
       continue;
-    out.push_back({p, it->file_size(ec)});
+    out.push_back({p, it->file_size(ec), !cwasm});
   }
   if (dry_run) return out;
   for (const auto& r : out) fs::remove(r.path, ec);

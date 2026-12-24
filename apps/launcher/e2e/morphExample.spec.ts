@@ -72,10 +72,10 @@ test.beforeAll(async () => {
     chmodSync(join(from, 'bin/serve'), 0o755);
     cli('app', 'install', name, '--from', from);
   }
-  // an example hub where examples are found (a paperboat-examples checkout): a hub opens in Malachite
+  // an example hub where examples are found (a paperboat-examples checkout), which names the app it opens in
   mkdirSync(lab, {recursive: true});
   writeFileSync(join(examples, 'golden.py'), '');
-  writeFileSync(join(lab, 'example.toml'), 'kind = "hub"\nname = "Lab"\ndescription = "A study across the apps"\n');
+  writeFileSync(join(lab, 'example.toml'), 'kind = "hub"\napp = "malachite"\nname = "Lab"\ndescription = "A study across the apps"\n');
   writeFileSync(join(lab, 'fit.jl'), 'k = 1\n');
 });
 

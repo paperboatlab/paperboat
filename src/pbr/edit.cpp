@@ -15,22 +15,30 @@ namespace paperboat::pbr {
 
 namespace fs = std::filesystem;
 
+std::string this_host() {
+#ifdef _WIN32
+  if (const char* h = std::getenv("COMPUTERNAME")) return h;
+  return {};
+#else
+  char name[256] = {};
+  return gethostname(name, sizeof name - 1) == 0 ? std::string(name) : std::string();
+#endif
+}
+
 namespace {
 
 // user@host, the computer's user and host names; "unknown" when either can't be told.
 std::string this_person() {
-  std::string user, host;
+  std::string user;
 #ifdef _WIN32
   if (const char* u = std::getenv("USERNAME")) user = u;
-  if (const char* h = std::getenv("COMPUTERNAME")) host = h;
 #else
   std::vector<char> buffer(std::size_t{1} << 14);
   passwd entry{};
   passwd* found = nullptr;
   if (getpwuid_r(getuid(), &entry, buffer.data(), buffer.size(), &found) == 0 && found) user = found->pw_name;
-  char name[256] = {};
-  if (gethostname(name, sizeof name - 1) == 0) host = name;
 #endif
+  const std::string host = this_host();
   return user.empty() || host.empty() ? "unknown" : user + "@" + host;
 }
 

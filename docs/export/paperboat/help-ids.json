@@ -34,6 +34,11 @@
       "title": "which {what}? paperboat {command} {args}"
     },
     {
+      "id": "paperboat.msg.unknown-flag",
+      "kind": "message",
+      "title": "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}"
+    },
+    {
       "id": "paperboat.msg.usage",
       "kind": "message",
       "title": "usage: paperboat {command} {args}"
@@ -264,6 +269,21 @@
       "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
     },
     {
+      "id": "paperboat.msg.hosted-unnoted",
+      "kind": "message",
+      "title": "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it"
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-reinstalled",
+      "kind": "message",
+      "title": "installed {kind} {name} again for {app} {now}"
+    },
+    {
+      "id": "paperboat.msg.hosted-unnoted-not-reinstalled",
+      "kind": "message",
+      "title": "{kind} {name} couldn't be installed again for {app} {now}: {error}"
+    },
+    {
       "id": "paperboat.msg.app-ended-starting",
       "kind": "message",
       "title": "{app} ended while starting:\n{log}"
@@ -312,11 +332,6 @@
       "id": "paperboat.msg.cant-lock",
       "kind": "message",
       "title": "can't lock {file}: {error}"
-    },
-    {
-      "id": "paperboat.msg.update-running",
-      "kind": "message",
-      "title": "an update of {package} is running; try again when it is done"
     },
     {
       "id": "paperboat.msg.command-running",

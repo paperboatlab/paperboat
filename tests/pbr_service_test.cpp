@@ -3889,3 +3889,42 @@ TEST_CASE("pbr service: a one-hour run is drawn whole within seconds and zoomed 
   WARN("at, near the end: " << took.count() << " ms");
   CHECK(took.count() < 100);
 }
+
+TEST_CASE("pbr service: a mark names the guest a server relayed for, else this computer's user@host", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("r.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  w.ok("POST", "write/" + id + "/finish", "{}");
+
+  int value = 10;  // never the value the row has: an edit that changes nothing leaves no mark
+  // the `by` of the mark an edit leaves when a server sends `name` for the guest ("": none)
+  const auto by = [&](const std::string& name) {
+    std::map<std::string, std::string> headers = {{"Paperboat-Pbr", "0"}};
+    if (!name.empty()) headers["X-Paperboat-Person-Name"] = name;
+    const ojson op = {{"op", "set"}, {"table", "main"}, {"column", "x"}, {"rows", {0}}, {"values", {++value}}};
+    const Answer a = in_process(w.service, {.method = "POST",
+                                            .route = "edit",
+                                            .query = {{"root", w.rid}, {"path", "r.pbr"}},
+                                            .headers = headers,
+                                            .body = ojson{{"app", "malachite"}, {"ops", ojson::array({op})}}.dump()});
+    INFO(a.body);
+    REQUIRE(a.status == 200);
+    return json::parse(a.body)["mark"]["by"].get<std::string>();
+  };
+
+  const std::string mine = by("");
+  REQUIRE(mine.find('@') != std::string::npos);
+  const std::string at_host = mine.substr(mine.find('@'));
+  CHECK(by("Ada%20Lovelace") == "Ada Lovelace" + at_host);
+  CHECK(by("Zo%C3%AB%20%E6%9D%8E") == "Zo\xc3\xab \xe6\x9d\x8e" + at_host);
+  // line breaks, a NUL and a mark that turns text around are left out
+  CHECK(by("%20a%0Ab%00c%E2%80%AEd%20") == "abcd" + at_host);
+  // 60 characters, not bytes
+  std::string sent, kept;
+  for (int i = 0; i < 100; ++i) sent += "%C3%A9";
+  for (int i = 0; i < 60; ++i) kept += "\xc3\xa9";
+  CHECK(by(sent) == kept + at_host);
+  // nothing usable: this computer's person
+  for (const char* none : {"%20%0A", "%FF", "Ada%2", "Ada%zz"}) CHECK(by(none) == mine);
+}
