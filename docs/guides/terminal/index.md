@@ -4,7 +4,7 @@ Do what the Launcher does by typing, and use Paperboat in scripts.
 
 One command, `paperboat`, does everything the Launcher does and a little more. `paperboat app open julix` opens an app, `paperboat package install` adds a package, and `paperboat runtime ps` lists what is computing. The Launcher runs the same commands behind its keys, so the two always agree.
 
-Typed on its own, `paperboat` opens a terminal interface: a prompt that completes commands as you type and remembers them. It is handy on a computer you reach over SSH. In a script, add `--json` to get an answer a program can read.
+Typed on its own, `paperboat` opens a terminal interface, a prompt that completes commands as you type and remembers them. It is handy on a computer you reach over SSH. In a script, add `--json` to get an answer that a program can read.
 
 > [!note] Picture: paperboat-terminal-prompt
 > **Shows:** the terminal interface after one command.

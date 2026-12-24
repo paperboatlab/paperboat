@@ -1,35 +1,62 @@
 # Build a station module
 
-A C++ station runs as a WebAssembly module, `station.wasm`. Use this to build it yourself.
+A station written in C++ has to be compiled before it can run. The result is its *module*, `station.wasm`, a program that runs on every computer Paperboat runs on. Simplicial, Articula and the key **Build** in the Launcher make it for you. Do it in a terminal when you write a station in your own editor, or in a script that checks it.
 
 ## Before you start
 
-You need podman or docker. No compiler or CMake is needed on your computer: the module is built in Paperboat's build image, which is pulled the first time.
+You need Podman or Docker. The compiler and its libraries come in a container that Paperboat downloads the first time, 310 MB. Nothing else has to be installed.
 
-## Steps
+## Build it
 
-1. Run `paperboat module toolkits <station folder>` to see which toolkits it links.
-2. Run `paperboat module build <station folder>`.
+The example is the cart with a pole that comes with Paperboat's examples:
 
-## What you see when it worked
+```text
+$ paperboat example copy simplicial/02-cart-pole-cpp --to ~/cart
+/home/mei/cart/02-cart-pole-cpp
+$ paperboat module build ~/cart/02-cart-pole-cpp
+building 02-cart-pole-cpp's module in the build image…
+/home/mei/cart/02-cart-pole-cpp/build-wasm/station.wasm
+sha256 e98cd30f0799a1e9… · ABI 3 · paperboat-runtime-wasm-build:0.13.0-dev-r1
+web part control 0.3.0 in /home/mei/.paperboat/web-parts/control@0.3.0
+```
 
-It prints the module's path, then its SHA-256, ABI and build image. The module is in the station's `build-wasm/`.
+The first line after the wait is the module. The second has its checksum and the versions it was built with, which tell you later whether two modules are the same. `--to <folder>` writes the module elsewhere.
 
-## Variations
+Run it with its diagram:
 
-- `--to <folder>` writes it elsewhere. `--json` prints JSON.
-- **Toolkits.** A station that names control, optimization or opencv gets it linked into the module from the build image, with the toolkits it needs; you install nothing. A name Paperboat does not know is refused, listing those it does.
-- **Files.** In a module, a block reads files from the station's folder, by relative name, and saves into its `output/`. Nothing outside the station is read, and the build takes `main.cpp` and `domain/` from the station's folder alone.
-- **Cache.** The first run of a module compiles it (up to a second) and keeps the result in `~/.local/share/paperboat/cache/modules/`. `paperboat runtime prune` removes modules unused for 30 days (`--dry-run` lists them).
-- Simplicial's pack and Articula's export to a `.pst` build the module for you.
+```sh
+paperboat run ~/cart/02-cart-pole-cpp
+```
 
-## If it doesn't work
+## See which toolkits it uses
 
-- No podman or docker, or `PAPERBOAT_BACKENDS` naming no container backend: it refuses and says to install podman.
-- A toolkit the build image does not have, such as a third party's: it refuses and names it. Simplicial then runs the station natively.
-- A link in `main.cpp` or `domain/` that leads out of the station's folder: it refuses and names the file. Put the file itself in the folder, or point the link at one inside it.
+A *toolkit* is a library of blocks, such as the controllers of `control`. A station names the toolkits it needs, and the module gets them from the container, with what they need themselves:
+
+```text
+$ paperboat module toolkits ~/cart/02-cart-pole-cpp
+TOOLKIT       VERSION  FROM
+control       0.3.0    the build image
+optimization  0.1.1    the build image
+```
+
+The container has `control`, `optimization` and `opencv`. With any other toolkit the build stops and names it. Such a station still runs in Simplicial on your computer, but not as a module that you can send to others.
+
+## Know what a module may do
+
+A module is closed off from your computer. Its blocks read files from the station's own folder, by names such as `data/road.csv`, and write only to `output` inside it.
+
+The first run of a new module prepares it for your processor, which takes up to a second. `paperboat runtime prune` clears away what hasn't been used for 30 days.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| *a station's module is built in Paperboat's build image, which needs podman or docker* | Neither is installed. [[guides/install/linux\|Install Podman]]. |
+| The build stops at a line of your C++ | The compiler's message names the file and the line. |
+| It refuses a file in `domain` | The file is a link that leads out of the station's folder. Put the file itself there. |
 
 ## See also
 
-- [Stations for developers](../../develop/stations.md)
-- [Manage stations](../launcher/stations.md)
+- **Topics:** [Write a C++ station](pb:simplicial/guides/stations/write-a-cpp-station), [Pack a station](pb:simplicial/guides/share/pack-a-station), [[guides/launcher/stations|Manage stations]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]]
+- **For developers:** [[develop/stations|Write a station]]

@@ -1,55 +1,58 @@
 # Use the terminal interface
 
-Use the terminal interface to work by keyboard with the same commands, with completion and a status line.
+Type `paperboat` and nothing else, and you get a prompt that knows all commands. It completes them while you type, remembers what you ran, and has a full-screen view of your packages. On a computer that you reach over SSH it stands in for the Launcher.
+
+## Run a command
+
+1. Type `/` and the beginning of a command, such as `/app`. The commands that fit appear below, each with a sentence about it.
+2. Choose one with {kbd}`↓` and {kbd}`↑`, and take it with {kbd}`Tab`.
+3. Press {kbd}`Enter`.
+
+The result appears above the prompt and stays there, so you can scroll back to it. The line at the foot says how many apps run and which version you have. A package that somebody installs elsewhere, for example in the Launcher, prints a line too.
+
+| Key | What it does |
+| --- | --- |
+| {kbd}`Tab` or {kbd}`→` | Takes the suggestion |
+| {kbd}`↑` {kbd}`↓` | Choose in the list. With nothing typed, they bring back earlier commands |
+| {kbd}`Ctrl R` | Searches the earlier commands |
+| {kbd}`Esc` | Clears the line |
+| {kbd}`Ctrl L` | Clears what is above |
+| {kbd}`?` | Shows all keys |
+| {kbd}`Ctrl C` twice | Quits, as `/quit` does |
+
+## Manage packages
+
+`/packages` opens a view of its own, with the same tabs as the [[guides/packages/index|Packages page of the Launcher]]:
 
 > [!note] Picture: paperboat-terminal-ui-packages
 > **Shows:** the full-screen Packages view.
-> **State:** a terminal of 100 columns; `/packages` run, the tab Installed, `julixplot` chosen.
+> **State:** a terminal of 100 columns and 30 rows; `/packages` run, the tab Installed, `julixplot` chosen.
 > **Crop:** the terminal window.
 > **Alt:** The Packages view in a terminal, with tabs, a list and the detail of one package.
 > **Caption:** The line at the foot shows the keys that work on the chosen package.
 
-## Before you start
+{kbd}`Tab` goes to the next tab. Press {kbd}`/` and type to search the indexes, and {kbd}`Enter` to end the search. Then:
 
-It needs Node.js 22.18 or newer on your `PATH`. With no `node` there, `paperboat` prints its commands instead.
-
-## Steps
-
-1. Run `paperboat` with no arguments.
-2. Type `/` and a command, for example `/app list`. It completes the words.
-3. Type `/packages` for the full-screen Packages view.
-4. Type `/quit` to leave.
-
-## What you see when it worked
-
-A transcript of what ran. While `paperboatd` runs, a package change made elsewhere prints a line in it.
-
-## Variations
-
-The Packages view has the tabs **Installed**, **Available**, **Updates**, **Waiting** and **Developer**. The line at the foot shows the keys the chosen package takes:
-
-| Key | What it does |
+| Key | What it does with the chosen package |
 | --- | --- |
-| {kbd}`↑` {kbd}`↓` | Choose |
-| {kbd}`Tab`, {kbd}`Shift Tab` | Next tab, previous tab |
-| {kbd}`/` | Go to **Available** and search the indexes; {kbd}`Enter` ends, {kbd}`Esc` clears |
-| {kbd}`i` | Install |
-| {kbd}`u`, {kbd}`r` | Update (when there is one), remove. Not for a package that comes with an app |
-| {kbd}`o` | Open its first example, installing the package first if needed |
-| {kbd}`c` | Copy an installed package's first example into the current folder |
-| {kbd}`f` | Repair (Developer) |
-| {kbd}`d` | Show a refusal in full |
-| {kbd}`?` | Show these keys |
-| {kbd}`Esc` | Back to the prompt |
+| {kbd}`i` | Installs it |
+| {kbd}`u`, {kbd}`r` | Updates it, removes it |
+| {kbd}`o` | Opens its first example, and installs the package first if you don't have it |
+| {kbd}`c` | Copies its first example into the folder you are in |
+| {kbd}`d` | Shows the whole message when something was refused |
+| {kbd}`f` | Repairs, on the tab **Developer** |
+| {kbd}`Esc` | Goes back to the prompt |
 
-At the prompt, {kbd}`?` lists the keys for editing the line.
+A package that came with an app can't be updated or removed by itself. It goes along with its app.
 
-`/clear` clears the transcript.
+## Troubleshooting
 
-## If it doesn't work
-
-If `paperboat` prints its help instead, check `node --version`. Opening the terminal interface does not start `paperboatd`; a command that needs it does.
+| Problem | Cause and fix |
+| --- | --- |
+| `paperboat` prints the list of commands and ends | The terminal interface needs Node.js 22.18 or newer. See what you have with `node --version`. |
+| The frames look broken | The terminal's font has no box characters. Choose another font. |
 
 ## See also
 
-- [Use the command line](command-line.md)
+- **Topics:** [[guides/terminal/command-line|Use the command line]], [[guides/packages/install|Install a package]]
+- **Reference:** [[reference/commands|Commands]]
