@@ -254,6 +254,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       ...pages.map(p => ({
         id: `go:${p.id}`,
         label: `Go to ${p.label}`,
+        alias: [p.label], // its name typed whole: the page first, before the commands that begin with that word
         group: 'Pages',
         shortcut: p.keys,
         icon: p.icon,
