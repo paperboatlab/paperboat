@@ -568,7 +568,7 @@ function Packages({
       title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
+    expectEvent(id, line, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
