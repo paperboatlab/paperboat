@@ -298,13 +298,13 @@ bool match_one(const std::vector<IgnoreRule>& rules, const std::string& path, bo
   return ignored;
 }
 
-// A path is ignored when a folder above it is, or it is.
-bool match_ignore_rules(const std::vector<IgnoreRule>& rules, const std::string& rel, bool is_dir) {
-  if (rules.empty()) return false;
+// What leaves a path out: the highest folder above it that is ignored, or itself; "" when nothing does.
+std::string ignored_by(const std::vector<IgnoreRule>& rules, const std::string& rel, bool is_dir) {
+  if (rules.empty()) return "";
   for (std::size_t slash = rel.find('/'); slash != std::string::npos; slash = rel.find('/', slash + 1)) {
-    if (match_one(rules, rel.substr(0, slash), true)) return true;
+    if (std::string above = rel.substr(0, slash); match_one(rules, above, true)) return above;
   }
-  return match_one(rules, rel, is_dir);
+  return match_one(rules, rel, is_dir) ? rel : "";
 }
 
 // ── hub.toml read / write ──
@@ -1430,8 +1430,28 @@ std::string classify_category(const std::string& posix_rel) {
   return "others";
 }
 
-bool is_ignored(const std::string& patterns, const std::string& posix_rel, bool is_dir) {
-  return match_ignore_rules(compile_ignore(patterns), posix_rel, is_dir);
+std::function<std::string(const std::string&, bool)> left_out(const std::string& patterns) {
+  return [rules = compile_ignore(patterns)](const std::string& rel, bool is_dir) { return ignored_by(rules, rel, is_dir); };
+}
+
+std::vector<std::string> git_ignore(const std::string& patterns) {
+  std::vector<std::string> out;
+  std::istringstream in(patterns);
+  for (std::string tok; in >> tok;) {
+    if (tok.starts_with('#')) continue;
+    if (tok.starts_with('!') && (tok.find('?') != std::string::npos || tok.find("**") != std::string::npos)) {
+      out.clear();
+      continue;
+    }
+    while (tok.ends_with("//")) tok.pop_back();
+    std::string line;
+    for (const char c : tok) {
+      if (c == '[' || c == '\\') line += '\\';
+      line += c == '?' ? "[ -~]" : std::string(1, c);
+    }
+    out.push_back(line);
+  }
+  return out;
 }
 
 std::string place_of(const std::string& path) {

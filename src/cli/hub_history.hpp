@@ -31,7 +31,7 @@ class History {
     std::string out, err;
   };
   struct Folders {
-    std::vector<std::string> links, others;
+    std::vector<std::string> links, others, left;
   };
   std::string git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env = {}) const;
   Run exec(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env, const std::string* input) const;
@@ -53,6 +53,7 @@ class History {
 
   fs::path root_, git_dir_, lock_dir_;
   std::string id_, name_, author_, ignore_, program_, empty_tree_;
+  std::function<std::string(const std::string& rel, bool dir)> left_out_;  // what the hub's `ignore` leaves out (hub.hpp)
   bool ok_ = false;
 };
 

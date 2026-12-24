@@ -26,6 +26,10 @@
     { "why": "** goes across folders", "patterns": "a/**/*.txt", "path": "a/b/c.txt", "leftOut": true },
     { "why": "not taken back from under a folder left out", "patterns": "drafts/ !drafts/x.txt", "path": "drafts/x.txt", "leftOut": true },
     { "why": "the signs of a pattern language of another kind are letters", "patterns": "a+(1).[x].txt", "path": "a+(1).[x].txt", "leftOut": true },
+    { "why": "[ ] are letters, not one of those between them", "patterns": "a[bc].txt", "path": "ab.txt", "leftOut": false },
+    { "why": "\\ is a letter, and the ? after it is still a ?", "patterns": "a\\?.txt", "path": "a?.txt", "leftOut": false },
+    { "why": "taken back in with a ?", "patterns": "*.txt !caf?.txt", "path": "café.txt", "leftOut": false },
+    { "why": "and what that ? doesn't take back", "patterns": "*.txt !caf?.txt", "path": "cafés.txt", "leftOut": true },
     { "why": "a comment", "patterns": "#a.txt", "path": "#a.txt", "leftOut": false },
     { "why": "case as typed", "patterns": "A.txt", "path": "a.txt", "leftOut": false }
   ]

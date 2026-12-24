@@ -8823,6 +8823,47 @@ TEST_CASE("hub show leaves out what tests/data/hub-ignore.json says each ignore 
   }
 }
 
+// The same table for the versions: a restore makes one of the hub as it is first
+TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says each ignore pattern does", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("ignore");
+  put(h.dir / "seed.md", "one\n");
+  const std::string first = save_version(h, "First");
+  int n = 0;
+  // the files of the hub's last version, after a restore of seed.md: its own and seed.md left aside
+  const auto versioned = [&] {
+    put(h.dir / "seed.md", std::to_string(++n) + "\n");
+    const auto r = cli({"hub", "restore", h.id, first, "seed.md"});
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    return hub_git_sh(h, "git ls-tree -r -z --name-only HEAD | tr '\\0' '\\n' | grep -vxF -e seed.md -e .paperboat/hub.toml || true");
+  };
+  const auto leave_out = [&](const std::string& patterns) { REQUIRE(cli({"hub", "config", h.id, "ignore", patterns}).ok()); };
+  std::ifstream in(fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "hub-ignore.json");
+  const json table = json::parse(in);
+  for (const auto& c : table["cases"]) {
+    const std::string patterns = c["patterns"].get<std::string>(), path = c["path"].get<std::string>();
+    INFO(c["why"].get<std::string>() << ": " << patterns << " · " << path);
+    leave_out(patterns);
+    put(h.dir / path, "x");
+#ifdef __APPLE__
+    // a Mac's disk, and so Git there, takes A.txt and a.txt for one name
+    if (path != "a.txt")
+#endif
+      CHECK(versioned() == (c["leftOut"].get<bool>() ? "" : path));
+    fs::remove_all(h.dir / path.substr(0, path.find('/')));
+  }
+  // a file that has versions already is in no new one, and its old ones stay
+  leave_out("*.tmp");
+  put(h.dir / "données" / "café.md", "x");
+  CHECK(versioned() == "données/café.md");
+  const std::string had = hub_git_sh(h, "git rev-parse HEAD");
+  leave_out("donn?es/");
+  CHECK(versioned().empty());
+  CHECK(slurp(h.dir / "données" / "café.md") == "x");
+  CHECK(hub_git_sh(h, "git show " + had + ":données/café.md") == "x");
+}
+
 // tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
 // (packages/client/test/hub.test.ts) and Malachite's overview. The fixture says how the tree is built and what is asked, in its `about`.
 TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-cli]") {
