@@ -102,7 +102,8 @@ export async function mountShared(root: string, grant: unknown) {
   return {home, root, said, remove};
 }
 
-async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv = {}, julix: Julix = 'new', more: More = {}) {
+type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
+async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
   const apps = installed(julix, more);
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
@@ -112,7 +113,7 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
   const clean = {...process.env};
   for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_BIN']) delete clean[name];
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, ...args], {
-    env: {...clean, ...env, PAPERBOAT_HOME: apps.home, PAPERBOAT_SHARE_PORT: String(port)},
+    env: {...clean, ...(typeof env === 'function' ? await env() : env), PAPERBOAT_HOME: apps.home, PAPERBOAT_SHARE_PORT: String(port)},
   });
   const ended = once(child, 'exit');
   t.after(async () => {
@@ -128,7 +129,7 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
       out += d;
       if (out.includes('Developer code')) done();
     });
-    child.once('exit', () => fail(Error('share ended: ' + err)));
+    child.once('close', () => fail(Error('share ended: ' + err))); // not 'exit': its last words may still be on their way
   });
   const origin = 'http://127.0.0.1:' + port;
   const stop = async () => {
@@ -137,6 +138,18 @@ async function share(t: TestContext, args: string[] = [], env: NodeJS.ProcessEnv
   };
   const given = {grant: apps.said('grant'), cells: apps.said('cells'), engine: apps.said('engine')};
   return {out, err, ...given, home: apps.home, origin, root: apps.root, said: apps.said, stop};
+}
+
+/** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
+ *  time the share takes it: then it starts again with another one, for that error alone. */
+async function share(...how: Parameters<typeof start>) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await start(...how);
+    } catch (e) {
+      if (tries === 5 || !/listen EADDRINUSE: address already in use 127\.0\.0\.1:/.test(String(e))) throw e;
+    }
+  }
 }
 
 async function signIn(origin: string, name: string) {
@@ -216,7 +229,7 @@ net.Server.prototype.listen = function (port, ...more) {
 };
 
 test("each app gets a port of its own, none the share's, also where a port let go is given out again at once", async t => {
-  const s = await share(t, [], await firstFree());
+  const s = await share(t, [], firstFree);
   assert.equal(s.err, '');
 });
 

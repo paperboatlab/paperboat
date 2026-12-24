@@ -80,6 +80,7 @@ add_library(paperboat_runtime STATIC
   src/lib/version.cpp
   src/lib/package.cpp
   src/lib/fetch.cpp
+  src/lib/network.cpp
   src/lib/index.cpp
   src/lib/sha256.cpp
   src/lib/module_cache.cpp

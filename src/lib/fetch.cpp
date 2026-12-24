@@ -20,15 +20,17 @@ bool git_not_run(const ProcessResult& r) {
 
 namespace {
 
-ProcessResult git(std::vector<std::string> args, const std::string& url, std::chrono::milliseconds timeout) {
+ProcessResult git(std::vector<std::string> args, const std::string& url, std::chrono::seconds limit, bool say = true) {
+  const bool asks = std::ranges::find(args, "ls-remote") != args.end();
   args.insert(args.begin(), {"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
                              "-c", "advice.detachedHead=false"});
   std::vector<std::pair<std::string, std::string>> env = {{"GIT_TERMINAL_PROMPT", "0"}};
   // ls-remote reads the settings of the repository of the folder it is run in (a hub's, say): none is given to it. A clone and
   // the commands on it (-C) don't
-  if (std::ranges::find(args, "ls-remote") != args.end()) env.emplace_back("GIT_DIR", "/dev/null");
-  auto r = ProcessRunner::run_sync(args, {}, env, timeout);
+  if (asks) env.emplace_back("GIT_DIR", "/dev/null");
+  auto r = network::run(args, limit, url, say, env);
   if (git_not_run(r)) r.stderr_text = kGitMissing;
+  if (r.timed_out) r.stderr_text = (asks ? "no answer in " : "not finished in ") + network::time_words(limit) + " (is the network up?)";
   return r;
 }
 
@@ -64,19 +66,37 @@ bool fetch_folder(const std::string& url, const std::string& tag, const fs::path
            {"checkout", "--quiet", "--detach", "FETCH_HEAD"}}) {
     std::vector<std::string> args = {"-C", at};
     args.insert(args.end(), step.begin(), step.end());
-    if (!git(args, url, std::chrono::minutes(10)).ok()) return false;
+    const auto r = git(args, url, network::kInstall.whole);
+    if (r.timed_out) throw FetchError("could not fetch " + url + ": " + r.stderr_text, 1);  // the whole of it would take no less
+    if (!r.ok()) return false;
   }
   return fs::is_directory(fs::symlink_status(dir / only, ec));
 }
 
 }  // namespace
 
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin, const std::string& only) {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin, const std::string& only,
+                      const network::Wait& wait) {
   if (!tag.empty() && !std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
   if (!pin.empty() && !std::regex_match(pin, kCommit)) throw FetchError("'" + pin + "' isn't a full commit", 2);
   std::error_code ec;
   fs::remove_all(dir, ec);
   fs::create_directories(dir.parent_path());
+  std::chrono::seconds left = wait.whole;
+  std::vector<std::string> silence;  // what git takes for one once the host answers (http only: `whole` ends the others)
+  if (wait.answer.count() > 0) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto taken = [&] { return std::chrono::steady_clock::now() - began; };
+    try {
+      if (const auto r = git({"ls-remote", "--", url, "HEAD"}, url, wait.answer, wait.say); !r.ok())
+        throw FetchError("could not fetch " + url + ": " + said(r.stderr_text), 1);
+    } catch (network::Interrupted& i) {
+      i.unanswered = taken() >= std::chrono::seconds(1);
+      throw;
+    }
+    left -= std::chrono::duration_cast<std::chrono::seconds>(taken());
+    silence = {"-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=" + std::to_string(wait.answer.count())};
+  }
   if (only.empty() || (tag.empty() && pin.empty()) || !fetch_folder(url, tag, dir, pin, only)) {
     fs::remove_all(dir, ec);
     // a pin with no tag: the whole history, then that commit; else one commit deep
@@ -85,7 +105,8 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
     else clone.push_back("--no-checkout");
     if (!tag.empty()) clone.insert(clone.end(), {"--branch", tag});
     clone.insert(clone.end(), {"--", url, dir.string()});
-    if (const auto r = git(clone, url, std::chrono::minutes(10)); !r.ok())
+    clone.insert(clone.begin(), silence.begin(), silence.end());
+    if (const auto r = git(clone, url, left, wait.say); !r.ok())
       throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + said(r.stderr_text), 1);
     if (!pin.empty() && tag.empty())
       if (const auto r = git({"-C", dir.string(), "checkout", "--quiet", pin, "--"}, url, std::chrono::minutes(2)); !r.ok())
@@ -105,8 +126,7 @@ std::string fetch_git(const std::string& url, const std::string& tag, const fs::
 std::string tag_commit(const std::string& url, const std::string& tag) {
   if (!std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
   const std::string ref = "refs/tags/" + tag;
-  const auto r = git({"ls-remote", "--tags", "--", url, ref, ref + "^{}"}, url, std::chrono::minutes(2));
-  if (r.timed_out) throw FetchError("could not reach " + url + " to find its tag " + tag + ": no answer in 2 minutes (is the network up?)", 1);
+  const auto r = git({"ls-remote", "--tags", "--", url, ref, ref + "^{}"}, url, network::kInstallTags.whole);
   if (!r.ok()) {  // git's own last line says why (no such host, not found, refused): one line, not its whole output
     std::string why = r.stderr_text;
     while (!why.empty() && (why.back() == '\n' || why.back() == '\r' || why.back() == ' ')) why.pop_back();
@@ -127,6 +147,8 @@ std::string tag_commit(const std::string& url, const std::string& tag) {
   if (!light.empty()) return light;
   throw FetchError(url + " has no tag " + tag, 1);
 }
+
+ProcessResult remote_tags(const std::string& url) { return git({"ls-remote", "--tags", "--refs", "--", url}, url, network::kInstallTags.whole); }
 
 void refuse_links_out(const fs::path& dir, const std::string& what) {
   const fs::path root = fs::canonical(dir);

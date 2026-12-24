@@ -59,11 +59,6 @@
       "title": "About Paperboat"
     },
     {
-      "id": "launcher.dialog.details",
-      "kind": "dialog",
-      "title": "A refusal's details"
-    },
-    {
       "id": "launcher.dialog.logs",
       "kind": "dialog",
       "title": "An app's logs"

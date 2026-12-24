@@ -14,6 +14,7 @@ let sayTo: ((id: string, values: Record<string, string>) => void) | null = null;
 ipcRenderer.on('launcher:say', (_e, id: string, values: Record<string, string>) => (sayTo ? sayTo(id, values) : unsaid.push([id, values])));
 
 const bridge: Bridge = {
+  home: process.env.HOME,
   async call(argv, json, onLine) {
     const id = next++;
     lines.set(id, onLine);

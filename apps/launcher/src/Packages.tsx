@@ -33,7 +33,6 @@ import {
   CliError,
   plural,
   quoteWord as q,
-  refusalReason,
   type App,
   type Client,
   type Job,
@@ -47,9 +46,9 @@ import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import type {Goto} from '../electron/bridge.ts';
-import {availableEmpty, indexFoot, indexInUse, indexSentence, updateFailed, type IndexRow} from './indexes.ts';
-import {detailsAction, expectEvent, settle} from './notes.ts';
-import {HELP, cliHelp, toast} from './docs.ts';
+import {availableEmpty, indexFoot, indexInUse, indexSentence, type IndexRow} from './indexes.ts';
+import {expectEvent, settle} from './notes.ts';
+import {HELP, jobFailed, toast} from './docs.ts';
 import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {localDay} from './when.ts';
@@ -220,14 +219,16 @@ export function Packages({
     const rows = await readIndex();
     const why = job.error ?? '';
     if (job.state !== 'failed') show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
-    else if (indexInUse(why)) show({id, ...toast('launcher.msg.index-in-use', {why: refusalReason(why)}), ...cliHelp(job)});
-    else
+    else if (indexInUse(why)) show({id, ...jobFailed('launcher.msg.index-in-use', job)});
+    else {
+      // the page's sentence in the toast (pb#687: it had git's words), the command's words after it in Details
+      const says = indexSentence(rows);
       show({
         id,
-        ...toast('launcher.msg.command-failed', {title, error: updateFailed(why, rows)}),
-        ...cliHelp(job),
-        actions: why ? detailsAction({title, text: why}) : undefined,
+        ...jobFailed('launcher.msg.command-failed', says ? {...job, error: `${says}\n${why}`} : job, {title}),
+        ...(says ? {detail: says} : {}),
       });
+    }
   };
 
   const updates = updatable(items);

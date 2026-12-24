@@ -22,6 +22,12 @@ const env = {
   PAPERBOAT_BACKENDS: 'native',
 };
 const cli = (...args: string[]) => execFileSync(bin, args, {env, timeout: 30_000}).toString();
+const CONFLICT = [
+  'Cannot install numerics==1.26.4 and signals==1.17.0: their versions conflict.',
+  'The conflict is caused by:',
+  'The user requested numerics==1.26.4',
+  'signals 1.17.0 depends on numerics>=2.0',
+];
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
 let page: Page;
@@ -82,11 +88,26 @@ test.beforeAll(async () => {
       'description = "Waits for its kind"\nlicense = "MIT"\n[[addon]]\nkind = "nobody-takes"\nname = "later"\n' +
       `source = { git = "https://example.invalid/later.git", tag = "v1.0.0", commit = "${'0123456789abcdef'.repeat(2)}01234567" }\n`,
   );
+  // a package of a runtime whose resolver never finds versions that fit, and says why in several lines
+  writeFileSync(
+    join(home, 'runtimes/libs.runtime.toml'),
+    'name = "libs"\nversion = "1.0"\nprotocol = "paperboat-runtime/0"\nmodes = ["exec"]\n[native]\nrequires = "sh"\n' +
+      '[packages]\nkind = "demo-lib"\nrun = ["sh", "-c", "{script}"]\nstart = "true; "\nuser_start = "true; "\nuser_check = "true; "\n' +
+      `user_check_end = '''printf "CONFLICT %s\\n" ${CONFLICT.map(l => `"${l}"`).join(' ')}; exit 3'''\n` +
+      'add = "true; "\nadd_version = "true; "\nremove = "true; "\nlist = "true"\n',
+  );
+  mkdirSync(join(lab, 'packages/swingup'), {recursive: true});
+  writeFileSync(
+    join(lab, 'packages/swingup/0.2.0.toml'),
+    'paperboat-package = 1\n[package]\nname = "swingup"\nversion = "0.2.0"\n' +
+      'description = "Swing-up of the Furuta pendulum"\nlicense = "MIT"\n[[addon]]\nkind = "demo-lib"\nname = "numerics"\nsource = { registry = "Libs", version = "1.26.4" }\n',
+  );
   cli('index', 'add', 'lab', lab);
 
+  mkdirSync(join(home, 'user')); // the person's home folder: a path in it is said from ~
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
-    env: {...env, PAPERBOAT_BIN: bin, XDG_DATA_HOME: join(home, 'xdg')},
+    env: {...env, PAPERBOAT_BIN: bin, XDG_DATA_HOME: join(home, 'xdg'), HOME: join(home, 'user')},
   });
   page = await app.firstWindow();
   await page.setViewportSize({width: 1440, height: 900});
@@ -120,11 +141,11 @@ test('nothing installed yet; Available lists the index, searched', async () => {
   await expect(page.getByText('No packages yet')).toBeVisible();
   await expect(page.getByRole('tab', {name: /Waiting/})).toHaveCount(0); // nothing waits
   await page.getByRole('tab', {name: /Available/}).click();
-  await expect(page.locator('.pp-row')).toHaveCount(4);
+  await expect(page.locator('.pp-row')).toHaveCount(5);
   await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('observ');
   await expect(page.locator('.pp-row')).toHaveCount(1);
   await expect(page.locator('.pp-row')).toContainText('control');
-  await expect(page.locator('.foot')).toContainText('lab · 4 packages');
+  await expect(page.locator('.foot')).toContainText('lab · 5 packages');
   await shot('available');
 });
 
@@ -169,17 +190,28 @@ test('a change from the terminal: the bell says so and the list follows', async 
   const refused = page.locator('.toast.failed', {hasText: "plots can't be removed"});
   await expect(refused).toContainText('nothing was changed · from the terminal');
   await expect(refused).not.toContainText('every folder');
-  await refused.getByRole('button', {name: 'Details'}).click(); // the whole of what the CLI said
-  const details = page.getByRole('dialog', {name: "plots can't be removed"});
-  await expect(details).toContainText('plots comes with Demo');
-  await details.locator('button.key', {hasText: 'Close'}).click();
-  await expect(details).toHaveCount(0);
+  await expect(refused).toContainText('plots comes with Demo: it goes when Demo goes');
+  await expect(refused.getByRole('button', {name: 'Details'})).toHaveCount(0); // one line, and the toast has it whole
   await page.getByRole('button', {name: /^Notifications/}).click();
   const notes = page.getByRole('dialog', {name: 'Notifications'});
   await expect(notes).toContainText('optim 0.2.0 installed');
   await expect(notes).toContainText('control 0.3.1 installed');
   await shot('bell');
   await page.keyboard.press('Escape');
+});
+
+test('a refused install says why, and Details has every line of what the CLI said', async () => {
+  await page.getByRole('tab', {name: /Available/}).click();
+  await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('swingup');
+  await page.locator('.pp-row', {hasText: 'swingup'}).getByRole('button', {name: 'Install'}).click();
+  const refused = page.locator('.toast.failed', {hasText: "swingup can't be installed"});
+  await expect(refused).toContainText(`${CONFLICT[0]} · nothing was changed · from the Launcher`);
+  await refused.getByRole('button', {name: 'Details'}).click();
+  const details = page.getByRole('dialog', {name: "swingup can't be installed"});
+  for (const line of CONFLICT) await expect(details).toContainText(line);
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
+  await page.getByRole('tab', {name: /Installed/}).click();
 });
 
 test('Updates: Update all stands over the list', async () => {
@@ -262,7 +294,7 @@ test('Install from…: a .pbpkg is chosen with the file dialog, not typed', asyn
 
 test("Make a package…: a folder's selected files, preview, output and save", async () => {
   const work = join(home, 'work'),
-    made = join(home, 'made');
+    made = join(home, 'user/made');
   mkdirSync(join(work, 'lib'), {recursive: true});
   mkdirSync(join(work, 'data'), {recursive: true});
   writeFileSync(join(work, 'lib/level.kit'), 'one\n');
@@ -291,11 +323,11 @@ test("Make a package…: a folder's selected files, preview, output and save", a
   await expect(d.locator('.make-becomes')).not.toContainText('tank.kit');
   await expect(d.getByRole('button', {name: 'Make package'})).toBeDisabled(); // no folder to make it in yet
   await d.getByRole('button', {name: 'Choose…', exact: true}).click();
-  await expect(d.locator('.make-where')).toContainText(`${made}/mytools`);
+  await expect(d.locator('.make-where')).toContainText('~/made/mytools');
   await shot('make');
   await d.getByRole('button', {name: 'Make package'}).click();
   const toast = page.locator('.toast', {hasText: 'mytools 0.1.0 made'});
-  await expect(toast).toContainText(`in ${made}/mytools · installed for you · 1 app package`);
+  await expect(toast).toContainText('in ~/made/mytools · installed for you · 1 app package');
   await expect(page.getByRole('dialog', {name: 'Make a package'})).toHaveCount(0);
   expect(existsSync(join(made, 'mytools/demo-kit/level.kit'))).toBe(true);
   expect(existsSync(join(made, 'mytools/demo-kit/tank.kit'))).toBe(false);
@@ -345,9 +377,9 @@ test('Make retries after a refused write without losing its selected files or so
   await page.evaluate(() => localStorage.removeItem('paperboat.make.folder'));
   const source = join(home, 'retry-source'),
     destination = join(home, 'retry-destination'),
-    occupied = join(destination, 'retryable');
+    there = join(destination, 'retryable');
   mkdirSync(join(source, 'lib'), {recursive: true});
-  mkdirSync(occupied, {recursive: true});
+  mkdirSync(there, {recursive: true});
   writeFileSync(join(source, 'lib/valve.kit'), 'valve\n');
   await page.getByRole('button', {name: 'Packages', exact: true}).click();
   await add('Make a package…');
@@ -357,11 +389,22 @@ test('Make retries after a refused write without losing its selected files or so
   await expect(d.locator('.make-files')).toContainText('lib/valve.kit');
   await d.getByRole('textbox', {name: 'Name'}).fill('retryable');
   await d.getByRole('button', {name: 'Choose…', exact: true}).click();
-  await d.getByRole('button', {name: 'Make package'}).click();
+  // the package's folder is there already: said before Make, which waits for another name or place
+  const make = d.getByRole('button', {name: 'Make package'});
+  await expect(make).toBeDisabled();
+  rmSync(there, {recursive: true, force: true});
+  await d.getByRole('textbox', {name: 'Name'}).fill('retryabl');
+  await d.getByRole('textbox', {name: 'Name'}).fill('retryable');
+  await expect(make).toBeEnabled();
+  // a place that can't be written (a file has its name): the CLI refuses, and the dialog stays as it was
+  rmSync(destination, {recursive: true, force: true});
+  writeFileSync(destination, '');
+  await make.click();
   await expect(page.locator('.toast.failed', {hasText: 'retryable'})).toBeVisible();
   await expect(d).toBeVisible();
-  rmSync(occupied, {recursive: true, force: true});
-  await d.getByRole('button', {name: 'Make package'}).click();
+  rmSync(destination);
+  mkdirSync(destination);
+  await make.click();
   await expect(page.locator('.toast', {hasText: 'retryable 0.1.0 made'})).toBeVisible();
   expect(existsSync(join(destination, 'retryable/demo-kit/valve.kit'))).toBe(true);
 });

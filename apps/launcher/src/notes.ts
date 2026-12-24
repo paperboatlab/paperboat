@@ -1,7 +1,7 @@
 // Package changes in the bell (pb#258): paperboatd's packages.changed and packages.failed, from anywhere, as toasts the
 // bar's Notifications keep. A change the Launcher started shows one toast: the working one its key opened turns into
 // the event's words when the event comes back (from = launcher), a refusal included. A refusal says the resolver's
-// words, and its Details open the whole of what the CLI said.
+// words, and the kit's Details have the whole of what the CLI said.
 
 import {
   packageNote,
@@ -12,7 +12,7 @@ import {
   type RuntimeEvent,
 } from '@paperboat/client/browser';
 import type {Show} from './act.ts';
-import {cliHelp, toast} from './docs.ts';
+import {cliHelp, failed, jobFailed, toast} from './docs.ts';
 
 /** How a job words its own end, in place of the event's words (Make: "mytools 0.1.0 made"): the event's note, or
  *  the job's own words when no event came; `failed` when it was refused, `version` what the event says it added or removed. */
@@ -25,10 +25,7 @@ export const runtimePackage =
   (op: 'add' | 'remove', title: string): Word =>
   end =>
     end.failed
-      ? {
-          ...toast('launcher.msg.command-failed', {title, error: end.detail}),
-          actions: end.why ? detailsAction({title, text: end.why}) : undefined,
-        }
+      ? {...failed('launcher.msg.command-failed', end.why, {title}), detail: end.detail}
       : end.version
         ? toast('launcher.msg.command-done', {title: end.title, said: end.version})
         : toast('launcher.msg.command-done', {title: `${title.replace(/^\w+ /, '')} ${op === 'add' ? 'added' : 'removed'}`, said: 'done'});
@@ -49,15 +46,6 @@ export const forgetEvent = (id: number) => {
   if (index >= 0) pending.splice(index, 1);
 };
 
-/** The whole of a refusal, for its Details: the App shows it in a dialog. */
-export type Details = {title: string; text: string};
-let openDetails: (d: Details) => void = () => {};
-export const onDetails = (f: (d: Details) => void) => {
-  openDetails = f;
-  return () => void (openDetails = () => {});
-};
-export const detailsAction = (d: Details) => [{label: 'Details', run: () => openDetails(d)}];
-
 /** The job ended: it waits a moment for its event, whose words say how it ended (a refusal too); a job with no event
  *  (refused before it changed anything to tell) says its own. */
 export function settle(id: number, job: Job, show: Show, title: string) {
@@ -73,15 +61,9 @@ export function settle(id: number, job: Job, show: Show, title: string) {
         id,
       });
     }
-    if (job.state === 'failed') {
-      const why = job.error ?? '';
-      show({
-        id,
-        ...toast('launcher.msg.command-failed', {title, error: refusalReason(why) || 'failed'}),
-        ...cliHelp(job),
-        actions: why ? detailsAction({title, text: why}) : undefined,
-      });
-    } else show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
+    if (job.state === 'failed')
+      show({id, ...jobFailed('launcher.msg.command-failed', job, {title}), detail: refusalReason(job.error ?? '') || 'failed'});
+    else show({id, ...toast('launcher.msg.command-done', {title, said: String(job.result ?? '').trim() || 'done'})});
   }, 3000);
 }
 
@@ -99,9 +81,7 @@ export function noteEvent(e: RuntimeEvent, show: Show, label?: (app: string) => 
       id,
     });
   }
-  show({
-    id,
-    ...toast(note.failed ? 'launcher.msg.packages-refused' : 'launcher.msg.packages-changed', {title: note.title, detail: note.detail}),
-    actions: note.why ? detailsAction({title: note.title, text: note.why}) : undefined,
-  });
+  const words = {title: note.title, detail: note.detail};
+  if (note.failed) show({id, ...failed('launcher.msg.packages-refused', note.why, words)});
+  else show({id, ...toast('launcher.msg.packages-changed', words)});
 }

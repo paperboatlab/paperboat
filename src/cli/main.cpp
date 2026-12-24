@@ -20,6 +20,7 @@
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
 #include "paperboat/module_cache.hpp"
+#include "paperboat/network.hpp"
 #include "paperboat/fetch.hpp"
 #include "paperboat/index.hpp"
 #include "paperboat/package.hpp"
@@ -298,6 +299,11 @@ std::vector<toml::table> entries(const toml::table& t, const char* key) {
 }
 
 // ── installed apps: <home>/apps/<app> (the release, or a link to a checkout) and <home>/apps/<app>.toml ──
+
+// Whether this command wrote something `paperboat list` is made of; each place that writes one calls list_touched(), and
+// report_list() tells the open apps at the command's end.
+bool g_list_touched = false;
+void list_touched() { g_list_touched = true; }
 
 fs::path app_dir(const std::string& app) { return paths::home() / "apps" / app; }
 fs::path app_marker(const std::string& app) { return paths::home() / "apps" / (app + ".toml"); }
@@ -1220,7 +1226,7 @@ const std::string& github_auth_header() {
         break;
       }
     if (token.empty()) {
-      const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
+      const auto r = network::run({"gh", "auth", "token"}, network::kToken.whole, "gh", network::kToken.say, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}});
       if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
     }
     return token.empty() ? token : "Authorization: Bearer " + token + "\n";
@@ -1231,16 +1237,17 @@ const std::string& github_auth_header() {
 struct Curl {
   std::vector<std::string> args;
   std::string input;  // its stdin: the token's header, or nothing
+  network::Wait wait;
 };
 
 // curl asking GitHub's API for <api>/repos/<path> (`accept` picks the media type); $PAPERBOAT_GITHUB_API replaces the
 // API, a folder (file://) or a stub server in the tests. GitHub allows 60 anonymous asks an hour per address; a token
 // lifts it, sent only to GitHub's API (https only, redirects too) or the Enterprise one $PAPERBOAT_GITHUB_TOKEN_API names.
-Curl github_curl(const std::string& path, const std::string& accept) {
+Curl github_curl(const std::string& path, const std::string& accept, const network::Wait& wait) {
   const char* env = std::getenv("PAPERBOAT_GITHUB_API");
   const char* allowed = std::getenv("PAPERBOAT_GITHUB_TOKEN_API");
   const std::string github = "https://api.github.com", api = env && *env ? env : github;
-  Curl curl{.args = {"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept}, .input = {}};
+  Curl curl{.args = {"-sSL", "-H", "Accept: " + accept}, .input = {}, .wait = wait};
   if (api == github) curl.args.insert(curl.args.end(), {"--proto", "=https", "--proto-redir", "=https"});
   if (api == github || (allowed && *allowed && api == allowed)) curl.input = github_auth_header();
   if (!curl.input.empty()) curl.args.insert(curl.args.end(), {"-H", "@-"});
@@ -1307,7 +1314,7 @@ struct GithubAnswer {
 GithubAnswer github_ask(Curl curl) {
   const std::time_t now = std::time(nullptr);
   curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
-  const auto r = ProcessRunner::run_sync(curl.args, {}, {}, std::chrono::seconds(20), SIGKILL, curl.input);
+  const auto r = network::curl(curl.args, curl.wait, curl.input);
   GithubAnswer a;
   if (!r.ok()) return a;
   a.ran = true;
@@ -1362,7 +1369,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const fs::path all_file = address_marker();
   const std::string api = github_api();
   json all = address_back_off();
-  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't asked for 15 s each
+  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
@@ -1383,7 +1390,8 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     if (backing(*b)) return failed(b->value("limit", false), (*b)["retry"].get<std::time_t>(), false);
   if (down) return failed(false, now + 300, false);
 
-  auto curl = github_curl(path, "application/vnd.github+json");
+  // a poll shows what it has without it, as one with a list kept does
+  auto curl = github_curl(path, "application/vnd.github+json", have || max_age.count() > 0 ? network::with_copy() : network::without_copy());
   if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
@@ -1404,6 +1412,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const bool shaped = array ? out.is_array() && std::ranges::all_of(out, [](const json& x) { return x.is_object(); }) : out.is_object();
   if (!shaped && status != 404) return failed(false, now + 300, true, false);
   put_json(kept, out);  // a 404 is kept too ("null"): the repo has no releases
+  list_touched();       // an app that isn't here may have its first release for this computer
   ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
   put_json(ask_file, ask);
   fs::remove(all_file, ec);  // GitHub answered
@@ -1420,12 +1429,12 @@ Failure github_unanswered(const std::string& what, const json& stale) {
 
 // What of `repos/<path>` github_kept doesn't keep. A failure for GitHub's limit, or for GitHub out of reach, carries
 // `stale`; both are kept for the address, and until then not asked again: the limit never, out of reach only on a `poll`
-// (a command without --refresh).
-std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false) {
+// (a command without --refresh). `have`: the caller has a copy to use when nothing comes.
+std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false, bool have = false) {
   const json all = address_back_off();
   if (const std::time_t retry = all.value("retry", std::time_t{0}); retry > std::time(nullptr) && (poll || all.value("limit", false)))
     throw github_unanswered(path, {{"reason", all.value("limit", false) ? "limit" : "offline"}, {"retry", retry}});
-  const GithubAnswer r = github_ask(github_curl(path, accept));
+  const GithubAnswer r = github_ask(github_curl(path, accept, have ? network::with_copy() : network::without_copy()));
   if (!r.ran || r.again) {
     const bool limit = r.again != 0;
     const std::time_t retry = limit ? r.again : std::time(nullptr) + 300;
@@ -1853,6 +1862,10 @@ struct FileLock {
 // lock would take a new update's journal for its own.
 // A hub's settings file: <hub>/.paperboat/hub.toml
 fs::path hub_toml_path(const fs::path& root) { return paperboat::hub::config_path(root); }
+// What is said of a hub whose hub.toml can't be read: the file, and why.
+Failure hub_unreadable(const fs::path& root, const std::string& why) {
+  return say("paperboat.msg.hub-unreadable", {{"file", hub_toml_path(root).string()}, {"error", why}}, 2);
+}
 
 // A hub (paperboat#259, P7.2): a folder with .paperboat/hub.toml, its id and name.
 struct HubInfo {
@@ -2226,7 +2239,7 @@ void install_release(const std::string& app, const json& rel) {
   } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
+  if (!network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall).ok())
     throw say("paperboat.msg.download-failed", {{"file", asset}});
   if (update::sha256_file(tgz) != sha) {
     fs::remove(tgz, ec);
@@ -2242,6 +2255,7 @@ void write_marker(const std::string& app, const std::string& version, const std:
   toml::table t{{"version", version}};
   if (!from.empty()) t.insert("from", from);
   std::ofstream(app_marker(app)) << t << "\n";
+  list_touched();
 }
 
 // Where an installed app came from (P9; the Launcher's line under its card): `source` is index (its package from an
@@ -2789,6 +2803,7 @@ void remove_app(const std::string& app) {
   std::error_code ec;
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::remove(app_marker(app), ec);
+  list_touched();
   fs::remove(desktop_entry(app), ec);
 }
 
@@ -3070,7 +3085,8 @@ int toolkit_list(Args& a) {
 // each: src/<package>/<block>/<block>.cpp, and the types a package's blocks.toml defines), the README as GitHub
 // renders it, and the newest release on the channel. base is Simplicial's engine/toolkit. Cached an hour in
 // <home>/cache/toolkits; GitHub at its limit or out of reach, the last copy (`stale`) or an error.
-json fetch_toolkit(const json& e) {
+json fetch_toolkit(const json& e, bool have) {
+  const auto get = [&](const std::string& path, const std::string& accept = "application/vnd.github+json") { return github_get(path, accept, false, have); };
   const std::string name = e["name"], kind = e["kind"], repo = e["repo"];
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
@@ -3079,7 +3095,7 @@ json fetch_toolkit(const json& e) {
   const json release = newest_to_install(repo, std::chrono::hours(1), &stale);
   if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach", {}, 1, {{"stale", stale}});
   std::vector<std::string> blocks;
-  const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
+  const json tree = json::parse(get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
     const std::string p = f.value("path", std::string());
     if (f.value("type", std::string()) != "blob" || !p.starts_with(root)) continue;
@@ -3091,16 +3107,16 @@ json fetch_toolkit(const json& e) {
     }();
     if (part.size() == 3 && part[2] == part[1] + ".cpp") blocks.push_back(part[0] + "/" + part[1]);
     else if (part.size() == 2 && part[1] == "blocks.toml")  // ponytail: the file name signal uses; read toolkit.toml's `definitions` if another package names it otherwise
-      for (const auto& b : entries(toml::parse(github_get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
+      for (const auto& b : entries(toml::parse(get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
         blocks.push_back(part[0] + "/" + b["type"].value_or(std::string()));
   }
   // a toolkit always has blocks: none (or a cut tree) is a bad read, never kept as the toolkit's details
   if (tree.value("truncated", false) || blocks.empty()) throw say("paperboat.msg.no-blocks", {{"folder", root}, {"repo", slug}});
   std::ranges::sort(blocks);
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
-  if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
+  if (kind != "base") version = toml::parse(get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;
-  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
+  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
 }
 
 int toolkit_info(Args& a) {
@@ -3118,7 +3134,7 @@ int toolkit_info(Args& a) {
     }
   const bool fresh = t.is_object() && t.value("channel", "") == channel() && std::time(nullptr) - t.value("fetched", 0L) < 3600;
   if (!fresh || a.has("--refresh")) try {
-      t = fetch_toolkit(entry);
+      t = fetch_toolkit(entry, t.is_object());
       fs::create_directories(cache.parent_path());
       std::ofstream(cache) << t.dump();
     } catch (const std::exception& e) {
@@ -3144,7 +3160,7 @@ int toolkit_info(Args& a) {
 
 // The examples: $PAPERBOAT_EXAMPLES_DIR, a paperboat-examples checkout beside this one (a dev build), else GitHub's
 // copy of the default branch, kept in <home>/cache/examples and asked for again after a day (--refresh: now).
-// GitHub out of reach: the last copy, asked for again the next day.
+// GitHub out of reach: the last copy, said with its time, and asked for again when GitHub's back-off ends.
 void test_hold(const std::string& step);
 fs::path examples_root(bool refresh, bool fetch = true) {
   if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) return d;
@@ -3161,7 +3177,7 @@ fs::path examples_root(bool refresh, bool fetch = true) {
     // that waited takes what the other fetched.
     const FileLock fetching(cache / "examples.lock");
     if (!refresh && current()) return kept;
-    const std::string body = github_get("paperboatlab/paperboat-examples/tarball");
+    const std::string body = github_get("paperboatlab/paperboat-examples/tarball", "application/vnd.github+json", !refresh, fs::is_directory(kept, ec));
     fs::remove_all(fresh, ec);
     fs::create_directories(fresh);
     std::ofstream(tgz, std::ios::binary) << body;
@@ -3169,10 +3185,14 @@ fs::path examples_root(bool refresh, bool fetch = true) {
     test_hold("examples-unpacked");
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
+    list_touched();
   } catch (const std::exception& e) {
     if (!fs::is_directory(kept, ec))
       throw say("paperboat.msg.examples-unfetched", {{"error", e.what()}});
-    fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // stale beats waiting on GitHub every time
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::last_write_time(kept, ec));
+    std::cerr << "paperboat: examples: using the copy from " << when_words(std::time(nullptr) - age.count()) << " (" << paperboat::text::one_line(e.what()) << ")\n";
+    const auto* f = dynamic_cast<const Failure*>(&e);
+    if (!f || !f->extra.contains("stale")) fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // GitHub answered, with nothing to use: the next day
   }
   return kept;
 }
@@ -4533,12 +4553,13 @@ std::string read_file(const fs::path& f) {
 }
 
 // `file` younger than a day: its text; else what fetch() gives, kept; fetch() failing: the kept text, and `stale` why.
-std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string()>& fetch) {
+// `have`, given to fetch(): a kept text is here.
+std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string(bool have)>& fetch) {
   std::error_code ec;
   const auto at = fs::last_write_time(file, ec);
   if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return {read_file(file), nullptr};
   try {
-    std::string text = fetch();
+    std::string text = fetch(!ec);
     fs::create_directories(file.parent_path());
     std::ofstream(file) << text;
     return {text, nullptr};
@@ -4556,8 +4577,8 @@ fs::path registry_cache() { return paths::home() / "cache" / "registries" / "jul
 
 // {name: {uuid, path}} of General; `stale` why when it is the last copy, else null.
 std::map<std::string, std::pair<std::string, std::string>> general(bool refresh, json& stale) {
-  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh] {
-    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh);
+  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh](bool have) {
+    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh, have);
     if (!toml::parse(t)["packages"].is_table()) throw say("paperboat.msg.registry-empty");  // a bad read is never kept
     return t;
   });
@@ -4596,9 +4617,9 @@ int package_search(Args& a) {
   return 0;
 }
 
-json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll) {
+json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll, bool have) {
   const std::string dir = kGeneral + "/contents/" + path + "/";
-  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll));
+  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll, have)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll, have));
   std::vector<std::string> versions;
   for (const auto& [v, t] : vers)
     if (!t.as_table() || !(*t.as_table())["yanked"].value_or(false)) versions.emplace_back(v.str());
@@ -4607,7 +4628,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
   json out = {{"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
-      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll));
+      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll, have));
       if (gh["description"].is_string()) out["description"] = gh["description"];
       out["stars"] = gh.value("stargazers_count", 0);
       if (gh["topics"].is_array()) out["topics"] = gh["topics"];
@@ -5006,6 +5027,7 @@ void save_all(const State& s) {
          }()
       << "\n";
   write_whole(state_file(), out.str());
+  list_touched();
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
@@ -5080,9 +5102,10 @@ std::pair<std::string, std::string> git_tag(const std::string& s) {
 }
 
 // The library's fetch (paperboat/fetch.hpp), its errors as the CLI's.
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "") {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "",
+                      const network::Wait& wait = network::kInstall) {
   try {
-    return paperboat::fetch_git(url, tag, dir, pin, only);
+    return paperboat::fetch_git(url, tag, dir, pin, only, wait);
   } catch (const FetchError& e) {
     throw Failure(e.what(), e.code);
   }
@@ -5121,7 +5144,7 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
   fs::path part = to;
   part += ".part";
   std::cerr << "downloading " << file << "\n";
-  const auto r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "600", "-o", part.string(), url}), {}, {}, std::chrono::seconds(660));
+  const auto r = network::curl(release_curl({"--retry", "2", "-o", part.string(), url}), network::kInstall);
   if (!r.ok()) {
     fs::remove(part, ec);
     throw say("paperboat.msg.plugin-not-fetched", {{"file", file}, {"url", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
@@ -5865,13 +5888,22 @@ int package_doctor(Args& a) {
   const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
-  json from_hubs = json::array();  // what came from a hub (paperboat#259), and whether its folder is still there
+  json from_hubs = json::array();  // what came from a hub (paperboat#259), whether its folder is still there, and why it can't be read
   for (const auto& r : load_all().packages)
     if (r["hub"].is_string()) {
-      std::error_code hec;
       const std::string hub_path = r["hub_path"].value_or(std::string()), pkg = r["name"].value_or(std::string()), hub_name = r["hub_name"].value_or(std::string());
-      const bool gone = hub_path.empty() || !fs::is_regular_file(hub_toml_path(fs::path(hub_path)), hec);
+      bool gone = hub_path.empty();
+      std::string unread;  // its hub.toml is there and can't be read: not gone (#977)
+      try {
+        gone = gone || !paperboat::hub::hub_text(hub_path);
+      } catch (const paperboat::hub::HubError& e) {
+        unread = hub_unreadable(hub_path, e.reason).what();
+      }
       from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())}, {"path", hub_path}, {"gone", gone}});
+      if (!unread.empty()) {
+        from_hubs.back()["problem"] = unread;
+        problem(pkg + " came from hub " + hub_name + ": " + unread, "it keeps working as installed");
+      }
       if (gone) problem(pkg + " came from hub " + hub_name + ", whose folder isn't at " + hub_path + " any more",
                         "it keeps working as installed; open the hub where it is now to follow it, or remove " + pkg);
     }
@@ -6108,7 +6140,7 @@ int package_doctor(Args& a) {
   for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   for (const auto& h : from_hubs)
-    if (!h["gone"].get<bool>())  // a gone one is a problem, said above
+    if (!h["gone"].get<bool>() && !h.contains("problem"))  // a gone one, or one that can't be read, is a problem, said above
       std::cout << h["name"].get<std::string>() << " " << h["version"].get<std::string>() << " came from hub " << h["hub"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
@@ -6351,12 +6383,22 @@ int package_new(Args& a) {
 // kind whose installer says it takes files ending so (`make` in its addons.toml, or the platform's kinds.toml). Files of
 // one kind become one add-on, a folder named after the kind; a runtime manifest is an add-on of its own. The files are
 // copied, never moved, into <folder>/<name>/ with a manifest at 0.1.0.
+
+// The text of a hub's hub.toml, as the hub verbs read it (hub.hpp hub_text): refused where there is none, or it can't be read.
+std::string hub_toml_text(const fs::path& root, const std::string& folder) {
+  try {
+    if (const auto text = paperboat::hub::hub_text(root)) return *text;
+  } catch (const paperboat::hub::HubError& e) {
+    throw hub_unreadable(root, e.reason);
+  }
+  throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+}
+
 HubInfo read_hub(const std::string& folder) {
   const fs::path root = fs::weakly_canonical(fs::absolute(folder)), file = hub_toml_path(root);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+  const std::string text = hub_toml_text(root, folder);
   try {
-    const toml::table t = toml::parse_file(file.string());
+    const toml::table t = toml::parse(text, file.string());
     HubInfo h{root, t["id"].value_or(std::string()), t["name"].value_or(std::string())};
     if (h.id.empty()) throw say("paperboat.msg.hub-no-id", {{"file", file.string()}}, 2);
     if (!valid_hub_id_chars(h.id)) throw say("paperboat.msg.hub-bad-id", {{"id", h.id}, {"file", file.string()}}, 2);
@@ -6673,6 +6715,7 @@ void save_user_indexes(const std::vector<IndexSource>& all) {
   fs::create_directories(user_indexes_file().parent_path());
   std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
                                      << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+  list_touched();
 }
 
 bool git_index(const std::string& source) {
@@ -6728,14 +6771,17 @@ std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TES
 }
 
 // A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
-// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then. How long
+// it waits for a server that says nothing is network.hpp's (paperboat#981); with no copy at all, one that said nothing isn't
+// waited for again for a minute, so that the reads of one page wait once. An update asked for always tries.
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
 // Two locks, never unlinked (a waiter holding the old file's lock would race a new one):
 // - <name>.fetch.lock: fetchers only, held exclusive while cloning into their own folder. Readers never touch it, so no
 //   read waits on a clone (pb#369). A read whose copy is due while another command fetches uses the copy it has; one
-//   with no copy at all, or an update asked for, waits for that fetch and then sees whether it still needs one.
+//   with no copy at all (for as long as it would fetch itself), or an update asked for, waits for that fetch and then sees
+//   whether it still needs one.
 // - <name>.lock: the copy. Every read holds it shared from its check of the copy until it is done reading (`reading`,
 //   held when this returns), so a read never sees the copy half swapped (pb#367). The swap takes it exclusive, for the
 //   remove and the rename only: within 10 s, else the fetch keeps the copy there and says so. It never waits long for a
@@ -6752,7 +6798,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   index_found().erase(s.name);
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock",
-                 fetch_lock = dir.string() + ".fetch.lock";
+                 fetch_lock = dir.string() + ".fetch.lock", silent = dir.string() + ".silent";  // no copy, and its host said nothing
   std::error_code ec;
   const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
   const auto text = [](const fs::path& f) {
@@ -6775,10 +6821,12 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     return false;
   };
   const bool fetched = index_readers()[s.name] > 0 ? keep("in use by this command") : [&] {
-    std::optional<TryLock> tried;
+    std::optional<TimedLock> tried;
     std::optional<FileLock> waited;
-    if (have && !force) {  // a copy to read meanwhile: never wait for another command's fetch
-      tried.emplace(fetch_lock);
+    const network::Wait wait = force ? network::kAsked : have ? network::with_copy()
+                                                              : network::without_copy();
+    if (!force) {  // a copy to read meanwhile: never wait for another command's fetch
+      tried.emplace(fetch_lock, have ? std::chrono::seconds(0) : wait.whole);
       if (tried->fd < 0) return keep("being fetched by another command");
     } else {
       waited.emplace(fetch_lock);
@@ -6795,15 +6843,25 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       index_found()[s.name] = "offline";
       return false;
     }
+    const auto unreachable = [&](const std::string& why) { return say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1); };
+    if (!force && !have && fs::exists(silent, ec) && age(silent) < std::chrono::minutes(1))
+      throw unreachable("could not fetch " + s.source + ": its host doesn't answer (not tried again until a minute after " + text(silent) + ")");
     const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
     try {
-      fetch_git(s.source, "", fresh);
+      fetch_git(s.source, "", fresh, "", "", wait);
+    } catch (const network::Interrupted& i) {
+      fs::remove_all(fresh, ec);
+      if (have && i.unanswered) std::ofstream(failed) << now_utc() << "\n";  // stopped because nothing came: the next command doesn't wait for it either
+      throw;
     } catch (const std::exception& e) {
       fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
       const bool no_git = std::string(e.what()).ends_with(kGitMissing);  // not offline: git isn't here (QA of 0.7.0, P2)
       const std::string why = "could not fetch " + s.source + ": " + (no_git ? kGitMissing : paperboat::text::fetch_words(e.what()));
       if (no_git) git_found_missing() = true;
-      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1);
+      if (!fs::exists(dir, ec)) {
+        if (std::string(e.what()).find("no answer in") != std::string::npos) std::ofstream(silent) << now_utc() << "\n";
+        throw unreachable(why);
+      }
       std::ofstream(failed) << now_utc() << "\n";
       std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << why << ")\n";
       index_found()[s.name] = "offline";
@@ -6818,8 +6876,10 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
         return keep("in use by another command");
       }
       fs::remove_all(dir);
+      fs::remove(silent, ec);
       test_hold("index-swap");
       fs::rename(fresh, dir);
+      list_touched();
     } catch (...) {
       fs::remove_all(fresh, ec);
       throw;
@@ -7165,12 +7225,12 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
   Cleanup file, stage;
   file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack");
-  std::vector<std::string> curl{"curl", "-fsSL", "-o", file.p.string()};
+  std::vector<std::string> curl{"-fsSL", "-o", file.p.string()};
   std::string from = url;
   if (const char* t = std::getenv("PAPERBOAT_TEST_HTTPS"); t && *t && url.starts_with("https://")) from = std::string(t) + "/" + url.substr(8);
   else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
   curl.push_back(from);
-  if (const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::minutes(10)); !r.ok())
+  if (const auto r = network::curl(curl, network::kInstall); !r.ok())
     throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
                                 : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
   if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
@@ -8332,11 +8392,8 @@ int package_remove(Args& a) {
 
 // The highest version tag of a repository (v1.2.3 or 1.2.3), or "". Pre-releases (1.2.0-beta.1) only with `pre`.
 std::string newest_tag(const std::string& url, bool pre) {
-  const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
-                                          "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
-                                         std::chrono::minutes(2));
-  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
+  const auto r = remote_tags(url);
+  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
   for (std::string line; std::getline(in, line);) {
@@ -8862,7 +8919,7 @@ int index_add(Args& a) {
     }
     read_index(s);
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
-    if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
+    if (git_index(s.source)) fs::remove_all(index_dir(s), ec), fs::remove(index_dir(s).string() + ".silent", ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
     throw say("paperboat.msg.not-an-index", {{"error", e.what()}}, 2);
   } catch (const std::exception& e) {
@@ -8883,7 +8940,7 @@ int index_remove(Args& a) {
   if (it == all.end()) throw say("paperboat.msg.no-index", {{"index", name}}, 2);
   if (it->platform) throw say("paperboat.msg.platform-index", {{"index", name}}, 2);
   std::error_code ec;
-  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec);
+  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec), fs::remove(index_dir(*it).string() + ".silent", ec);
   if (seen_serial(name)) set_serial(name, std::nullopt);
   all.erase(it);
   save_user_indexes(all);
@@ -9456,11 +9513,10 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
 // lives in the hub, wanted at exactly the version its manifest there says.
 json hub_needs(const fs::path& hub, std::map<std::string, std::string>& paths_of) {
   const fs::path file = hub_toml_path(hub);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", hub.string()}}, 2);
+  const std::string text = hub_toml_text(hub, hub.string());
   toml::table t;
   try {
-    t = toml::parse_file(file.string());
+    t = toml::parse(text, file.string());
   } catch (const std::exception& e) {
     throw say("paperboat.msg.hub-unreadable", {{"file", file.string()}, {"error", e.what()}}, 2);
   }
@@ -9712,7 +9768,7 @@ int package_info(Args& a) {
   try {
     p = json::parse(read_file(file));
   } catch (...) {}
-  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh")).dump(); });
+  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&](bool have) { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh"), have).dump(); });
   p = json::parse(text);
   p["runtime"] = m.name;  // the one asked for: the copy kept is the registry's, for every runtime that searches it
   p["stale"] = old.is_null() ? stale : old;
@@ -9809,6 +9865,7 @@ int paperboat_channel(Args& a) {
     if (want != "release" && want != "beta" && want != "dev") throw say("paperboat.msg.bad-channel", {}, 2);
     fs::create_directories(config_file().parent_path());
     std::ofstream(config_file()) << "channel = \"" << want << "\"\n";
+    list_touched();  // which apps have a release to install
   }
   if (a.json_out) return print_json({{"channel", channel()}}), 0;
   std::cout << channel() << "\n";
@@ -9848,7 +9905,7 @@ std::string megabytes(std::int64_t n) {
 
 // curl for a release's file: https only, redirects too, unless $PAPERBOAT_GITHUB_API stands in for GitHub (the tests' file://)
 std::vector<std::string> release_curl(std::initializer_list<std::string> args) {
-  std::vector<std::string> c{"curl", "-fsSL"};
+  std::vector<std::string> c{"-fsSL"};
   if (const char* api = std::getenv("PAPERBOAT_GITHUB_API"); !api || !*api) c.insert(c.end(), {"--proto", "=https", "--proto-redir", "=https"});
   c.insert(c.end(), args);
   return c;
@@ -9861,9 +9918,14 @@ void download(const update::Asset& f, const fs::path& to) {
   std::error_code ec;
   fs::remove(part, ec);
   ProcessResult r;
+  std::optional<network::Interrupted> ended;
   std::atomic<bool> done{false};
   std::jthread t([&] {
-    r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "1800", "-o", part.string(), f.url}), {}, {}, std::chrono::seconds(1900));
+    try {
+      r = network::curl(release_curl({"--retry", "2", "-o", part.string(), f.url}), network::kDownload);
+    } catch (const network::Interrupted& i) {
+      ended = i;
+    }
     done = true;
   });
   std::cerr << "downloading " << f.name << (f.size ? ": 0.0 of " + megabytes(f.size) + " MB" : "") << "\n";
@@ -9875,8 +9937,9 @@ void download(const update::Asset& f, const fs::path& to) {
     std::cerr << "downloading " << f.name << ": " << megabytes(got) << " of " << megabytes(f.size) << " MB\n";
   }
   t.join();
-  if (!r.ok()) {
+  if (ended || !r.ok()) {
     fs::remove(part, ec);
+    if (ended) throw *ended;
     throw say("paperboat.msg.download-failed-why", {{"file", f.name}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
   }
   if (f.size) std::cerr << "downloading " << f.name << ": " << megabytes(f.size) << " of " << megabytes(f.size) << " MB\n";
@@ -9917,7 +9980,7 @@ std::map<std::string, std::string> release_sums(const std::vector<update::Asset>
   if (std::ranges::all_of(want, [](const update::Asset& f) { return !update::expected_sha256(f, {}).empty(); })) return {};
   const auto it = std::ranges::find(files, std::string("SHA256SUMS"), &update::Asset::name);
   if (it == files.end()) return {};
-  const auto r = ProcessRunner::run_sync(release_curl({"--max-time", "60", it->url}), {}, {}, std::chrono::seconds(70));
+  const auto r = network::curl(release_curl({it->url}), network::kInstallSums);
   if (!r.ok()) throw say("paperboat.msg.download-failed", {{"file", "the release's SHA256SUMS"}});
   return update::parse_sums(r.stdout_text);
 }
@@ -10465,6 +10528,31 @@ void report_refusal(Args& a, const std::string& why) {
   tell_daemon(a, "packages.failed", {{"package", subject}, {"why", why}, {"command", a.cmd->name}, {"from", started_from()}});
 }
 
+// list.changed: the rows of `paperboat list` are other ones than those last told, so every open app asks for them again.
+// Told at the end of a command that wrote something they are made of (list_touched()), a refused or failed one too, and
+// only when they differ: an index fetched again that is the same is no news.
+void report_list(Args& a) {
+  if (!g_list_touched) return;
+  std::ostringstream unsaid;  // what the list warns about isn't this command's to say
+  std::streambuf* const err = std::cerr.rdbuf(unsaid.rdbuf());
+  try {
+    ControlClient c(a.socket(), false);  // none runs: no app is listening
+    c.timeout(2000);
+    index_apps_read() = {};  // read before this command changed the indexes, maybe
+    const std::string now = std::to_string(std::hash<std::string>{}(list_rows().dump()));
+    const fs::path told = paths::home() / "cache" / "list.told";
+    std::ifstream in(told);
+    std::string last;
+    std::getline(in, last);
+    if (last != now) {
+      c.call("list.changed");
+      write_whole(told, now + "\n");
+    }
+  } catch (const std::exception&) {  // as tell_daemon: nothing changes for the command
+  }
+  std::cerr.rdbuf(err);
+}
+
 // Runs a command that can change packages and tells paperboatd what it did: packages.changed when the record differs
 // afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
 int with_report(Args& a, const Handler& run) {
@@ -10524,23 +10612,38 @@ struct Brought {
 Brought brought_by(const paperboat::hub::Listed& h) {
   const State s = load_all();
   const auto kinds = declared_kinds();
-  // what each hub's hub.toml [packages] asks for; one that can't be read asks for nothing
+  // what a hub's hub.toml [packages] asks for: nothing where there is none; thrown when it can't be read (#977)
   const auto asked_by = [](const std::string& folder) {
     std::set<std::string> names;
     try {
-      const toml::table t = toml::parse_file(hub_toml_path(fs::path(folder)).string());
+      const auto text = paperboat::hub::hub_text(folder);
+      if (!text) return names;
+      const toml::table t = toml::parse(*text);
       if (const auto* pk = t["packages"].as_table())
         for (const auto& [k, v] : *pk)
           if (k.str() != "inherit_user") names.insert(std::string(k.str()));
-    } catch (const std::exception&) {
+    } catch (const paperboat::hub::HubError& e) {
+      throw hub_unreadable(folder, e.reason);
+    } catch (const toml::parse_error& e) {
+      throw hub_unreadable(folder, std::string(e.description()));
     }
     return names;
   };
   std::map<std::string, std::string> others;  // package → another hub on the list that asks for it
-  for (const auto& o : paperboat::hub::listed_hubs())
-    if (folder_key(o.path) != folder_key(h.path))
+  std::string unread;                         // why another hub's can't be read: it may ask for any package, so none goes
+  for (const auto& o : paperboat::hub::listed_hubs()) {
+    if (folder_key(o.path) == folder_key(h.path)) continue;
+    try {
       for (const auto& name : asked_by(o.path)) others.emplace(name, o.name);
-  const auto wanted = asked_by(h.path);
+    } catch (const Failure& e) {
+      if (unread.empty()) unread = e.what();
+    }
+  }
+  std::set<std::string> wanted;
+  try {
+    wanted = asked_by(h.path);
+  } catch (const Failure&) {  // its own: what it brought is in the record
+  }
   Brought out;
   std::map<std::string, const toml::table*> go;
   for (const auto& r : s.packages) {
@@ -10549,7 +10652,7 @@ Brought brought_by(const paperboat::hub::Listed& h) {
     if (!mine && !wanted.contains(name)) continue;
     const std::string why = !pin.empty()            ? "it comes with " + app_label(pin)
                             : others.contains(name) ? others.at(name) + " asks for it too"
-                            : mine                  ? ""
+                            : mine                  ? unread
                             : !from.empty()         ? "it came from " + r["hub_name"].value_or(std::string())
                                                     : "you installed it yourself";
     if (why.empty()) go.emplace(name, &r);
@@ -10978,11 +11081,19 @@ int main(int argc, char** argv) {
       return paperboat_help(a);
     }
     refuse_unknown_flags(a);
+    const struct Telling {
+      Args& a;
+      ~Telling() { report_list(a); }
+    } telling{a};
     if (const auto offered = component_package_offer(a)) return *offered;
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);
+  } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one
+    std::signal(i.signal, SIG_DFL);
+    std::raise(i.signal);
+    return 128 + i.signal;
   } catch (const Failure& f) {
     if (a.json_out) {
       json e = f.extra;

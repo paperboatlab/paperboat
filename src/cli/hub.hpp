@@ -61,7 +61,7 @@ struct OverviewStats {
 struct HubError : std::runtime_error {
   int code;
   json extra;  // what --json adds to {"error": …}: {"missing": true}, {"notHub": true}, {"problem": "…"}
-  std::string reason;  // of a write that failed (write_file): why, without the file's name
+  std::string reason;  // of a write that failed (write_file) or a hub.toml that can't be read (hub_text): why, without the file's name
   explicit HubError(const std::string& msg, int c = 1, json x = json::object()) : std::runtime_error(msg), code(c), extra(std::move(x)) {}
 };
 // A write that found no room: a history is still made without its lock, and a failed restore says so.
@@ -130,6 +130,11 @@ std::string dump_json(const json& j, int indent = 2);
 // This machine's name in the files only it writes (its log, its history bundle).
 std::string machine_name();
 
+// The text of the hub.toml in `root`, in three answers (paperboat#751): the text; nothing, when it isn't there (`root` is no hub);
+// a HubError naming the file and why, when it is there and can't be read or is empty (a drive that hasn't loaded it yet). A
+// folder with such a file is never "no hub", and nothing is written over it.
+std::optional<std::string> hub_text(const fs::path& root);
+
 // Whether `id` is what a hub's id is: letters, digits, `_` and `-`, up to 64. It becomes a folder under <home>/hubs/ and a Git directory.
 bool valid_hub_id(const std::string& id);
 
@@ -149,6 +154,9 @@ std::string classify_category(const std::string& posix_rel);
 // Whether a hub's disk takes `A` and `a` for one name, as a Mac's does: its settings are there by another name, too. Git finds it out
 // the same way.
 bool folds(const fs::path& root);
+// Those of the hub's `files` that have another name by now on such a disk (`tank.md`, renamed `Tank.md`; or a folder one is in), which
+// still finds them by the old one.
+std::vector<std::string> other_case(const fs::path& root, const std::vector<std::string>& files);
 // What leaves a path out by a hub's `ignore` (Git-style patterns, Malachite's ignoreTest rules): the highest folder above it that is
 // left out, or the path itself; "" when nothing does. The patterns are read once, for any number of paths. `folding`: in either case.
 std::function<std::string(const std::string& posix_rel, bool is_dir)> left_out(const std::string& patterns, bool folding);

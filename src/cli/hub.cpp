@@ -419,11 +419,9 @@ std::map<std::string, std::string> top_level_keys(const std::string& text) {
 
 std::optional<HubConfig> peek_hub(const fs::path& root) {
   const fs::path file = config_path(root);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) return std::nullopt;
-  std::ifstream in(file, std::ios::binary);
-  if (!in) throw HubError("can't read " + file.string() + ": " + plain_errno(errno), 2);
-  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const auto read = hub_text(root);
+  if (!read) return std::nullopt;
+  const std::string& text = *read;
   HubConfig c;
   const auto keep_of = [](const std::string& k) { return k == "90d" || k == "1y" || k == "always" ? k : std::string(kDefaultKeep); };
   try {
@@ -1479,7 +1477,11 @@ bool settle_move(const json& n) {
     return true;
   }
   if (now == to) {
-    const auto other = peek_hub(from);
+    std::optional<HubConfig> other;
+    try {
+      other = peek_hub(from);
+    } catch (const HubError&) {  // it can't be told: looked at by hand
+    }
     if (is_there(from) && (!other || other->id == hub_id)) look(from, "is its old folder, or what is left of it");
     return true;
   }
@@ -1544,6 +1546,28 @@ bool folds(const fs::path& root) {
   return fs::exists(root / ".paperboat" / "HUB.TOML", ec);
 }
 
+std::vector<std::string> other_case(const fs::path& root, const std::vector<std::string>& files) {
+  std::map<std::string, std::optional<std::set<std::string>>> folders;  // the names in each, read once; none: it can't be read
+  const std::function<bool(const std::string&)> has = [&](const std::string& rel) {
+    const std::size_t cut = rel.rfind('/');
+    const std::string dir = cut == std::string::npos ? "" : rel.substr(0, cut);
+    if (!dir.empty() && !has(dir)) return false;
+    const auto [names, fresh] = folders.try_emplace(dir);
+    if (fresh) {
+      std::error_code failed;
+      std::set<std::string> read;
+      for (fs::directory_iterator it(root / dir, failed), end; !failed && it != end; it.increment(failed)) read.insert(composed(it->path().filename().string()));
+      if (!failed) names->second = std::move(read);
+    }
+    return !names->second || names->second->contains(composed(cut == std::string::npos ? rel : rel.substr(cut + 1)));
+  };
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (const auto& f : files)
+    if (!has(f) && fs::exists(fs::symlink_status(root / f, ec))) out.push_back(f);  // one that is gone has no name
+  return out;
+}
+
 std::function<std::string(const std::string&, bool)> left_out(const std::string& patterns, bool folding) {
   return [rules = compile_ignore(patterns, folding)](const std::string& rel, bool is_dir) { return ignored_by(rules, rel, is_dir); };
 }
@@ -1584,6 +1608,30 @@ std::string place_of(const std::string& path) {
   if (l.find("/google drive") != std::string::npos || l.find("/googledrive") != std::string::npos || l.find("/my drive") != std::string::npos)
     return "google-drive";
   return "local";
+}
+
+std::optional<std::string> hub_text(const fs::path& root) {
+  const fs::path file = config_path(root);
+  const auto unread = [&](const std::string& why) {
+    HubError e("can't read " + file.string() + ": " + why, 2);
+    e.reason = why;
+    return e;
+  };
+  std::error_code ec;
+  const fs::file_status is = fs::status(file, ec);
+  if (is.type() == fs::file_type::not_found) return std::nullopt;
+  if (ec) throw unread(plain_errno(ec.value()));  // .paperboat/ itself may be closed: what is in it isn't known
+  if (!fs::is_regular_file(is)) throw unread("it isn't a file");
+  std::string text;
+  try {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) throw unread(plain_errno(errno));
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  } catch (const std::ios_base::failure&) {  // the drive fails as it is read
+    throw unread(plain_errno(errno));
+  }
+  if (trimmed(text).empty()) throw unread("the file is empty");
+  return text;
 }
 
 bool valid_hub_id(const std::string& id) {
@@ -1817,7 +1865,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     if (!valid_hub_name(name))
       throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
     const fs::path dir = fs::weakly_canonical(fs::absolute(in_dir.empty() ? default_hub_folder(name) : in_dir));
-    if (fs::exists(config_path(dir))) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
+    if (hub_text(dir)) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
     not_example(dir);
     std::error_code ec;
     fs::create_directories(dir / kMetaDir, ec);

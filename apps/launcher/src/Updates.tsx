@@ -25,7 +25,7 @@ import {
   type Needs,
   updateLabel,
 } from './update.ts';
-import {HELP, cliHelp, news, toast} from './docs.ts';
+import {HELP, jobFailed, news, toast} from './docs.ts';
 import type {Looked, Seen} from './versionState.ts';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 
@@ -187,7 +187,7 @@ export function useUpdates({
       if (job.state === 'failed') {
         // a refused or dismissed password prompt changed nothing: a warning, not a failure
         if (job.extra?.cancelled) return void show({id, ...toast('launcher.msg.update-cancelled', {version: c.current})});
-        return void show({id, ...toast('launcher.msg.update-failed', {error: job.error ?? ''}), ...cliHelp(job)});
+        return void show({id, ...jobFailed('launcher.msg.update-failed', job)});
       }
       const r = job.result as Installed;
       if (!r.installed) return void show({id, ...news(checkWords(r))});
@@ -208,7 +208,7 @@ export function useUpdates({
   const updateCli = useCallback(async () => {
     const job = await look();
     if (job.state === 'failed')
-      return void show({...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
+      return void show({...jobFailed('launcher.msg.update-check-failed', {...job, error: checkError(job.error)})});
     const c = job.result as Check;
     if (checkOffer(c) && c.installable) void install(c);
     else
@@ -241,7 +241,7 @@ export function useUpdates({
       if (mode === 'quiet') return;
       if (job.state === 'failed') {
         if (!manual) return;
-        show({id, ...toast('launcher.msg.update-check-failed', {error: checkError(job.error)}), ...cliHelp(job)});
+        show({id, ...jobFailed('launcher.msg.update-check-failed', {...job, error: checkError(job.error)})});
         // a restart that waits needs no network: offered beside the failure, in a toast of its own (pb#687)
         note.current = undefined;
         return void (await noticeInstalled(true));
