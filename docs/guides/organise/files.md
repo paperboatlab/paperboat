@@ -1,37 +1,51 @@
 # Manage files
 
+The panel **Files** at the left shows the folder or hub as a tree. You make, rename, move and delete files there without leaving the app, and you can take back every step. Julix, Malachite and Articula have it. Simplicial shows the same tree in a card, to open files only.
+
 > [!note] Picture: paperboat-files-tree
 > **Shows:** the Files panel after a file was moved, with the notification that can undo it.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; the file `step.csv` just dragged into `arm-motor`; the menu of the row `design.jl` open.
+> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; the folder `data` open; the file `gains.toml` just dragged into `data`; the menu of the row `design.jl` open.
 > **Place:** here. Also in reference/interface.md, section *Files*, with the same caption.
 > **Crop:** the Files panel with the menu, and the notification.
-> **Alt:** The tree of files in Julix with the menu of one file: Open, Rename, Copy path and Move to trash.
-> **Caption:** Right-click a row for what you can do with it.
+> **Alt:** The tree of files in Julix with the menu of one file, and a notification that says where a file went.
+> **Caption:** Right-click a row for what you can do with it. The notification takes the last step back.
 
-## Steps
+## Look at files
 
-1. Press {kbd}`Ctrl Shift E` to show Files and put the keyboard there.
-2. Use **New folder** or the new-file key in the head.
-3. Press {kbd}`F2` to rename the row.
-4. Drag a row onto a folder to move it.
-5. Press {kbd}`Del` to move it to the trash.
+A click opens a file to look at it. The next file you click takes its place, so that ten files don't leave ten tabs. A double click keeps the file open. {kbd}`Ctrl Shift E` shows the panel and puts the keyboard into it: {kbd}`↑` and {kbd}`↓` go through the rows, {kbd}`→` and {kbd}`←` open and close a folder, and {kbd}`Enter` opens the file.
 
-## What you see when it worked
+## Make a file or a folder
 
-The tree shows the change, and a notification offers **Undo**.
+The two keys at the top of the panel make a new file, of the kind the app works with, and a new folder. For a file inside a folder, right-click the folder and choose **New script here**, or what the app calls it.
 
-## Variations
+## Rename, move and delete
 
-- **Undo.** {kbd}`Ctrl Z` in the tree undoes the last file step, up to 50 steps; {kbd}`Ctrl Shift Z` redoes it.
-- **Choose several** with {kbd}`Ctrl` click, {kbd}`Shift` click, {kbd}`Space` or {kbd}`Ctrl A`, then choose **Make a package from these…**.
-- **The row's menu** (right click) has **Open**, **Rename…**, **Copy path** and **Move to trash**.
-- **Simplicial** shows files in a card over the canvas; create, rename and delete them in another app or your file manager.
+| To | Do this |
+| --- | --- |
+| Rename | Press {kbd}`F2` on the row, or right-click it and choose **Rename…** |
+| Move | Drag the row onto a folder |
+| Copy its path | Right-click and choose **Copy path** |
+| Delete | Press {kbd}`Del`, or choose **Move to trash** in the row's menu |
 
-## If it doesn't work
+Nothing asks whether you are sure, because nothing is lost. Drag `gains.toml` onto the folder `data`, and a notification says what happened: *Moved gains.toml to data/*. Press **Undo** on it, and the file is back.
 
-- In an example, which is read-only, the tree only opens files and copies paths.
-- Undo checks the disk first. If something is in the way, it says what and changes nothing.
+{kbd}`Ctrl Z` does the same while the keyboard is in the tree, for the last 50 steps, one after the other. {kbd}`Ctrl Shift Z` does a step again. In the editor, {kbd}`Ctrl Z` belongs to your text.
+
+What you deleted longer ago is in the trash: [[guides/organise/trash|Get back what you deleted]].
+
+## Work on several files at once
+
+Hold {kbd}`Ctrl` and click to choose files one by one, or {kbd}`Shift` to take all files up to the one you click. Then drag them together, or right-click one of them: the menu speaks of all of them, such as **Move 2 items to trash**. **Make a package from these…** turns them into a [[guides/packages/make|package]].
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| Undo says that something is in the way | A new file has the old name. Rename it, then press {kbd}`Ctrl Z` again. |
+| The menu has only **Open** and **Copy path** | You are in an example, which can't be changed. **Copy to a folder…** makes a copy that can. |
+| A model in Articula doesn't move by dragging | In Articula the tree shows Modelica classes. They move into a package, and a plain folder isn't one. |
 
 ## See also
 
-- [The window: Files](../../reference/interface.md#files)
+- **Topics:** [[guides/organise/trash|Get back what you deleted]], [[guides/hubs/history|Go back to an earlier version]], [[guides/organise/switch-app|Switch to another app]]
+- **Reference:** [[reference/interface#files|The Files panel]], [[reference/shortcuts|Keyboard shortcuts]]

@@ -1,38 +1,65 @@
 # Take a screenshot
 
-Take a picture of an app window, mark it up and copy or save it.
+Every app, and the Launcher, can take a picture of its own window, for a report or a question to a colleague. You put numbers, arrows and boxes on it, copy it or save it, and take the same picture again later with the marks in place.
+
+## Copy the window
+
+For a picture without marks, press {kbd}`Ctrl K`, type `screenshot` and choose **Screenshot the window to the clipboard**. Paste it wherever you need it. The picture leaves out notifications and the pointer.
+
+## Take a picture and mark it
+
+Choose {menu}`View > Screenshot and annotate…`, or the same command after {kbd}`Ctrl K`. Say what you want and press **Capture**:
+
+| Choice | What it decides |
+| --- | --- |
+| **What** | The window, one panel that you click, or a region that you draw |
+| **Theme** | As the window is now, the other theme, or both, for a document with a light and a dark version |
+| **Size** | The size of your window, or 1440 × 900 |
+| **Leave out** | Notifications, the pointer and this dialog |
+
+The picture opens in a window of its own.
 
 > [!note] Picture: paperboat-screenshot-annotate-window
 > **Shows:** the annotate window with a few marks.
-> **State:** as above, the window captured; a number on the run key, a number on the figure, and an arrow with a text at the fitted curve.
+> **State:** the hub **Furuta Lab** open in Julix with `design.jl` run; the window captured; a number on the key that runs the script, a number on the figure, and an arrow with a text at the curve of the controller.
 > **Labels:** 1 the tools, 2 the list of marks, 3 Retake, 4 Copy, 5 Save….
 > **Crop:** the whole window.
 > **Alt:** The annotate window with a picture of Julix, two numbers and an arrow with a text.
-> **Caption:** Marks stick to the part they are on, so the picture can be taken again later.
+> **Caption:** Choose a tool and draw on the picture. The list at the right has every mark.
 
-## Steps
+Pick a tool by its key or its letter, then click or drag on the picture:
 
-1. Press {kbd}`Ctrl K` and choose **Screenshot and annotate…**.
-2. Choose **What** (the window, a panel or a region), **Theme** (light, dark or both), **Size** and **Leave out**, then press **Capture**.
-3. If a browser asks, allow it to share the tab.
-4. Choose a tool: **Number** ({kbd}`N`), **Letter** ({kbd}`L`), **Arrow** ({kbd}`A`), **Box** ({kbd}`B`), **Text** ({kbd}`T`), **Focus** ({kbd}`F`), **Redact** ({kbd}`R`), **Crop** ({kbd}`C`) or **Pen** ({kbd}`P`).
-5. Hold {kbd}`Ctrl` ({kbd}`⌘` on a Mac) and click a part of the window to put the mark on it. A click or drag without it places the mark by hand.
-6. Press **Copy** ({kbd}`Ctrl C`) or **Save…** ({kbd}`Ctrl S`).
+| Tool | What it does |
+| --- | --- |
+| **Number** {kbd}`N`, **Letter** {kbd}`L` | Puts the next number or letter where you click |
+| **Arrow** {kbd}`A` | Drag from the start to the point |
+| **Text** {kbd}`T` | Writes a few words where you click |
+| **Box** {kbd}`B` | Drag a frame around something |
+| **Focus** {kbd}`F` | Dims everything outside the area you drag |
+| **Redact** {kbd}`R` | Covers an area, such as a name |
+| **Pen** {kbd}`P` | Draws by hand |
+| **Crop** {kbd}`C` | Cuts the picture |
 
-## What you see when it worked
+{kbd}`V` selects a mark, to move it or to delete it with {kbd}`Del`. {kbd}`Ctrl Z` takes back the last change.
 
-The picture is on the clipboard, or in `screenshots/` of the open folder with a scene file beside it.
+Boxes, focus areas, redactions and the crop can hold on to a part of the window. Hold {kbd}`Ctrl` and point at the picture: the part under the pointer shows its outline, and a click takes it, with exact edges.
 
-## Variations
+## Copy or save it
 
-- **Quick copy.** Choose **Screenshot the window to the clipboard**: no dialog.
-- **Retake.** **Retake the last screenshot** captures again and puts each mark back on its part.
-- **In the Launcher** the same commands work, but there is no folder, so only **Copy** works.
+**Copy** ({kbd}`Ctrl C`) puts the picture with its marks on the clipboard. **Save…** ({kbd}`Ctrl S`) writes it into the folder `screenshots` of your project, as WebP or PNG. Beside it goes a small text file, the *scene*, which remembers the marks.
 
-## If it doesn't work
+## Take it again
 
-**Save…** is greyed with no folder open and in an example. Retake shows a mark whose part is gone dashed; place it on a part, keep it or delete it before you save.
+When the window has changed, choose **Retake the last screenshot** in the **View** menu, or press **Retake**. The window is captured anew with the same choices, and every mark that holds on to a part follows it, also when the part has moved. A mark whose part is gone waits with a dashed outline until you place it again.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| The browser asks what to share | In a browser tab a page may see itself only after you agree, each time. Choose this tab. |
+| **Save…** is grey | No folder is open, or you are in an example or in the Launcher. **Copy** works there. |
 
 ## See also
 
-- [Screenshots](../../reference/screenshots.md)
+- **Topics:** [[guides/organise/files|Manage files]], [Add pictures to a note](pb:malachite/guides/write/add-pictures-and-files)
+- **Reference:** [[reference/screenshots|Screenshots]]
