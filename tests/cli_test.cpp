@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <random>
 #include <regex>
@@ -1971,6 +1972,68 @@ TEST_CASE("runtime prune says why each thing goes", "[cli]") {
 
   OldDaemon before(true);  // one that still runs after an upgrade, and says no reason
   CHECK(cli({"runtime", "prune", "--dry-run"}).stdout_text == "would remove /v (/p is gone)\n");
+  fs::remove_all(kHome);
+}
+
+// commands.toml says which flags a command takes; any other is refused before anything is done.
+TEST_CASE("a mistyped --dry-run is refused and changes nothing (pb#684)", "[cli]") {
+  fs::remove_all(kHome);
+  // it names the flag that was meant, and the module it would have removed is still there
+  const fs::path module = kHome / "cache" / "modules" / "1" / "x" / (std::string(64, 'a') + ".cwasm");
+  fs::create_directories(module.parent_path());
+  std::ofstream(module) << "old";
+  fs::last_write_time(module, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+  const auto r = cli({"runtime", "prune", "--dryrun"}, {}, {{"PAPERBOAT_BACKENDS", "native"}});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("runtime prune doesn't take --dryrun, so nothing was done; the nearest it takes is --dry-run"));
+  CHECK(fs::exists(module));
+  const auto j = json::parse(cli({"package", "install", "optimization", "--dryrun", "--json"}).stdout_text);
+  CHECK(j["msg"] == "paperboat.msg.unknown-flag");
+  CHECK_THAT(j["error"].get<std::string>(), ContainsSubstring("--dry-run"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("every command refuses a flag it doesn't take, and takes those our callers pass (pb#684)", "[cli]") {
+  fs::remove_all(kHome);
+  const auto words = [](const std::string& line) {
+    std::istringstream in(line);
+    return std::vector<std::string>{std::istream_iterator<std::string>(in), {}};
+  };
+  // The flag refused is the one added here, which sorts after every other of the line. REQUIRE: a line that isn't refused
+  // runs (`update --install --yes`), so the first ends the test, and none reaches GitHub.
+  const auto refused = [&](const std::string& line) {
+    auto args = words(line);
+    args.push_back("--zz-unknown");
+    const auto r = cli(args, {}, {{"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_LAUNCHER", "/bin/true"}, {"PAPERBOAT_BACKENDS", "native"}});
+    INFO(line << ": " << r.stdout_text << r.stderr_text);
+    REQUIRE_THAT(r.stderr_text, ContainsSubstring(" doesn't take --zz-unknown, so nothing was done"));
+    REQUIRE(r.exit_code == 2);
+  };
+  const auto registry = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/src/cli/commands.toml");
+  for (const auto& node : *registry["command"].as_array()) {
+    const toml::table& c = *node.as_table();
+    if (!c["tui"].value_or(false)) refused(c["name"].value_or(std::string()));
+  }
+
+  // what our own callers pass is taken: the Launcher and the terminal UI, the shared hub's server, the apps and their
+  // journeys, the packages' scripts and desktop entries
+  for (const char* line : {"app list --refresh", "app open demo --start", "app open demo folder --no-open", "app install demo --from folder",
+                           "app uninstall --all", "session stop --all", "example list --app demo --index", "example open x --to folder --no-open",
+                           "example copy x --to folder --open", "runtime ps --hub hub", "runtime prune --dry-run", "package status --hub hub",
+                           "package install x --hub hub --dry-run", "package install --from folder --replace", "package add julia X --yes",
+                           "package make x a.jl --to folder --license MIT --dry-run", "package make x a.jl --hub hub", "package pack --to folder",
+                           "package check --needs {}", "package doctor --fix", "index add x folder --key k", "hub remove hub --dry-run --yes",
+                           "update --check", "update --install --yes", "daemon stop --if-idle --socket s", "launcher --page runtimes --runtime julia",
+                           "launcher --hubs"})
+    refused(line);
+  // and what a command reads though its usage doesn't show it
+  for (const char* line : {"app open demo --port 1", "example open x --port 1", "example copy x --to folder --no-open --port 1", "session logs s --tail 5",
+                           "runtime logs i --tail 5", "runtime pull julia --backend native", "module build folder --backend native",
+                           "package list julia --backend native", "package add julia X --name x --backend native --pre --replace --accept-rewrite",
+                           "package remove x --backend native", "package install x --backend native", "package update x --backend native",
+                           "package check --needs {} --hub hub", "addon add julia-package X --backend native --pre --replace --accept-rewrite",
+                           "addon remove julia-package X --backend native"})
+    refused(line);
   fs::remove_all(kHome);
 }
 

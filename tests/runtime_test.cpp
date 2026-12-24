@@ -1585,7 +1585,8 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   auto r = pb({"addon", "add", "python-package", "pbdep"});
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  r = pb({"addon", "list", "python-package", "--json"});
+  // addon list reads the CLI's own note, through no runtime: it takes no --backend
+  r = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "list", "python-package", "--json"}, {}, home, 30s);
   REQUIRE(r.ok());
   const json rows = json::parse(r.stdout_text);
   REQUIRE(rows.size() == 1);

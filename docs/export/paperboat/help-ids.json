@@ -34,6 +34,11 @@
       "title": "which {what}? paperboat {command} {args}"
     },
     {
+      "id": "paperboat.msg.unknown-flag",
+      "kind": "message",
+      "title": "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}"
+    },
+    {
       "id": "paperboat.msg.usage",
       "kind": "message",
       "title": "usage: paperboat {command} {args}"
