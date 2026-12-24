@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What a .pbr is for the desktop (the Launcher's entry opens it): its type, as Paperboat's results service names it,
+     and the Launcher's icon. The rpm and deb put this in /usr/share/mime/packages. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.paperboat.pbr">
+    <comment>Paperboat results</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.pbr"/>
+    <icon name="paperboat-launcher"/>
+  </mime-type>
+</mime-info>
