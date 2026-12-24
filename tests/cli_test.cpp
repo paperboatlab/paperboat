@@ -12479,6 +12479,72 @@ TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, 
   fs::remove_all(kHome);
 }
 
+TEST_CASE("paperboat list --guest: what somebody who works in a shared hub may be told of", "[cli][list]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path own = index_folder("own"), mine = index_folder("mine"), data = list_data(own);
+  kit_entry(own, "grip", "1.0.0");  // installed from Paperboat's index; the next two are only in an index
+  list_entry(own, "arm", "1.0.0", git_addon("toolkit", "arm", "provides = [\"lqr\"]\n"));
+  list_entry(mine, "bench", "1.0.0", git_addon("toolkit", "bench"));
+  list_entry(own, "sums", "1.0.0", git_addon("toolkit", "blocks", "provides = [\"add\"]\n"));  // brings what the host has of their own
+  keep_kit("grip", "1.0.0");
+  REQUIRE(cli({"index", "add", "mine", mine.string()}, data).ok());
+  REQUIRE(cli({"package", "install", "grip"}, data).ok());
+  const fs::path lab = package_folder("lab", kKit + kRuntime + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n");
+  example_in(lab, "pole", "Pole on a cart");
+  REQUIRE(cli({"package", "install", "--from", lab.string()}, data).ok());
+  const auto shared = [&](const std::string& folder, const std::string& name) {
+    const fs::path hub = a_hub(folder), pkg = hub / "packages" / name;
+    put(pkg / "paperboat-package.toml", "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"1.0.0\"\n" + example_addon("rail"));
+    example_in(pkg, "rail", "Rail");
+    const auto r = cli({"package", "install", "--from", pkg.string(), "--hub", hub.string()}, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return hub;
+  };
+  const fs::path hub = shared("hub-a", "rig"), other = shared("hub-b", "rope");
+  const auto told = [&](const std::string& folder) {
+    const auto r = cli({"list", "--guest", folder, "--json"}, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+
+  const json all = rows_of(data), rows = told(hub.string());
+  const std::set<std::string> host = ids_of(all), everyones = {"package:grip", "package:arm", "block:arm/lqr"};
+  for (const char* id : {"runtime:tinyrt", "demo-kit:lab/kit-a", "block:lab/sum", "example:lab/pole", "package:bench", "example:rig/rail", "example:rope/rail", "package:sums", "block:sums/add"}) {
+    INFO(id);
+    CHECK_FALSE(row_of(all, id).is_null());
+  }
+  const auto and_of = [&](std::set<std::string> more) { return more.insert(everyones.begin(), everyones.end()), more; };
+  CHECK(ids_of(rows) == and_of({"example:rig/rail"}));
+  CHECK(ids_of(told(other.string())) == and_of({"example:rope/rail"}));
+  CHECK(ids_of(told("")) == everyones);  // a share of no hub
+  CHECK(row_of(rows, "runtime:tinyrt").is_null());
+  CHECK_FALSE(row_of(rows, "runtime:python").is_null());
+  CHECK(row_of(rows, "package:arm")["installed"] == false);
+  // as the host's own row, without where it is from
+  for (const json& row : rows) {
+    json its = row_of(all, row["id"].get<std::string>());
+    CHECK(its.erase("from") == 1);
+    its.erase("hub");
+    CHECK(row == its);
+  }
+  for (const std::string& word : {kHome.string(), fs::canonical(kHome).string(), std::string("\"lab\""), std::string("lab/"), std::string("tinyrt"), std::string("bench")}) {
+    INFO(word);
+    CHECK(rows.dump().find(word) == std::string::npos);
+  }
+  // the hub reached through a link, as a Mac's folder for temporary files is
+  fs::create_directory_symlink(hub, kHome / "linked");
+  CHECK(told((kHome / "linked").string()) == rows);
+
+  const auto gone = cli({"list", "--guest", (kHome / "gone").string(), "--json"}, data);
+  CHECK(gone.exit_code == 2);
+  CHECK(gone.stdout_text.find("package:grip") == std::string::npos);
+  for (const char* name : {"lab", "rig", "rope"}) REQUIRE(cli({"package", "remove", name}, data).ok());  // their examples are read-only
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("paperboat list: the network is never asked, however old the copies are, or with none", "[cli][list]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), remote = index_folder("remote");

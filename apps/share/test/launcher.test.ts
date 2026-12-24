@@ -8,7 +8,7 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {dirname, join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
-import {guestAnswers, toGuestList} from '../src/guest.ts';
+import {guestAnswers} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
@@ -122,20 +122,12 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
                 {id: 'l2', runtime: 'julia@1.11', project: '/other/hub', deps: '/other/deps', state: 'running'},
               ];
             if (key === 'about') return {paperboat: '0.11.0', home: '/home/secret', apps: [], toolkits: [{name: 'mine', version: '1'}]};
-            if (key === 'list')
+            if (key === `list --guest ${root}`)
               return [
-                {id: 'package:kit', kind: 'package', label: 'Kit', description: '', alias: [], installed: true, from: 'paperboat'},
-                {id: 'runtime:julia', kind: 'runtime', label: 'Julia', installed: true, from: 'paperboat'},
-                {id: 'package:p1', kind: 'package', label: 'P1', package: 'p1', installed: true, from: 'hub', hub: root},
-                {
-                  id: 'package:mine',
-                  kind: 'package',
-                  label: '/home/secret/mine',
-                  description: '',
-                  alias: [],
-                  installed: true,
-                  from: 'yours',
-                },
+                {id: 'package:kit', kind: 'package', label: 'Kit', description: '', alias: [], installed: true},
+                {id: 'runtime:julia', kind: 'runtime', label: 'Julia', installed: true},
+                {id: 'package:p1', kind: 'package', label: 'P1', package: 'p1', installed: true},
+                {id: 'package:not-here', kind: 'package', label: 'Not here', package: 'not-here', installed: false},
               ];
             return [];
           },
@@ -391,77 +383,22 @@ test('toGuestOverview keeps the whitelisted fields and nothing else', () => {
   assert.equal(toGuestOverview({id: 'x'}, 'Lab'), null);
 });
 
-test('toGuestList: what the server has of Paperboat and of this hub, field by field; nothing of the host, another hub or an unknown source', t => {
-  const hub = mkdtempSync(join(tmpdir(), 'pb-share-list-'));
-  t.after(() => rmSync(hub, {recursive: true, force: true}));
-  mkdirSync(join(hub, 'other'));
-  const row = (id: string, more = {}) => ({
-    id,
-    kind: 'package',
-    label: id,
-    description: 'd',
-    alias: ['w'],
-    installed: true,
-    from: 'paperboat',
-    ...more,
-  });
-  const rows = toGuestList(
-    [
-      row('package:kit', {
-        package: 'kit',
-        path: '/srv/ada/kit',
-        version: '1.0.0',
-        index: 'lab',
-        source: 'index:lab kit@1.0.0',
-        new_field: {path: '/srv'},
-      }),
-      row('solid.pad', {kind: 'action', on: ['face', 7], app: 'solid', alias: ['pull', {x: 1}]}),
-      row('package:rig', {from: 'hub', hub: join(hub, 'other', '..'), package: 'rig'}),
-      row('package:not-here', {installed: false}),
-      row('package:maybe', {installed: 'true'}),
-      row('package:mine', {from: 'yours'}),
-      row('package:another-hub', {from: 'hub', hub: join(hub, 'other')}),
-      row('package:hub-gone', {from: 'hub', hub: '/no/such/hub'}),
-      row('package:no-hub', {from: 'hub'}),
-      row('package:no-source', {from: undefined}),
-      null,
-      'text',
-    ],
-    hub,
-  );
-  const guest = (id: string, more = {}) => ({
-    id,
-    kind: 'package',
-    label: id,
-    description: 'd',
-    alias: ['w'],
-    on: [],
-    app: '',
-    package: '',
-    installed: true,
-    ...more,
-  });
-  assert.deepEqual(rows, [
-    guest('package:kit', {package: 'kit'}),
-    guest('solid.pad', {kind: 'action', on: ['face'], app: 'solid', alias: ['pull']}),
-    guest('package:rig', {package: 'rig'}),
-  ]);
-  assert.deepEqual(toGuestList([row('package:rig', {from: 'hub', hub})]), [], 'a share with no folder has no packages of its own');
-  assert.deepEqual(toGuestList({error: 'no'}, hub), []);
-});
-
-test("every answer names only what the host's list lets a guest know, field by field", () => {
+test("every answer names only what the guest's list has, field by field", () => {
   const hub = '/srv/ada/furuta';
-  const row = (id: string, more = {}) => ({id, kind: id.split(':')[0], label: id, installed: true, from: 'paperboat', ...more});
+  const row = (id: string, more = {}) => ({id, kind: id.split(':')[0], label: id, installed: true, ...more});
   const list = [
     row('app:solid', {package: 'solid'}),
     row('runtime:julia'),
-    row('runtime:labrt', {from: 'yours', package: 'thesis-tools'}),
     row('package:kit', {package: 'kit'}),
     row('example:kit/hello', {package: 'kit'}),
-    row('example:thesis-tools/pole', {from: 'yours', package: 'thesis-tools'}),
+    row('runtime:rust', {package: 'rust-rt', installed: false}),
   ];
   const guest = guestAnswers(list, [{name: 'malachite'}], hub);
+  assert.deepEqual(
+    guest.list.map(r => r.id),
+    ['app:solid', 'runtime:julia', 'package:kit', 'example:kit/hello'],
+    'a guest installs nothing',
+  );
   const here = {version: '1.0.0', from: '/srv/ada/checkout'};
 
   assert.deepEqual(

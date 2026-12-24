@@ -522,7 +522,8 @@ group = "Hubs"
 [[command]]
 id = "paperboat.list"
 name = "list"
-desc = "What a search finds: apps, packages, runtimes and examples, installed or not"
+args = "[--guest <hub folder>]"
+desc = "What a search finds: apps, packages, runtimes and examples, installed or not; --guest: what somebody in a shared hub may know of"
 group = "Paperboat"
 
 [[command]]

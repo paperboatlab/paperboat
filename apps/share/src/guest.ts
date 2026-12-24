@@ -1,6 +1,5 @@
-// What a guest of a shared hub is told of the computer that shares it: the one place that decides it. The host's list
-// (`paperboat list`) says where each thing is from; every other answer names only what that list lets a guest know.
-import {realpathSync} from 'node:fs';
+// What a guest of a shared hub is told of the computer that shares it. The command decides what they may know
+// (`paperboat list --guest <hub folder>`); every other answer names only what that list has.
 import {isPathWithinRoot} from '@paperboat/client';
 
 /** A row of the list as a guest gets it: something this server has, that a search can find. */
@@ -10,46 +9,12 @@ export interface GuestRow {
   label: string;
   description: string;
   alias: string[];
-  /** What has to be picked for it. */
-  on: string[];
-  /** The app it is of or opens in, and the package that brings it; "" when there is none. */
-  app: string;
-  package: string;
+  /** What has to be picked for it, when something has to be. */
+  on?: string[];
+  /** The app it is of or opens in, and the package that brings it. */
+  app?: string;
+  package?: string;
   installed: true;
-}
-
-const sameFolder = (a: unknown, b: string | undefined) => {
-  try {
-    return typeof a === 'string' && !!a && !!b && realpathSync(a) === realpathSync(b);
-  } catch {
-    return false; // one of them is gone
-  }
-};
-
-/**
- * What a guest is told of the host's list (`paperboat list --json`). A row is theirs to see when the server has the thing, and it
- * ships with Paperboat, comes from Paperboat's own index, or is one of the shared hub's own packages (in its folder, which the
- * guest sees anyway). What the host installed from a folder, a file, a repository, an index of their own or another hub is left
- * out, and so is a row that doesn't say where it is from. Each row is made field by field, so one the CLI grows later isn't
- * passed on by default.
- */
-export function toGuestList(raw: unknown, root?: string): GuestRow[] {
-  const text = (v: unknown) => (typeof v === 'string' ? v : '');
-  const texts = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
-  return (Array.isArray(raw) ? raw : [])
-    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
-    .filter(r => r.installed === true && (r.from === 'paperboat' || (r.from === 'hub' && sameFolder(r.hub, root))))
-    .map(r => ({
-      id: text(r.id),
-      kind: text(r.kind),
-      label: text(r.label),
-      description: text(r.description),
-      alias: texts(r.alias),
-      on: texts(r.on),
-      app: text(r.app),
-      package: text(r.package),
-      installed: true,
-    }));
 }
 
 type Row = Record<string, unknown>;
@@ -59,13 +24,13 @@ const rowsOf = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);
 const only = (r: Row, ...keys: string[]): Row => Object.fromEntries(keys.filter(k => r[k] !== undefined).map(k => [k, r[k]]));
 
 /**
- * The CLI's answers as a guest gets them. `list` is the host's `paperboat list --json` (null when it could not be read: a guest is
+ * The CLI's answers as a guest gets them. `list` is `paperboat list --guest <root>` (null when it could not be read: a guest is
  * then told of the shared apps alone), `served` the apps this hub is shared in, which a guest uses whatever they came from.
  */
 export function guestAnswers(list: unknown, served: readonly {name: string}[], root?: string) {
-  const known = toGuestList(list, root);
+  const known = rowsOf(list).filter(r => r.installed === true) as unknown as GuestRow[]; // a guest installs nothing
   const ids = new Set(known.map(r => r.id));
-  const packages = new Set(known.map(r => r.package).filter(Boolean));
+  const packages = new Set(known.map(r => r.package));
   const isServed = (name: unknown) => served.some(a => a.name === name);
   const app = (name: unknown) => isServed(name) || ids.has(`app:${name}`);
   const pkg = (name: unknown): name is string => typeof name === 'string' && packages.has(name);

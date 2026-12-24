@@ -442,6 +442,8 @@ An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<i
 | `app`, `package` | the app it is of or opens in, and the package that brings it |
 | `from` | `paperboat` (it ships with Paperboat, or comes from Paperboat's own index), `hub` (a hub's own package; `hub` is the hub's folder) or `yours` |
 
+`paperboat list --json --guest <hub folder>` gives the rows that somebody may be told of who works in that shared hub: what ships with Paperboat or is in Paperboat's own index, and what the hub's own packages bring. Everything else is of the person who shares the hub, and is left out: packages from a folder, a file, a repository, another index or another hub. A package of Paperboat's index that isn't installed is left out too when it would bring something the host has of their own by the same kind and name. The rows have no `from` and no `hub`. The share and the apps ask for this list and don't decide it again; an empty folder is for a share of no hub.
+
 **Signed indexes.** A signed index has two more files:
 
 - `SHA256SUMS`: one `<sha256>  <path>` line for `index.toml` and every entry;
