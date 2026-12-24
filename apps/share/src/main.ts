@@ -4,7 +4,6 @@ import {spawn, type ChildProcess} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync, realpathSync, rmSync} from 'node:fs';
-import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
@@ -14,16 +13,9 @@ import {makeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
 import {gateway} from './gateway.ts';
+import {freePorts} from './ports.ts';
 
 const host = '127.0.0.1';
-async function freePort() {
-  const listener = net.createServer().listen(0, host);
-  await once(listener, 'listening');
-  const address = listener.address() as net.AddressInfo;
-  listener.close();
-  await once(listener, 'close');
-  return address.port;
-}
 const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
 let articula: Articula | undefined;
@@ -117,8 +109,8 @@ async function start() {
   if (installed) julix = await startJulix(installed, root, hub.id, grant);
   const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
   const token = randomBytes(32).toString('hex');
-  const ports = {malachite: await freePort(), simplicial: await freePort()},
-    station = await freePort();
+  const [malachite, simplicial, station] = await freePorts(3, port);
+  const ports = {malachite, simplicial};
   const origin = 'http://' + host + ':' + port;
   const server = gateway(
     [
