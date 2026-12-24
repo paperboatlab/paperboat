@@ -17,6 +17,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -12688,7 +12689,7 @@ TEST_CASE("a network that answers nothing: a command with a copy uses it in seco
   CHECK(json::parse(examples.stdout_text)[0]["id"] == "optim/beam");
   CHECK(examples_took < std::chrono::seconds(10));
   CHECK(times(examples.stderr_text, "examples: using the copy from ") == 1);
-  CHECK(fs::last_write_time(kHome / "cache" / "examples") == at);  // still from when it is
+  CHECK((fs::last_write_time(kHome / "cache" / "examples") == at));  // still from when it is
   CHECK(server.asked > asked);
   asked = server.asked;
   CHECK_THAT(cli({"example", "list"}, data, env).stderr_text, ContainsSubstring("examples: using the copy from "));
@@ -12752,7 +12753,7 @@ TEST_CASE("Ctrl C while an index is fetched: no git and no folder is left, and t
     REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
   }
   const std::string path = std::getenv("PATH");
-  put(bin / "git", "#!/bin/sh\nfor a; do [ \"$a\" = clone ] && clone=1; last=$a; done\n[ -z \"$clone\" ] && PATH='" + path + "' exec git \"$@\"\nmkdir -p \"$last/packages\"\necho $$ > '" +
+  put(bin / "git", "#!/bin/sh\nfor a; do [ \"$a\" = clone ] && clone=1; last=$a; done\n[ -z \"$clone\" ] && { PATH='" + path + "'; export PATH; exec git \"$@\"; }\nmkdir -p \"$last/packages\"\necho $$ > '" +
                        clone.string() + ".t' && mv '" + clone.string() + ".t' '" + clone.string() + "'\nexec sleep 40\n");
   fs::permissions(bin / "git", fs::perms::owner_all);
   Beside search({"package", "search", "control"}, data, {{"PATH", bin.string() + ":" + path}});
