@@ -160,6 +160,23 @@ test.beforeAll(async () => {
           scrubRoots: [remoteHubRoot, home],
           runCli: async argv => {
             const key = argv.join(' ');
+            if (key === 'list') {
+              const row = (id: string, more: object) => ({
+                id,
+                kind: id.split(':')[0],
+                label: id,
+                installed: true,
+                from: 'paperboat',
+                ...more,
+              });
+              return [
+                row('app:malachite', {}),
+                row('app:simplicial', {}),
+                row('runtime:julia', {}),
+                row('package:srvpkg', {package: 'srvpkg', from: 'hub', hub: remoteHubRoot}),
+                row('package:hosts-own', {package: 'hosts-own', from: 'yours'}),
+              ];
+            }
             if (key === 'app list') {
               return [
                 {
@@ -220,6 +237,7 @@ test.beforeAll(async () => {
                     addons: [],
                     description: 'Server hub package',
                   },
+                  {name: 'hosts-own', version: '1.0.0', source: '/srv/hosts-own', installed: '2026-12-10', dependencies: {}, addons: []},
                 ],
                 loose: [],
                 waiting: [],
@@ -759,6 +777,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.packages-page').getByText(/read-only/i)).toHaveText('Remote hub packages (read-only)'); // said once
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
+  await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
 
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');

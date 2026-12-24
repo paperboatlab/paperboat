@@ -7,7 +7,6 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {
   discoverHubPstFiles,
-  isPathWithinRoot,
   mergeScopedStations,
   readHubOverviewFallback,
   sanitizeHostPaths,
@@ -16,6 +15,7 @@ import {
   type RawStation,
   type ScopedStation,
 } from '@paperboat/client';
+import {guestAnswers} from './guest.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,33 +43,47 @@ export interface LauncherCommandRule {
   remoteAllowed: boolean;
 }
 
-/** Strict allowlist of read-only hub-scoped commands that remote console/exec may run. */
+/**
+ * Strict allowlist of read-only hub-scoped commands that remote console/exec may run, each with what a guest gets of the CLI's
+ * answer (guest.ts).
+ */
 const ALLOWED_CONSOLE_COMMANDS: readonly {
   match: readonly string[];
   maxExtra: number;
   build: (extra: string[], root?: string) => string[];
+  answer: (guest: ReturnType<typeof guestAnswers>, raw: unknown, hubName: string) => unknown;
 }[] = [
-  {match: ['help'], maxExtra: 1, build: extra => ['help', ...extra]},
-  {match: ['about'], maxExtra: 0, build: () => ['about']},
-  {match: ['app', 'list'], maxExtra: 0, build: () => ['app', 'list']},
-  {match: ['station', 'list'], maxExtra: 0, build: () => ['station', 'list']},
-  {match: ['example', 'list'], maxExtra: 0, build: () => ['example', 'list']},
-  {match: ['runtime', 'list'], maxExtra: 0, build: () => ['runtime', 'list']},
-  {match: ['runtime', 'ps'], maxExtra: 0, build: (_e, root) => (root ? ['runtime', 'ps', '--hub', root] : ['runtime', 'ps'])},
+  // these commands, never the CLI's own help, which has the commands of the host's apps too: `raw` is the word asked for
+  {match: ['help'], maxExtra: 1, build: extra => ['help', ...extra], answer: (_g, raw) => helpFor(raw)},
+  {match: ['about'], maxExtra: 0, build: () => ['about'], answer: (guest, raw) => guest.about(raw)},
+  {match: ['app', 'list'], maxExtra: 0, build: () => ['app', 'list'], answer: (guest, raw) => guest.apps(raw)},
+  {match: ['station', 'list'], maxExtra: 0, build: () => ['station', 'list'], answer: (guest, raw) => guest.stations(raw)},
+  {match: ['example', 'list'], maxExtra: 0, build: () => ['example', 'list'], answer: (guest, raw) => guest.examples(raw)},
+  {match: ['runtime', 'list'], maxExtra: 0, build: () => ['runtime', 'list'], answer: (guest, raw) => guest.runtimes(raw)},
+  {
+    match: ['runtime', 'ps'],
+    maxExtra: 0,
+    build: (_e, root) => (root ? ['runtime', 'ps', '--hub', root] : ['runtime', 'ps']),
+    answer: (guest, raw) => guest.instances(raw),
+  },
   {
     match: ['package', 'status'],
     maxExtra: 0,
     build: (_e, root) => (root ? ['package', 'status', '--hub', root] : ['package', 'status']),
+    answer: (guest, raw) => guest.packages(raw),
   },
   {
     match: ['package', 'check'],
     maxExtra: 0,
     build: (_e, root) => (root ? ['package', 'check', root] : ['package', 'check']),
+    answer: (guest, raw) => guest.checks(raw),
   },
   {
     match: ['hub', 'show'],
     maxExtra: 0,
     build: (_e, root) => (root ? ['hub', 'show', root] : ['hub', 'show']),
+    // as the overview: the settings and what the hub holds, none of where it is
+    answer: (_g, raw, hubName) => toGuestOverview(raw, hubName) ?? {},
   },
 ];
 
@@ -128,6 +142,17 @@ const DEFAULT_REMOTE_COMMANDS: LauncherCommandRule[] = [
   },
   {id: 'hub.show', name: 'hub show', args: '', desc: 'Read-only overview of this hub', group: 'Hubs', remoteAllowed: true},
 ];
+
+const remoteHelp = () => DEFAULT_REMOTE_COMMANDS.map(c => ({...c, app: '', alias: [] as string[], tui: false}));
+
+/** `help`, `help about`, `help package`: those commands, or a refusal when a remote hub has none of that name. */
+function helpFor(word: unknown) {
+  const all = remoteHelp();
+  if (word === undefined) return all;
+  const said = all.find(c => c.name === word) ?? all.filter(c => c.name.split(' ')[0] === word);
+  if (Array.isArray(said) && !said.length) throw Error('no such command');
+  return said;
+}
 
 const CATEGORIES = ['notes', 'models', 'runs', 'media', 'others'] as const;
 const KEEPS = ['90d', '1y', 'always'] as const;
@@ -215,6 +240,11 @@ export function createLauncherService(
     return stdout.trim() ? JSON.parse(stdout) : null;
   };
 
+  /** The CLI's answer, or null when it gave none. */
+  const ask = (argv: string[]) => runCli(argv).catch(() => null);
+  /** What a guest may know now, read again for every answer: a package may have come or gone. */
+  const known = async () => guestAnswers(await ask(['list']), hub.apps, provider.root);
+
   return {
     async overview(_sessionHeaders: Record<string, string>) {
       if (provider.root) {
@@ -250,93 +280,79 @@ export function createLauncherService(
     },
 
     async apps() {
-      const rawApps = await runCli(['app', 'list']).catch(() => null);
-      const rawSessions = await runCli(['session', 'list']).catch(() => []);
-      // which apps the hub shares is known without `app list`: when that fails they are still named, only with less about each
-      const list = Array.isArray(rawApps)
-        ? rawApps
-        : hub.apps.map(({name, label}) => ({name, label, description: '', installed: {version: ''}, sessions: 0, runtimes: [], repo: ''}));
-      const apps = list.map(a => {
-        const entry = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
-        const name = String(entry.name ?? '');
-        const mounted = hub.apps.some(m => m.name === name);
-        const clean = {...entry};
-        delete clean.icon; // Never expose raw server filesystem path for icons.
-        if (clean.installed && typeof clean.installed === 'object') {
-          const inst = clean.installed as Record<string, unknown>;
-          clean.installed = {version: String(inst.version ?? ''), from: ''};
-        }
+      const [guest, rawApps, rawSessions] = await Promise.all([known(), ask(['app', 'list']), ask(['session', 'list'])]);
+      const sessions = guest.sessions(rawSessions).map(s => {
+        const name = String(s.app ?? '');
         return {
-          ...clean,
-          ...(mounted ? {launchUrl: `${hub.base}/${name}/`} : {}),
+          id: String(s.id ?? ''),
+          app: name,
+          project: '.',
+          port: 0,
+          pid: 0,
+          url: `${hub.base}/${name}/`,
+          log: '',
+          started: Number(s.started ?? 0),
         };
       });
-      const sessions = (Array.isArray(rawSessions) ? rawSessions : [])
-        .filter((s: {project?: string}) => Boolean(provider.root && s?.project && isPathWithinRoot(s.project, provider.root)))
-        .map((s: Record<string, unknown>) => {
-          const name = String(s.app ?? '');
-          return {
-            id: String(s.id ?? ''),
-            app: name,
-            project: '.',
-            port: 0,
-            pid: 0,
-            url: `${hub.base}/${name}/`,
-            log: '',
-            started: Number(s.started ?? 0),
-          };
-        });
+      // which apps the hub shares is known without `app list`: when that fails they are still named, only with less about each
+      const list = Array.isArray(rawApps)
+        ? guest.apps(rawApps)
+        : hub.apps.map(({name, label}) => ({name, label, description: '', installed: {version: '', from: ''}, runtimes: [], repo: ''}));
+      const apps = list.map((a: Record<string, unknown>) => ({
+        ...a,
+        sessions: sessions.filter(s => s.app === a.name).length,
+        ...(hub.apps.some(m => m.name === a.name) ? {launchUrl: `${hub.base}/${a.name}/`} : {}),
+      }));
       return scrub({hub: {id: hub.id, name: hub.name}, apps, sessions});
     },
 
     async stations() {
       if (provider.listStations) return scrub(await provider.listStations());
-      const base = (await runCli(['station', 'list']).catch(() => [])) as RawStation[];
+      const [guest, raw] = await Promise.all([known(), ask(['station', 'list'])]);
       const pstFiles = provider.root ? discoverHubPstFiles(provider.root, {includeAbsolutePath: false}) : [];
-      const stations = mergeScopedStations(Array.isArray(base) ? base : [], pstFiles, [], {hubActive: true, remote: true});
+      const base = guest.stations(raw) as unknown as RawStation[];
+      const stations = mergeScopedStations(base, pstFiles, [], {hubActive: true, remote: true});
       return scrub({hub: {id: hub.id, name: hub.name}, stations});
     },
 
     async packages() {
-      const statusArgs = provider.root ? ['package', 'status', '--hub', provider.root] : ['package', 'status'];
-      const status = await runCli(statusArgs).catch(() => ({packages: [], loose: [], waiting: [], kinds: []}));
-      const checks = provider.root ? await runCli(['package', 'check', provider.root]).catch(() => []) : [];
-      return scrub({hub: {id: hub.id, name: hub.name}, status, checks});
+      const [guest, status, checks] = await Promise.all([
+        known(),
+        ask(provider.root ? ['package', 'status', '--hub', provider.root] : ['package', 'status']),
+        provider.root ? ask(['package', 'check', provider.root]) : [],
+      ]);
+      return scrub({
+        hub: {id: hub.id, name: hub.name},
+        status: {hub: {id: hub.id, name: hub.name}, ...guest.packages(status)},
+        checks: guest.checks(checks),
+      });
+    },
+
+    async list() {
+      return scrub({rows: (await known()).list});
     },
 
     async runtimes() {
-      const catalog = await runCli(['runtime', 'list']).catch(() => ({runtimes: [], errors: [], backends: []}));
-      const allInstances = (await runCli(provider.root ? ['runtime', 'ps', '--hub', provider.root] : ['runtime', 'ps']).catch(
-        () => [],
-      )) as Record<string, unknown>[];
-      const filtered = (Array.isArray(allInstances) ? allInstances : []).filter(l => {
-        if (!provider.root) return false;
-        const proj = typeof l?.project === 'string' ? l.project : '';
-        return Boolean(proj && isPathWithinRoot(proj, provider.root));
-      });
-      const instances = filtered.map(l => ({
-        ...l,
-        project: '.',
-        ...(typeof l.deps === 'string' ? {deps: '<server>'} : {}),
-        ...(typeof l.work === 'string' ? {work: '<server>'} : {}),
-        ...(typeof l.ipc === 'string' ? {ipc: '<server>'} : {}),
-      }));
-      return scrub({hub: {id: hub.id, name: hub.name}, catalog, instances});
+      const [guest, catalog, instances] = await Promise.all([
+        known(),
+        ask(['runtime', 'list']),
+        ask(provider.root ? ['runtime', 'ps', '--hub', provider.root] : ['runtime', 'ps']),
+      ]);
+      return scrub({hub: {id: hub.id, name: hub.name}, catalog: guest.runtimes(catalog), instances: guest.instances(instances)});
     },
 
     async consoleCommands() {
-      return DEFAULT_REMOTE_COMMANDS.map(c => ({...c, app: '', alias: [] as string[], tui: false}));
+      return remoteHelp();
     },
 
     async consoleExec(body: unknown) {
       const rawArgv = body && typeof body === 'object' ? (body as {argv?: unknown}).argv : undefined;
       const argv = resolveAllowlistedArgv(rawArgv, provider.root);
       if (!argv) return {ok: false as const, status: 403, error: 'command is not allowed on a remote hub'};
+      const rule = ALLOWED_CONSOLE_COMMANDS.find(r => r.match.every((w, i) => argv[i] === w))!;
       try {
-        const result = await runCli(argv);
-        // `hub show` answers a guest as the overview does: the settings and what the hub holds, none of where it is
-        const answer = argv[0] === 'hub' && argv[1] === 'show' ? (toGuestOverview(result, hub.name) ?? {}) : result;
-        return {ok: true as const, argv: rawArgv, result: scrub(answer)};
+        const [guest, raw] = await Promise.all([known(), argv[0] === 'help' ? argv[1] : runCli(argv)]);
+        return {ok: true as const, argv: rawArgv, result: scrub(rule.answer(guest, raw, hub.name))};
       } catch {
         // not why: Node's words name the program's folder on this server, and the command's own may name the hub's (#752)
         return {ok: false as const, status: 500, error: `paperboat ${(rawArgv as string[]).join(' ')} failed on the server`};
