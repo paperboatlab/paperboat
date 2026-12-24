@@ -8216,6 +8216,87 @@ TEST_CASE("hub history waits for the lock Malachite's History holds, and takes o
   CHECK_FALSE(fs::exists(lock));
 }
 
+// Who wrote what in a shared hub is known to the Malachite that shares it alone: a restore has it make their versions first
+// (malachite#687). A stand-in for its server, which says where it is beside the hub's history (Malachite's server/sharing.ts).
+TEST_CASE("hub restore comes after the versions of who wrote in a shared hub, and a server that was killed doesn't hold it up", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("shared");
+  put(h.dir / "a.md", "one\n");
+  put(h.dir / "b.md", "old\n");
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "b.md", "new\n");
+  save_version(h, "Two");
+
+  const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  REQUIRE(listener >= 0);
+  REQUIRE(::fcntl(listener, F_SETFD, FD_CLOEXEC) == 0);
+  sockaddr_in at{};
+  at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK), at.sin_port = 0;
+  REQUIRE(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+  REQUIRE(::listen(listener, 4) == 0);
+  socklen_t len = sizeof at;
+  REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr*>(&at), &len) == 0);
+  const fs::path file = kHome / "hubs" / h.id / "sharing.json";
+  const auto says = [&](long pid, const fs::path& root) {
+    put(file, json{{"pid", pid}, {"port", ntohs(at.sin_port)}, {"root", root.string()}, {"key", "a-key"}}.dump());
+  };
+  const auto asked = [&](int ms) {
+    pollfd ready{listener, POLLIN, 0};
+    return ::poll(&ready, 1, ms) == 1;
+  };
+  const auto what = [&](std::size_t i) { return versions_of(h)[i]["what"].get<std::string>(); };
+
+  // the server makes the version of who wrote, and answers: the restore's own come after
+  put(h.dir / "a.md", "one by Ada\n");
+  says(static_cast<long>(::getpid()), fs::canonical(h.dir));
+  auto restored = std::async(std::launch::async, [&] { return cli({"hub", "restore", h.id, v1, "b.md"}); });
+  const bool came = asked(20000);
+  std::string request;
+  if (came) {
+    const int fd = ::accept(listener, nullptr, nullptr);
+    char chunk[4096];
+    while (request.find("\r\n\r\n") == std::string::npos) {
+      const ssize_t n = ::read(fd, chunk, sizeof chunk);
+      if (n <= 0) break;
+      request.append(chunk, static_cast<std::size_t>(n));
+    }
+    save_version(h, "Edited by Ada");
+    CHECK(slurp(h.dir / "b.md") == "new\n");  // nothing is written before
+    const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"made\":true}";
+    CHECK(::write(fd, answer.data(), answer.size()) == static_cast<ssize_t>(answer.size()));
+    ::close(fd);
+  }
+  const auto r = restored.get();
+  INFO(r.stderr_text);
+  REQUIRE(came);
+  CHECK_THAT(request, StartsWith("POST /api/versions/checkpoint HTTP/1.1\r\n"));
+  CHECK_THAT(request, ContainsSubstring("x-paperboat-versions: a-key\r\n"));
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "b.md") == "old\n");
+  REQUIRE(versions_of(h).size() == 4);  // no "Before a restore": everything is in a version already
+  CHECK_THAT(what(0), StartsWith("Restored b.md from "));
+  CHECK(what(1) == "Edited by Ada");
+
+  // a server that shares a copy of the hub, or was killed, isn't asked
+  const auto gone = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(gone.ok());
+  for (const bool copy : {true, false}) {
+    copy ? says(static_cast<long>(::getpid()), fs::canonical(h.base)) : says(std::stol(gone.stdout_text), fs::canonical(h.dir));
+    put(h.dir / "b.md", copy ? "newer\n" : "newest\n");
+    REQUIRE(cli({"hub", "restore", h.id, v1, "b.md"}).ok());
+    CHECK_FALSE(asked(0));
+    CHECK(what(1) == "Before a restore");
+  }
+  // its number is another program's by now, and nobody listens there: the restore goes on
+  ::close(listener);
+  says(static_cast<long>(::getpid()), fs::canonical(h.dir));
+  put(h.dir / "b.md", "again\n");
+  CHECK(cli({"hub", "restore", h.id, v1, "b.md"}).ok());
+  CHECK(what(1) == "Before a restore");
+  put(file, "not json");
+  CHECK(cli({"hub", "restore", h.id, v1, "a.md"}).ok());
+}
+
 TEST_CASE("the lists of hubs and of trusted hubs keep every entry when commands run at once", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const fs::path base = kHome / "hub-safe-at-once";
