@@ -11688,7 +11688,7 @@ TEST_CASE("the Packages page's reads: every package in the indexes with its add-
   const json all = json::parse(cli({"package", "search", "--json"}).stdout_text);  // no word: every package
   REQUIRE(all.size() == 2);
   CHECK(all[0]["name"] == "ctl");
-  CHECK(all[0]["addons"] == json{{{"kind", "demo-kit"}, {"name", "ctl"}, {"provides", {"ctl_block"}}, {"description", ""}, {"app", ""}}});
+  CHECK(all[0]["addons"] == json{{{"kind", "demo-kit"}, {"name", "ctl"}, {"provides", {"ctl_block"}}, {"description", ""}, {"alias", json::array()}, {"app", ""}}});
   CHECK(all[0]["license"] == "GPL-3.0-only");
   CHECK(all[0]["signed"] == false);
   CHECK(json::parse(cli({"package", "search", "opt", "--json"}).stdout_text).size() == 1);
