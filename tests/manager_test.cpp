@@ -2912,6 +2912,23 @@ TEST_CASE("a runtime added, changed or removed in a folder is known to the next 
   write("1.0.10");  // changed
   CHECK(m.runtimes()["runtimes"][0]["id"] == "tiny@1.0.10");
 
+  // a newer Paperboat's file, with a key this one doesn't know: the runtime stays as it was, and nothing says it is skipped (#914)
+  write("1.1.0");
+  std::string newer = "newkey = \"x\"\n";
+  {
+    std::ifstream in(file);
+    newer.append(std::istreambuf_iterator<char>(in), {});
+  }
+  std::ofstream(file) << newer;
+  for (int i = 0; i < 2; ++i) {  // and after the next change in the folder too
+    const auto list = m.runtimes();
+    REQUIRE(list["runtimes"].size() == 1);
+    CHECK(list["runtimes"][0]["id"] == "tiny@1.0.10");
+    CHECK(list["errors"].size() == static_cast<std::size_t>(i));
+    std::ofstream(dir / "runtimes" / "new.runtime.toml") << "newkey = \"x\"\n";  // one never read before is skipped, as ever
+  }
+  CHECK(m.acquire(r, 1)["runtime"] == "tiny@1.0.10");
+
   fs::remove_all(file.parent_path());
   CHECK(m.runtimes()["runtimes"].empty());
   CHECK_THROWS_WITH(m.acquire(r, 1), ContainsSubstring("unknown runtime \"tiny\""));

@@ -262,6 +262,7 @@ std::shared_ptr<const Catalog> Manager::catalog() {
   if (catalog_->stale()) {
     catalog_ = std::make_shared<const Catalog>(catalog_->reread());
     for (const auto& e : catalog_->errors()) std::cerr << "paperboatd: runtime manifest skipped: " << e << std::endl;
+    for (const auto& e : catalog_->kept()) std::cerr << "paperboatd: runtime manifest can't be read any more, so what it said before stays: " << e << std::endl;
   }
   return catalog_;
 }
