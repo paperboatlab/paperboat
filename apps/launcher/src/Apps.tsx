@@ -447,7 +447,7 @@ function AppCard({
             <dd>
               {a.installed ? (
                 <>
-                  <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
+                  <span className="mono">{linked ? 'your checkout' : a.installed.version || 'not known'}</span>
                   {offer && <span className="newer mono"> → {shortVersion(offer)}</span>}
                 </>
               ) : noBuild ? (
