@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <regex>
 #include <sstream>
 #include <vector>
@@ -46,25 +47,50 @@ std::string said(const std::string& out) {
 
 const std::regex kTag(R"([A-Za-z0-9][A-Za-z0-9._/-]*)"), kCommit(R"([0-9a-f]{40})");
 
+// The folder `only` of `url` in `dir`, at the tag or the pinned commit: that one commit, and of its files those in the folder.
+// False when there is no such folder that way: an older Git, a server that gives no commit by its id, a link in its place.
+bool fetch_folder(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin, const std::string& only) {
+  const std::string at = dir.string();
+  std::string pattern = "/";
+  for (const char c : only) pattern += std::string("*?[\\").find(c) == std::string::npos ? std::string(1, c) : std::string("\\") + c;
+  if (!git({"init", "--quiet", "--", at}, url, std::chrono::seconds(30)).ok()) return false;
+  std::error_code ec;
+  fs::create_directories(dir / ".git" / "info", ec);
+  std::ofstream(dir / ".git" / "info" / "sparse-checkout") << pattern << "\n";
+  for (const auto& step : std::vector<std::vector<std::string>>{
+           {"config", "core.sparseCheckout", "true"},
+           {"remote", "add", "origin", url},
+           {"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth", "1", "--filter=blob:none", "origin", tag.empty() ? pin : "refs/tags/" + tag},
+           {"checkout", "--quiet", "--detach", "FETCH_HEAD"}}) {
+    std::vector<std::string> args = {"-C", at};
+    args.insert(args.end(), step.begin(), step.end());
+    if (!git(args, url, std::chrono::minutes(10)).ok()) return false;
+  }
+  return fs::is_directory(fs::symlink_status(dir / only, ec));
+}
+
 }  // namespace
 
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin) {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin, const std::string& only) {
   if (!tag.empty() && !std::regex_match(tag, kTag)) throw FetchError("which tag? '" + tag + "' isn't one", 2);
   if (!pin.empty() && !std::regex_match(pin, kCommit)) throw FetchError("'" + pin + "' isn't a full commit", 2);
   std::error_code ec;
   fs::remove_all(dir, ec);
   fs::create_directories(dir.parent_path());
-  // a pin with no tag: the whole history, then that commit; else one commit deep
-  std::vector<std::string> clone = {"clone", "--quiet", "--no-recurse-submodules"};
-  if (pin.empty() || !tag.empty()) clone.insert(clone.end(), {"--depth", "1"});
-  else clone.push_back("--no-checkout");
-  if (!tag.empty()) clone.insert(clone.end(), {"--branch", tag});
-  clone.insert(clone.end(), {"--", url, dir.string()});
-  if (const auto r = git(clone, url, std::chrono::minutes(10)); !r.ok())
-    throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + said(r.stderr_text), 1);
-  if (!pin.empty() && tag.empty())
-    if (const auto r = git({"-C", dir.string(), "checkout", "--quiet", pin, "--"}, url, std::chrono::minutes(2)); !r.ok())
-      throw FetchError(url + " has no commit " + pin + ": " + said(r.stderr_text), 1);
+  if (only.empty() || (tag.empty() && pin.empty()) || !fetch_folder(url, tag, dir, pin, only)) {
+    fs::remove_all(dir, ec);
+    // a pin with no tag: the whole history, then that commit; else one commit deep
+    std::vector<std::string> clone = {"clone", "--quiet", "--no-recurse-submodules"};
+    if (pin.empty() || !tag.empty()) clone.insert(clone.end(), {"--depth", "1"});
+    else clone.push_back("--no-checkout");
+    if (!tag.empty()) clone.insert(clone.end(), {"--branch", tag});
+    clone.insert(clone.end(), {"--", url, dir.string()});
+    if (const auto r = git(clone, url, std::chrono::minutes(10)); !r.ok())
+      throw FetchError("could not fetch " + url + (tag.empty() ? "" : " at " + tag) + ": " + said(r.stderr_text), 1);
+    if (!pin.empty() && tag.empty())
+      if (const auto r = git({"-C", dir.string(), "checkout", "--quiet", pin, "--"}, url, std::chrono::minutes(2)); !r.ok())
+        throw FetchError(url + " has no commit " + pin + ": " + said(r.stderr_text), 1);
+  }
   const auto head = git({"-C", dir.string(), "rev-parse", "HEAD"}, url, std::chrono::seconds(30));
   if (!head.ok()) throw FetchError("could not read the commit of " + url + ": " + said(head.stderr_text), 1);
   std::string commit = head.stdout_text;

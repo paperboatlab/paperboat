@@ -20,7 +20,13 @@ const rel = join(home, 'release'),
   newer = join(home, 'newer'),
   checks = join(home, 'checks'), // a line per `update --check`
   project = join(home, 'lab');
-const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), XDG_DATA_HOME: join(home, 'xdg')};
+const env = {
+  ...process.env,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: join(home, 'data'),
+  XDG_DATA_HOME: join(home, 'xdg'),
+};
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
 let page: Page;
@@ -55,6 +61,8 @@ async function inWindow() {
 test.beforeAll(async () => {
   mkdirSync(rel, {recursive: true});
   mkdirSync(project);
+  // no apps: the stand-in GitHub has no releases of theirs, and the toast that says so would come in below the ones read here
+  writeFileSync(join(home, 'data/apps.toml'), '');
   const files = {
     'paperboat-cli-99.0.0-1.x86_64.rpm': 'cli',
     'paperboat-devel-99.0.0-1.x86_64.rpm': 'devel',

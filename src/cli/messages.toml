@@ -52,6 +52,13 @@ meaning = "The command needs something it wasn't given."
 fix = "Run it again with what it names, as the usage line shows."
 
 [[message]]
+id = "paperboat.msg.unknown-flag"
+title = "{command} doesn't take {flag}, so nothing was done; the nearest it takes is {near}"
+params = { command = "the command", flag = "the flag as typed", near = "the flag it takes that is spelled most like it" }
+meaning = "The command was given a flag it doesn't have, often a typo: it stopped before doing anything."
+fix = "Run it again with the flag it names, or without; paperboat help <command> shows what it takes."
+
+[[message]]
 id = "paperboat.msg.usage"
 title = "usage: paperboat {command} {args}"
 params = { command = "the command", args = "its arguments" }
@@ -378,6 +385,30 @@ level = "warning"
 title = "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
 params = { kind = "the app package's kind (toolkit)", name = "the app package", app = "the app whose kind it is", was = "the app's version it was installed for", now = "the app's version installed now", error = "why" }
 meaning = "The app's version changed, and installing an app package of its kinds again for the new one failed: the app may not load it."
+fix = "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
+
+[[message]]
+id = "paperboat.msg.hosted-unnoted"
+level = "warning"
+title = "{kind} {name} was installed before Paperboat noted which {app} it was for: {app} {now} may not load it"
+params = { kind = "the app package's kind (toolkit)", name = "the app package", app = "the app whose kind it is", now = "the app's version installed now" }
+meaning = "An app installs the app packages of its kinds, and one built for another version of the app may not be loaded by this one. Paperboat before 0.6.0 didn't note which version it was installed for. app update installs it again when the app's version changes."
+fix = "Run paperboat package doctor --fix: it installs the app package again for the version installed now, with its package, from the package's kept source."
+
+[[message]]
+id = "paperboat.msg.hosted-unnoted-reinstalled"
+level = "warning"
+title = "installed {kind} {name} again for {app} {now}"
+params = { kind = "the app package's kind (toolkit)", name = "the app package", app = "the app whose kind it is", now = "the app's version installed now" }
+meaning = "An app package that Paperboat before 0.6.0 installed, with no note of which version of the app it was for, was installed again for the version here now."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hosted-unnoted-not-reinstalled"
+level = "warning"
+title = "{kind} {name} couldn't be installed again for {app} {now}: {error}"
+params = { kind = "the app package's kind (toolkit)", name = "the app package", app = "the app whose kind it is", now = "the app's version installed now", error = "why" }
+meaning = "An app package that Paperboat before 0.6.0 installed couldn't be installed again for the app's version here now: the app may not load it."
 fix = "Fix what it says (a toolkit's plugin that builds needs CMake and a compiler), then run paperboat package doctor --fix, which tries again."
 
 [[message]]

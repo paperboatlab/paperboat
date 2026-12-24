@@ -85,8 +85,9 @@ void write_file(const fs::path& file, std::string_view bytes, const WriteOptions
 inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
 
 // A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
-// folders): one left by a process that died, or older than two minutes, is taken over; held again by this process, it is
-// not waited for twice; where the disk has no room for it, the work goes on without.
+// folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
+// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). Held again by this
+// process, it is not waited for twice; where the disk has no room for it, the work goes on without.
 class DirLock {
  public:
   explicit DirLock(const fs::path& dir);
@@ -98,6 +99,26 @@ class DirLock {
   std::string key_;
   bool owner_ = false;
 };
+
+// What a command is in the middle of doing to a hub (a move, a restore), in <home>/hubs/<id>/<what>-<pid>.json until it is done.
+// The process holds a lock on that file, and so does every Git it runs; the system drops it when the last of them has ended. A
+// note nobody holds is of a command that was stopped part way.
+class UnderWay {
+ public:
+  // Where the disk has no room for the note, the work goes on without. HubError while another command moves or restores the
+  // same hub: a restore would write into the folder a move took away, and make it again.
+  UnderWay(const std::string& hub_id, const std::string& what, const json& says);
+  ~UnderWay();
+  UnderWay(const UnderWay&) = delete;
+  UnderWay& operator=(const UnderWay&) = delete;
+  void say(const json& says);
+
+ private:
+  fs::path file_;
+  int fd_ = -1;
+};
+// Each note of a command that was stopped, with what it says ("what" and "pid" added). A note goes once `settled` is true for it.
+void each_stopped(const std::function<bool(const json& says)>& settled);
 
 // The system's reason for a failed write, in words ("the disk is full").
 std::string plain_errno(int error);

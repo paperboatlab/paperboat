@@ -94,7 +94,9 @@ jobs:
           # a caller's run checks out its pin (inputs.ref), not its own repository; a run of this repository's, its commit
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.sha }}
-          sparse-checkout: journeys
+          sparse-checkout: |
+            journeys
+            scripts
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/paperboat-examples
@@ -107,7 +109,7 @@ jobs:
       - run: echo "JOURNEYS_ROOT=$RUNNER_TEMP/journeys-run" >> "$GITHUB_ENV" && echo "JOURNEYS_DEPS=$RUNNER_TEMP/journeys-deps" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22 }
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm2cpio cpio xvfb podman
+      - run: scripts/apt-install.sh --no-install-recommends rpm2cpio cpio xvfb podman
       # a runtime installs packages (Julia's, the Modelica library) from a container with the network: it must reach it
       - run: |
           podman info --format '{{.Host.NetworkBackend}} {{.Host.Pasta.Executable}} {{.Host.Slirp4NetNS.Executable}}'

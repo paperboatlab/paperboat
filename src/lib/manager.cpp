@@ -669,7 +669,7 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   for (const auto& r : readonly_paths) key << "|ro:" << r;
 
   // A warm station-mode instance for the same key is reused; one still starting is waited for.
-  if (req.mode == "station") {
+  if (req.mode == "station" && !req.own) {
     std::set<std::string> unknown;  // idle, and podman can't say: start another, and leave it to tick()
     for (;;) {
       const auto it = std::ranges::find_if(leases_, [&](const auto& kv) {
@@ -723,7 +723,8 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   id << std::hex << ++next_;
 #endif
   l.id = id.str();
-  l.key = key.str();
+  l.key = key.str() + (req.own ? "|own:" + l.id : "");
+  l.own = req.own;
   l.runtime = m->id();
   l.manifest = std::shared_ptr<const Manifest>(cat, m);
   l.mode = req.mode;
@@ -1233,7 +1234,7 @@ void Manager::release(const std::string& id, int client, bool stop) {
     Lease& l = *it->second;
     later({{"event", "lease.released"}, {"lease", l.id}, {"runtime", l.runtime}, {"holders", l.holders.size()}});
     if (!l.holders.empty()) return;
-    if (!stop && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
+    if (!stop && !l.own && l.mode == "station" && l.state == "running" && options_.idle_timeout.count() > 0) {
       l.state = "idle";
       l.idle_since = Clock::now();
       return;
@@ -1981,8 +1982,9 @@ json Manager::prune(bool dry_run) {
     const fs::path path = v["path"].get<std::string>();
     const bool replaced = fs::exists(path.parent_path() / "shared", ec) && !path.filename().string().ends_with("-ro");
     if (v.value("shared", false) || in_use.contains(path.string())) continue;
-    if (!replaced && (v["exists"].get<bool>() || disk_away(path, v["project"].get<std::string>()))) continue;
-    removed.push_back({{"path", v["path"]}, {"project", v["project"]}});
+    const bool gone = !v["exists"].get<bool>() && !disk_away(path, v["project"].get<std::string>());
+    if (!replaced && !gone) continue;
+    removed.push_back({{"path", v["path"]}, {"project", v["project"]}, {"reason", gone ? "gone" : "replaced by the shared volume"}});
     if (!dry_run) fs::remove_all(v["path"].get<std::string>(), ec), fs::remove_all(linux_beside(path), ec);  // and its venv-linux
   }
   // a container's part kept beside a volume that is gone (<state>/deps-linux/<runtime>/<volume>)
@@ -1991,7 +1993,7 @@ json Manager::prune(bool dry_run) {
       const fs::path volume = options_.state / "deps" / runtime.path().filename() / vol.path().filename();
       if (fs::exists(volume, ec) && !std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;
       if (std::ranges::any_of(removed, [&](const json& r) { return r["path"] == volume.string(); })) continue;  // said above
-      removed.push_back({{"path", vol.path().string()}, {"project", ""}});
+      removed.push_back({{"path", vol.path().string()}, {"project", ""}, {"reason", "its volume is gone"}});
       if (!dry_run) fs::remove_all(vol.path(), ec);
     }
   return {{"removed", removed}, {"dry_run", dry_run}};

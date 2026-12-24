@@ -23,6 +23,7 @@ import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
 import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {backendWords, modeWords, needs, runsAs, runsOn} from './runsAs.ts';
+import {labelOf} from './languages.ts';
 import {lateWords} from './update.ts';
 import {useHubScope} from './hubScope.tsx';
 import {age} from './when.ts';
@@ -488,12 +489,9 @@ function Running({
 // else packages add by name. A runtime without [packages] has no Packages tab.
 type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
-/** What the registry's search field says, by the runtime; a registry the CLI doesn't search only takes a name. */
-const SEARCH: Record<string, string> = {julia: 'Julia packages', python: 'Python packages', omc: 'Modelica libraries'};
-/** Where a runtime's packages are from, by a name people know; another runtime's is its registry's own. */
-const FROM: Record<string, string> = {julia: "Julia's General registry", python: 'PyPI', omc: 'the OpenModelica index'};
-const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${SEARCH[rt.name] ?? 'packages'}` : 'Type a package name');
-/** `package info julia <name> --json` */
+/** What the registry's search field says; a registry the CLI doesn't search only takes a name. */
+const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${labelOf(rt)} packages` : 'Type a package name');
+/** `package info <runtime> <name> --json` */
 interface Info {
   name: string;
   uuid: string;
@@ -568,7 +566,7 @@ function Packages({
       title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
+    expectEvent(id, line, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
@@ -665,7 +663,7 @@ function Packages({
           }
         }
         registry={{
-          from: FROM[rt.name] ?? reg.registry,
+          from: reg.registry,
           source: reg.source || undefined,
           placeholder: searchWords(rt, reg),
           notice: late || undefined,
