@@ -2,9 +2,13 @@
 # match its libc: the user's in Python's user volume (/work/user/venv, on every session's path), a folder's own in its deps volume
 # (/work/deps/venv, first on the path). The image holds the interpreter only.
 name     = "python"
+label    = "Python"
 version  = "3.12"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "station", "exec"]
+# what a search finds it by
+description = "Python code in notes and stations."
+alias       = ["py", "python3", "ipython", "jupyter", "kernel"]
 
 [image]
 ref    = "docker.io/library/python:3.12-slim"  # until ghcr.io/paperboatlab/paperboat-runtime-python (phase 1b)

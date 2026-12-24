@@ -63,7 +63,9 @@ export interface IndexPackage {
   publisher?: string;
   signed?: boolean;
   dependencies?: Record<string, string>;
-  addons?: {kind: string; name: string; provides: string[]; app?: string}[];
+  /** Other words for it, for a search. */
+  alias?: string[];
+  addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
 }
 
 export interface PackagesChanged extends RuntimeEvent {
@@ -95,7 +97,7 @@ export const fromWords = (from: string, label: (app: string) => string | undefin
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Why a command was refused, in the resolver's own words: the lines after the CLI's "…; nothing was changed:" (the
- *  check's CONFLICT lines), else its one line, without that ending. Short: the whole of it is the note's Details.
+ *  check's CONFLICT lines), else its one line, without that ending. The whole of several lines is the note's Details.
  *  `why` may be a job's whole output (the TUI's): the CLI's progress lines before its refusal are skipped (pb#323), also
  *  before one that doesn't say nothing was changed: its last `paperboat: ` line (pb#687). */
 export function refusalReason(why: string): string {
@@ -108,12 +110,14 @@ export function refusalReason(why: string): string {
   const at = refused >= 0 ? refused : said.findLastIndex(l => l.startsWith('paperboat: '));
   if (at > 0) lines = lines.slice(at);
   if (!lines.length) return '';
-  const own = lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, 3) : [lines[0]];
-  const words = own
+  // a line that opens a list of its own (Pkg's "Unsatisfiable requirements …:") says why without it, and so does the one
+  // before it (pip's "The conflict is caused by:")
+  const own =
+    lines[0].endsWith(':') && lines.length > 1 ? lines.slice(1, lines.slice(1, 3).some(l => l.endsWith(':')) ? 2 : 3) : [lines[0]];
+  return own
     .join('; ')
     .replace(/[;:,]?\s*nothing was changed[:.]?$/, '')
     .replace(/:$/, '');
-  return words.length > 160 ? `${words.slice(0, 159)}…` : words;
 }
 
 /** A packages event as a note: "control 0.3.1 installed" · "4 app packages · from the Launcher"; a refusal says why (the

@@ -87,6 +87,16 @@ It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.
 
 It then unpacks into `<PAPERBOAT_HOME>/cache/packages/`, makes everything there readable and writable by you (a folder stored as `0644` couldn't be entered or removed otherwise), refuses links out, and installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says `isn't a package archive`, with tar's own words.
 
+## A package you make: `package check <package folder>`
+
+It reads the package's manifest, and the manifests of the apps and runtimes in its folder, and names every problem: what an install refuses, each key Paperboat doesn't know, and a `path` source that isn't there. An index's entry or a `runtime.toml` can be given too. `--json` answers `{folder, name, ok, problems, warnings}`, as `app check` does; the exit code is 1 when there is a problem.
+
+Its warnings are about the search, and so are those of `app check`. They never make the check fail:
+
+- a sentence that is missing (`description`), or other words that are (`alias`): of the package, of each thing in it when there is more than one, and of the runtimes, apps and actions in its folder;
+- a word that doesn't count, because it is too long or isn't text;
+- a word that is the name of something else: another row of the same manifest, or an app, an action, a runtime or a package that this Paperboat knows. Who types it looks for that.
+
 ## See also
 
 - [[develop/index|Develop for Paperboat]]

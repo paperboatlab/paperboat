@@ -45,14 +45,16 @@ import {HELP, toast} from './docs.ts';
 import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
+import {HUB_LIST} from './hubScopeModel.ts';
 import {localDay, localMinute} from './when.ts';
 
-/** `hub list --json` */
+/** `hub list --no-counts --json` */
 interface HubInfo {
   id: string;
   path: string;
   shown: string;
-  place: HubPlace;
+  /** On this computer, a cloud folder's too: a remote hub is never in the list. */
+  place: Exclude<HubPlace, 'remote'>;
   name: string;
   /** The hub can't be used (what every app reads): its folder is gone, or it is there and `notHub` or `problem` say why. */
   missing?: boolean;
@@ -90,7 +92,7 @@ type RemoteProbe = {connectivity: HubConnectivity; authRequired: boolean; error?
 /** The folder is gone: `missing` without what says it is there (notHub, problem). */
 const gone = (h: HubInfo) => Boolean(h.missing && !h.notHub && !h.problem);
 /** The kit's Hub, with why it can't be used: the kit says it (hubTrouble), "isn't a hub" or the problem before "can't find the folder". */
-const kit = (h: HubInfo): KitHub => ({
+const kit = (h: HubInfo): KitHub & Pick<HubInfo, 'place'> => ({
   id: h.id,
   name: h.name,
   place: h.place,
@@ -190,7 +192,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
 
   const load = useCallback(
     () =>
-      localClient.run('hub list').then(j => {
+      localClient.run(HUB_LIST).then(j => {
         setListError(j.state === 'done' ? '' : (j.error ?? ''));
         if (j.state !== 'done') return;
         const rows = j.result as HubInfo[];
@@ -306,6 +308,8 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         if (!apps.ok) return;
         const served = ((await apps.json()) as {apps?: {name: string; launchUrl?: string}[]}).apps ?? [];
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
+        // every shared hub serves some app: an empty list is a server that couldn't read its own, and says nothing of this one
+        if (!served.length) return;
         setUnshared(served.some(a => a.name === over.app && a.launchUrl) ? '' : remote.url);
       } catch (err) {
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
@@ -376,7 +380,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     // on a folder's new place once its app is asked
     if (gone && over) return;
     if (gone) return disconnect();
-    const now = ((await localClient.query('hub list')) as HubInfo[]).find(r => r.id === x.id);
+    const now = ((await localClient.query(HUB_LIST)) as HubInfo[]).find(r => r.id === x.id);
     if (!now || unusable(now)) return;
     await connectLocal({id: now.id, name: now.name, path: now.path});
     if (over && now.path !== x.path) await goThere(now.name, {kind: 'local', path: now.path});
@@ -414,7 +418,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       packages ? `Removing ${x.name} and its packages` : `Removing ${x.name}`,
     );
     // a package that couldn't be removed fails the command, and the hub has left the list all the same
-    const off = j.state === 'done' || !((await localClient.query('hub list')) as HubInfo[]).some(r => r.id === x.id);
+    const off = j.state === 'done' || !((await localClient.query(HUB_LIST)) as HubInfo[]).some(r => r.id === x.id);
     await followActive(x, off, true);
   }
 
@@ -442,10 +446,10 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const takeLocal = (x: HubInfo) =>
     over ? goThere(x.name, {kind: 'local', path: x.path}) : connectLocal({id: x.id, name: x.name, path: x.path, place: x.place});
   const takeRemote = (r: RemoteHubConnection) => (over ? goThere(r.name, {kind: 'remote', url: r.url}) : connectRemote(r));
+  const row = (target: EventTarget) => (target as Element).closest<HTMLElement>('[data-item]');
   // a double click or Enter on a row is its "Use this hub"; on the window's own hub, back to the window
   const opening = (use: (id: string) => void) => {
     if (!over) return {};
-    const row = (target: EventTarget) => (target as Element).closest<HTMLElement>('[data-item]');
     return {
       onDoubleClick: (e: MouseEvent) => {
         const at = row(e.target);
@@ -459,6 +463,15 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     };
   };
 
+  // the press chooses a remote hub, not the click: this computer's hubs come in above those rows and move them, and a
+  // click let go over another row than it was pressed on is no row's
+  const pressing = {
+    onMouseDown: (e: MouseEvent) => {
+      const at = row(e.target);
+      if (at && e.button === 0) setPick({kind: 'remote', url: at.dataset.item!});
+    },
+  };
+
   const isLocalActive = (x: HubInfo) => scope.kind === 'local' && scope.hub.id === x.id;
   const isRemoteActive = (r: RemoteHubConnection) => scope.kind === 'remote' && scope.hub.url === r.url;
   const remoteStatusFor = (r: RemoteHubConnection): RemoteProbe =>
@@ -467,7 +480,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       : (remoteProbes[r.url] ?? {connectivity: 'available', authRequired: false});
 
   const totalCount = (list?.length ?? 0) + savedRemoteHubs.length;
-  const mark = <Icon name="hub" size={18} />;
+  const mark = <Icon name="hub" />;
 
   return (
     <div className="hubs-ws" ref={frame}>
@@ -537,6 +550,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
             <>
               <div className="item-group">Remote hubs</div>
               <div
+                {...pressing}
                 {...opening(url => {
                   const r = savedRemoteHubs.find(r => r.url === url);
                   if (r && isRemoteActive(r)) bridge().closeView();

@@ -204,7 +204,20 @@ test('closing a window with unsaved work asks', async () => {
   await expect.poll(asked).toBe('Probe is still working');
   await w.waitForTimeout(500);
   expect(w.isClosed()).toBe(false);
-  await answer(1); // Close anyway
+  // a close that comes while it asks (the window manager's, a quit) is turned down: let through, Keep open lost the
+  // window all the same (#711; only a real window manager's close, which no test here sends, shows the loss itself)
+  await app.evaluate(({dialog}) => {
+    const g = globalThis as {turnedDown?: boolean};
+    dialog.showMessageBoxSync = ((b: Electron.BrowserWindow) => {
+      b.once('close', e => (g.turnedDown = e.defaultPrevented));
+      b.close();
+      return 0;
+    }) as unknown as typeof dialog.showMessageBoxSync;
+  });
+  await close();
+  await expect.poll(() => app.evaluate(() => (globalThis as {turnedDown?: boolean}).turnedDown)).toBe(true);
+  expect(w.isClosed()).toBe(false);
+  await answer(1); // Close anyway: a close after the answer is not turned down
   const closed = w.waitForEvent('close');
   await close();
   await closed;

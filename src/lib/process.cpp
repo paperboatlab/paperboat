@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <optional>
 #include <poll.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -32,13 +33,43 @@ namespace {
 namespace fs = std::filesystem;
 
 static std::atomic<pid_t> g_active_child_pgid{0};
+static std::atomic<int> g_signal{0};  // the last one that came while a SignalsTo lived
 
 void signal_handler(int sig) {
+  g_signal.store(sig);
   pid_t pgid = g_active_child_pgid.load();
   if (pgid > 1) {
     kill(-pgid, sig);
   }
 }
+
+// This process's SIGINT and SIGTERM passed to a child's group while this lives; the handlers it found are put back.
+// The handlers are the process's: one at a time.
+class SignalsTo {
+ public:
+  explicit SignalsTo(pid_t pgid = 0) {
+    g_signal.store(0);
+    to(pgid);
+    struct sigaction forward{};
+    forward.sa_handler = signal_handler;
+    sigemptyset(&forward.sa_mask);
+    sigaction(SIGINT, &forward, &int_);
+    sigaction(SIGTERM, &forward, &term_);
+  }
+  ~SignalsTo() {
+    g_active_child_pgid.store(0);
+    sigaction(SIGINT, &int_, nullptr);
+    sigaction(SIGTERM, &term_, nullptr);
+  }
+  // the child, once it is started: a signal that came before is in got()
+  void to(pid_t pgid) { g_active_child_pgid.store(pgid); }
+  int got() const { return g_signal.load(); }
+  SignalsTo(const SignalsTo&) = delete;
+  SignalsTo& operator=(const SignalsTo&) = delete;
+
+ private:
+  struct sigaction int_{}, term_{};
+};
 
 using Env = std::vector<std::pair<std::string, std::string>>;
 
@@ -127,9 +158,23 @@ struct Pipes {
   int err = -1;
 };
 
-// Fork `args` in its own process group with stdout and stderr on pipes. Returns the child
+// The read end of a pipe that holds all of `text` and then ends, or -1. Written while nobody reads yet, so text that
+// does not fit fails here instead of waiting.
+int filled_pipe(const std::string& text) {
+  int fds[2];
+  if (posix::pipe_cloexec(fds) != 0) return -1;
+  fcntl(fds[1], F_SETFL, O_NONBLOCK);
+  const bool whole = write(fds[1], text.data(), text.size()) == static_cast<ssize_t>(text.size());
+  close(fds[1]);
+  if (whole) return fds[0];
+  close(fds[0]);
+  return -1;
+}
+
+// Fork `args` in its own process group with stdout and stderr on pipes, and `input`, if any, on stdin. Returns the child
 // pid and the read ends (non-blocking), or -1.
-pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, Pipes& pipes) {
+pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, const Env& env, const std::string& input,
+                  Pipes& pipes) {
   const Exec e(args, env);
   // close-on-exec: a child another thread forks meanwhile must not keep our write ends (we would wait for its end)
   int pipe_out[2];
@@ -140,9 +185,11 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     close(pipe_out[1]);
     return -1;
   }
+  const int in = input.empty() ? -1 : filled_pipe(input);
 
-  pid_t pid = fork();
+  pid_t pid = !input.empty() && in < 0 ? -1 : posix::fork_in_turn();
   if (pid < 0) {
+    if (in >= 0) close(in);
     close(pipe_out[0]);
     close(pipe_out[1]);
     close(pipe_err[0]);
@@ -155,6 +202,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     setpgid(0, 0);
     close(pipe_out[0]);
     close(pipe_err[0]);
+    if (in >= 0) dup2(in, STDIN_FILENO);  // `in` is never 0 itself: a free 0 went to the pipes above
     dup2(pipe_out[1], STDOUT_FILENO);
     dup2(pipe_err[1], STDERR_FILENO);
     close(pipe_out[1]);
@@ -162,6 +210,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
     exec_child(e, cwd);
   }
 
+  if (in >= 0) close(in);
   close(pipe_out[1]);
   close(pipe_err[1]);
   fcntl(pipe_out[0], F_SETFL, O_NONBLOCK);
@@ -242,21 +291,36 @@ ProcessResult ProcessRunner::run_sync(
     const fs::path& cwd,
     const Env& env,
     std::chrono::milliseconds timeout,
-    int timeout_signal) {
+    int timeout_signal,
+    const std::string& input,
+    bool forward_signals) {
   ProcessResult result;
   if (args.empty()) return result;
 
+  std::optional<SignalsTo> signals;  // before the child: one that comes while it starts is not this process's end, with the child left
+  if (forward_signals) signals.emplace();
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, input, pipes);
   if (pid < 0) {
     result.exit_code = -1;
     return result;
   }
 
+  if (signals) signals->to(pid);
+  std::optional<std::chrono::steady_clock::time_point> signalled;
+
   auto start_time = std::chrono::steady_clock::now();
   pump(
       pipes,
       [&] {
+        if (signals && signals->got() != 0) {
+          const auto now = std::chrono::steady_clock::now();
+          if (!signalled) signalled = now, kill(-pid, signals->got());  // again: one that came before to() reached nobody
+          if (now - *signalled >= std::chrono::seconds(1)) {
+            kill_pgid(pid, SIGKILL, 500);
+            return false;
+          }
+        }
         if (timeout.count() > 0) {
           auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
               std::chrono::steady_clock::now() - start_time);
@@ -277,6 +341,7 @@ ProcessResult ProcessRunner::run_sync(
 
   int status = 0;
   if (waitpid(pid, &status, 0) == pid) result.exit_code = exit_code_of(status, result.exit_code);
+  if (signals) result.signal = signals->got();
   return result;
 }
 
@@ -285,21 +350,16 @@ int ProcessRunner::run_stream(
     const fs::path& cwd,
     const Env& env,
     ProcessOutputCallback on_output,
-    std::stop_token stop) {
+    std::stop_token stop,
+    bool forward_signals) {
   if (args.empty()) return -1;
 
   Pipes pipes;
-  pid_t pid = spawn_piped(args, cwd, env, pipes);
+  pid_t pid = spawn_piped(args, cwd, env, {}, pipes);
   if (pid < 0) return -1;
 
-  g_active_child_pgid.store(pid);
-  struct sigaction sa_int{}, sa_term{}, old_int{}, old_term{};
-  sa_int.sa_handler = signal_handler;
-  sigemptyset(&sa_int.sa_mask);
-  sa_term.sa_handler = signal_handler;
-  sigemptyset(&sa_term.sa_mask);
-  sigaction(SIGINT, &sa_int, &old_int);
-  sigaction(SIGTERM, &sa_term, &old_term);
+  std::optional<SignalsTo> signals;
+  if (forward_signals) signals.emplace(pid);
 
   int status = 0;
   bool reaped = false;
@@ -334,19 +394,13 @@ int ProcessRunner::run_stream(
   kill_pgid(pid, SIGTERM, 1000);
 
   if (!reaped) reaped = waitpid(pid, &status, 0) == pid;
-  const int exit_code = reaped ? exit_code_of(status, -1) : -1;
-
-  g_active_child_pgid.store(0);
-  sigaction(SIGINT, &old_int, nullptr);
-  sigaction(SIGTERM, &old_term, nullptr);
-
-  return exit_code;
+  return reaped ? exit_code_of(status, -1) : -1;
 }
 
 int ProcessRunner::spawn_on(const std::vector<std::string>& args, int fd) {
   if (args.empty() || fd < 0) return -1;
   const Exec e(args, {});
-  const pid_t pid = fork();
+  const pid_t pid = posix::fork_in_turn();
   if (pid != 0) return pid;  // the parent: its pid, or -1
   setpgid(0, 0);
   dup2(fd, STDIN_FILENO);
@@ -373,7 +427,7 @@ int ProcessRunner::run_detached(
     fs::create_directories(log_file.parent_path(), ec);
   }
 
-  pid_t pid = fork();
+  pid_t pid = posix::fork_in_turn();
   if (pid < 0) return -1;
   if (pid > 0) {
     // Parent returns child pid
@@ -519,6 +573,44 @@ bool ours(int pid) {
 #endif
 }
 
+// The program's name, as ps has it.
+std::string name_of(int pid) {
+#ifdef __APPLE__
+  char buf[2 * MAXCOMLEN + 1] = {};
+  proc_name(pid, buf, sizeof buf);
+  return buf;
+#else
+  std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
+  std::string name;
+  std::getline(comm, name);
+  return name;
+#endif
+}
+
+// Whether `pid` has this very file open, whatever its path is by now.
+bool has_open(int pid, const struct stat& file) {
+#ifdef __APPLE__
+  const int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (size <= 0) return false;
+  std::vector<proc_fdinfo> fds(static_cast<std::size_t>(size) / sizeof(proc_fdinfo) + 16);  // room for those opened meanwhile
+  const int got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.data(), static_cast<int>(fds.size() * sizeof(proc_fdinfo)));
+  fds.resize(got > 0 ? static_cast<std::size_t>(got) / sizeof(proc_fdinfo) : 0);
+  return std::ranges::any_of(fds, [&](const proc_fdinfo& fd) {
+    vnode_fdinfo info{};
+    return fd.proc_fdtype == PROX_FDTYPE_VNODE &&
+           proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &info, sizeof info) == static_cast<int>(sizeof info) &&
+           info.pvi.vi_stat.vst_dev == static_cast<std::uint32_t>(file.st_dev) && info.pvi.vi_stat.vst_ino == file.st_ino;
+  });
+#else
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator("/proc/" + std::to_string(pid) + "/fd", ec)) {
+    struct stat st{};
+    if (::stat(e.path().c_str(), &st) == 0 && st.st_dev == file.st_dev && st.st_ino == file.st_ino) return true;
+  }
+  return false;
+#endif
+}
+
 // A process found with a session's tag. On Linux it is held by a pidfd, so a signal never reaches another process that
 // took its pid once it ended; elsewhere (macOS, a kernel before 5.3) its pid is looked at again before each signal.
 class Tagged {
@@ -652,17 +744,17 @@ std::vector<int> ProcessRunner::in_group_under(int pgid, const fs::path& folder,
     cwd = fs::read_symlink("/proc/" + std::to_string(pid) + "/cwd", ec).string();
 #endif
     if (cwd != under && !cwd.starts_with(under + "/")) continue;
-    std::string name;
-#ifdef __APPLE__
-    char buf[2 * MAXCOMLEN + 1] = {};
-    proc_name(pid, buf, sizeof buf);
-    name = buf;
-#else
-    std::ifstream comm("/proc/" + std::to_string(pid) + "/comm");
-    std::getline(comm, name);
-#endif
-    if (std::ranges::find(keep, name) == keep.end()) out.push_back(pid);
+    if (std::ranges::find(keep, name_of(pid)) == keep.end()) out.push_back(pid);
   }
+  return out;
+}
+
+std::vector<int> ProcessRunner::with_open(const fs::path& file, std::string_view name) {
+  std::vector<int> out;
+  struct stat st{};
+  if (::stat(file.c_str(), &st) != 0) return out;
+  for (const int pid : all_pids())
+    if (pid > 1 && ours(pid) && name_of(pid) == name && has_open(pid, st)) out.push_back(pid);
   return out;
 }
 

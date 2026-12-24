@@ -32,6 +32,7 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 ```
 
 - **`[package]`**: `name` and `version` are required, and the rest are optional. `version` is strictly a version (`1.2.3`, `1.2.3-beta.1`), because it names folders.
+  - `alias` (from Paperboat 0.16.0): other words people use for it, four to eight: `alias = ["solver", "minimise"]`. `package search` matches them, and `package search` and `package list` give them in `--json`. Plain text, at most 8 words of 24 characters: what is past that doesn't count, and `package check` warns about it. A package that must still install in an older Paperboat leaves it out: up to 0.15.0 the key is refused.
 - **`[dependencies]`**: Other packages, each with a range read by the version rule below. A package with no add-ons and only dependencies is a bundle.
 - **`[[addon]]`**: `kind`, `name` and `source` are required.
 
@@ -44,6 +45,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
   - `optional = true`: the add-on may fail without failing the package.
 
   - `description`: what it is, in one line (at most 500 characters). `package search` matches it, and an index shows it before the package is installed (an example's, pb#296).
+
+  - `alias`: other words for the add-on, as for the package.
 
   - `app`: the app it opens in, for an add-on that is opened in one (an example). It is said before install; installed, an example's own `example.toml` decides.
 
@@ -66,7 +69,14 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 
 **Paid fields.** `package.entitlement` (`publisher/product`, one or a list), `package.editions`, an add-on's `edition` and `store` sources are read and checked now. They have no effect: paid packages are not available. A gated add-on (a store source or an edition) needs `package.entitlement`. Paperboat and every app are free to use. paperboatlab sells paid packages and services; only paperboatlab sells packages, and anyone else publishes free packages only (the open-core charter, `CHARTER.md`).
 
-**What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+**What is refused.** Paperboat refuses an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+
+**A key it doesn't know.** Opening or installing passes over it, so a manifest written for a newer Paperboat works in an older one (from 0.15.1; before, every unknown key was refused). `package check <package folder>` names it, because it can also be a typo. Two things are still refused:
+
+- a key that decides what may run or be reached, who signed it, where it comes from or what it needs (`permissions`, `network`, `mounts`, `signer`, `repo`, `paperboat`; the list is `decides()` in `src/lib/manifest.cpp`), or one a letter away from such a key (`mouts`): passing over it would drop a limit without a word;
+- any unknown key inside `source` and `plugin`.
+
+A new key that limits something gets one of those words, or its package says which Paperboat it needs (`paperboat = ">=0.16.0"`), which an older one refuses by name. An `app.toml` and a `runtime.toml` are read the same way.
 
 ## Kinds: who installs what
 

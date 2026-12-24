@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.15.0 LANGUAGES CXX)
+project(paperboat VERSION 0.16.0 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -80,6 +80,7 @@ add_library(paperboat_runtime STATIC
   src/lib/version.cpp
   src/lib/package.cpp
   src/lib/fetch.cpp
+  src/lib/network.cpp
   src/lib/index.cpp
   src/lib/sha256.cpp
   src/lib/module_cache.cpp
@@ -171,7 +172,8 @@ find_package(Threads REQUIRED)
 add_library(paperboat_httplib INTERFACE)
 target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
 target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
-add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
+add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
+  src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
   src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
 target_include_directories(paperboat_pbr_service PUBLIC src/pbrd)
 target_link_libraries(paperboat_pbr_service PUBLIC paperboat_pbr nlohmann_json::nlohmann_json PRIVATE paperboat::runtime tomlplusplus::tomlplusplus
@@ -206,6 +208,9 @@ add_custom_target(paperboat_commit
 add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
+if(APPLE)  # a file's name with its accents composed (hub.cpp)
+  target_link_libraries(paperboat PRIVATE "-framework CoreFoundation")
+endif()
 
 # A build tree finds the shipped manifests beside its binaries (catalog_dirs: <exe>/runtimes).
 add_custom_target(paperboat_runtimes ALL

@@ -18,7 +18,7 @@ const out = path.join(repo, 'docs/export/launcher'),
 type Entry = {id: string; level?: string; title: string; params?: Record<string, string>; meaning: string; fix: string};
 const platform = (parse(fs.readFileSync(path.join(repo, 'src/cli/messages.toml'), 'utf8')) as {message: Entry[]}).message;
 /** What says the platform's messages: the CLI and paperboatd. */
-const cli = ['src/cli', 'src/daemon'].flatMap(dir =>
+const cli = ['src/cli', 'src/daemon', 'src/lib'].flatMap(dir =>
   fs
     .readdirSync(path.join(repo, dir))
     .filter(f => f.endsWith('.cpp'))
@@ -158,16 +158,20 @@ test("a failed command's toast links Learn more to the CLI's message, in the pla
   const docs = text('src/docs.ts');
   assert.match(docs, /export const PLATFORM = 'paperboat'/);
   assert.match(docs, /helpUrl\(PLATFORM, docsAt\(\).version, msg\)/);
-  // every toast that shows a command's error carries it
-  for (const {file, text} of src)
-    for (const m of text.matchAll(/toast\([^;]*error: (job|j)\.error[^;]*;/g))
-      assert.match(m[0], /cliHelp\((job|j)\)/, `${file}: ${m[0].slice(0, 80)}`);
+  // every toast that shows a command's error is jobFailed's, which carries it, with Details for an error of several lines
+  let n = 0;
+  for (const {file, text} of src) {
+    for (const m of text.matchAll(/\btoast\([^;]*?\b(job|j)\.error/g)) assert.fail(`${file}: ${m[0].slice(0, 80)}`);
+    n += [...text.matchAll(/\.\.\.jobFailed\(/g)].length;
+  }
+  assert.ok(n > 8, 'the toasts found');
 });
 
-test("no toast with its own words: each is toast(id, values), news(said) or the kit's kitToast", () => {
-  // a show(…) spreads its words first, after the id it replaces: toast(…), kitToast(…), news(…), or a package's
-  // word(…), which says them so (Packages.tsx); on one line or, as the formatter writes a long one, over several
-  const words = /^show\((?:toast\(|\{\s*(?:id(?::[^,]+)?,\s*)?\.\.\.(?:toast|kitToast|news|word|wait\.word)\()/;
+test("no toast with its own words: each is toast(id, values), jobFailed(id, job), news(said) or the kit's own", () => {
+  // a show(…) spreads its words first, after the id it replaces: toast(…), failed(…), jobFailed(…), news(…), a package's
+  // word(…), which says them so (Packages.tsx), or the kit's item (Make a package); on one line or, as the formatter
+  // writes a long one, over several
+  const words = /^show\((?:toast\(|\{\s*(?:id(?::[^,]+)?,\s*)?\.\.\.(?:(?:toast|failed|jobFailed|news|word|wait\.word)\(|item\b))/;
   let n = 0;
   for (const {file, text} of src) {
     for (const m of text.matchAll(/\bshow\(/g)) {

@@ -1,5 +1,6 @@
 // The pbr service's routes (docs/pbr/api.md): reading. Every answer is built here, whoever carries it.
 #include "changes.hpp"
+#include "exports.hpp"
 #include "columns.hpp"
 #include "compare.hpp"
 #include "find.hpp"
@@ -142,19 +143,6 @@ ojson string_or_null(const Value& table, std::string_view key) {
   return v && (v->is_string() || v->is_datetime()) ? ojson(v->as_string()) : ojson(nullptr);
 }
 
-// A query's number: what a caller sends as from, to or t.
-double number(const std::string& text, const std::string& what) {
-  double x = 0;
-  try {
-    x = pbr::parse_double(text);
-  } catch (const pbr::Error&) {
-    invalid(what + " is \"" + text + "\", not a number");
-  }
-  // NaN is no time: every comparison with it is false, so it filtered nothing and answered the whole table (S3)
-  if (std::isnan(x)) invalid(what + " is \"" + text + "\", not a number");
-  return x;
-}
-
 std::uint64_t count(const std::string& text, const std::string& what) {
   if (text.empty() || text.size() > 18 || !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }))
     invalid(what + " is \"" + text + "\", not a count");
@@ -171,6 +159,21 @@ std::vector<std::string> split(const std::string& s, char sep) {
     if (at == std::string::npos) return out;
     from = at + 1;
   }
+}
+
+}  // namespace
+
+// A query's number: what a caller sends as from, to or t.
+double number(const std::string& text, const std::string& what) {
+  double x = 0;
+  try {
+    x = pbr::parse_double(text);
+  } catch (const pbr::Error&) {
+    invalid(what + " is \"" + text + "\", not a number");
+  }
+  // NaN is no time: every comparison with it is false, so it filtered nothing and answered the whole table (S3)
+  if (std::isnan(x)) invalid(what + " is \"" + text + "\", not a number");
+  return x;
 }
 
 // A list of column ids: split at the commas outside brackets, as a matrix element's id R[1,1] has one.
@@ -190,8 +193,6 @@ std::vector<std::string> split_columns(const std::string& s) {
   return out;
 }
 
-}  // namespace
-
 ojson json_body(const Request& r, const Limits& limits) {
   if (r.body.size() > limits.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
   ojson body;
@@ -202,6 +203,68 @@ ojson json_body(const Request& r, const Limits& limits) {
   }
   if (!body.is_object()) invalid("the body is not a JSON object");
   return body;
+}
+
+namespace {
+
+// A guest's name as a server sends it, percent-encoded UTF-8, made fit for a mark: without what doesn't show or turns
+// text around, trimmed, and 60 characters at most, as the share's sign-in takes it. "" when nothing is left of it, or
+// it isn't such text.
+std::string guest_name(const std::string& sent) {
+  const auto hex = [](char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  std::string bytes;
+  for (std::size_t i = 0; i < sent.size(); ++i) {
+    if (sent[i] != '%') {
+      bytes += sent[i];
+      continue;
+    }
+    if (i + 2 >= sent.size() || hex(sent[i + 1]) < 0 || hex(sent[i + 2]) < 0) return {};
+    bytes += static_cast<char>(hex(sent[i + 1]) * 16 + hex(sent[i + 2]));
+    i += 2;
+  }
+  if (!pbr::is_utf8(bytes)) return {};
+  std::string out;
+  std::size_t kept = 0;
+  for (std::size_t i = 0, n = 0; i < bytes.size() && kept < 60; i += n) {
+    const auto lead = static_cast<unsigned char>(bytes[i]);
+    n = lead < 0x80 ? 1 : static_cast<std::size_t>(std::countl_one(lead));
+    char32_t c = n == 1 ? lead : lead & (0x7f >> n);
+    for (std::size_t k = 1; k < n; ++k) c = (c << 6) | (static_cast<unsigned char>(bytes[i + k]) & 0x3f);
+    // controls, line and paragraph breaks, and the marks that hide or reorder text
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+        (c >= 0x2060 && c <= 0x2069) || c == 0xfeff)
+      continue;
+    if (c == ' ' && out.empty()) continue;
+    out.append(bytes, i, n);
+    ++kept;
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+
+}  // namespace
+
+// The one place that decides whose name a mark says (container.md 2.8). A server that relays for a guest of a shared
+// hub sends the name the guest signed in with as X-Paperboat-Person-Name, only for a request it knows came through the
+// share gateway, and the mark says name@host. Without one it is this computer's user@host.
+Stamp Service::stamp_for(const Request& r) const {
+  Stamp as;
+  {
+    std::lock_guard lock(mutex_);
+    as = stamp_;
+  }
+  const auto given = r.headers.find("x-paperboat-person-name");
+  if (given == r.headers.end()) return as;
+  if (const std::string name = guest_name(given->second); !name.empty()) {
+    const std::string host = pbr::this_host();
+    as.by = name + "@" + (host.empty() ? "unknown" : host);
+  }
+  return as;
 }
 
 std::string query(const Request& r, const std::string& key, const std::string& fallback) {
@@ -831,8 +894,8 @@ Response thin(const Request& r, const std::shared_ptr<pbr::Container>& file, con
         const std::uint64_t k = cut.of(rows.t);
         for (std::size_t i = 0; i < ids.size(); ++i) {
           const pbr::Datum v = pbr::decode(rows.cell(i), types[i]);
-          if (std::holds_alternative<std::monostate>(v)) continue;
-          if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
+          if (std::holds_alternative<std::monostate>(v)) picks[i].gap(rows.n - 1, rows.t);
+          else if (!picks[i].add(k, {rows.n - 1, rows.t, v}, takes[i])) return {};
         }
       }
     }
@@ -962,9 +1025,13 @@ Response difference(const Request& r, const File& a, const File& b, const Limits
                if (t > *last) return false;
                if (in_a.rows == 0 || t < *first) return true;
                const auto left = gap(in_a.left[0], in_b.left[0]), right = gap(in_a.right[0], in_b.right[0]);
-               if (left) heard = picks.add(cut.of(t), {row++, t, *left}, take);
-               if (heard && right && (in_a.rows > 1 || left != right))
-                 heard = picks.add(cut.of(t), {row++, t, *right}, take);
+               auto traced = [&](const std::optional<pbr::Datum>& d) {
+                 if (d) return picks.add(cut.of(t), {row++, t, *d}, take);
+                 picks.gap(row++, t);  // one of the two has no value here: the trace breaks
+                 return true;
+               };
+               heard = traced(left);
+               if (heard && (in_a.rows > 1 || left != right)) heard = traced(right);
                return heard;
              });
       if (!heard || !picks.finish(take)) return {};
@@ -1024,7 +1091,11 @@ AwakeClock::time_point AwakeClock::now() noexcept {
   return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
 }
 
-void Service::tidy() { clear_unfinished_columns(columns_); }
+void Service::tidy() {
+  clear_unfinished_columns(columns_);
+  std::error_code ec;
+  fs::remove_all(exports_scratch_, ec);  // a subset on its way out when the last one stopped
+}
 
 void Service::expire(AwakeClock::time_point now) {
   writes_->expire(now);
@@ -1032,7 +1103,7 @@ void Service::expire(AwakeClock::time_point now) {
 }
 
 Service::Service(std::string version)
-    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool"), columns_(paths::home() / "cache" / "pbr" / "columns") {
+    : version_(std::move(version)), bell_(std::make_unique<Bell>()), writes_(std::make_unique<Writes>(*bell_)), changes_(std::make_unique<Changes>()), exports_(std::make_unique<Exports>()), index_(std::make_unique<Index>()), spool_(paths::home() / "cache" / "pbr" / "spool"), columns_(paths::home() / "cache" / "pbr" / "columns"), exports_scratch_(paths::home() / "cache" / "pbr" / "exports") {
   news_ = std::make_unique<News>(*writes_, *bell_, limits_);
   std::random_device entropy;
   char nonce[9];
@@ -1068,6 +1139,7 @@ void Service::follow_changes() {
   auto before = [this](const Root& root, const std::string& path, bool fresh) { news_->follow(root, path, fresh); };
   writes_->before_changes(before);
   changes_->before_changes(before);
+  exports_->before_changes(before);
 }
 
 std::vector<ojson> Service::news(std::uint64_t& seen) { return news_->next(seen); }
@@ -1163,6 +1235,8 @@ Response Service::route(const Request& r) {
                         {"version", version_},
                         {"container", {{"reads", "1.1"}, {"writes", "1.1"}}},
                         {"kinds", ks},
+                        // what an earlier service may not serve: a client asks before it offers one (api.md 2.1)
+                        {"features", ojson::array({"difference", "export", "import"})},
                         {"limits", limits_.json()}});
   }
   if (get && route == "limits") return json_answer(limits_.json());
@@ -1228,8 +1302,11 @@ Response Service::route(const Request& r) {
     }
     const Root rt = spool ? *spool : the_root();
     if (!rt.write) throw ApiError(403, "refused", "the folder is read-only");
-    std::string target = query(r, "path");
-    if (target.empty() && (route == "write" || route == "subset" || route == "export")) {
+    std::string target = query(r, route == "import" ? "target" : "path");
+    if (route == "export") {  // its body's path is what it reads: what it writes is target's
+      parse_body();
+      target = body.contains("target") && body["target"].is_object() ? text_of(body["target"], "path") : std::string();
+    } else if (target.empty() && (route == "write" || route == "subset")) {
       parse_body();
       if (body.contains("path") && body["path"].is_string()) target = body["path"].get<std::string>();
       if (body.contains("to") && body["to"].is_object() && body["to"].contains("path") && body["to"]["path"].is_string())
@@ -1241,16 +1318,11 @@ Response Service::route(const Request& r) {
     }
     if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
-    if (route == "file" || route == "edit" || route == "undo" || route == "subset") {
-      Stamp as;
-      {
-        std::lock_guard lock(mutex_);
-        as = stamp_;
-      }
-      return changes_->handle(rt, r, limits_, as, version_, *writes_,
-                              [this](const std::string& app) { return root("spool:" + app); });
-    }
-    throw ApiError(501, "refused", m + " " + route + " is not served yet (paperboat#589)");
+    const Stamp as = stamp_for(r);
+    const Changes::Spools spools = [this](const std::string& app) { return root("spool:" + app); };
+    if (route == "export") return exports_->export_into(rt, r, limits_, as, version_, *writes_, *changes_, spools);
+    if (route == "import") return exports_->import_file(rt, r, limits_, as, *writes_);
+    return changes_->handle(rt, r, limits_, as, version_, *writes_, spools);
   }
 
   if (route == "heads" && m == "POST") {
@@ -1281,10 +1353,10 @@ Response Service::route(const Request& r) {
 
   if (!get) missing("no route " + m + " " + route);
 
-  // ---- not served yet ----
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
   if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
-  if (route == "export") throw ApiError(501, "refused", "GET export is not served yet (paperboat#589)");
+  if (route == "export")
+    return exports_->download(the_root(), r, limits_, stamp_for(r), version_, *writes_, exports_scratch_);
 
   if (route == "compare" || route == "results/difference") {  // two files of one root, a= and b=
     const Root rt = the_root();

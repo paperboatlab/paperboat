@@ -5,7 +5,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
@@ -25,11 +25,13 @@ const env = {
 };
 const args = [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
 const cli = (...argv: string[]) => execFileSync(bin, argv, {env, timeout: 30_000}).toString();
-// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so, and `hub history` says what one holds
+// the CLI the Launcher runs: its `hub list` waits, or fails, while a file says so, `hub history` says what one holds, and the
+// words of each `hub list` are kept
 const heldCli = join(home, 'held-cli'),
   slowList = join(home, 'list-slow'),
   failList = join(home, 'list-fail'),
-  history = join(home, 'history');
+  history = join(home, 'history'),
+  asked = join(home, 'list-asked');
 
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -38,6 +40,8 @@ let server: http.Server;
 let origin = '';
 let folder = ''; // the hub Furuta Lab's
 let bench = ''; // the hub Pendulum Bench's
+let answers: Record<string, object> = {}; // what the shared hubs' server answers, by address
+const answered: string[] = []; // the addresses it answered
 
 // an app's page with the hub's key: what it says of itself is the folder it is on (a remote hub's page says none)
 const PAGE = (on: string) => `<!doctype html><title>Probe</title>
@@ -55,9 +59,9 @@ function demoApp() {
   writeFileSync(join(start, 'index.html'), PAGE(''));
   writeFileSync(
     join(home, 'data', 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47450\n' +
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27450\n' +
       // listed, and not installed
-      '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "x/bench"\ndescription = "Bench app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47451\n',
+      '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "x/bench"\ndescription = "Bench app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27451\n',
   );
   // nothing is kept: one folder's server comes after another's on the same port
   writeFileSync(
@@ -141,13 +145,16 @@ test.beforeAll(async () => {
     },
     [`/h/${id}/api/launcher/apps`]: {apps},
   });
-  const answers: Record<string, object> = {
+  answers = {
     ...shared('srv1', [{name: 'demo', label: 'Demo', launchUrl: '/h/srv1/demo/'}]),
     ...shared('srv2', [{name: 'demo', label: 'Demo'}]), // it has the app, and does not serve it
   };
   server = http.createServer((req, res) => {
     const json = answers[req.url ?? ''];
-    if (json) return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(json));
+    if (json) {
+      answered.push(req.url!);
+      return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(json));
+    }
     // a remote hub's page says no folder of this computer
     res.writeHead(200, {'content-type': 'text/html'}).end(PAGE(req.url?.startsWith('/h/') ? '' : folder));
   });
@@ -156,7 +163,7 @@ test.beforeAll(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   writeFileSync(
     heldCli,
-    `#!/bin/sh\n[ "$1_$2" = hub_history ] && [ -e '${history}' ] && exec cat '${history}'\nif [ "$1_$2" = hub_list ]; then\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
+    `#!/bin/sh\n[ "$1_$2" = hub_history ] && [ -e '${history}' ] && exec cat '${history}'\nif [ "$1_$2" = hub_list ]; then\n  echo "$*" >> '${asked}'\n  n=0; while [ -e '${slowList}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n  [ -e '${failList}' ] && { echo 'the disk does not answer' >&2; exit 1; }\nfi\nexec '${bin}' "$@"\n`,
   );
   chmodSync(heldCli, 0o755);
   app = await electron.launch({args, env: {...env, PAPERBOAT_BIN: heldCli}});
@@ -276,13 +283,19 @@ test("an app's Start page, on no folder, opens it too: no hub is the window's", 
 // ── what is chosen there takes the window to it ──
 
 type Asked = {paperboatWindow: {onLeave: (ask: (go: () => void) => void) => void}; asked?: number; go?: () => void};
-/** A window of the demo app on a hub, as the Launcher opens one. */
+/** A window of the demo app on a hub, as the Launcher opens one: its call waits until the server of a window just closed
+ *  has stopped, where the command line would hand back that server's address. */
 const openHub = async (on: string, name: string) => {
-  const {url} = JSON.parse(cli('app', 'open', 'demo', on, '--no-open', '--json')) as {url: string};
+  type Call = (argv: string[], json: boolean, line: () => void) => Promise<{value: {url: string}; error?: string}>;
+  const {value, error} = await launcher.evaluate(
+    argv => (window as unknown as {paperboat: {call: Call}}).paperboat.call(argv, true, () => {}),
+    ['app', 'open', 'demo', on, '--no-open'],
+  );
+  expect(error).toBeUndefined();
   const next = app.waitForEvent('window');
   await launcher.evaluate(
     ([u, t]) => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u!, t!),
-    [url, `Demo · ${name}`],
+    [value.url, `Demo · ${name}`],
   );
   const w = await next;
   await w.waitForLoadState('load');
@@ -387,6 +400,17 @@ test("to a remote hub and back from one: a new window takes the old one's place,
   await start.close();
 });
 
+test("every list of hubs the Launcher asks for reads no hub's files", async () => {
+  const w = await openHub(bench, 'Pendulum Bench');
+  rmSync(asked, {force: true});
+  await use(w, 'Local', 'Furuta Lab');
+  await expect(w.locator('p')).toHaveText(folder);
+  const lists = readFileSync(asked, 'utf8').trim().split('\n');
+  expect(lists.length).toBeGreaterThanOrEqual(3); // the view's, and the switch's two
+  for (const line of lists) expect(line).toContain('--no-counts');
+  await w.close();
+});
+
 test('an app this computer lacks is installed first: no "Use this hub", and nothing closes', async () => {
   const w = await openWindow('/h/srv1/bench/');
   await click(w);
@@ -441,6 +465,22 @@ test('a slow "hub list": the dialog is drawn at once and Escape closes it; the w
   await w.close();
 });
 
+test("a remote hub pressed as this computer's hubs come in above it is the one chosen, though its row moves", async () => {
+  const w = await openHub(folder, 'Furuta Lab');
+  writeFileSync(slowList, '');
+  await click(w);
+  const page = await opened();
+  await row(page, 'Remote', 'Shaker Table').hover();
+  await page.mouse.down();
+  rmSync(slowList);
+  await expect(row(page, 'Local', 'Furuta Lab')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.locator('.detail-name')).toHaveText('Shaker Table');
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
 test('a failing "hub list" is said in the dialog: the remote hubs are still there, and Escape closes it', async () => {
   const w = await openHub(folder, 'Furuta Lab');
   writeFileSync(failList, '');
@@ -458,11 +498,13 @@ test('a failing "hub list" is said in the dialog: the remote hubs are still ther
 test('a page of the view that cannot load leaves nothing over the window, and the next click opens it', async () => {
   const w = await openHub(folder, 'Furuta Lab');
   const before = await views(w);
-  await app.evaluate(({session}) =>
-    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({cancel: d.url.includes('over=')})),
-  );
+  await app.evaluate(({app, session}) => {
+    session.defaultSession.webRequest.onBeforeRequest((d, done) => done({cancel: d.url.includes('over=')}));
+    app.once('web-contents-created', (_e, page) => page.once('destroyed', () => ((globalThis as {viewGone?: boolean}).viewGone = true)));
+  });
   await click(w);
-  await settle(w);
+  // until the view that failed is gone, a click is still that view's, and opens no other
+  await expect.poll(() => app.evaluate(() => (globalThis as {viewGone?: boolean}).viewGone)).toBe(true);
   expect(await views(w)).toBe(before);
   expect(over()).toBeUndefined();
   await app.evaluate(({session}) => session.defaultSession.webRequest.onBeforeRequest(null));
@@ -477,10 +519,30 @@ test('a shared hub that does not serve the app says so, its key greyed', async (
   await click(w);
   const page = await opened();
   await row(page, 'Remote', 'Shaker Table').click();
+  await expect(page.locator('.detail-name')).toHaveText('Shaker Table');
   await expect(page.getByText("Demo isn't shared on this hub")).toBeVisible();
   await expect(page.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
   await row(page, 'Remote', 'Pump Study').click();
   await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test('a shared hub whose server could not read its apps is not said to lack this one', async () => {
+  const list = '/h/srv2/api/launcher/apps';
+  const was = answers[list]!;
+  answers[list] = {apps: []}; // a server up to 0.15 answers this when its `app list` fails
+  const w = await openHub(folder, 'Furuta Lab');
+  await click(w);
+  const page = await opened();
+  answered.length = 0;
+  await row(page, 'Remote', 'Shaker Table').click();
+  await expect.poll(() => answered.includes(list)).toBe(true);
+  await settle(page); // the answer changes nothing in the window: there is nothing to wait for
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await expect(page.getByText("Demo isn't shared on this hub")).toHaveCount(0);
+  answers[list] = was;
   await pressEscape(page);
   await gone();
   await w.close();

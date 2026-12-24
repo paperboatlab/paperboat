@@ -1,7 +1,7 @@
 // Running a command from a key: the job, a toast while it works, the CLI's words when it is done.
 import type {Client, Job} from '@paperboat/client/browser';
 import type {Toast} from '@paperboatlab/ui';
-import {cliHelp, toast} from './docs.ts';
+import {jobFailed, toast} from './docs.ts';
 
 export type Show = (t: Omit<Toast, 'id'> & {id?: number}) => number;
 /** `onDone`: the command answered; the promise waits for the lists read after it too (client.run). */
@@ -32,7 +32,7 @@ export function makeAct(client: Client, show: Show): Act {
     const id = opts.quiet ? undefined : show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
     const job = await client.run(line, {text: true, onDone: opts.onDone});
     const said = String(job.result ?? '').trim();
-    if (job.state === 'failed') show({id, ...toast('launcher.msg.command-failed', {title, error: job.error ?? ''}), ...cliHelp(job)});
+    if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.command-failed', job, {title})});
     else if (!opts.quiet) show({id, ...toast('launcher.msg.command-done', {title: doneTitle(title), said: said || 'done'})});
     return job;
   };

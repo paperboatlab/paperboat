@@ -9,6 +9,7 @@
 // POSIX only for now.
 
 #include "../lib/posix.hpp"
+#include "../lib/text_util.hpp"
 
 #ifdef __APPLE__
 #include <libproc.h>
@@ -32,6 +33,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -67,20 +69,19 @@ void log(const std::string& line) { std::cerr << "paperboatd: " << line << std::
 void run_cleaner(int in) {
   for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, SIG_IGN);  // a terminal's Ctrl-C must not take it too
   std::map<std::string, std::vector<std::string>> live;  // instance -> its remove command
-  std::string buf;
+  std::string buf, line;
   char chunk[4096];
   for (;;) {
     const ssize_t r = ::read(in, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
+    while (text::take_line(buf, line)) {
       try {
-        const json msg = json::parse(buf.substr(0, nl));
+        const json msg = json::parse(line);
         if (msg["op"] == "+") live[msg["name"]] = msg["cmd"].get<std::vector<std::string>>();
         else live.erase(msg["name"].get<std::string>());
       } catch (...) {
       }
-      buf.erase(0, nl + 1);
     }
   }
   for (const auto& [name, cmd] : live) {
@@ -170,6 +171,8 @@ long long now_s();
 
 struct PbrService {
   fs::path exe, socket;
+  fs::path control;                          // this daemon's control socket,
+  std::optional<posix::FileId> control_own;  // and the file it bound there
   std::atomic<bool> up{false};
   std::atomic<int> clients{0};
   std::atomic<pid_t> pid{-1};
@@ -191,6 +194,12 @@ bool may_retire(const Manager& m) {
   return false;
 }
 
+// Whether another paperboatd serves at this one's path (its folder went and came back): pbr.sock is its helper's then.
+bool path_taken() {
+  const auto there = posix::file_id(g_pbr.control.c_str());
+  return there && there != g_pbr.control_own;
+}
+
 pid_t spawn_pbr(int child_end) {
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
@@ -207,50 +216,82 @@ pid_t spawn_pbr(int child_end) {
   posix_spawnattr_setsigmask(&attr, &none);
   posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
   pid_t pid = -1;
-  const int r = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  const int r = [&] {
+    const posix::ForkTurn turn;
+    return ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  }();
   posix_spawn_file_actions_destroy(&actions);
   posix_spawnattr_destroy(&attr);
+  if (r != 0) errno = r;
   return r == 0 ? pid : -1;
+}
+
+// The helper on a socket pair of its own, this daemon's end of which is `end`; -1 (errno) when it cannot be started.
+pid_t start_helper(int& end) {
+  int sv[2];
+  if (posix::socketpair_cloexec(sv) != 0) return -1;
+  const int child_end = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 10);  // never 3 itself, which dup2 would leave close-on-exec
+  ::close(sv[1]);
+  const pid_t pid = child_end < 0 ? -1 : spawn_pbr(child_end);
+  const int why = errno;
+  if (child_end >= 0) ::close(child_end);
+  if (pid <= 0) ::close(sv[0]);
+  else end = sv[0];
+  errno = why;
+  return pid;
+}
+
+// Before the next start of a helper that keeps failing: a second longer each time, 30 at most.
+void pause_pbr(int failures, const std::atomic<bool>& stopping) {
+  for (int i = 0; i < std::min(failures, 30) * 10 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 
 void broadcast(const json& event);  // below, to every client that subscribed
 
 void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
+  bool said_cannot = false;
   while (!stopping) {
-    int sv[2];
-    if (posix::socketpair_cloexec(sv) != 0) {
-      log("pbr service: no socket pair: " + std::string(std::strerror(errno)));
+    if (path_taken()) {
+      log("pbr service: not started, as another paperboatd serves on " + g_pbr.control.string());
       return;
     }
-    const int child_end = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 10);  // never 3 itself, which dup2 would leave close-on-exec
-    ::close(sv[1]);
     const long long started = now_s();
-    const pid_t pid = spawn_pbr(child_end);
-    ::close(child_end);
+    int end = -1;
+    const pid_t pid = start_helper(end);
     if (pid <= 0) {
-      ::close(sv[0]);
-      log("pbr service: cannot start " + g_pbr.exe.string());
-      return;
+      if (!said_cannot) log("pbr service: cannot start " + g_pbr.exe.string() + " (" + std::strerror(errno) + "): trying again");
+      said_cannot = true;
+      pause_pbr(++failures, stopping);
+      continue;
     }
+    said_cannot = false;
     g_pbr.pid = pid;
-    g_pbr.fd = sv[0];
+    g_pbr.fd = end;
     // a stop that came before pid and fd were set found nothing to stop: stop it here, or this read never ends
     if (stopping) {
-      ::shutdown(sv[0], SHUT_RDWR);
+      ::shutdown(end, SHUT_RDWR);
       ::kill(pid, SIGTERM);
     }
     // up once its socket is there; told how many connections it has open from then on
-    std::string buf;
+    std::string buf, line;
     char chunk[256];
+    int status = 0;
+    bool reaped = false;
     for (;;) {
-      const ssize_t n = ::read(sv[0], chunk, sizeof chunk);
+      // The pair ends when the helper does, unless another process holds a copy of the helper's end (one started just
+      // as the pair was made: a Mac cannot make it close-on-exec at once). So its exit is asked for too.
+      pollfd from{end, POLLIN, 0};
+      if (::poll(&from, 1, 500) <= 0) {
+        reaped = ::waitpid(pid, &status, WNOHANG) != 0;
+        if (reaped) break;
+        continue;
+      }
+      const ssize_t n = ::read(end, chunk, sizeof chunk);
       if (n <= 0) break;
       if (!g_pbr.up && fs::exists(g_pbr.socket)) g_pbr.up = true;
       buf.append(chunk, static_cast<std::size_t>(n));
-      for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-        const std::string line = buf.substr(0, nl);
-        buf.erase(0, nl + 1);
+      while (text::take_line(buf, line)) {
         if (line.starts_with("clients ")) {
           g_pbr.clients = std::atoi(line.c_str() + 8);
           g_last_activity = now_s();
@@ -259,14 +300,21 @@ void watch_pbr(const std::atomic<bool>& stopping) {
         }
       }
     }
+    // Its connections count as none from here, however long they had been quiet, but what they served comes back to the
+    // next one: the whole idle time starts again, before the count drops. Not for one that keeps dying at once, which
+    // would hold this daemon for ever.
+    const bool at_once = now_s() - started < 10;
+    if (!at_once || failures == 0) g_last_activity = now_s();
     g_pbr.up = false;
     g_pbr.clients = 0;
     g_pbr.fd = -1;
-    ::close(sv[0]);
+    ::close(end);
     // gone: by our stop, or on its own (a crash), when it is started again, less often each time it fails at once
-    int status = 0;
-    for (int i = 0; i < 50 && ::waitpid(pid, &status, WNOHANG) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (::waitpid(pid, &status, WNOHANG) == 0) {
+    for (int i = 0; i < 50 && !reaped; ++i) {
+      reaped = ::waitpid(pid, &status, WNOHANG) != 0;
+      if (!reaped) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!reaped) {
       ::kill(pid, SIGKILL);
       ::waitpid(pid, &status, 0);
     }
@@ -275,14 +323,16 @@ void watch_pbr(const std::atomic<bool>& stopping) {
     log("pbr service: paperboat-pbr ended (" +
         (WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit " + std::to_string(WEXITSTATUS(status))) +
         "): starting it again");
-    failures = now_s() - started < 10 ? failures + 1 : 0;
-    for (int i = 0; i < std::min(failures, 30) * 10 && !stopping; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    failures = at_once ? failures + 1 : 0;
+    pause_pbr(failures, stopping);
   }
 }
 
-void start_pbr(const fs::path& control_socket, const std::atomic<bool>& stopping) {
+void start_pbr(const fs::path& control_socket, const std::optional<posix::FileId>& own, const std::atomic<bool>& stopping) {
   g_pbr.exe = paths::exe_dir() / "paperboat-pbr";
   g_pbr.socket = control_socket.parent_path() / "pbr.sock";
+  g_pbr.control = control_socket;
+  g_pbr.control_own = own;
   if (!fs::exists(g_pbr.exe)) {
     log("no paperboat-pbr beside paperboatd: no pbr service");
     return;
@@ -324,6 +374,7 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   r.readonly_paths = a.value("readonly_paths", std::vector<std::string>{});
   r.scope = a.value("scope", std::string());
   r.source = a.value("source", std::string());
+  r.own = a.value("own", false);
   r.backend = a.value("backend", std::string());
   r.owner = a.value("owner", fallback_owner);
   r.allow_unpinned = a.value("allow_unpinned", false);
@@ -375,7 +426,7 @@ json package_event(const std::string& op, const json& args) {
 
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
   if (op == "hello" || op == "ping") {
-    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths"})}};
+    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths", "own"})}};
     if (g_pbr.up) {  // while its pbr service runs (docs/control.md)
       r["features"].push_back("pbr");
       r["pbr"] = {{"socket", g_pbr.socket.string()}, {"version", PAPERBOAT_VERSION}};
@@ -417,6 +468,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   if (op == "volumes") return m.volumes();
   if (op == "prune") return m.prune(args.value("dry_run", false));
   if (op == "packages.status") return packages_status();
+  if (op == "list.changed") {
+    broadcast({{"event", op}});
+    return json::object();
+  }
   if (op == "packages.changed" || op == "packages.failed") {
     broadcast(package_event(op, args));
     return json::object();
@@ -436,22 +491,35 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
                                    : std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run");
       throw said::error("paperboat.msg.runtimes-running", {{"running", what}});
     }
+    // The podman machine paperboatd started goes with it, as at its idle exit (pb#703): no session starts from here,
+    // its runtimes end first, and a machine something else uses stays. keep_machine: a restart, whose next paperboatd
+    // takes it over.
+    if (!args.value("keep_machine", false)) {
+      {
+        std::lock_guard lock(g_retire_mutex);
+        g_retiring = true;
+      }
+      m.stop_all();
+      if (const std::string done = m.stop_started_machine(); !done.empty()) log(done);
+    }
     stop_daemon();
     return json::object();
   }
   throw said::error("paperboat.msg.unknown-op", {{"op", op}});
 }
 
+// A request is one line. A client whose line passes this is dropped: one with no end grew paperboatd's memory without
+// bound (#199). What the CLI and the apps send is far under it.
+constexpr std::size_t kLongestLine = std::size_t{1} << 20;
+
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
-  std::string buf;
+  std::string buf, line;
   char chunk[16384];
   for (;;) {
     const ssize_t r = ::read(c->fd, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-      const std::string line = buf.substr(0, nl);
-      buf.erase(0, nl + 1);
+    while (text::take_line(buf, line)) {
       g_last_activity = now_s();
       json req;
       try {
@@ -468,6 +536,9 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       } catch (const NoBackend& e) {  // one sentence for every app; each backend's reason in the log
         log("no backend can run " + e.runtime + ": " + e.detail);
         c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.no-backend", {{"runtime", e.runtime}, {"why", e.why()}})}, {"msg", "paperboat.msg.no-backend"}});
+      } catch (const NotOnPath& e) {  // the same sentence for every app; the engine's words in the log
+        log(e.detail);
+        c->send({{"id", id}, {"ok", false}, {"error", said::words("paperboat.msg.not-on-path", {{"program", e.program}})}, {"msg", "paperboat.msg.not-on-path"}});
       } catch (const said::Said& e) {  // its own words: the id beside them (the CLI passes it on as msg)
         json no = {{"id", id}, {"ok", false}, {"error", e.what()}};
         if (!e.id.empty()) no["msg"] = e.id;
@@ -477,6 +548,10 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       }
       --g_in_flight;
       g_last_activity = now_s();
+    }
+    if (buf.size() > kLongestLine) {
+      log("a client's request line passes 1 MiB: the client is dropped");
+      break;
     }
   }
   m.drop_client(c->id);  // a client that goes away releases what it held
@@ -663,6 +738,7 @@ int main(int argc, char** argv) {
   };
 
   const int listen_fd = listen_on(socket);
+  const auto own_socket = posix::file_id(socket.c_str());
   int wake[2];
   if (listen_fd < 0 || posix::pipe_cloexec(wake) != 0) {
     log("cannot listen on " + socket.string() + ": " + std::strerror(errno));
@@ -684,7 +760,7 @@ int main(int argc, char** argv) {
   });
   settling.detach();
 
-  start_pbr(socket, g_stop);
+  start_pbr(socket, own_socket, g_stop);
 
   std::thread signals([&] {
     int sig = 0;
@@ -759,7 +835,7 @@ int main(int argc, char** argv) {
     std::lock_guard lock(g_clients_mutex);
     for (const auto& c : g_clients) ::shutdown(c->fd, SHUT_RDWR);
   }
-  ::unlink(socket.c_str());
+  posix::unlink_own(socket.c_str(), own_socket);
   ::close(cleaner_fd);  // nothing left for it to remove; it exits
   ::waitpid(cleaner, nullptr, 0);
   ::close(listen_fd);

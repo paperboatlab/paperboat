@@ -1,5 +1,6 @@
 #include "paperboat/package.hpp"
 
+#include "paperboat/manifest.hpp"
 #include "paperboat/version.hpp"
 
 #include <toml++/toml.hpp>
@@ -24,10 +25,19 @@ struct Reader {
     throw PackageError(source.string() + ": " + key + ": " + what);
   }
 
-  // Every key of `t` must be one of `known`: a typo or a field this version doesn't know is an error, not ignored.
+  // Every key of `t` must be one of `known`: where bytes come from is read whole or not at all.
   void only(const toml::table& t, const std::string& at, std::initializer_list<std::string_view> known) const {
     for (const auto& [k, v] : t)
       if (std::ranges::find(known, k.str()) == known.end()) fail(at + std::string(k.str()), "unknown (a typo, or a newer format?)");
+  }
+
+  // The keys of `t` that aren't `known`, into `unknown`; one that decides something is an error here too (decides()).
+  void note(const toml::table& t, const std::string& at, std::initializer_list<std::string_view> known, std::vector<std::string>& unknown) const {
+    for (const auto& [k, v] : t) {
+      if (std::ranges::find(known, k.str()) != known.end()) continue;
+      if (decides(k.str())) fail(at + std::string(k.str()), "unknown (a typo, or a newer format?)");
+      unknown.push_back(at + std::string(k.str()));
+    }
   }
 
   std::string str(const toml::table& t, const std::string& at, const std::string& key, bool required) const {
@@ -157,14 +167,13 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
     throw PackageError(source.string() + ": line " + std::to_string(at.line) + ", column " + std::to_string(at.column) + ": " +
                        std::string(e.description()));
   }
-  r.only(t, "", {"paperboat-package", "package", "dependencies", "addon"});
-
   PackageManifest p;
+  r.note(t, "", {"paperboat-package", "package", "dependencies", "addon"}, p.unknown);
   const auto* format = t.get("paperboat-package");
   if (!format) r.fail("paperboat-package", "missing (the format version: paperboat-package = 1)");
   if (!format->is_integer()) r.fail("paperboat-package", "must be a number");
   const int64_t f = *format->value<int64_t>();
-  if (f != 1) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
+  if (f != kPackageFormat) r.fail("paperboat-package", "format " + std::to_string(f) + " isn't known to this paperboat: update it");
   p.format = 1;
 
   const auto* pkg_node = t.get("package");
@@ -172,11 +181,12 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
   const auto* pkg = pkg_node->as_table();
   if (!pkg) r.fail("package", "must be a table ([package])");
   const std::string at = "package.";
-  r.only(*pkg, at, {"name", "version", "label", "description", "license", "publisher", "repo", "paperboat", "icon", "entitlement", "editions"});
+  r.note(*pkg, at, {"name", "version", "label", "description", "alias", "license", "publisher", "repo", "paperboat", "icon", "entitlement", "editions"}, p.unknown);
   p.name = r.str(*pkg, at, "name", true), p.version = r.str(*pkg, at, "version", true);
   r.match(p.name, kPackageName, at + "name", "a package name (a-z, 0-9 and -)");
   if (!valid_version(p.version)) r.fail(at + "version", "'" + p.version + "' isn't a version (1.2.3, 1.2.3-beta.1)");
   p.label = r.str(*pkg, at, "label", false), p.description = r.str(*pkg, at, "description", false);
+  p.alias = aliases(r.strings(*pkg, at, "alias"), at + "alias", p.odd);
   p.license = r.str(*pkg, at, "license", false), p.publisher = r.str(*pkg, at, "publisher", false);
   p.repo = r.str(*pkg, at, "repo", false), p.paperboat = r.str(*pkg, at, "paperboat", false);
   if (!valid_range(p.paperboat)) r.fail(at + "paperboat", "'" + p.paperboat + "' isn't a version range (docs/technical/packages.md)");
@@ -218,7 +228,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       const std::string a = "addon[" + std::to_string(i) + "].";
       const auto* at_i = arr->get(i)->as_table();
       if (!at_i) r.fail(a.substr(0, a.size() - 1), "must be a table");
-      r.only(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition", "description", "app", "plugin"});
+      r.note(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition", "description", "alias", "app", "plugin"}, p.unknown);
       Addon x;
       x.kind = r.str(*at_i, a, "kind", true), x.name = r.str(*at_i, a, "name", true);
       r.match(x.kind, kAddonName, a + "kind", "a kind (letters, digits, . _ -)");
@@ -260,6 +270,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       x.edition = r.str(*at_i, a, "edition", false);
       x.description = r.str(*at_i, a, "description", false);
       if (x.description.size() > 500 || x.description.find_first_of("\n\r") != std::string::npos) r.fail(a + "description", "one line of at most 500 characters");
+      x.alias = aliases(r.strings(*at_i, a, "alias"), a + "alias", p.odd);
       if (const auto* pl = at_i->get("plugin")) {
         if (!pl->is_table()) r.fail(a + "plugin", "must be a table ({ url = …, sha256 = … })");
         const std::string pat = a + "plugin.";
@@ -334,7 +345,7 @@ nlohmann::json to_json(const PackageManifest& p) {
     return src;
   };
   for (const auto& a : p.addons) {
-    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", source_json(a.source)}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"app", a.app}});
+    addons.push_back({{"kind", a.kind}, {"name", a.name}, {"source", source_json(a.source)}, {"provides", a.provides}, {"host", a.host}, {"optional", a.optional}, {"edition", a.edition}, {"description", a.description}, {"alias", a.alias}, {"app", a.app}});
     if (a.sources.size() > 1) {  // every build, and whether one is this machine's (pb#415)
       addons.back()["sources"] = nlohmann::json::array();
       for (const auto& s : a.sources) addons.back()["sources"].push_back(source_json(s));
@@ -342,7 +353,7 @@ nlohmann::json to_json(const PackageManifest& p) {
     if (!a.built_here) addons.back()["built_here"] = false;
     if (!a.plugin.url.empty()) addons.back()["plugin"] = {{"url", a.plugin.url}, {"sha256", a.plugin.sha256}};
   }
-  return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};
+  return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"alias", p.alias}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};
 }
 
 }  // namespace paperboat

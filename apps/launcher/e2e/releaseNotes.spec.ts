@@ -75,7 +75,6 @@ test.beforeAll(async () => {
       .map(([name, label]) => `[[apps]]\nname = "${name}"\nlabel = "${label}"\ndescription = "${label}"\nrepo = "x/${name}"\n`)
       .join(''),
   );
-  writeFileSync(join(data, 'indexes.toml'), '');
   releases('x/demo', 'demo', [
     ['v0.10.0', '0.10.0'],
     ['v0.9.3', '0.9.3'],

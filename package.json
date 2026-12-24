@@ -10,6 +10,7 @@
     "format:check": "biome format && scripts/check.sh",
     "lint": "biome lint",
     "lint:fix": "biome lint --write",
+    "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "check": "biome check && scripts/check.sh && npm run typecheck --silent"
   },

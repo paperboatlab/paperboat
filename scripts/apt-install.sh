@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# usage: scripts/apt-install.sh <apt-get install args>... : apt-get update, then apt-get install -y of them, for CI.
+# A mirror that stops answering can hold apt-get for good, past apt's own timeouts (23 December 2026: 30 minutes in
+# `apt-get update`, until the job's limit, pb#856), so each try has a limit of its own, and there are three.
+set -euo pipefail
+limit=${APT_INSTALL_LIMIT:-240}  # seconds one try may take; apt-install-test.sh shortens it
+sudo=sudo
+[ "$(id -u)" != 0 ] || sudo=
+for try in 1 2 3; do
+  # timeout ends apt-get and what it started (its process group): under sudo, so that it may
+  if $sudo timeout --kill-after=10 "$limit" bash -ec '
+      opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60"
+      apt-get $opts update
+      apt-get $opts install -y "$@"' apt-install "$@"; then
+    exit 0
+  fi
+  echo "::warning::apt-get failed, or took over $limit s (try $try of 3)"
+  # a try ended in the middle of installing leaves dpkg half done, and no later apt-get runs until it is finished
+  $sudo timeout --kill-after=10 "$limit" dpkg --configure -a || true
+done
+echo "apt-install.sh: could not install $* in 3 tries" >&2
+exit 1

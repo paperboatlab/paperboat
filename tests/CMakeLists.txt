@@ -8,7 +8,8 @@ add_executable(paperboat_tests
   fetch_test.cpp
   index_test.cpp
   module_cache_test.cpp
-  exec_relay_test.cpp)
+  exec_relay_test.cpp
+  runtime_client_test.cpp)
 target_link_libraries(paperboat_tests PRIVATE paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # a child the process tests start: a program built here, not /bin/sleep, whose environment macOS 27 hides (#541)
@@ -34,7 +35,8 @@ add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
 target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
   tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
-  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>")
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>"
+  PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 add_dependencies(paperboat_pbr_service_tests paperboat paperboatd paperboat-pbr)
 
 # Against a real engine: tagged [podman], skipped (and reported) when podman is missing.
@@ -58,6 +60,13 @@ target_link_libraries(paperboat_cli_tests PRIVATE paperboat::runtime tomlplusplu
 target_include_directories(paperboat_cli_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_dependencies(paperboat_cli_tests paperboat paperboat_runtimes)
+# preloaded into paperboat by a test: a folder's fsync fails, as no disk of a test machine does on request
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(paperboat_test_no_folder_sync MODULE no_folder_sync.cpp)
+  target_link_libraries(paperboat_test_no_folder_sync PRIVATE paperboat_warnings ${CMAKE_DL_LIBS})
+  add_dependencies(paperboat_cli_tests paperboat_test_no_folder_sync)
+  target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_TEST_NO_FOLDER_SYNC="$<TARGET_FILE:paperboat_test_no_folder_sync>")
+endif()
 catch_discover_tests(paperboat_cli_tests)
 
 # The precompile cache through Wasmtime: only with PAPERBOAT_WASMTIME (scripts/wasmtime.sh)

@@ -72,7 +72,6 @@ test.beforeAll(async () => {
     join(data, 'apps.toml'),
     '[[apps]]\nname = "demo"\nlabel = "Demo"\ndescription = "Demo, on every channel"\nrepo = "x/demo"\nlaunch = "bin/serve"\nport = 30490\n',
   );
-  writeFileSync(join(data, 'indexes.toml'), '');
   // Paperboat with no release: the Launcher's own check asks for it, and one not answered would hold back the other asks
   mkdirSync(join(gh, 'repos/paperboatlab/paperboat'), {recursive: true});
   writeFileSync(join(gh, 'repos/paperboatlab/paperboat/releases'), '[]');
@@ -144,4 +143,38 @@ test('back on release and beta, nothing older is offered in place of the nightly
   await on('Beta');
   await expect(updateKey()).toHaveCount(0);
   await shot('release-after-nightly');
+});
+
+test("a nightly's version stays in its card at every width, alone and beside the version it updates to (#954)", async () => {
+  // what goes past the card's inner edge, or takes more than two lines
+  const past = () =>
+    card().evaluate(c => {
+      const edge = c.getBoundingClientRect().right - parseFloat(getComputedStyle(c).paddingRight);
+      return [...c.querySelectorAll('.af dd .mono')]
+        .flatMap(e => {
+          const text = document.createRange();
+          text.selectNodeContents(e);
+          const lines = new Set([...text.getClientRects()].map(r => Math.round(r.top))).size;
+          return [e.getBoundingClientRect().right > edge + 0.5 && `${e.textContent}: out`, lines > 2 && `${e.textContent}: ${lines} lines`];
+        })
+        .filter(Boolean);
+    });
+  const everyWidth = async (what: string) => {
+    for (let width = 960; width <= 1920; width += 60) {
+      await page.setViewportSize({width, height: 700});
+      await expect.poll(past, `${what} at ${width} px`).toEqual([]);
+    }
+    await page.setViewportSize({width: 1100, height: 700});
+  };
+  await expect(card().locator('.af')).toContainText(I);
+  await expect(offered()).toHaveCount(0);
+  await everyWidth('alone');
+  await shot('nightly');
+  const next = '0.16.0';
+  releases([release(`v${next}`, next, false)]);
+  await on('Release');
+  await expect(offered()).toHaveText(`→ ${next}`);
+  await expect(card().locator('.af')).toContainText(I);
+  await everyWidth(`beside → ${next}`);
+  await shot('nightly-newer');
 });

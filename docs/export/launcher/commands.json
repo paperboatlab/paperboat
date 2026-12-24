@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-commands/1",
   "app": "launcher",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "commands": [
     {
       "id": "search",
@@ -31,6 +31,13 @@
       ],
       "keys": [
         "F1"
+      ],
+      "description": "The guide of this app.",
+      "alias": [
+        "docs",
+        "manual",
+        "documentation",
+        "tutorial"
       ]
     },
     {
@@ -90,6 +97,13 @@
         "Launcher"
       ],
       "keys": [],
+      "description": "A picture of the window to draw arrows and words on.",
+      "alias": [
+        "picture",
+        "capture",
+        "screen shot",
+        "draw on window"
+      ],
       "from": "kit"
     },
     {
@@ -99,6 +113,13 @@
         "Launcher"
       ],
       "keys": [],
+      "description": "Copies a picture of the window to the clipboard.",
+      "alias": [
+        "copy picture",
+        "print screen",
+        "screen grab",
+        "capture window"
+      ],
       "from": "kit"
     },
     {
@@ -108,6 +129,13 @@
         "Launcher"
       ],
       "keys": [],
+      "description": "Takes the last screenshot again and puts your marks back on it.",
+      "alias": [
+        "redo screenshot",
+        "take again",
+        "repeat capture",
+        "same picture"
+      ],
       "from": "kit"
     }
   ]

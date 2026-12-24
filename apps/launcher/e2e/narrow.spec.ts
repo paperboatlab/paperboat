@@ -1,5 +1,5 @@
 // The Launcher at its smallest window width, 960 CSS px at every text size: the bar's window keys and bell stay in view,
-// what gives way first is the version, then the words on the keys (the kit's bar fit); nothing in the bar lies over
+// what gives way first is the channel, then the hub pill, then the words on the keys (the kit's bar fit); nothing in the bar lies over
 // anything else, and nothing on a page leaves its card.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -49,7 +49,7 @@ test.beforeAll(async () => {
   writeFileSync(
     join(data, 'apps.toml'),
     '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "furuta-lab/rotary-pendulum-bench"\ndescription = "Stations of the lab"\n' +
-      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 47470\n',
+      'runtimes = ["simulator@1.11.9"]\nlaunch = "bin/serve"\nport = 27470\n',
   );
   // an app that brings the Stations page, as Simplicial does
   writeFileSync(
@@ -68,7 +68,7 @@ test.beforeAll(async () => {
     index = join(home, 'furuta-lab'),
     version = join(index, 'packages/pendulum');
   for (const d of [join(release, 'bin'), served, join(version, '0.1.0')]) mkdirSync(d, {recursive: true});
-  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 47471\n';
+  const manifest = 'name = "pendulum"\nlabel = "Pendulum"\ndescription = "A rotary pendulum"\nlaunch = "bin/serve"\nport = 27471\n';
   writeFileSync(join(release, 'app.toml'), manifest);
   writeFileSync(join(release, 'bin/serve'), '#!/bin/sh\nexit 0\n');
   chmodSync(join(release, 'bin/serve'), 0o755);
@@ -268,6 +268,34 @@ test('every page at the smallest width: nothing leaves its card', async () => {
   }
 });
 
+test("a small window: the Console's completions open inside the page, and the chosen one is in view", async () => {
+  await app.evaluate(({BrowserWindow}) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.setMinimumSize(1, 1);
+    win.setContentSize(480, 400);
+  });
+  await page.waitForFunction(() => innerWidth === 480 && innerHeight === 400);
+  await open('Console');
+  await page.locator('.console-prompt input').fill('app ');
+  const list = page.locator('.complete');
+  await expect(list.locator('[aria-selected="true"]')).toHaveText(/^app list/);
+  const outside = () =>
+    list.evaluate(e => {
+      const card = e.closest('.panel, .bay')!.getBoundingClientRect(),
+        box = e.getBoundingClientRect(),
+        chosen = e.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      const out = (a: DOMRect, b: DOMRect) =>
+        a.left < b.left - 0.5 || a.right > b.right + 0.5 || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5;
+      return [out(box, card) && 'the list', out(chosen, box) && 'the chosen one'].filter(Boolean);
+    });
+  expect(await outside()).toEqual([]);
+  await page.keyboard.press('ArrowUp'); // round to the last
+  await expect(list.locator('[role="option"]').last()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(outside).toEqual([]);
+  await page.locator('.console-prompt input').fill('');
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setMinimumSize(960, 600));
+});
+
 test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable and sign in', async () => {
   await serve();
   await size(1440);
@@ -305,14 +333,31 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
 });
 
 // last, as it sets the page's size apart from the window's, whose least width is 960: with no room the channel goes
-// first, then the version keeps its icon alone
-test('the bar with no room: the channel folds, then the version shows its icon alone', async () => {
+// first, then the hub pill's address and the end of its name, then the version keeps its icon alone
+test('the bar with no room: the channel folds, then the hub pill, then the version shows its icon alone', async () => {
   await open('Apps');
-  const version = page.locator('header.bar .launcher-check');
+  const version = page.locator('header.bar .launcher-check'),
+    pill = page.locator('header.bar .pb-hub-pill'),
+    channel = page.locator('header.bar .launcher-channel');
+  await expect(channel).toBeVisible(); // there once the daemon has said it: a bar without it folds the pill first
   await page.setViewportSize({width: 780, height: 700});
-  await expect(page.locator('header.bar .launcher-channel')).toBeHidden();
+  await expect(channel).toBeHidden();
   await expect.poll(async () => (await version.boundingBox())!.width).toBeGreaterThan(60);
   await expect.poll(barFaults, 'the bar at 780 px').toEqual([]);
+  // down to the first width where the pill has folded: the version still has its words
+  let width = 780;
+  const fit = () => page.locator('header.bar').getAttribute('data-fit');
+  while (width > 600 && (await fit()) === 'fold1') {
+    width -= 10;
+    await page.setViewportSize({width, height: 700});
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  expect(await fit(), `the pill's fold comes next, at ${width} px`).toBe('fold1 fold2');
+  await expect(pill.locator('.pb-hub-pill-address')).toBeHidden();
+  await expect(pill.locator('.pb-hub-pill-name')).toBeVisible();
+  await expect(pill.locator('.pb-hub-pill-status')).toContainText('sign in');
+  expect((await version.boundingBox())!.width).toBeGreaterThan(60);
+  await expect.poll(barFaults, `the bar at ${width} px`).toEqual([]);
   await page.setViewportSize({width: 600, height: 700});
   await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons( |$)/);
   await expect.poll(async () => (await version.boundingBox())!.width).toBe(30);

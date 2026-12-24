@@ -50,11 +50,18 @@ std::vector<Wanted> wanted_of(const Results& r, const std::vector<std::string>& 
       known[id] = s;
       all.push_back(id);
     }
-  std::vector<Wanted> out;
+  std::vector<std::string> asked;
   for (const auto& id : ids.empty() ? all : ids) {
-    const auto found = known.find(id);
-    if (found == known.end()) throw Error("no signal " + id);
-    const Value& signal = *found->second;
+    if (known.contains(id)) asked.push_back(id);
+    else if (const Value* whole = r.signal(id))  // a signal of a shape: its every element
+      for (auto& e : element_ids(*whole)) asked.push_back(std::move(e));
+    else throw Error("no signal " + id);
+  }
+  std::vector<Wanted> out;
+  std::set<std::string> taken;
+  for (const auto& id : asked) {
+    if (!taken.insert(id).second) continue;
+    const Value& signal = *known.at(id);
     out.push_back({id, signal.string_or("table"), signal_type(signal), &signal});
   }
   return out;
@@ -492,7 +499,9 @@ void export_csv(const Results& r, const Export& what, const Sink& out) {
     if (const std::string in = w.signal->string_or("unit"); !in.empty()) label += " (" + in + ")";
     line.push_back(label);
   }
-  std::string piece = format_row(line);
+  // the header goes by itself: a sink that stops there knows the signals and their tables are right
+  if (!out(format_row(line))) return;
+  std::string piece;
 
   for (;;) {
     bool any = false;

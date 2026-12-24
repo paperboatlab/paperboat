@@ -1,7 +1,7 @@
 # Packages: rpm and deb (x86_64) and a macOS .pkg (arm64). main builds and tests the rpm and deb; a v* tag builds and
 # tests them all and attaches them to the GitHub release. A pull request runs this only when it changes what makes the
 # packages (the paths below). macOS builds for a tag and by Run workflow alone: GitHub rarely has a Mac. Run workflow on
-# a branch builds them all, before a merge. Windows: see the issues labelled `packaging`.
+# a branch builds them all and runs the journeys on them, before a merge. Windows: see the issues labelled `packaging`.
 #   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; Requires paperboat-devel
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
 #   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
@@ -18,6 +18,7 @@ on:
       - cmake/**
       - apps/launcher/electron-builder.cjs
       - apps/launcher/linux/**
+      - scripts/apt-install.sh
       - scripts/station_host_sdk.sh
       - scripts/wasmtime.sh
   workflow_dispatch:
@@ -142,23 +143,18 @@ jobs:
           PAPERBOAT_RELEASE=${pre:+0.$pre} npm run package -w @paperboat/launcher -- --linux rpm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with: { name: rpm-x64, path: cli }
-      - name: install over the newest release's, and start
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: install and start
         run: |
-          dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm
-          # the newest release's Launcher (0.2.0~beta.N-1 before pb#2) upgrades to this one; no Epoch is needed
-          old=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
-            node -e 'const r = JSON.parse(require("fs").readFileSync(0))[0]; console.log(r.assets.find(a => /^paperboat-launcher-.*\.x86_64\.rpm$/.test(a.name)).browser_download_url)')
-          curl -fsSL -o /tmp/old.rpm "$old" && dnf -y install /tmp/old.rpm && rpm -q paperboat-launcher
-          new=apps/launcher/release/paperboat-launcher-*.rpm
-          dnf -y install $new
-          [ "$(rpm -q --qf '%{EPOCH}:%{VERSION}-%{RELEASE}' paperboat-launcher)" = "$(rpm -qp --qf '(none):%{VERSION}-%{RELEASE}' $new)" ]
-          # and the scheme: a beta upgrades to the next beta and to the final
+          dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm apps/launcher/release/paperboat-launcher-*.rpm
+          # a beta upgrades to the next beta and to the final
           for p in "0.2.0~beta.19-1 0.2.0-0.beta.20" "0.2.0-0.beta.9 0.2.0-0.beta.10" "0.2.0-0.beta.10 0.2.0-1"; do
             set -- $p; [ "$(rpm --eval "%{lua: print(rpm.vercmp('$1', '$2'))}")" = -1 ] || { echo "rpm: $1 isn't before $2"; exit 1; }
           done
           rpm -q --requires paperboat-launcher | grep -qx "paperboat-cli = $(rpm -q --qf '%{VERSION}-%{RELEASE}' paperboat-cli)"
           test -f /usr/share/applications/paperboat-launcher.desktop
+          # a .pbr is known, and opens in the Launcher (pb#535)
+          grep -qxF 'MimeType=application/vnd.paperboat.pbr;' /usr/share/applications/paperboat-launcher.desktop
+          grep -qxF '50:application/vnd.paperboat.pbr:*.pbr' /usr/share/mime/globs2
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           # Electron's GBM and ALSA, for a system without weak dependencies (QA of 0.6.0, NC1)
           rpm -q --requires paperboat-launcher | grep -qxF '(mesa-libgbm or libgbm1)'
@@ -166,9 +162,23 @@ jobs:
           # main.cjs loads from the asar. The container has neither user namespaces nor CAP_SYS_ADMIN, so no
           # sandbox can start there (a desktop has them); Chromium wants --no-sandbox, as root anyway.
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # the CLI's version (pb#145)
-          # an update runs the old package's %postun last but for %posttrans: the link the CLI finds it by stays
-          dnf -y reinstall apps/launcher/release/paperboat-launcher-*.rpm
+      # as a person updates: the newest release's three packages, then these over them in one go, since a Launcher requires
+      # the CLI of its own version (pb#956)
+      - name: install over the newest release's
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          dnf -y remove paperboat-launcher paperboat-cli paperboat-devel
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
+            node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/\.x86_64\.rpm$/.test(a.name)) console.log(a.browser_download_url)' |
+            while read -r u; do curl -fsSL -o "/tmp/old-${u##*/}" "$u"; done
+          dnf -y install /tmp/old-paperboat-*.rpm
+          rpm -q paperboat-cli paperboat-devel paperboat-launcher
+          new=apps/launcher/release/paperboat-launcher-*.rpm
+          dnf -y install cli/paperboat-cli-*.rpm cli/paperboat-devel-*.rpm $new  # a downgrade while main says the release's version
+          [ "$(rpm -q --qf '%{EPOCH}:%{VERSION}-%{RELEASE}' paperboat-launcher)" = "$(rpm -qp --qf '(none):%{VERSION}-%{RELEASE}' $new)" ]  # no Epoch is needed
+          # the old package's %postun runs last but for %posttrans: the link the CLI finds it by stays
           test -x /usr/bin/paperboat-launcher
+          [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: rpm-launcher-x64, path: apps/launcher/release/*.rpm }
 
@@ -177,7 +187,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 dpkg-dev nlohmann-json3-dev  # the system json (pb#218); dpkg-shlibdeps: the libraries it Depends on
+      - run: scripts/apt-install.sh ninja-build g++-14 dpkg-dev nlohmann-json3-dev  # the system json (pb#218); dpkg-shlibdeps: the libraries it Depends on
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
@@ -282,23 +292,38 @@ jobs:
       - name: install and start
         run: |
           ls apps/launcher/release/paperboat-launcher_*_amd64.deb  # the name update --install picks
-          sudo apt-get update && sudo apt-get install -y ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
+          scripts/apt-install.sh ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qF "paperboat-cli (= $(dpkg-query -W -f '${Version}' paperboat-cli))"
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qF 'libasound2t64 | libasound2'  # Electron's ALSA (pb#147)
           # a beta upgrades to the next beta and to the final
           dpkg --compare-versions 0.2.0-0.beta.9 lt 0.2.0-0.beta.10 && dpkg --compare-versions 0.2.0-0.beta.10 lt 0.2.0-1
           test -f /usr/share/applications/paperboat-launcher.desktop
+          # a .pbr is known, and opens in the Launcher (pb#535)
+          grep -qxF 'MimeType=application/vnd.paperboat.pbr;' /usr/share/applications/paperboat-launcher.desktop
+          grep -qxF '50:application/vnd.paperboat.pbr:*.pbr' /usr/share/mime/globs2
           test -f /usr/share/icons/hicolor/512x512/apps/paperboat-launcher.png
           dpkg-query -W -f '${Depends}\n' paperboat-launcher | grep -qE '(^|, )libgbm1(,|$)'  # and its GBM (QA of 0.6.0, NC1)
           [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]  # --no-sandbox: as rpm-launcher-x64's
-          sudo apt-get install -y --reinstall ./apps/launcher/release/paperboat-launcher_*.deb
+      - name: install over the newest release's  # as rpm-launcher-x64's
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          sudo apt-get remove -y paperboat-launcher paperboat-cli paperboat-devel
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/paperboatlab/paperboat/releases?per_page=1" |
+            node -e 'for (const a of JSON.parse(require("fs").readFileSync(0))[0].assets) if (/_amd64\.deb$/.test(a.name)) console.log(a.browser_download_url)' |
+            while read -r u; do curl -fsSL -o "$RUNNER_TEMP/old-${u##*/}" "$u"; done
+          sudo apt-get install -y "$RUNNER_TEMP"/old-paperboat-*.deb
+          dpkg-query -W paperboat-cli paperboat-devel paperboat-launcher
+          sudo apt-get install -y --allow-downgrades ./cli/paperboat-cli_*.deb ./cli/paperboat-devel_*.deb ./apps/launcher/release/paperboat-launcher_*.deb
           test -x /usr/bin/paperboat-launcher
+          [ "$(paperboat-launcher --no-sandbox --version)" = "$(paperboat --version | sed 's/^paperboat //')" ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with: { name: deb-launcher-x64, path: apps/launcher/release/*.deb }
 
   macos-arm:
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}  # macOS runners are few
-    runs-on: macos-15  # Xcode 16.3+: libc++ with std::jthread
+    # the Mac of a tag's push is the one MAC_RELEASE_RUNNER names (arm64, macOS 15), where it is set; any other run's is
+    # GitHub's. It needs, beyond Xcode, node and brew: cmake 3.25, gh, sudo without a password, and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}  # Xcode 16.3+: libc++ with std::jthread
     timeout-minutes: 45  # 14 to 20
     env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
       CMAKE_CXX_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
@@ -396,7 +421,9 @@ jobs:
 
   macos-launcher-arm:
     needs: macos-arm  # the CLI's pkg first, as a user installs them
-    runs-on: macos-15
+    # as macos-arm's; it needs, beyond Xcode, node and brew: gh, jq, sudo without a password, a user who is logged in on
+    # the screen (the Launcher's window opens), and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}
     timeout-minutes: 15  # 2 to 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -430,9 +457,10 @@ jobs:
         with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }
 
   # the packages as a user installs them, with the newest apps: no release is published until the user journeys pass
-  # (journeys/: every app's, the Launcher's), so a failure stops the release here
+  # (journeys/: every app's, the Launcher's), so a failure stops the release here. A run by hand (Run workflow) runs them on
+  # a branch's packages too, so that a failure shows before the tag; nothing is published from there
   journeys:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [rpm-x64, rpm-launcher-x64]
     permissions: { contents: read }
     uses: ./.github/workflows/journeys.yml

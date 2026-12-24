@@ -40,10 +40,12 @@ const noStationPage = () =>
 const example = /[?&]example=/;
 
 /** Simplicial starts on its station picker: the user picks the station there (on a fresh install, the scratchpad
- *  Simplicial started), then has the app's window. The other apps are there at once. */
+ *  Simplicial started), then has the app's window. The other apps are there at once. The stations are options of a
+ *  listbox up to Simplicial 0.13, and buttons in a region of the same name from 0.14. */
 async function started(page: Page) {
   if (app() !== 'simplicial') return page;
-  await page.getByRole('listbox', {name: 'Stations'}).getByRole('option').first().click();
+  const option = page.getByRole('listbox', {name: 'Stations'}).getByRole('option');
+  await page.getByRole('region', {name: 'Stations'}).getByRole('button').or(option).first().click();
   await expect(page.getByRole('menubar')).toBeVisible({timeout: 60_000});
   return page;
 }

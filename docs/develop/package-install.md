@@ -210,6 +210,8 @@ paperboat addon remove julia-package JulixPlot
 
 Installing stays in the CLI. After each command that can change what is installed (`package install|update|remove`, `package doctor --fix`, `addon add|remove`, `app install|update|uninstall`, whose waiting add-ons install), the CLI compares the record before and after and tells a running `paperboatd`:
 
+After any command that leaves `paperboat list` (below) with other rows than those last told, it also tells `list.changed`: an app installed from its release or a folder, or an index with something new in it, changes no package but changes what a search can find.
+
 - `packages.changed` with the add-ons added and removed, their kinds, and the packages installed, updated or removed, when the record changed;
 - `packages.failed` with the package and why, when an install, update or remove was refused or rolled back, so the record is as it was.
 

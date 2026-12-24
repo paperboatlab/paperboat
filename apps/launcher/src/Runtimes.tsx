@@ -9,6 +9,7 @@ import {
   isPathWithinRoot,
   MAKE_MACHINE,
   quoteWord as q,
+  refusalReason,
   type Client,
   type Lease,
   type Runtime,
@@ -23,6 +24,7 @@ import {PartOfferDialog, type Offer, type PartOffers} from './PartOffer.tsx';
 import {containerChecks, isolationTag} from './isolation.ts';
 import {expectEvent, runtimePackage, settle} from './notes.ts';
 import {backendWords, modeWords, needs, runsAs, runsOn} from './runsAs.ts';
+import {labelOf} from './languages.ts';
 import {lateWords} from './update.ts';
 import {useHubScope} from './hubScope.tsx';
 import {age} from './when.ts';
@@ -488,12 +490,9 @@ function Running({
 // else packages add by name. A runtime without [packages] has no Packages tab.
 type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
-/** What the registry's search field says, by the runtime; a registry the CLI doesn't search only takes a name. */
-const SEARCH: Record<string, string> = {julia: 'Julia packages', python: 'Python packages', omc: 'Modelica libraries'};
-/** Where a runtime's packages are from, by a name people know; another runtime's is its registry's own. */
-const FROM: Record<string, string> = {julia: "Julia's General registry", python: 'PyPI', omc: 'the OpenModelica index'};
-const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${SEARCH[rt.name] ?? 'packages'}` : 'Type a package name');
-/** `package info julia <name> --json` */
+/** What the registry's search field says; a registry the CLI doesn't search only takes a name. */
+const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${labelOf(rt)} packages` : 'Type a package name');
+/** `package info <runtime> <name> --json` */
 interface Info {
   name: string;
   uuid: string;
@@ -520,7 +519,8 @@ function Packages({
   scopeEpoch: number;
 }) {
   const [pkgs, setPkgs] = useState<InstalledPackage[] | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''); // why the list can't be read
+  const [refused, setRefused] = useState(''); // why the last add or remove was refused: the kit says it on its card or row
   const [busy, setBusy] = useState('');
   const [output, setOutput] = useState('');
   const [late, setLate] = useState(''); // why the search shows the last copy, or none
@@ -529,18 +529,26 @@ function Packages({
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
   const reg = packagesOf(rt)!;
-  const load = useCallback(() => {
-    const myEpoch = scopeEpoch;
-    const ac = new AbortController();
-    setPkgs(null);
-    setError('');
-    void client.run(`package list ${rt.name}`, {signal: ac.signal}).then(j => {
-      if (ac.signal.aborted || epochRef.current !== myEpoch) return;
-      if (j.state === 'done') setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []);
-      else setError(j.error ?? 'failed');
-    });
-    return () => ac.abort();
-  }, [client, rt.name, scopeEpoch]);
+  // `keep`: the list stays while it is read again
+  const load = useCallback(
+    (keep = false) => {
+      const myEpoch = scopeEpoch;
+      const ac = new AbortController();
+      if (!keep) {
+        setPkgs(null);
+        setRefused('');
+      }
+      setError('');
+      void client.run(`package list ${rt.name}`, {signal: ac.signal}).then(j => {
+        if (ac.signal.aborted || epochRef.current !== myEpoch) return;
+        if (j.state === 'done') return setPkgs((j.result as {packages: InstalledPackage[]}).packages ?? []);
+        setPkgs(null);
+        setError(j.error ?? 'failed');
+      });
+      return () => ac.abort();
+    },
+    [client, rt.name, scopeEpoch],
+  );
   useEffect(() => load(), [load]);
   const [offer, setOffer] = useState<{name: string; offers: Offer[]} | null>(null);
   // An add of an app package that packages of your indexes hold (paperboat#534): said when one has it installed, else
@@ -548,6 +556,7 @@ function Packages({
   const add = async (pkg: string) => {
     const myEpoch = scopeEpoch;
     setBusy(`adding ${pkg}`);
+    setRefused('');
     const kinds = await client.run('addon kinds');
     const kind = (kinds.result as {kind: string; by: string}[] | null | undefined)?.find(k => k.by === `runtime ${rt.name}`)?.kind;
     const looked = kind ? await client.run(`package offer ${kind} ${q(pkg)}`) : undefined;
@@ -564,19 +573,26 @@ function Packages({
     const names = whole?.map(o => o.package).join(' and ');
     const what = whole ? `installing ${names}` : `${op === 'add' ? 'adding' : 'removing'} ${pkg}`;
     setBusy(what);
+    setRefused('');
     const line = `package ${op} ${rt.name} ${q(pkg)}${whole ? ' --yes' : ''}`,
       title = whole ? `Installing ${names}` : `${op === 'add' ? 'Adding' : 'Removing'} ${pkg}`;
     // one toast: what paperboatd says changed, in place of the command's own end
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
-    expectEvent(id, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
+    expectEvent(id, line, whole ? undefined : runtimePackage(op, title)); // a package's own words say what came
     const job = await client.run(line, {text: true});
     if (epochRef.current !== myEpoch) return;
     settle(id, job, show, title);
-    // without the CLI's word on its newer form of the command: no one typed one here
-    const said = job.output.filter(l => !l.startsWith('paperboat: the new form is '));
-    setOutput([...said, String(job.result ?? job.error ?? '')].join('\n').trim());
+    const failed = job.state === 'failed',
+      why = failed ? refusalReason(job.error ?? '') || 'failed' : '';
+    // a failed command's error is all it printed; without the CLI's word on its newer form of the command: no one typed
+    // one here
+    const said = (failed ? (job.error ?? '').split('\n') : [...job.output, String(job.result ?? '')]).filter(
+      l => !/^(paperboat: )?the new form is /.test(l),
+    );
+    setOutput(failed && said.length === 1 ? '' : said.join('\n').trim()); // one line is whole on its row
     setBusy('');
-    load();
+    setRefused(why);
+    load(failed); // a refusal stands on its row, which stays
   };
   // General's names (a name@version adds as typed); the others: the typed name, then the shelf's matches. Kept
   // across renders: the panel searches again when it changes, and a search's job re-renders this.
@@ -652,20 +668,20 @@ function Packages({
       <PackagePanel
         runtime={null}
         busy={busy}
-        error={error}
+        error={error || refused}
         output={output}
         loading={error ? undefined : 'reading the packages'}
         environment={
           pkgs && {
             packages: pkgs,
             empty: 'No packages yet. A package you add works in all your projects.',
-            actions: [{label: 'Reload', run: load}],
+            actions: [{label: 'Reload', run: () => load()}],
             remove: name => void change('remove', name),
             info: reg.search ? info : async () => null, // a runtime with no lookup (Python, OpenModelica): what is known, and no more
           }
         }
         registry={{
-          from: FROM[rt.name] ?? reg.registry,
+          from: reg.registry,
           source: reg.source || undefined,
           placeholder: searchWords(rt, reg),
           notice: late || undefined,

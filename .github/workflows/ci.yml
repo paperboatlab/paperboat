@@ -20,10 +20,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.ref_type == 'tag' || github.event_name == 'merge_group') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # a Launcher e2e test that fails at random (twice on main, between passing runs): off a pull request's run, in `linux-slow`
-  E2E_AT_RANDOM: "channels: beta offers the newest release"
-
 jobs:
   # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
   # Lint warnings are a baseline to work down and don't fail it; errors do.
@@ -129,7 +125,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang
+      - run: scripts/apt-install.sh ninja-build clang
       - uses: ./.github/actions/cmake-downloads
       - run: CC=clang CXX=clang++ cmake -S tests/fuzz -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build-fuzz
       - name: seeds from the fixtures
@@ -273,7 +269,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 nlohmann-json3-dev ccache
+      - run: scripts/apt-install.sh ninja-build g++-14 nlohmann-json3-dev ccache
       - uses: ./.github/actions/cmake-downloads
       # build caches here and below: restored by every run, saved by main's alone, so a pull request's don't push main's
       # out of the repository's 10 GB
@@ -386,9 +382,11 @@ jobs:
         run: scripts/lint-workflows.sh  # a workflow GitHub can't parse never runs, and says so nowhere
       - if: matrix.shard == 1
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
+      - if: matrix.shard == 1
+        run: scripts/apt-install-test.sh  # the limit and the tries of every job's apt-get (pb#856)
       # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
       # The jobs that share the linux ccache install alike, so they build with one compiler
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
@@ -405,7 +403,7 @@ jobs:
       # share of the cases had it, and fails there without scipy
       - if: matrix.shard == 1
         run: |
-          sudo apt-get install -y --no-upgrade python3-scipy
+          scripts/apt-install.sh --no-upgrade python3-scipy
           REQUIRE_SCIPY=1 scripts/sandbox.sh -- build/tests/paperboat_pbr_tests -d yes "[scipy]"
       - if: ${{ !cancelled() }}
         run: ccache -s
@@ -431,7 +429,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -464,7 +462,7 @@ jobs:
       - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
         run: |
           npm run build -w @paperboat/launcher
-          npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2 --grep-invert "$E2E_AT_RANDOM"  # its own Xvfb, in the sandbox
+          npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2  # its own Xvfb, in the sandbox
   # the container tests in two halves of about the same time (20 minutes together)
   linux-container:
     name: linux containers (${{ matrix.shard }}/2)
@@ -482,7 +480,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -527,7 +525,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/images.tar
           key: ${{ steps.images.outputs.cache-primary-key }}
-  # What runs against the build and is too long, or fails at random, for a pull request.
+  # What runs against the build and is too long for a pull request.
   linux-slow:
     name: linux slow
     if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
@@ -540,7 +538,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
+      - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
       - uses: ./.github/actions/cmake-downloads
       - id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -548,26 +546,13 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
-      - id: build
-        run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
       - name: pbr service, a 300 MB file
         run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
-      # from here each runs whatever failed before it, so that one failure doesn't hide another
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - name: the launcher e2e test that fails at random
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          npm run build -w @paperboat/launcher
-          npm run e2e -w @paperboat/launcher -- --grep "$E2E_AT_RANDOM"
       # a one-hour run is drawn whole and zoomed within its limits (paperboat#589). They are a Release build's: a build
-      # folder and a ccache of its own, apart from the Debug ones above and the other jobs'
+      # folder and a ccache of its own, apart from the Debug ones above and the other jobs'. It runs whatever failed
+      # before it, so that one failure doesn't hide another
       - id: ccache-release
         if: ${{ !cancelled() }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

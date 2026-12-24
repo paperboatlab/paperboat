@@ -57,10 +57,11 @@ import {toKitHub, toRecentHubItems, useHubScope} from './hubScope.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
-import {noteEvent, onDetails, type Details} from './notes.ts';
-import {HELP, docsAt, f1, toast} from './docs.ts';
+import {noteEvent} from './notes.ts';
+import {HELP, docsAt, f1, failed, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
 import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
+import {FIRST_STEPS, searchItems} from './searchItems.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -93,7 +94,8 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const [shared, set] = useSettings(settingsIO, loaded);
   useTheme(shared.theme);
   useScale(shared.scale);
-  // out of room, the version goes, then the words on the bar's keys (the kit's bar fit, as in the apps)
+  // out of room, the channel goes, then the hub pill's place and the end of its name, then the words on the bar's keys (the
+  // kit's bar fit, as in the apps)
   const barFit = useBarFit();
   const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
@@ -145,7 +147,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     scope.kind === 'remote' || (scope.kind === 'local' && localHubMissing) ? undefined : (state.errors.runtimes ?? state.errors.instances);
   const daemonNote = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (daemon) daemonNote.current = show({id: daemonNote.current, ...toast('launcher.msg.daemon-silent', {error: daemon})});
+    if (daemon) daemonNote.current = show({id: daemonNote.current, ...failed('launcher.msg.daemon-silent', daemon)});
     else if (daemonNote.current !== undefined) {
       show({id: daemonNote.current, ...toast('launcher.msg.daemon-back')});
       daemonNote.current = undefined;
@@ -182,8 +184,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
-  const [details, setDetails] = useState<Details | null>(null); // a refusal's whole words, from its toast's Details
-  useEffect(() => onDetails(setDetails), []);
   useEffect(() => {
     for (const e of state.events)
       if (!seen.current.has(e)) seen.current.add(e), noteEvent(e, show, a => state.apps.find(x => x.name === a)?.label);
@@ -191,17 +191,26 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   // GitHub not answering the apps' release check goes to the bell, once until a check works (the cards keep what was read)
   const late = lateWords(state.apps.find(a => a.stale)?.stale);
+  // a check of this computer's worked: another hub starts from an empty list, and a remote one lists its own apps
+  const checked = scope.kind !== 'remote' && state.apps.length > 0 && !late;
   const toldLate = useRef(false);
   useEffect(() => {
-    if (!late) toldLate.current = false;
-    else if (!toldLate.current) {
+    if (checked) toldLate.current = false;
+    else if (late && !toldLate.current) {
       toldLate.current = true;
       show(toast('launcher.msg.app-releases-late', {why: late}));
     }
-  }, [late, show]);
+  }, [checked, late, show]);
 
   // what the main process says: a results file it couldn't open (electron/results.ts)
-  useEffect(() => bridge().onSay((id, values) => void show(toast(id as MessageId, values))), [show]);
+  useEffect(
+    () =>
+      bridge().onSay((id, values) => {
+        if (values.error) show({...failed(id as MessageId, values.error, values)});
+        else show({...toast(id as MessageId, values)});
+      }),
+    [show],
+  );
   // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(
@@ -248,62 +257,18 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show, asks: false});
   useShortcuts(shot.commands);
 
-  // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
+  // Ctrl+K: the pages and every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
-    () => [
-      ...pages.map(p => ({
-        id: `go:${p.id}`,
-        label: `Go to ${p.label}`,
-        group: 'Pages',
-        shortcut: p.keys,
-        icon: p.icon,
-        run: () => setPage(p.id as Page),
-      })),
-      {
-        id: 'go:hubs',
-        label: 'Hubs (connect or manage)',
-        group: 'Pages',
-        icon: 'hub',
-        run: () => setHubManagerOpen(true),
-      },
-      ...state.commands
-        .filter(c => !c.tui)
-        .map(
-          (c): SearchItem => ({
-            id: c.id,
-            label: c.name + (c.args ? ` ${c.args}` : ''),
-            detail: c.desc,
-            group: c.group,
-            run: () => {
-              if (/</.test(c.args)) {
-                setLine(c.name + ' ');
-                setPage('console');
-              } else void act(c.name, c.desc);
-            },
-          }),
-        ),
-      {
-        id: 'docs',
-        label: 'Documentation',
-        detail: 'The manual on the site, for this version',
-        group: 'Paperboat',
-        shortcut: 'F1',
-        icon: 'question',
-        run: openDocs,
-      },
-      {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'mark-paperboat', run: openAbout},
-      ...shot.commands.map(
-        (c): SearchItem => ({
-          id: c.id,
-          label: c.label,
-          group: 'Paperboat',
-          shortcut: c.shortcut,
-          icon: c.icon,
-          disabled: c.enabled === false,
-          run: () => c.run(),
-        }),
-      ),
-    ],
+    () =>
+      searchItems(pages, state.commands, shot.commands, {
+        page: id => setPage(id as Page),
+        hubs: () => setHubManagerOpen(true),
+        settings: () => setSettings('general'),
+        docs: openDocs,
+        about: openAbout,
+        run: c => void act(c.name, c.desc),
+        fill: c => (setLine(c.name + ' '), setPage('console')),
+      }),
     [state.commands, pages.length, act, about, shot.commands],
   );
 
@@ -343,22 +308,20 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             <PaperboatLogo />
             <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
           </span>
-          <div className="launcher-hub-slot">
-            <HubButton
-              hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
-              recentHubs={toRecentHubItems(recentHubs)}
-              managerOpen={hubManagerOpen}
-              expanded={hubManagerOpen}
-              missing={scope.kind === 'local' && (localHubMissing || localHubNotHub)}
-              onClick={() => setHubManagerOpen(o => !o)}
-              onSelectRecent={item => {
-                const entry = recentHubs.find(r =>
-                  r.kind === 'local' ? `local:${r.id}:${r.path}` === item.id : `remote:${r.url}` === item.id,
-                );
-                if (entry) void connectRecent(entry);
-              }}
-            />
-          </div>
+          <HubButton
+            barFold={2}
+            hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
+            recentHubs={toRecentHubItems(recentHubs)}
+            managerOpen={hubManagerOpen}
+            missing={scope.kind === 'local' && (localHubMissing || localHubNotHub)}
+            onClick={() => setHubManagerOpen(o => !o)}
+            onSelectRecent={item => {
+              const entry = recentHubs.find(r =>
+                r.kind === 'local' ? `local:${r.id}:${r.path}` === item.id : `remote:${r.url}` === item.id,
+              );
+              if (entry) void connectRecent(entry);
+            }}
+          />
           <span className="bend">
             {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
             <RuntimesKey
@@ -435,12 +398,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {search && (
           <HelpScope id={HELP.search}>
-            <Search
-              items={items}
-              scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]}
-              placeholder="Run a command or go to a page"
-              onClose={() => setSearch(false)}
-            />
+            <Search items={items} app="launcher" start={FIRST_STEPS} onClose={() => setSearch(false)} />
           </HelpScope>
         )}
         {aboutOpen && (
@@ -531,18 +489,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </HelpScope>
         )}
         {updates.dialog}
-        {details && (
-          <Dialog
-            help={HELP.details}
-            title={details.title}
-            tags={['nothing was changed']}
-            wide
-            onClose={() => setDetails(null)}
-            actions={<Key onClick={() => setDetails(null)}>Close</Key>}
-          >
-            <pre className="screen">{details.text}</pre>
-          </Dialog>
-        )}
         {shot.element}
         <Toasts toasts={toasts} onDismiss={dismiss} />
       </div>

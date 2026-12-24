@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {quoteWord as q} from '@paperboat/client/browser';
-import {kitToast} from '@paperboatlab/ui';
-import {makeFeedback} from '../src/makeFeedback.ts';
 import {ignorePackageFromSelectedHub, makeCommand, sourcePaths} from '../src/makePackage.ts';
 
 test('a hub source leaves its packages tree out, while folder sources keep matching paths', () => {
@@ -36,47 +34,4 @@ test('a same-hub package is not warned as an installed package from elsewhere', 
   const dry = {installed: {hub: 'Pump study'}};
   assert.deepEqual(ignorePackageFromSelectedHub(dry, 'Pump study'), {installed: null});
   assert.equal(ignorePackageFromSelectedHub(dry, 'Other hub'), dry);
-});
-
-test('Make progress stays a catalogued kit message and retains its working accessibility and actions', () => {
-  const actions = [{label: 'Save as .pbpkg…', run: () => {}}];
-  const notice = makeFeedback(
-    {
-      id: 12,
-      msg: 'kit.msg.package-installing',
-      title: 'Making tools',
-      detail: 'made in /hub/packages/tools · installing: installing demo-kit',
-      state: 'working',
-      actions,
-    },
-    {
-      package: {name: 'tools', version: '0.1.0', place: '/hub/packages/tools', file: 'tools-0.1.0.pbpkg', count: '1 app package'},
-      progress: 'installing demo-kit',
-    },
-  );
-  const toast = kitToast(notice.id, notice.params);
-  assert.equal(toast.msg, 'kit.msg.package-installing');
-  assert.equal(toast.title, 'Making tools');
-  assert.equal(toast.detail, 'made in /hub/packages/tools · installing: installing demo-kit');
-  assert.equal(notice.metadata.id, 12);
-  assert.equal(notice.metadata.state, 'working');
-  assert.equal(notice.metadata.actions, actions);
-});
-
-test('Make failure keeps the kit error message and full CLI details on the failure adapter', () => {
-  const failure = {
-    kind: 'make' as const,
-    name: 'tools',
-    title: "tools can't be made",
-    error: 'the folder is already there\nno files written',
-  };
-  const notice = makeFeedback(
-    {msg: 'kit.msg.package-not-made', title: "tools can't be made", detail: 'the folder is already there'},
-    {failure},
-  );
-  const toast = kitToast(notice.id, notice.params);
-  assert.equal(toast.msg, 'kit.msg.package-not-made');
-  assert.equal(toast.title, "tools can't be made");
-  assert.equal(toast.detail, 'the folder is already there · nothing was written');
-  assert.equal(notice.failure, failure);
 });

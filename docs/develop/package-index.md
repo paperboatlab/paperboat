@@ -42,9 +42,20 @@ Two lists are read together:
 
 paperboatlab's own index is the platform's one entry: the repository [paperboatlab/paperboat-index](https://github.com/paperboatlab/paperboat-index) (its README has the format and how to publish a version; its CI checks every pull request and signs `main`). A folder is read where it is. A git repository is cloned into `<PAPERBOAT_HOME>/cache/indexes/<name>` and fetched again when the copy is an hour old, or by `index update`. When the fetch fails (offline), the last copy is used and said, with the time it was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An `index update` that couldn't fetch exits 1.
 
+How long a command waits for the network is in one place, `paperboat/network.hpp`, for every `git`, `curl` and `gh` it runs (paperboat#981):
+
+| | the first answer, and any silence after it | all of it |
+| --- | --- | --- |
+| a copy is here | 4 seconds | 15 seconds |
+| nothing is here to show | 10 seconds | 30 seconds |
+| `index add`, `index update` | 10 seconds | 10 minutes |
+| an install or an update of a package or an app | | 10 minutes (its tags: 2, an update of Paperboat itself: 30) |
+
+Once a host has said nothing to a command, the next one it asks has 2 seconds, so several silent hosts are one wait. A wait of more than 5 seconds is said ("waiting for github.com, 10 minutes at most"). With no copy, an index whose host said nothing isn't asked again for a minute (`cache/indexes/<name>.silent`), except by `index update`. Ctrl C ends the program that waits and takes its folder away.
+
 Two locks keep fetches and reads apart, so no read waits on a fetch:
 
-- `cache/indexes/<name>.fetch.lock`: one fetch of an index at a time. A fetch holds it while it clones into a folder of its own, so two fetches never clone over each other or call the index offline. Reads never take it: a read whose copy is due while another command fetches uses the copy it has ("being fetched by another command: using the copy from …"). Only a read with no copy yet waits for that fetch, and then fetches only if it still needs to; an `index update` waits for it and then fetches again.
+- `cache/indexes/<name>.fetch.lock`: one fetch of an index at a time. A fetch holds it while it clones into a folder of its own, so two fetches never clone over each other or call the index offline (pb#365). Reads never take it: a read whose copy is due while another command fetches uses the copy it has ("being fetched by another command: using the copy from …"). Only a read with no copy yet waits for that fetch, for as long as it would fetch itself, and then fetches only if it still needs to; an `index update` waits for it and then fetches again (pb#369).
 - `cache/indexes/<name>.lock`: the copy. A read holds it shared for as long as it uses the copy (an install, for its whole length). A fetch takes it alone only to swap in its new copy (a remove and a rename), so a read never sees a copy half swapped. A fetch never waits long for a read: when another command reads the copy for more than 10 seconds, or the same command still does, it keeps the copy there and says so ("in use by another command: using the copy from …"), and an `index update` exits 1.
 
 ### Apps from the index
@@ -90,6 +101,8 @@ The index is the source from now on. For one release `toolkits.toml` is still sh
 
 An index's CI runs `scripts/check_index.py <index> [--base <rev>] [--paperboat <CLI>]`: every pinned git source must still be what its tag points at, and with `--base` (a pull request's base) an entry that already existed there must be unchanged: a published version is never rewritten, a new version is added. An entry may move, byte for byte, from `<version>.toml` to `<version>/paperboat-package.toml`; a version with both is refused. With `--platform <indexes.toml>` (a paperboat release's), a declared `[signing]` key must be the one that release records. Every example add-on must say its `description` and `app`, and its pinned commit (or archive) must have an `example.toml` (in its `subdir`, else at its top) whose `app` is that app.
 
+With `--paperboat`, each entry, and each runtime add-on's `runtime.toml`, passes that CLI's `package check` too: an install passes over a key it doesn't know, so a mistyped one is found before it is published.
+
 For apps (P9, pb#261) it checks, of every package with an `app` add-on:
 
 - the package is named after its app, and the app add-on is its release's archive (`url` and `sha256`), or one per platform (a list, pb#415), each checked as below;
@@ -103,7 +116,19 @@ A `runtime` add-on's `runtime.toml` (from its archive or repository, in its `sub
 `apps.toml` is made from the index the same way, for older `paperboat` and as the fallback when no index is cached: `scripts/apps_from_index.py <index>` writes each index app's entry from its `app.toml` (without `icon`) and its package's `repo`, and keeps the others as written. CI fails when they differ.
 
 
-`package search <text>` lists the newest version of every package whose name, label, description, add-on names and descriptions, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
+`package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
+
+**The list.** `paperboat list --json` is what a search can find of all manifests, as one array: the apps and what they can do (their `[[actions]]` for the search), the packages and what they bring, the runtimes and the examples, installed or not. It reads what is installed and the copies of the indexes and of the examples that are here, however old, and never asks the network; `app list` and `package search` are what fetches an index again. Each thing is there once: an app or a runtime stands for the package it comes in, and a package that brings one thing is one row. What has no build for this computer has no row. Each row is short, plain text (the limits of `alias` and `description` above):
+
+| Field | |
+| --- | --- |
+| `id` | never changes: `app:solid`, `solid.extrude`, `runtime:julia`, `package:kit`; a thing of a package is `<kind>:<package>/<name>` (`toolkit:kit/arm`, `block:kit/kalman`, `example:kit/hello`) |
+| `kind` | `app`, `action`, `runtime`, `package`, `block` (what a toolkit `provides`), or the add-on's kind |
+| `label`, `description`, `alias` | what the manifest says; the name when it has no label |
+| `on` | what has to be picked for it, when something has to be |
+| `installed` | whether it is here; an add-on that waits for its app isn't |
+| `app`, `package` | the app it is of or opens in, and the package that brings it |
+| `from` | `paperboat` (it ships with Paperboat, or comes from Paperboat's own index), `hub` (a hub's own package; `hub` is the hub's folder) or `yours` |
 
 ## See also
 

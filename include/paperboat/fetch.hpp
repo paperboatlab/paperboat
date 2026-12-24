@@ -4,6 +4,7 @@
 // fetch, and a check that a checkout or a folder never links outside itself (a handler copying it would carry what the
 // link points at). Nothing here knows a kind or an app.
 
+#include "paperboat/network.hpp"
 #include "paperboat/process.hpp"
 
 #include <filesystem>
@@ -26,13 +27,20 @@ struct FetchError : std::runtime_error {
 
 // A checkout of `url` in `dir` (replaced), and its commit. `tag`: that tag, else the default branch. `pin`: the commit it
 // must be; with a tag, the tag must still point at it (a moved tag is refused), without one that commit is checked out.
+// `only`: the one folder of it that is needed: nothing else is in `dir`, nor downloaded where the server can leave it out
+// (GitHub does); a folder that isn't there as one is looked for in a whole checkout.
 // No ext:: helper, file:// only when `url` is one, no submodules, no credential prompt.
-std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "");
+// `wait`: how long. With an `answer`, the host is asked for its newest commit first: one that says nothing is found by that.
+std::string fetch_git(const std::string& url, const std::string& tag, const std::filesystem::path& dir, const std::string& pin = "", const std::string& only = "",
+                      const network::Wait& wait = network::kInstall);
 
 // The commit `tag` points at in `url` (an annotated tag's commit, not the tag object), asked of the remote without a
 // checkout, with the same protocols as fetch_git. FetchError 1 when it can't be reached or has no such tag; 2 for a tag
 // that isn't one. For a runtime that fetches a repository itself (Julia's Pkg.add(url, rev)): it is given this commit.
 std::string tag_commit(const std::string& url, const std::string& tag);
+
+// git's list of the tags of `url`, a line each (<commit>\trefs/tags/<tag>), as git gave it; not ok: stderr_text says why.
+ProcessResult remote_tags(const std::string& url);
 
 // Throws FetchError (2) when a link under `dir` resolves outside it; `what` names it ("folder", "repository").
 void refuse_links_out(const std::filesystem::path& dir, const std::string& what);

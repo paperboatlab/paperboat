@@ -1224,6 +1224,28 @@ TEST_CASE("pbr: event columns and signal keys must agree with the declared resul
   }
 }
 
+TEST_CASE("pbr: a signal column that comes late reaches the events already written", "[pbr]") {
+  TempDir tmp;
+  const fs::path target = tmp.path / "events.pbr";
+  pbr::ResultsWriter w(target, pbr::Value{});
+  w.table("main", {{"t", {0.0}}, {"x", {1.0}}});
+  // what a cell may be: missing, empty, and text with the dialect's own characters
+  w.events({{.t = 0.5, .kind = "mode", .name = "a,b", .value = "", .note = "said \"go\"\nthen stopped"}});
+  w.events({{.kind = "monitor"}});
+  w.events({{.t = 1, .kind = "mode", .name = "c", .signal = std::string("x")}});
+  w.events({{.t = 2, .kind = "mode", .name = "d"}});
+  w.close();
+  const auto r = pbr::Results::open(target);
+  CHECK(r.container.read("events.csv") ==
+        "t,kind,name,value,note,signal\n"
+        "0.5,mode,\"a,b\",\"\",\"said \"\"go\"\"\nthen stopped\",\n"
+        ",monitor,,,,\n"
+        "1,mode,c,,,x\n"
+        "2,mode,d,,,\n");
+  CHECK(r.check().at("events.csv") == "ok");
+  CHECK(std::distance(fs::directory_iterator(tmp.path), fs::directory_iterator{}) == 1);  // nothing left beside it
+}
+
 TEST_CASE("pbr: results 1.1 lowest kind_version, canonical signal key order and subset per-signal events", "[pbr]") {
   TempDir tmp;
 
@@ -1668,6 +1690,8 @@ TEST_CASE("pbr: Export › CSV writes the signals on one time base, as the kit d
   // a range, both ends in; a time that is NaN is no row
   CHECK(exported(file, {.signals = {"motor.w", "c"}, .from = 0.5, .to = 1}) ==
         "t (s),motor.w (rad/s),c\n0.5,NaN,2\n1,2,\n1,3,\n");
+  // a signal of a shape is each of its elements, once
+  CHECK(exported(file, {.signals = {"pos", "pos[2]"}, .to = 0.5}) == "t (s),Position[1] (m),Position[2] (m)\n0,0,\n0.5,1,\n");
   // an element is its signal's name with its index; a missing cell is empty
   CHECK(exported(file, {.signals = {"pos[2]", "pos[1]"}, .to = 0.5}) ==
         "t (s),Position[2] (m),Position[1] (m)\n0,,0\n0.5,,1\n");

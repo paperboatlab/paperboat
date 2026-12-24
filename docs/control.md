@@ -37,6 +37,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `packages.status` | – | what `installed.toml` records for you: `paperboat package status --json`, run beside the daemon (below) |
 | `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
+| `list.changed` | – | `{}`; the CLI's word that `paperboat list` has other rows now, sent on to every subscriber as the event of the same name |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
 | `shutdown` | `if_idle?` | `{}`; the daemon stops every instance and exits. With `if_idle`, refused (it keeps running) while a lease is `starting` or `running` or an `acquire` is under way; once it goes, every `acquire` is refused (the same when an upgrade replaced its binary and it exits on its own) |
 
@@ -160,7 +161,7 @@ row, `backend.unavailable` (`backend`, `reason`): `backends` says `available: fa
 to the next backend in order (often `native`, with no container around it; pass `backend` to an acquire that must
 not) or fail saying why, until a listing works again. `runtime.interrupted` (`lease`, `cell`: the request it
 ran, "" for none named, `delivered`) and `runtime.reinterrupted` (`lease`, `cell`): one sent again to a request still
-running (runtime.md). `packages.changed` and `packages.failed`: above.
+running (runtime.md). `packages.changed`, `packages.failed` and `list.changed`: above and below.
 
 ### Packages (pb#258)
 
@@ -176,6 +177,9 @@ started it (the Launcher, an app, a terminal).
 - **`packages.failed`** (`package`, `why`, `command`, `from`), when an install, update or remove was
   refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
   `why` is the CLI's words.
+- **`list.changed`** (no fields), after a command that left `paperboat list` with other rows than those last told: an app or a
+  package installed, updated or removed, an index added, removed or fetched with something new in it. A client that
+  shows the rows asks for them again. An index fetched again that is the same says nothing.
 - `from` is where it started: `terminal`, or what the program that ran the CLI set in
   `PAPERBOAT_FROM` (the Launcher sets `launcher`, the terminal UI `tui:<its pid>`, which clients read as a terminal; `app open` starts an app's server with its name, which the bell shows by its label).
 

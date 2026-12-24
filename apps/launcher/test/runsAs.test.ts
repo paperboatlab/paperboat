@@ -4,7 +4,13 @@ import {test} from 'node:test';
 import type {Runtime} from '@paperboat/client/browser';
 import {backendWords, modeWords, needs, runsAs, runsOn, runtimeTag} from '../src/runsAs.ts';
 
-const python = (backends: Runtime['backends']): Runtime => ({name: 'python', version: '3.12', modes: ['session'], backends});
+const python = (backends: Runtime['backends']): Runtime => ({
+  name: 'python',
+  label: 'Python',
+  version: '3.12',
+  modes: ['session'],
+  backends,
+});
 const no = {usable: false, ready: false};
 
 test("natively, the host's interpreter's version (QA on a Mac: 3.9.6, not 3.12 · ready)", () => {

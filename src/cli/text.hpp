@@ -52,8 +52,9 @@ inline std::string fetch_words(std::string git) {
   const auto has = [&](std::initializer_list<const char*> words) {
     return std::any_of(words.begin(), words.end(), [&](const char* w) { return git.find(w) != std::string::npos; });
   };
-  if (has({"could not resolve", "couldn't connect", "could not connect", "failed to connect", "connection refused", "unreachable", "timed out", "connection reset"}))
+  if (has({"could not resolve", "couldn't connect", "could not connect", "failed to connect", "connection refused", "unreachable", "timed out", "connection reset", "no answer in", "operation too slow"}))
     return "its host doesn't answer";
+  if (has({"not finished in"})) return "it comes too slowly";
   if (has({"could not read username", "authentication failed", "permission denied", "error: 40", "not found", "does not exist", "does not appear to be a git repository"}))
     return "there is no repository there, or it is private";
   return "git could not read it";

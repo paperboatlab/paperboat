@@ -3,11 +3,11 @@ import {spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, realpathSync, statSync} from 'node:fs';
 import {mkdtemp, open, readFile, realpath, rm, stat} from 'node:fs/promises';
-import net from 'node:net';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {parse} from 'smol-toml';
+import {freePorts} from './ports.ts';
 import {inspectPst, safeHubPath, snapshotKey, type FileSnapshot} from './pst.ts';
 import type {PackageStation, StationMetadata} from './station.ts';
 
@@ -25,6 +25,7 @@ type PackageRecord = {
   lastUsed: number;
   binding?: PackageStation;
   child?: ChildProcess;
+  port?: number; // the one its child was given
   reader?: ChildProcess;
   workspace?: string;
   workspaceCleanup?: Promise<void>;
@@ -61,15 +62,6 @@ function currentSnapshot(file: string, root: string, snapshot: FileSnapshot) {
   } catch {
     return false;
   }
-}
-
-async function freePort() {
-  const server = net.createServer().listen(0, host);
-  await once(server, 'listening');
-  const port = (server.address() as net.AddressInfo).port;
-  server.close();
-  await once(server, 'close');
-  return port;
 }
 
 async function copyVerifiedArchive(source: string, destination: string, expected: FileSnapshot, digest: string) {
@@ -364,7 +356,10 @@ export class StationLifecycle {
       if (!moduleStat?.isFile() || !descriptorStat?.isFile())
         throw new StationStartError('Verified WASM station files are unavailable', 422);
       const token = randomBytes(32).toString('hex');
-      const port = await freePort();
+      let port: number;
+      // a station that starts at the same moment may not have taken its port yet, and then it is given out again
+      do [port] = await freePorts(1);
+      while ([...this.records.values()].some(other => other.child && other.port === port));
       child = spawn(this.hostProgram, ['--module', module, '--descriptor', descriptor, '--port', String(port)], {
         cwd: destination,
         // the host keeps its runs under PAPERBOAT_HOME: the share's own folder, never the host user's
@@ -374,6 +369,7 @@ export class StationLifecycle {
       });
       record.workspace = workspace;
       record.child = child;
+      record.port = port;
       child.once('exit', () => {
         if (record.child !== child) return;
         record.child = undefined;

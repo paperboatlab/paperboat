@@ -1,4 +1,5 @@
 // ProcessRunner on every platform: the same checks run on POSIX (process.cpp) and Windows (process_win.cpp).
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 #endif
 
+#include "../src/lib/posix.hpp"
 #include "paperboat/process.hpp"
 
 #ifdef _WIN32
@@ -107,6 +109,12 @@ TEST_CASE("process: run_sync passes the working directory and the environment") 
   fs::remove_all(dir);
 }
 
+TEST_CASE("process: run_sync gives the child its input on stdin, and the end of it") {
+  const auto r = ProcessRunner::run_sync(sh("cat", "findstr x*"), {}, {}, 10s, SIGKILL, "a line\n");
+  CHECK(trimmed(r.stdout_text) == "a line");
+  CHECK(r.ok());
+}
+
 TEST_CASE("process: run_sync stops a command that runs past its timeout") {
   const auto start = std::chrono::steady_clock::now();
   const auto r = ProcessRunner::run_sync(sleeper(20), {}, {}, 300ms);
@@ -136,6 +144,33 @@ TEST_CASE("process: run_stream ends its child when asked to stop") {
   ProcessRunner::run_stream(sleeper(20), {}, {}, nullptr, stop.get_token());
   CHECK(std::chrono::steady_clock::now() - start < 10s);
 }
+
+#ifndef _WIN32
+// #203: paperboatd streams on its clients' threads (a pull), where swapping the process's handlers raced
+TEST_CASE("process: run_stream leaves the signal handlers alone") {
+  struct sigaction before{}, during{};
+  sigaction(SIGINT, nullptr, &before);
+  ProcessRunner::run_stream(sh("echo x", ""), {}, {}, [&](std::string_view, std::string_view) { sigaction(SIGINT, nullptr, &during); });
+  CHECK(during.sa_handler == before.sa_handler);
+}
+
+TEST_CASE("process: run_stream passes a SIGINT to its child when asked, and puts the handler back") {
+  struct sigaction before{}, after{};
+  sigaction(SIGINT, nullptr, &before);
+  std::vector<std::string> lines;
+  const int code = ProcessRunner::run_stream(
+      sh("trap 'echo interrupted; sleep 0.3; exit 3' INT; echo ready; for i in $(seq 100); do sleep 0.1; done; exit 9", ""), {}, {},
+      [&](std::string_view, std::string_view line) {
+        lines.emplace_back(line);
+        if (line == "ready") std::raise(SIGINT);
+      },
+      {}, /*forward_signals=*/true);
+  CHECK(code == 3);
+  CHECK(lines == std::vector<std::string>{"ready", "interrupted"});
+  sigaction(SIGINT, nullptr, &after);
+  CHECK(after.sa_handler == before.sa_handler);
+}
+#endif
 
 TEST_CASE("process: run_detached logs to a file, and a detached process can be found and killed") {
   const fs::path log = fs::temp_directory_path() / "pb_process_detached.log";
@@ -182,6 +217,28 @@ TEST_CASE("process: a child forked meanwhile gets none of run_sync's pipes") {
   busy.join();
   CHECK(meanwhile == alone);
   fs::remove_all(dir);
+}
+#endif
+
+#ifndef _WIN32
+// A pipe another thread is making stays out of a child started at that moment. On a Mac the child could keep its end, as
+// paperboatd's results helper did, and the command the pipe was for was waited for until its time ran out: "podman info
+// timed out" (paperboatd's start, 0.15.0).
+TEST_CASE("process: a child gets no end of a pipe that another thread is making") {
+  const auto fds = [] { return ProcessRunner::run_sync({"ls", "/dev/fd"}, {}, {}, 20s).stdout_text; };
+  const std::string alone = fds();
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> makers;
+  for (int i = 0; i < 4; ++i)
+    makers.emplace_back([&stop] {
+      for (int ends[2]; !stop;)
+        if (paperboat::posix::pipe_cloexec(ends) == 0) ::close(ends[0]), ::close(ends[1]);
+    });
+  int kept = 0;
+  for (int i = 0; i < 100; ++i) kept += std::ranges::count(fds(), '\n') > std::ranges::count(alone, '\n');
+  stop = true;
+  for (auto& m : makers) m.join();
+  CHECK(kept == 0);
 }
 #endif
 

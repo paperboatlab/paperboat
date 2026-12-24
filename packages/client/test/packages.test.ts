@@ -96,6 +96,23 @@ test('an event in words: what changed, how many app packages, where it started',
     'ERROR: Could not find a version that satisfies the requirement six==9 (from versions: none)',
   );
   assert.equal(refusalReason('checking plots…\npaperboat: plots is needed by tools; nothing was changed'), 'plots is needed by tools');
+  // Pkg's log of a conflict: its first line, without the head of the log under it
+  assert.equal(
+    refusalReason(
+      "paperboat: DataStructures can't be installed: it conflicts with your packages, or can't be resolved; nothing was changed:\n" +
+        'Unsatisfiable requirements detected for package OrderedCollections [bac558e1]:\n OrderedCollections [bac558e1] log:\n ├─possible versions are: 1.0.0 - 1.8.1 or uninstalled\n',
+    ),
+    'Unsatisfiable requirements detected for package OrderedCollections [bac558e1]',
+  );
+  // pip's words: its error, without the line that opens what caused it, and whole however long it is
+  const pip = 'Cannot install numpy==1.26.4 and scipy==1.17.0 because these package versions have conflicting dependencies.';
+  assert.equal(
+    refusalReason(
+      `numpy can't be installed: nothing was changed:\n${pip}\nThe conflict is caused by:\nscipy 1.17.0 depends on numpy>=2.0\n`,
+    ),
+    pip,
+  );
+  assert.equal(refusalReason(`${'long '.repeat(60)}line`), `${'long '.repeat(60)}line`);
   // a refusal that says nothing of what was changed: still after its progress lines (pb#687)
   assert.equal(
     refusalReason('checking https://example.invalid/kit.git…\npaperboat: kit needs a paperboat-package.toml at its root\n'),

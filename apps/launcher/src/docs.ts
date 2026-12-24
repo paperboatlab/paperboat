@@ -5,7 +5,7 @@
 // (messages.ts) to docs/export/launcher/help-ids.json.
 import {appDocs, helpUrl} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
-import {MESSAGES} from './messages.ts';
+import {MESSAGES, type MessageId} from './messages.ts';
 
 declare const __DOCS__: string; // scripts/build.ts: a release's version, else "next"
 
@@ -25,7 +25,6 @@ export const INTERFACE = [
   {id: 'launcher.dialog.search', kind: 'dialog', title: 'Commands (Ctrl K)'},
   {id: 'launcher.dialog.settings', kind: 'dialog', title: 'Settings'},
   {id: 'launcher.dialog.about', kind: 'dialog', title: 'About Paperboat'},
-  {id: 'launcher.dialog.details', kind: 'dialog', title: "A refusal's details"},
   {id: 'launcher.dialog.logs', kind: 'dialog', title: "An app's logs"},
   {id: 'launcher.dialog.restart', kind: 'dialog', title: 'Restart for an update'},
   {id: 'launcher.dialog.install-from', kind: 'dialog', title: 'Install from Git or disk'},
@@ -44,7 +43,7 @@ const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__
  *  scripts/build.ts), a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere) and F1
  *  (`f1(manual)`: the docs' page of the page or dialog with the focus; with nothing that has one, `manual`, the manual
  *  on the site, as F1 always opened): the kit's appDocs. */
-export const {HELP, docsAt, docsUrl, toast, news, f1} = docs;
+export const {HELP, docsAt, docsUrl, toast, news, failed, f1} = docs;
 
 /** What F1 does, for its entry in Settings › Shortcuts and keys.json. */
 export const F1_DOES = 'On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version';
@@ -59,3 +58,8 @@ export const cliHelp = (job: {extra?: Record<string, unknown>}): {help?: string}
   const msg = job.extra?.msg;
   return typeof msg === 'string' && /^paperboat\.msg\.[a-z0-9-]+$/.test(msg) ? {help: helpUrl(PLATFORM, docsAt().version, msg)} : {};
 };
+
+/** What a failed command said, as a toast of the Launcher's catalogue by the kit's `failed`: its first line as `{error}`,
+ *  Details for all of it when there is more, and Learn more on the CLI's own message when the job names one. */
+export const jobFailed = (id: MessageId, job: {error?: string; extra?: Record<string, unknown>}, params?: Parameters<typeof toast>[1]) =>
+  failed(id, {message: job.error || 'failed', ...cliHelp(job)}, params);

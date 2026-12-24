@@ -11,6 +11,7 @@
 #include <netinet/in.h>
 #include <sys/file.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,6 +20,7 @@
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
 #include "paperboat/module_cache.hpp"
+#include "paperboat/network.hpp"
 #include "paperboat/fetch.hpp"
 #include "paperboat/index.hpp"
 #include "paperboat/package.hpp"
@@ -31,6 +33,7 @@
 #include "hub.hpp"
 #include "update.hpp"
 #include "pbr.hpp"
+#include "../lib/text_util.hpp"
 
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
@@ -50,6 +53,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <regex>
@@ -69,6 +73,8 @@ const char* paperboat_commit();
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using namespace paperboat;
+using paperboat::text::last_lines;
+using paperboat::text::lower;
 
 extern const char* const kCommandsToml;  // commands.toml, generated into the build
 
@@ -80,7 +86,7 @@ struct Command {
   std::string id, name, args, desc, group;
   std::string app;  // the installed app it came with ("" for the platform's own)
   fs::path exec;    // that app's CLI, run with the words as typed
-  std::vector<std::string> alias, flags;
+  std::vector<std::string> alias, flags, also;
   bool tui = false;
 };
 
@@ -109,6 +115,8 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
       for (const auto& x : *a) cmd.alias.push_back(*x.value<std::string>());
     if (const auto* a = c["flags"].as_array())
       for (const auto& x : *a) cmd.flags.push_back(*x.value<std::string>());
+    if (const auto* a = c["also"].as_array())
+      for (const auto& x : *a) cmd.also.push_back(*x.value<std::string>());
     out.push_back(std::move(cmd));
   }
 }
@@ -168,7 +176,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state"};
+const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -216,6 +224,16 @@ Failure say(std::string_view id, said::Values values = {}, int code = 1, json ex
 }
 
 void print_json(const json& j) { std::cout << j.dump(2) << "\n"; }
+
+// A file written over another goes through the one checked writer (hub_io.cpp write_file): whole, or the old one stays as it
+// was, on a full disk too, and it is said.
+void write_whole(const fs::path& to, const std::string& text, const paperboat::hub::WriteOptions& options = {}) {
+  try {
+    paperboat::hub::write_file(to, text, options);
+  } catch (const paperboat::hub::HubError& e) {
+    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", e.reason.empty() ? std::string(e.what()) : e.reason}});
+  }
+}
 
 std::size_t columns_of(const std::string& s) { return paperboat::text::columns(s); }
 
@@ -282,6 +300,11 @@ std::vector<toml::table> entries(const toml::table& t, const char* key) {
 
 // ── installed apps: <home>/apps/<app> (the release, or a link to a checkout) and <home>/apps/<app>.toml ──
 
+// Whether this command wrote something `paperboat list` is made of; each place that writes one calls list_touched(), and
+// report_list() tells the open apps at the command's end.
+bool g_list_touched = false;
+void list_touched() { g_list_touched = true; }
+
 fs::path app_dir(const std::string& app) { return paths::home() / "apps" / app; }
 fs::path app_marker(const std::string& app) { return paths::home() / "apps" / (app + ".toml"); }
 
@@ -311,6 +334,34 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
 std::vector<toml::table> app_entries();
 bool no_build_here(const toml::table& e);
 std::string platform_words();
+
+// How many letters to add, drop or change to make one word the other (Levenshtein's distance).
+std::size_t letters_apart(std::string_view from, std::string_view to) {
+  std::vector<std::size_t> row(to.size() + 1);
+  std::iota(row.begin(), row.end(), std::size_t{0});
+  for (std::size_t i = 1; i <= from.size(); ++i) {
+    std::size_t diagonal = std::exchange(row[0], i);
+    for (std::size_t j = 1; j <= to.size(); ++j)
+      diagonal = std::exchange(row[j], std::min({row[j] + 1, row[j - 1] + 1, diagonal + std::size_t{from[i - 1] != to[j - 1]}}));
+  }
+  return row.back();
+}
+
+// A flag the command doesn't take is refused before anything is done, with the nearest it takes (pb#684: ignored, a
+// mistyped --dry-run installed for real). commands.toml says what it takes: its usage (`args`) and `also`; --json and
+// --socket are every command's. An app's command gets its words as typed.
+void refuse_unknown_flags(const Args& a) {
+  if (!a.cmd->exec.empty()) return;
+  std::set<std::string> takes(a.cmd->also.begin(), a.cmd->also.end());
+  takes.insert("--json");
+  static const std::regex kFlag("--[a-z][a-z-]*");
+  for (std::sregex_iterator it(a.cmd->args.begin(), a.cmd->args.end(), kFlag), end; it != end; ++it) takes.insert(it->str());
+  for (const auto& [flag, value] : a.opt) {
+    if (flag == "--socket" || takes.contains(flag)) continue;
+    const std::string typed = flag.substr(0, flag.find('=')), near = std::ranges::min(takes, {}, [&](const std::string& t) { return letters_apart(typed, t); });
+    throw say("paperboat.msg.unknown-flag", {{"command", a.cmd->name}, {"flag", flag}, {"near", near}}, 2);
+  }
+}
 
 // A word no command has: if an app in the registry adds it (apps.toml `commands`), say which to install.
 Failure unknown_command(const std::vector<std::string>& pos) {
@@ -365,17 +416,35 @@ std::string other_version(const json& v) {
 
 std::string runtimes_words(std::size_t n) { return std::to_string(n) + (n == 1 ? " runtime runs" : " runtimes run"); }
 
-// Stop paperboatd and wait until it is gone, or has let go of its lock (exited, not yet reaped), so that the next
-// client starts a new one. if_idle: only when nothing runs in it. Returns how many runtimes run in the one it left
-// running (0: it stopped, or none was running).
-std::size_t stop_paperboatd(Args& a, bool if_idle) {
+// Wait, a minute at most, until paperboatd `pid` is gone, or has let go of its lock (exited, not yet reaped).
+bool paperboatd_went(Args& a, pid_t pid) {
+  bool went = true;
+  if (const int fd = ::open((a.socket().string() + ".lock").c_str(), O_RDWR | O_CLOEXEC); fd >= 0) {
+    went = false;
+    for (int i = 0; i < 600 && !went; ++i) {
+      went = ::kill(pid, 0) != 0 || ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+      if (!went) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    ::close(fd);
+  }
+  return went;
+}
+
+// Stop paperboatd and wait until it is gone, so that the next client starts a new one. if_idle: only when nothing runs
+// in it. restart: the next one starts at once, so a podman machine the old one started stays up for it. Returns how many
+// runtimes run in the one it left running (0: it stopped, or none was running). still: the pid of one that was asked and
+// runs on.
+std::size_t stop_paperboatd(Args& a, bool if_idle, bool restart = false, pid_t* still = nullptr) {
   pid_t pid = 0;
   try {
     ControlClient c(a.socket(), false);
     pid = c.call("hello")["pid"].get<pid_t>();
     // paperboatd refuses the stop itself when a runtime runs in it
+    json args = json::object();
+    if (if_idle) args["if_idle"] = true;
+    if (restart) args["keep_machine"] = true;
     try {
-      c.call("shutdown", if_idle ? json{{"if_idle", true}} : json::object());
+      c.call("shutdown", args);
     } catch (const ControlError&) {
       if (!if_idle) throw;
       return std::max<std::size_t>(1, running_in(c.call("ps")));
@@ -383,12 +452,28 @@ std::size_t stop_paperboatd(Args& a, bool if_idle) {
   } catch (const ControlError&) {
   }
   // it answers before it stops (its runtimes first): a client of the old one may already have started the next one
-  if (const int fd = pid > 0 ? ::open((a.socket().string() + ".lock").c_str(), O_RDWR | O_CLOEXEC) : -1; fd >= 0) {
-    for (int i = 0; i < 600 && ::kill(pid, 0) == 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0; ++i)
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    ::close(fd);
-  }
+  if (pid > 0 && !paperboatd_went(a, pid) && still) *still = pid;
   return 0;
+}
+
+std::string unreachable_words(int pid) {
+  return "paperboatd runs (pid " + std::to_string(pid) + "), but no command can reach it · `paperboat daemon stop` ends it\n";
+}
+
+// The lock of a paperboatd nobody can reach: held, though nobody answers on the socket for three seconds, as one that
+// starts or stops does within them (#946).
+DaemonLock unreachable_daemon(Args& a) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  for (;;) {
+    try {
+      ControlClient(a.socket(), false);
+      return {};
+    } catch (const ControlError&) {
+    }
+    const DaemonLock lock = daemon_lock(a.socket());
+    if (!lock.held || std::chrono::steady_clock::now() >= until) return lock;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
 }
 
 // paperboatd, started when nobody listens. One of another version (an upgrade leaves the one before running: it
@@ -404,7 +489,7 @@ std::unique_ptr<ControlClient> current_daemon(Args& a) {
   }
   if (v.empty() || v == PAPERBOAT_VERSION) return c;
   c.reset();
-  if (const auto n = stop_paperboatd(a, true))
+  if (const auto n = stop_paperboatd(a, true, true))
     std::cerr << "paperboatd " << v << " still runs, not " << PAPERBOAT_VERSION << " as this paperboat: " << runtimes_words(n)
               << " in it; paperboat daemon stop restarts it and ends " << (n == 1 ? "that runtime" : "them") << "\n";
   return std::make_unique<ControlClient>(a.socket());
@@ -551,12 +636,265 @@ std::vector<std::string> app_words(const toml::table& e) {
   return out;
 }
 
+bool app_extension(std::string_view ext) {
+  return !ext.empty() && std::ranges::all_of(ext, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); });
+}
+
+std::vector<std::string> strings_of(const toml::node* n) {
+  std::vector<std::string> out;
+  if (const auto* list = n ? n->as_array() : nullptr)
+    for (const auto& x : *list)
+      if (const auto text = x.value<std::string>()) out.push_back(*text);
+  return out;
+}
+
+// Text that is shown as it is: a name of a menu, say. No longer than a sentence, and no line break in it.
+bool short_text(const std::string& s) {
+  std::vector<std::string> odd;
+  return !s.empty() && !sentence(s, "", odd).empty() && odd.empty();
+}
+
+// What a search finds an app's action by (sentence(), aliases()); `odd` gets what doesn't count, and why.
+json app_words_json(const toml::table& e, const std::string& at, std::vector<std::string>& odd) {
+  return {{"description", sentence(e["description"].value_or(std::string()), at + "description", odd)}, {"alias", aliases(strings_of(e.get("alias")), at + "alias", odd)}};
+}
+
+// What is wrong with an app.toml's `[types]` and `[[actions]]`: what `app check` says. `unread`, when given, gets the
+// place of each action that can't be read here. It is left out where the app is listed, and the app opens all the same:
+// a newer Paperboat may read it. A key alone that isn't known leaves none out, unless it decides something (decides()).
+std::vector<std::string> app_action_problems(const toml::table& t, const std::string& file, std::set<std::size_t>* unread = nullptr) {
+  std::vector<std::string> out;
+  std::optional<std::size_t> at;  // the action it reads
+  const auto bad = [&](const std::string& key, const std::string& what) {
+    out.push_back(file + ": " + key + " " + what);
+    if (at && unread) unread->insert(*at);
+  };
+  const std::string kShortText = "must be one line of at most " + std::to_string(kSentenceLength) + " characters";
+  std::set<std::string> opened;
+  if (const auto* opens = t["opens"].as_array())
+    for (const auto& x : *opens)
+      if (const auto ext = x.value<std::string>()) opened.insert(*ext);
+
+  if (const auto* types = t["types"].as_table()) {
+    for (const auto& [key, node] : *types) {
+      const std::string ext(key.str()), path = "types." + ext;
+      const auto* type = node.as_table();
+      if (!app_extension(ext)) bad(path, "isn't a file extension: lower case letters and digits, without a dot");
+      if (!opened.contains(ext)) bad(path, "names a type the app doesn't open");
+      if (!type) {
+        bad(path, "must be a table");
+        continue;
+      }
+      for (const auto& [field, value] : *type) {
+        const std::string field_name(field.str());
+        if (field_name != "label" && field_name != "icon" && field_name != "new") bad(path + "." + field_name, "is unknown");
+        else if (!value.is_string() || value.value<std::string>()->empty()) bad(path + "." + field_name, "must be a string, not empty");
+        else if (!short_text(*value.value<std::string>())) bad(path + "." + field_name, kShortText);
+      }
+      if (!type->contains("label")) bad(path + ".label", "is missing");
+    }
+  } else if (t["types"]) {
+    bad("types", "must be a table of file types");
+  }
+
+  const auto* actions = t["actions"].as_array();
+  if (!actions && t["actions"]) {
+    bad("actions", "must be a list of tables");
+    return out;
+  }
+  if (!actions) return out;
+
+  const std::set<std::string> allowed_keys = {"id", "label", "description", "alias", "icon", "types", "on", "run", "cli", "key", "where", "primary"};
+  const std::set<std::string> allowed_places = {"@hub", "@station"};
+  const std::set<std::string> allowed_where = {"menu", "search", "card", "notch"};
+  const std::set<std::string> allowed_placeholders = {"file", "hub", "port"};
+  std::set<std::string> ids;
+  std::map<std::string, std::size_t> primary_at;
+  const auto commands = app_words(t);
+  for (std::size_t i = 0; i < actions->size(); ++i) {
+    const std::string path = "actions[" + std::to_string(i) + "]";
+    at = i;
+    const auto* action = (*actions)[i].as_table();
+    if (!action) {
+      bad(path, "must be a table");
+      continue;
+    }
+    for (const auto& [key, _] : *action)
+      if (const std::string k(key.str()); !allowed_keys.contains(k)) {
+        if (decides(k)) bad(path + "." + k, "is unknown");
+        else out.push_back(file + ": " + path + "." + k + " is unknown");
+      }
+
+    if (const auto* n = action->get("id")) {
+      const auto id = n->value<std::string>();
+      if (!id || !std::regex_match(*id, std::regex("[a-z][a-z0-9-]*"))) bad(path + ".id", "must be lower case letters, digits and -, a letter first");
+      else if (!ids.insert(*id).second) bad(path + ".id", "duplicates action " + *id);
+    } else bad(path + ".id", "is missing");
+
+    for (const std::string key : {"label", "icon", "key"}) {
+      if (key != "label" && !action->contains(key)) continue;
+      const auto* n = action->get(key);
+      if (!n) bad(path + "." + key, "is missing");
+      else if (!n->is_string() || n->value<std::string>()->empty()) bad(path + "." + key, "must be a string, not empty");
+      else if (!short_text(*n->value<std::string>())) bad(path + "." + key, kShortText);
+    }
+
+    if (const auto* n = action->get("description"); n && !n->is_string()) bad(path + ".description", "must be a string: one short sentence");
+    for (const std::string key : {"alias", "on"})
+      if (const auto* n = action->get(key); n && (!n->is_array() || strings_of(n).size() != n->as_array()->size())) bad(path + "." + key, "must be a list of strings");
+    static const std::regex kPicked("[a-z][a-z0-9-]{0,23}(\\.[a-z0-9]{1,12})?");
+    if (const auto* n = action->get("on"); n && n->is_array() && (n->as_array()->empty() || n->as_array()->size() > kAliases))
+      bad(path + ".on", "must name at least one kind of thing to pick, and at most " + std::to_string(kAliases));
+    for (const auto& kind : strings_of(action->get("on")))
+      if (!std::regex_match(kind, kPicked)) bad(path + ".on", "has '" + kind + "', which isn't a kind of thing to pick: \"block\", \"face\", \"file.mo\"");
+
+    std::vector<std::string> types;
+    if (const auto* list = action->get("types"); !list && action->contains("on")) {  // for what is picked in the app itself
+    } else if (!list || !list->as_array()) bad(path + ".types", "must be a list of file types or places");
+    else {
+      std::set<std::string> unique;
+      for (const auto& item : *list->as_array()) {
+        const auto value = item.value<std::string>();
+        if (!value) {
+          bad(path + ".types", "has a value that isn't a string");
+          continue;
+        }
+        if (value->starts_with('@')) {
+          if (!allowed_places.contains(*value)) bad(path + ".types", "has unknown place '" + *value + "' (use @hub or @station)");
+        } else if (!app_extension(*value)) bad(path + ".types", "has '" + *value + "', not a file extension: lower case letters and digits, without a dot");
+        if (!unique.insert(*value).second) bad(path + ".types", "repeats '" + *value + "'");
+        types.push_back(*value);
+      }
+      if (list->as_array()->empty()) bad(path + ".types", "must name at least one file type or place");
+    }
+
+    const auto run = action->get("run") ? action->get("run")->value<std::string>() : std::optional<std::string>("page");
+    if (!run) bad(path + ".run", "must be a string");
+    else if (*run != "page" && *run != "cli") bad(path + ".run", "must be page or cli");
+
+    if (const auto* cli = action->get("cli")) {
+      const auto command = cli->value<std::string>();
+      if (!command || command->empty()) bad(path + ".cli", "must be a string, not empty");
+      else {
+        if (!run || *run != "cli") bad(path + ".cli", "is only allowed when run is cli");
+        const auto cli_words = words(*command);
+        if (cli_words.empty()) bad(path + ".cli", "must start with one of the app's commands");
+        else if (std::ranges::find(commands, cli_words.front()) == commands.end())
+          bad(path + ".cli", "starts with '" + cli_words.front() + "', which isn't one of the app's commands");
+        std::size_t cursor = 0;
+        while (cursor < command->size()) {
+          const auto open = command->find('{', cursor), close = command->find('}', cursor);
+          if (open == std::string::npos && close == std::string::npos) break;
+          if (open == std::string::npos || (close != std::string::npos && close < open)) {
+            bad(path + ".cli", "has an invalid placeholder");
+            break;
+          }
+          const auto end = command->find('}', open + 1);
+          if (end == std::string::npos || (command->find('{', open + 1) != std::string::npos && command->find('{', open + 1) < end)) {
+            bad(path + ".cli", "has an invalid placeholder");
+            break;
+          }
+          const std::string placeholder = command->substr(open + 1, end - open - 1);
+          if (!allowed_placeholders.contains(placeholder)) bad(path + ".cli", "has unsupported placeholder {" + placeholder + "}");
+          cursor = end + 1;
+        }
+      }
+    } else if (run && *run == "cli") bad(path + ".cli", "is required when run is cli");
+
+    if (const auto* where = action->get("where")) {
+      if (!where->as_array()) bad(path + ".where", "must be a list of menu, search, card or notch");
+      else {
+        std::set<std::string> seen;
+        for (const auto& item : *where->as_array()) {
+          const auto value = item.value<std::string>();
+          if (!value || !allowed_where.contains(*value)) bad(path + ".where", "has an unknown place '" + (value ? *value : std::string("?")) + "' (use menu, search, card or notch)");
+          else if (!seen.insert(*value).second) bad(path + ".where", "repeats '" + *value + "'");
+        }
+      }
+    }
+    bool primary = false;
+    if (const auto* value = action->get("primary")) {
+      if (const auto flag = value->value<bool>()) primary = *flag;
+      else bad(path + ".primary", "must be true or false");
+    }
+    if (primary)
+      for (const auto& type : types)
+        if (!type.starts_with('@')) {
+          const auto [it, fresh] = primary_at.emplace(type, i);
+          if (!fresh) bad(path + ".primary", "conflicts with actions[" + std::to_string(it->second) + "] for ." + type);
+        }
+  }
+  return out;
+}
+
+json app_types_json(const toml::table& e) {
+  json out = json::object();
+  const json opens = app_opens(e);
+  if (const auto* types = e["types"].as_table())
+    for (const auto& [key, node] : *types) {
+      if (std::none_of(opens.begin(), opens.end(), [&](const json& x) { return x == std::string(key.str()); }) || !node.is_table() || !short_text((*node.as_table())["label"].value_or(std::string()))) continue;
+      json value = json::object();
+      if (const auto* type = node.as_table())
+        for (const auto& [field, v] : *type)
+          if (const auto text = v.value<std::string>(); text && short_text(*text) && (field.str() == "label" || field.str() == "icon" || field.str() == "new"))
+            value[std::string(field.str())] = *text;
+      out[std::string(key.str())] = std::move(value);
+    }
+  return out;
+}
+
+json app_actions_json(const toml::table& e) {
+  json out = json::array();
+  const std::string app = e["name"].value_or(std::string());
+  std::set<std::size_t> unread;
+  app_action_problems(e, "", &unread);
+  if (const auto* actions = e["actions"].as_array())
+    for (std::size_t i = 0; i < actions->size(); ++i)
+      if (const auto* action = (*actions)[i].as_table(); action && !unread.contains(i)) {
+        json value = json::object();
+        if (const auto id = (*action)["id"].value<std::string>()) {
+          value["id"] = *id;
+          value["name"] = app + "." + *id;
+        }
+        value["run"] = "page";
+        for (const std::string key : {"label", "icon", "run", "cli", "key"})
+          if (const auto text = (*action)[key].value<std::string>()) value[key] = *text;
+        std::vector<std::string> odd;
+        value.update(app_words_json(*action, "", odd));
+        if (action->contains("on")) value["on"] = strings_of(action->get("on"));
+        if (const auto* types = (*action)["types"].as_array()) {
+          json list = json::array();
+          for (const auto& item : *types)
+            if (const auto text = item.value<std::string>()) list.push_back(*text);
+          value["types"] = std::move(list);
+        }
+        if (const auto* where = (*action)["where"].as_array()) {
+          json list = json::array();
+          for (const auto& item : *where)
+            if (const auto text = item.value<std::string>()) list.push_back(*text);
+          value["where"] = std::move(list);
+        }
+        if (const auto primary = (*action)["primary"].value<bool>()) value["primary"] = *primary;
+        out.push_back(std::move(value));
+      }
+  return out;
+}
+
 // ── an app's own manifest, app.toml at the top of its folder (P9, pb#261) ──
 // It says what the app is, as its apps.toml entry did: an installed app's own app.toml wins over that entry, and an app
 // with one needs none. It has no version and no repo: the version is its package's, and so is where it comes from.
 
 const std::vector<std::string_view> kAppKeys = {"name", "label", "description", "launch", "port", "icon",
-                                                "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs"};
+                                                "runtimes", "commands", "opens", "views", "uses", "packages", "hosts", "needs",
+                                                "types", "actions", "alias"};
+
+// `e` with the keys of an app.toml alone: one that was passed over (a `repo`, say) is read by nothing further on.
+toml::table app_keys(const toml::table& e) {
+  toml::table t;
+  for (const auto k : kAppKeys)
+    if (const auto* n = e.get(k)) t.insert(k, *n);
+  return t;
+}
 
 // The programs an app's server runs from this computer rather than from a runtime (its `needs`, QA of 0.6.0, N15): each
 // on PATH at its version or newer. app install says when one is missing, app open refuses to start without it, and both
@@ -596,14 +934,17 @@ std::string inside_folder(const fs::path& folder, const std::string& rel) {
 }
 
 // Every problem of a folder's app.toml `t` (already parsed), each as "<file>: <key> …"; none: it is good. With no
-// folder (an index's app.toml beside its entry, P9) its paths are checked for their form only, said as `shown`.
-std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder, const std::string& shown = "") {
+// folder (an index's app.toml beside its entry, P9) its paths are checked for their form only, said as `shown`. A key
+// this Paperboat doesn't know is a problem where the manifest is checked (`every`); where the app is opened or
+// installed, only one that decides something (decides(), manifest.hpp).
+std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& folder, const std::string& shown = "", bool every = false) {
   const std::string file = folder.empty() ? shown : (folder / "app.toml").string();
   std::vector<std::string> out;
   const auto bad = [&](const std::string& key, const std::string& what) { out.push_back(file + ": " + key + " " + what); };
   for (const auto& [k, v] : t) {
     if (k.str() == "version") bad("version", "isn't for app.toml: the app's version is its package's");
-    else if (std::ranges::find(kAppKeys, k.str()) == kAppKeys.end()) bad(std::string(k.str()), "is unknown (a typo, or a newer format?)");
+    else if (k.str() == "paperboat") bad("paperboat", "isn't for app.toml: the Paperboat the app needs is its package's");
+    else if (std::ranges::find(kAppKeys, k.str()) == kAppKeys.end() && (every || decides(k.str()))) bad(std::string(k.str()), "is unknown (a typo, or a newer format?)");
   }
   t.insert_or_assign("_from", file);
   const auto text = [&](const char* key, bool required) -> std::optional<std::string> {
@@ -619,6 +960,7 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
     bad("name", "'" + *name + "' isn't an app's name: lower case letters, digits and -, a letter first");
   text("label", true);
   text("description", false);
+  if (const auto* n = t.get("alias"); n && (!n->is_array() || strings_of(n).size() != n->as_array()->size())) bad("alias", "is a list of other words for the app: alias = [\"notebook\"]");
   if (const auto launch = text("launch", true))
     if (const std::string why = inside_folder(folder, *launch); !why.empty()) bad("launch", why);
   if (const auto* port = t.get("port"); !port) bad("port", "is missing: its home port");
@@ -714,6 +1056,8 @@ std::vector<std::string> app_manifest_problems(toml::table t, const fs::path& fo
       out.emplace_back(f.what());
     }
   }
+  if (every)
+    for (const auto& problem : app_action_problems(t, file)) out.push_back(problem);
   return out;
 }
 
@@ -729,6 +1073,7 @@ std::optional<toml::table> app_manifest(const fs::path& folder) {
   }
   if (const auto problems = app_manifest_problems(t, folder); !problems.empty())
     throw say("paperboat.msg.app-toml-problems", {{"problem", problems.front()}, {"more", problems.size() > 1 ? " (and " + std::to_string(problems.size() - 1) + " more: paperboat app check " + folder.string() + ")" : ""}}, 2);
+  t = app_keys(t);
   t.insert_or_assign("_from", file.string());
   return t;
 }
@@ -782,20 +1127,17 @@ void keep_app_toml(const std::string& app, const toml::table& e) {
   if (inst.is_null() || !inst["from"].get<std::string>().empty() || !fs::is_directory(fs::symlink_status(dir, ec)) ||
       fs::exists(fs::symlink_status(file, ec)))
     return;
-  toml::table t;
-  for (const auto k : kAppKeys)
-    if (const auto* n = e.get(k)) t.insert(k, *n);
+  const toml::table t = app_keys(e);
   try {
     if (!app_manifest_problems(t, dir).empty()) return;
   } catch (const std::exception&) {
     return;
   }
-  const fs::path fresh = dir / (".app.toml-" + std::to_string(::getpid()));  // whole or not at all: others read it
-  std::ofstream out(fresh);
+  std::ostringstream out;
   out << kWrittenAppToml << t << "\n";
-  out.close();
-  if (out) fs::rename(fresh, file, ec);
-  fs::remove(fresh, ec);
+  try {
+    write_whole(file, out.str());  // whole or not at all: others read it
+  } catch (const Failure&) {}
 }
 
 // What an app is: an installed app's own app.toml, else its index's app.toml (P9), else its apps.toml entry. An
@@ -864,16 +1206,6 @@ std::string need_name(Args& a, const char* what) {
   return n;
 }
 
-// The last n lines of a file.
-std::string tail(const fs::path& file, std::size_t n) {
-  std::ifstream in(file);
-  std::vector<std::string> lines;
-  for (std::string l; std::getline(in, l);) lines.push_back(std::move(l));
-  std::string out;
-  for (std::size_t i = lines.size() > n ? lines.size() - n : 0; i < lines.size(); ++i) out += lines[i] + "\n";
-  return out;
-}
-
 // owner/name of a GitHub URL (or owner/name itself).
 std::string github_slug(std::string repo) {
   for (const std::string p : {"https://github.com/", "http://github.com/"})
@@ -883,54 +1215,43 @@ std::string github_slug(std::string repo) {
 }
 
 // A GitHub token, when there is one ($GITHUB_TOKEN, $GH_TOKEN, else the GitHub CLI's: `gh auth token`; never required),
-// as a header in a file only the user reads, for curl's -H @file: in its argv, ps would show it to anyone here.
-// Empty: no token. The file goes when paperboat exits.
-const fs::path& github_auth_header() {
-  static const struct Header {
-    fs::path file;
-    Header() {
-      std::string token;
-      for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
-        if (const char* t = std::getenv(v); t && *t) {
-          token = t;
-          break;
-        }
-      if (token.empty()) {
-        const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
-        if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
+// as the header line curl reads on its stdin (-H @-): in its argv, ps would show it to anyone here, and a file of it
+// stayed behind a command killed while it asked (pb#206). Empty: no token. Looked up once.
+const std::string& github_auth_header() {
+  static const std::string header = [] {
+    std::string token;
+    for (const char* v : {"GITHUB_TOKEN", "GH_TOKEN"})
+      if (const char* t = std::getenv(v); t && *t) {
+        token = t;
+        break;
       }
-      if (token.empty()) return;
-      std::error_code ec;
-      fs::create_directories(paths::runtime_dir(), ec);
-      const fs::path f = paths::runtime_dir() / ("github-auth-" + std::to_string(::getpid()));
-      const int fd = ::open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-      if (fd < 0) return;
-      const std::string line = "Authorization: Bearer " + token + "\n";
-      const bool whole = ::write(fd, line.data(), line.size()) == static_cast<ssize_t>(line.size());
-      ::close(fd);
-      if (whole) file = f;
-      else fs::remove(f, ec);
+    if (token.empty()) {
+      const auto r = network::run({"gh", "auth", "token"}, network::kToken.whole, "gh", network::kToken.say, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}});
+      if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
     }
-    ~Header() {
-      std::error_code ec;
-      if (!file.empty()) fs::remove(file, ec);
-    }
-  } header;
-  return header.file;
+    return token.empty() ? token : "Authorization: Bearer " + token + "\n";
+  }();
+  return header;
 }
+
+struct Curl {
+  std::vector<std::string> args;
+  std::string input;  // its stdin: the token's header, or nothing
+  network::Wait wait;
+};
 
 // curl asking GitHub's API for <api>/repos/<path> (`accept` picks the media type); $PAPERBOAT_GITHUB_API replaces the
 // API, a folder (file://) or a stub server in the tests. GitHub allows 60 anonymous asks an hour per address; a token
 // lifts it, sent only to GitHub's API (https only, redirects too) or the Enterprise one $PAPERBOAT_GITHUB_TOKEN_API names.
-std::vector<std::string> github_curl(const std::string& path, const std::string& accept) {
+Curl github_curl(const std::string& path, const std::string& accept, const network::Wait& wait) {
   const char* env = std::getenv("PAPERBOAT_GITHUB_API");
   const char* allowed = std::getenv("PAPERBOAT_GITHUB_TOKEN_API");
   const std::string github = "https://api.github.com", api = env && *env ? env : github;
-  std::vector<std::string> curl{"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept};
-  if (api == github) curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
-  if (api == github || (allowed && *allowed && api == allowed))
-    if (const fs::path& h = github_auth_header(); !h.empty()) curl.insert(curl.end(), {"-H", "@" + h.string()});
-  curl.push_back(api + "/repos/" + path);
+  Curl curl{.args = {"-sSL", "-H", "Accept: " + accept}, .input = {}, .wait = wait};
+  if (api == github) curl.args.insert(curl.args.end(), {"--proto", "=https", "--proto-redir", "=https"});
+  if (api == github || (allowed && *allowed && api == allowed)) curl.input = github_auth_header();
+  if (!curl.input.empty()) curl.args.insert(curl.args.end(), {"-H", "@-"});
+  curl.args.push_back(api + "/repos/" + path);
   return curl;
 }
 
@@ -954,15 +1275,12 @@ json read_json(const fs::path& f) {
   } catch (...) { return nullptr; }
 }
 
-// Written beside it and renamed over it: another paperboat reading it at that moment (the Launcher polls app list from
-// two places) reads the old one or the new one, never an empty one it would take for no back-off.
+// Whole or not at all: another paperboat reading it at that moment (the Launcher polls app list from two places) reads the old
+// one or the new one, never an empty one it would take for no back-off. A cache: what can't be kept is asked for again.
 void put_json(const fs::path& f, const json& j) {
-  std::error_code ec;
-  fs::create_directories(f.parent_path(), ec);
-  const fs::path tmp = f.parent_path() / ("." + f.filename().string() + "." + std::to_string(::getpid()));
-  std::ofstream(tmp) << j.dump();
-  fs::rename(tmp, f, ec);
-  if (ec) fs::remove(tmp, ec);
+  try {
+    write_whole(f, j.dump());
+  } catch (const Failure&) {}
 }
 
 json sane_marker(json a) {  // a torn or hand-edited one is no state at all
@@ -993,10 +1311,10 @@ struct GithubAnswer {
   std::time_t again = 0;
 };
 
-GithubAnswer github_ask(std::vector<std::string> curl) {
+GithubAnswer github_ask(Curl curl) {
   const std::time_t now = std::time(nullptr);
-  curl.insert(curl.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
-  const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::seconds(20));
+  curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
+  const auto r = network::curl(curl.args, curl.wait, curl.input);
   GithubAnswer a;
   if (!r.ok()) return a;
   a.ran = true;
@@ -1051,7 +1369,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const fs::path all_file = address_marker();
   const std::string api = github_api();
   json all = address_back_off();
-  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't asked for 15 s each
+  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
@@ -1072,8 +1390,9 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     if (backing(*b)) return failed(b->value("limit", false), (*b)["retry"].get<std::time_t>(), false);
   if (down) return failed(false, now + 300, false);
 
-  auto curl = github_curl(path, "application/vnd.github+json");
-  if (have && ask.contains("etag")) curl.insert(curl.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
+  // a poll shows what it has without it, as one with a list kept does
+  auto curl = github_curl(path, "application/vnd.github+json", have || max_age.count() > 0 ? network::with_copy() : network::without_copy());
+  if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
   const int status = r.status;
@@ -1093,6 +1412,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const bool shaped = array ? out.is_array() && std::ranges::all_of(out, [](const json& x) { return x.is_object(); }) : out.is_object();
   if (!shaped && status != 404) return failed(false, now + 300, true, false);
   put_json(kept, out);  // a 404 is kept too ("null"): the repo has no releases
+  list_touched();       // an app that isn't here may have its first release for this computer
   ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
   put_json(ask_file, ask);
   fs::remove(all_file, ec);  // GitHub answered
@@ -1109,12 +1429,12 @@ Failure github_unanswered(const std::string& what, const json& stale) {
 
 // What of `repos/<path>` github_kept doesn't keep. A failure for GitHub's limit, or for GitHub out of reach, carries
 // `stale`; both are kept for the address, and until then not asked again: the limit never, out of reach only on a `poll`
-// (a command without --refresh).
-std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false) {
+// (a command without --refresh). `have`: the caller has a copy to use when nothing comes.
+std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false, bool have = false) {
   const json all = address_back_off();
   if (const std::time_t retry = all.value("retry", std::time_t{0}); retry > std::time(nullptr) && (poll || all.value("limit", false)))
     throw github_unanswered(path, {{"reason", all.value("limit", false) ? "limit" : "offline"}, {"retry", retry}});
-  const GithubAnswer r = github_ask(github_curl(path, accept));
+  const GithubAnswer r = github_ask(github_curl(path, accept, have ? network::with_copy() : network::without_copy()));
   if (!r.ran || r.again) {
     const bool limit = r.again != 0;
     const std::time_t retry = limit ? r.again : std::time(nullptr) + 300;
@@ -1304,17 +1624,27 @@ std::vector<json> with_build(const std::string& app, const std::vector<json>& li
   return out.empty() ? list : out;
 }
 
-// Whether no release of this registry app on the user's channel has an archive for this machine, by the release list
-// already kept: no request to GitHub, so false when none is kept or the app has no release (today's words then). An
-// app from an index installs from its package, not from a release.
-bool no_build_here(const toml::table& e) {
+// The release of this registry app that `app install` would take on the user's channel, by the release list already kept
+// (no request to GitHub): null when the channel has none; nullopt when no list is kept, or the app installs from its
+// package in an index, not from a release.
+std::optional<json> kept_newest(const toml::table& e) {
   const std::string app = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
-  if (repo.empty() || (index_app(app) && channel() == "release")) return false;
+  if (repo.empty() || (index_app(app) && channel() == "release")) return std::nullopt;
   const auto kept = kept_releases(repo);
-  if (!kept) return false;
+  if (!kept) return std::nullopt;
   const auto list = with_build(app, *kept);
-  const json rel = release_of(list, channels::newest(channel(), as_releases(list)));
-  return !rel.is_null() && !has_archive(app, rel, host_platform());
+  return release_of(list, channels::newest(channel(), as_releases(list)));
+}
+
+// Whether that release has no archive for this machine: false when it isn't known, or there is none (today's words then).
+bool no_build_here(const toml::table& e) {
+  const auto rel = kept_newest(e);
+  return rel && !rel->is_null() && !has_archive(e["name"].value_or(std::string()), *rel, host_platform());
+}
+// Whether `app install` can put it here, as far as is known: yes when no list is kept.
+bool app_on_offer(const toml::table& e) {
+  const auto rel = kept_newest(e);
+  return !rel || (!rel->is_null() && has_archive(e["name"].value_or(std::string()), *rel, host_platform()));
 }
 
 // An app that isn't installed, said as app open and app update say it: with the install to run, unless the newest release
@@ -1470,6 +1800,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (!project.empty()) argv.insert(argv.begin() + 1, project.string());  // none: the app's Start page
   const char* h = std::getenv("HOME");
   ::unsetenv("PAPERBOAT_EXAMPLE");  // ours, if paperboat was run by an example's server: never handed on
+  ::unsetenv("PAPERBOAT_ACTIVE_HUB");  // the Launcher's hub for this one command: the server outlives a move or another choice (#752)
   const std::string tag = session_tag(id);
   std::vector<std::pair<std::string, std::string>> env{{kSessionVar, tag}};
   if (!example.empty()) env.emplace_back("PAPERBOAT_EXAMPLE", example);
@@ -1490,12 +1821,12 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (pid < 0) throw say("paperboat.msg.could-not-start", {{"program", exe.string()}});
   for (int i = 0; i < 300 && !listening(p); ++i) {
     int st = 0;
-    if (::waitpid(pid, &st, WNOHANG) == pid) throw say("paperboat.msg.app-ended-starting", {{"app", app}, {"log", tail(log, 20)}});
+    if (::waitpid(pid, &st, WNOHANG) == pid) throw say("paperboat.msg.app-ended-starting", {{"app", app}, {"log", last_lines(log, 20)}});
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   if (!listening(p)) {
     ProcessRunner::kill_pgid(pid);
-    throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", tail(log, 20)}});
+    throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", last_lines(log, 20)}});
   }
   const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
@@ -1531,6 +1862,10 @@ struct FileLock {
 // lock would take a new update's journal for its own.
 // A hub's settings file: <hub>/.paperboat/hub.toml
 fs::path hub_toml_path(const fs::path& root) { return paperboat::hub::config_path(root); }
+// What is said of a hub whose hub.toml can't be read: the file, and why.
+Failure hub_unreadable(const fs::path& root, const std::string& why) {
+  return say("paperboat.msg.hub-unreadable", {{"file", hub_toml_path(root).string()}, {"error", why}}, 2);
+}
 
 // A hub (paperboat#259, P7.2): a folder with .paperboat/hub.toml, its id and name.
 struct HubInfo {
@@ -1570,7 +1905,7 @@ std::map<std::string, int>& package_locks() {
   static std::map<std::string, int> held;
   return held;
 }
-Failure update_running(const std::string& name) { return say("paperboat.msg.update-running", {{"package", name}}, 2); }
+Failure command_running();
 struct PackageLock {
   std::string name;
   int fd = -1;
@@ -1583,7 +1918,7 @@ struct PackageLock {
     }
     TryLock t(update_lock(n));
     if (t.fd < 0) {
-      if (must) throw update_running(n);
+      if (must) throw command_running();
       return;
     }
     std::swap(fd, t.fd);
@@ -1612,6 +1947,16 @@ int& writes_held() {
   static int n = 0;
   return n;
 }
+// The refusal while another command changes packages, in that command's own words: whoever holds a package's update lock
+// holds the write lock as well.
+Failure command_running() {
+  std::string who;  // empty for the moment between its taking and its writing
+  if (writes_held() == 0) {  // else the words there are this command's own
+    std::ifstream in(write_lock_file());
+    std::getline(in, who);
+  }
+  return say("paperboat.msg.command-running", {{"who", who.empty() ? "another package command" : who}}, 2);
+}
 // What a command is, as its holder says it: `paperboat` and the words as typed (--json aside).
 std::string command_words(const Args& a) {
   std::string w = "paperboat";
@@ -1630,10 +1975,7 @@ struct WriteLock {
     TryLock t(write_lock_file());
     if (t.fd < 0) {
       if (!must) return;
-      std::ifstream in(write_lock_file());
-      std::string who;
-      std::getline(in, who);  // empty for the moment between its taking and its writing
-      throw say("paperboat.msg.command-running", {{"who", who.empty() ? "another package command" : who}}, 2);
+      throw command_running();
     }
     if (::ftruncate(t.fd, 0) == 0) {
       const std::string line = what + "\n";
@@ -1707,6 +2049,12 @@ fs::path launcher_socket() {
 #endif
 }
 
+// A socket of this user's own, never a link or another's one left where a Launcher's is looked for (pb#103).
+bool own_socket(const fs::path& p) {
+  struct stat st{};
+  return ::lstat(p.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) && st.st_uid == ::getuid();
+}
+
 // An app's page: a Paperboat window when the Launcher is here, else the browser, said on stderr. A running Launcher is
 // asked on its socket, with no second Chromium to start (one with no usable sandbox dies before it hands --open
 // over). Else the Launcher runs with --open and starts; one that dies at once (that sandbox): the browser.
@@ -1714,7 +2062,7 @@ void open_url(const std::string& url, const std::string& title = "") {
   not_the_sessions();
   const char* forced = std::getenv("PAPERBOAT_LAUNCHER");
   const bool browser = forced && std::string(forced) == "browser";
-  if (const fs::path sock = launcher_socket(); !browser && !sock.empty() && fs::exists(sock)) try {
+  if (const fs::path sock = launcher_socket(); !browser && own_socket(sock)) try {
       ControlClient c(sock, false);
       c.timeout(5000);  // a Launcher behind a modal dialog: as one gone
       c.call("open", {{"url", url}, {"title", title}});
@@ -1857,6 +2205,14 @@ std::vector<update::Asset> release_files(const json& rel) {
 std::vector<std::string> release_curl(std::initializer_list<std::string> args);
 std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
 
+// A downloaded .tar.gz unpacked into `into` without its one top folder, and removed; `file` is what a person calls it.
+void unpack(const fs::path& tgz, const fs::path& into, const std::string& file) {
+  const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", into.string(), "--strip-components=1"});
+  std::error_code ec;
+  fs::remove(tgz, ec);
+  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", file}, {"error", paperboat::text::one_line(x.stderr_text)}});
+}
+
 // Unpack a release's archive for this machine (host_platform()), `<app>-<version>-<os>-<cpu>.tar.gz` (one top folder), over
 // <home>/apps/<app>, once its SHA-256 matches the release's (as `paperboat update` checks its packages). The plain
 // `<app>-<version>.tar.gz` of the releases before per-platform names is Linux x86_64's only (pb#415): a release with no
@@ -1883,16 +2239,14 @@ void install_release(const std::string& app, const json& rel) {
   } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
+  if (!network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall).ok())
     throw say("paperboat.msg.download-failed", {{"file", asset}});
   if (update::sha256_file(tgz) != sha) {
     fs::remove(tgz, ec);
     fs::remove_all(fresh, ec);
     throw say("paperboat.msg.sha-mismatch", {{"asset", asset}});
   }
-  const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
-  fs::remove(tgz, ec);
-  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", asset}, {"error", paperboat::text::one_line(x.stderr_text)}});
+  unpack(tgz, fresh, asset);
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::rename(fresh, app_dir(app));
 }
@@ -1901,6 +2255,7 @@ void write_marker(const std::string& app, const std::string& version, const std:
   toml::table t{{"version", version}};
   if (!from.empty()) t.insert("from", from);
   std::ofstream(app_marker(app)) << t << "\n";
+  list_touched();
 }
 
 // Where an installed app came from (P9; the Launcher's line under its card): `source` is index (its package from an
@@ -1982,13 +2337,16 @@ int app_list(Args& a) {
       for (const auto& v : newest) named.push_back(v);
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
+    const json types = app_types_json(e), actions = app_actions_json(e);
+    std::vector<std::string> odd;
+    const json alias = aliases(strings_of(e.get("alias")), "alias", odd);
     if (const auto* r = e["runtimes"].as_array())
       for (const auto& x : *r) rts.push_back(x.value_or(std::string()));
     // the file types it owns (paperboat-ui#116): each in one app's only
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -2445,6 +2803,7 @@ void remove_app(const std::string& app) {
   std::error_code ec;
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::remove(app_marker(app), ec);
+  list_touched();
   fs::remove(desktop_entry(app), ec);
 }
 
@@ -2529,6 +2888,64 @@ int app_open(Args& a) {
 // installed apps', the folder's own addons.toml, and the `hosts` of every app the registry and the indexes' copies know:
 // an app can use a kind another app, that isn't installed here, declares.
 std::set<std::string> known_kinds(const fs::path& folder);
+std::map<std::string, std::string> names_known(const std::set<std::string>& own);
+std::string as_typed(const std::string& name);
+
+// One thing a search finds: where its manifest says it, its name, and what helps to find it.
+struct Findable {
+  std::string at, name;
+  bool said = false;  // it has a sentence
+  std::vector<std::string> alias;
+};
+
+// What makes `rows` hard to find: a row without a sentence, one without other words, and a word that is another row's
+// name, of this manifest or of anything this Paperboat knows, which would stand beside it. Only advice: warnings.
+std::vector<std::string> word_warnings(const std::vector<Findable>& rows, const std::set<std::string>& own) {
+  std::vector<std::string> out;
+  const auto known = names_known(own);
+  for (const auto& r : rows) {
+    if (!r.said) out.push_back(r.at + "description: missing: one sentence that says what it is for");
+    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)");
+    for (const auto& w : r.alias) {
+      const std::string typed = as_typed(w);
+      if (typed == as_typed(r.name)) continue;
+      const auto mine = std::ranges::find_if(rows, [&](const Findable& x) { return &x != &r && as_typed(x.name) == typed; });
+      const auto it = known.find(typed);
+      if (mine != rows.end() || it != known.end()) out.push_back(r.at + "alias: '" + w + "' is the name of " + (mine != rows.end() ? "another one here, " + mine->name : it->second) + ": who types it looks for that");
+    }
+  }
+  return out;
+}
+
+// The same for an app.toml: the app, and each action that is offered in a search. First the words that don't count.
+std::vector<std::string> app_word_warnings(const toml::table& t) {
+  std::vector<std::string> odd;
+  const std::string name = t["name"].value_or(std::string());
+  std::vector<Findable> rows = {{"", t["label"].value_or(name), !t["description"].value_or(std::string()).empty(), aliases(strings_of(t.get("alias")), "alias", odd)}};
+  std::set<std::size_t> unread;
+  app_action_problems(t, "", &unread);
+  if (const auto* actions = t["actions"].as_array())
+    for (std::size_t i = 0; i < actions->size(); ++i) {
+      const auto* action = (*actions)[i].as_table();
+      if (!action || unread.contains(i)) continue;
+      const std::string at = "actions[" + std::to_string(i) + "].";
+      const json said = app_words_json(*action, at, odd);
+      const auto where = strings_of(action->get("where"));
+      if (!action->contains("where") || std::ranges::find(where, "search") != where.end())
+        rows.push_back({at, (*action)["label"].value_or(std::string()), !said["description"].get<std::string>().empty(), said["alias"].get<std::vector<std::string>>()});
+    }
+  std::ranges::copy(word_warnings(rows, {name}), std::back_inserter(odd));
+  return odd;
+}
+
+// What a check found: each problem and warning on its line, else that the manifest is good. Exit 1 with a problem.
+int say_checked(Args& a, const fs::path& file, const std::string& name, const std::vector<std::string>& problems, const std::vector<std::string>& warnings) {
+  if (a.json_out) return print_json({{"folder", file.parent_path().string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
+  for (const auto& p : problems) std::cout << p << "\n";
+  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
+  if (problems.empty()) std::cout << file.string() << ": " << name << " is a good " << file.filename().string() << "\n";
+  return problems.empty() ? 0 : 1;
+}
 
 int app_check(Args& a) {
   const fs::path folder = fs::absolute(a.arg(0).empty() ? fs::current_path() : fs::path(a.arg(0))).lexically_normal();
@@ -2540,7 +2957,7 @@ int app_check(Args& a) {
   toml::table t;
   try {
     t = toml::parse_file(file.string());
-    problems = app_manifest_problems(t, folder);
+    problems = app_manifest_problems(t, folder, "", true);
   } catch (const toml::parse_error& e) {
     problems.push_back(file.string() + ": " + std::string(e.description()));
   }
@@ -2548,6 +2965,7 @@ int app_check(Args& a) {
   // a kind it uses that nobody declares: a typo (`julia-pakage`) hears nothing, ever. With no index read, only what is
   // here counts, so the kind may be an index app's: a warning then
   std::vector<std::string> warnings;
+  for (const auto& w : app_word_warnings(t)) warnings.push_back(file.string() + ": " + w);
   if (const auto* u = t["uses"].as_array(); u && problems.empty()) {
     const auto known = known_kinds(folder);
     for (const auto& x : *u)
@@ -2557,11 +2975,7 @@ int app_check(Args& a) {
         else problems.push_back(why);
       }
   }
-  if (a.json_out) return print_json({{"folder", folder.string()}, {"name", name}, {"ok", problems.empty()}, {"problems", problems}, {"warnings", warnings}}), problems.empty() ? 0 : 1;
-  for (const auto& p : problems) std::cout << p << "\n";
-  for (const auto& w : warnings) std::cout << "warning: " << w << "\n";
-  if (problems.empty()) std::cout << file.string() << ": " << name << " is a good app.toml\n";
-  return problems.empty() ? 0 : 1;
+  return say_checked(a, file, name, problems, warnings);
 }
 
 int app_stop(Args& a) {
@@ -2591,7 +3005,7 @@ int session_logs(Args& a) {
   const fs::path log = sessions_dir() / (id + ".log");
   if (!fs::exists(log)) throw say("paperboat.msg.no-session", {{"session", id}}, 2);
   const std::string n = a.get("--tail", "200");
-  if (a.json_out) return print_json({{"id", id}, {"text", tail(log, std::stoul(n))}}), 0;
+  if (a.json_out) return print_json({{"id", id}, {"text", last_lines(log, std::stoul(n))}}), 0;
   ::execlp("tail", "tail", "-n", n.c_str(), "-F", log.c_str(), static_cast<char*>(nullptr));
   throw say("paperboat.msg.program-not-started", {{"program", "tail"}, {"error", std::strerror(errno)}});
 }
@@ -2641,7 +3055,10 @@ json base_toolkit() {
 int toolkit_list(Args& a) {
   // base, then the indexes' toolkit packages (pb#256): the plugins Simplicial's `toolkit install` puts in
   // <home>/toolkits/<name>. Simplicial reads this JSON, and takes only entries with their commits.
-  const bool simplicial = !installed("simplicial").is_null();
+  std::string host;  // the app they go into: the one whose entry hosts the kind
+  for (const auto& e : app_entries())
+    if (const auto kinds = app_hosts(e); std::ranges::find(kinds, "toolkit") != kinds.end()) host = e["name"].value_or(std::string());
+  const bool hosted = !host.empty() && !installed(host).is_null();
   bool none_read = false;
   json listed = index_toolkits(true, &none_read);
   listed.erase("base");
@@ -2654,13 +3071,13 @@ int toolkit_list(Args& a) {
   for (const auto& [name, t] : listed.items()) out.push_back(t);
   for (auto& t : out) {
     std::error_code ec;
-    t["installed"] = simplicial && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
+    t["installed"] = hosted && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
   }
   if (a.json_out) return print_json(out), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) rows.push_back({x["name"], x["kind"], x["installed"].get<bool>() ? "installed" : "available", x["description"]});
   print_table({"TOOLKIT", "KIND", "STATE", "DESCRIPTION"}, rows);
-  if (!simplicial) std::cout << "\nToolkits install into Simplicial, which isn't installed yet.\n";
+  if (!hosted && !host.empty()) std::cout << "\nToolkits install into " << app_label(host) << ", which isn't installed yet.\n";
   return 0;
 }
 
@@ -2668,7 +3085,8 @@ int toolkit_list(Args& a) {
 // each: src/<package>/<block>/<block>.cpp, and the types a package's blocks.toml defines), the README as GitHub
 // renders it, and the newest release on the channel. base is Simplicial's engine/toolkit. Cached an hour in
 // <home>/cache/toolkits; GitHub at its limit or out of reach, the last copy (`stale`) or an error.
-json fetch_toolkit(const json& e) {
+json fetch_toolkit(const json& e, bool have) {
+  const auto get = [&](const std::string& path, const std::string& accept = "application/vnd.github+json") { return github_get(path, accept, false, have); };
   const std::string name = e["name"], kind = e["kind"], repo = e["repo"];
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
@@ -2677,7 +3095,7 @@ json fetch_toolkit(const json& e) {
   const json release = newest_to_install(repo, std::chrono::hours(1), &stale);
   if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach", {}, 1, {{"stale", stale}});
   std::vector<std::string> blocks;
-  const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
+  const json tree = json::parse(get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
     const std::string p = f.value("path", std::string());
     if (f.value("type", std::string()) != "blob" || !p.starts_with(root)) continue;
@@ -2689,16 +3107,16 @@ json fetch_toolkit(const json& e) {
     }();
     if (part.size() == 3 && part[2] == part[1] + ".cpp") blocks.push_back(part[0] + "/" + part[1]);
     else if (part.size() == 2 && part[1] == "blocks.toml")  // ponytail: the file name signal uses; read toolkit.toml's `definitions` if another package names it otherwise
-      for (const auto& b : entries(toml::parse(github_get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
+      for (const auto& b : entries(toml::parse(get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
         blocks.push_back(part[0] + "/" + b["type"].value_or(std::string()));
   }
   // a toolkit always has blocks: none (or a cut tree) is a bad read, never kept as the toolkit's details
   if (tree.value("truncated", false) || blocks.empty()) throw say("paperboat.msg.no-blocks", {{"folder", root}, {"repo", slug}});
   std::ranges::sort(blocks);
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
-  if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
+  if (kind != "base") version = toml::parse(get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;
-  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
+  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
 }
 
 int toolkit_info(Args& a) {
@@ -2716,7 +3134,7 @@ int toolkit_info(Args& a) {
     }
   const bool fresh = t.is_object() && t.value("channel", "") == channel() && std::time(nullptr) - t.value("fetched", 0L) < 3600;
   if (!fresh || a.has("--refresh")) try {
-      t = fetch_toolkit(entry);
+      t = fetch_toolkit(entry, t.is_object());
       fs::create_directories(cache.parent_path());
       std::ofstream(cache) << t.dump();
     } catch (const std::exception& e) {
@@ -2742,28 +3160,39 @@ int toolkit_info(Args& a) {
 
 // The examples: $PAPERBOAT_EXAMPLES_DIR, a paperboat-examples checkout beside this one (a dev build), else GitHub's
 // copy of the default branch, kept in <home>/cache/examples and asked for again after a day (--refresh: now).
-// GitHub out of reach: the last copy, asked for again the next day.
-fs::path examples_root(bool refresh) {
+// GitHub out of reach: the last copy, said with its time, and asked for again when GitHub's back-off ends.
+void test_hold(const std::string& step);
+fs::path examples_root(bool refresh, bool fetch = true) {
   if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) return d;
   std::error_code ec;
   if (const fs::path s = paths::exe_dir().parent_path().parent_path() / "paperboat-examples"; fs::exists(s / "golden.py", ec)) return s;
   const fs::path cache = paths::home() / "cache", kept = cache / "examples", fresh = cache / ".examples.new", tgz = cache / ".examples.tar.gz";
-  const auto at = fs::last_write_time(kept, ec);
-  if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return kept;
+  const auto current = [&] {
+    const auto at = fs::last_write_time(kept, ec);
+    return !ec && fs::file_time_type::clock::now() - at < std::chrono::hours(24);
+  };
+  if (!fetch || (!refresh && current())) return kept;
   try {
-    const std::string body = github_get("paperboatlab/paperboat-examples/tarball");
+    // one fetch at a time, across processes: they share the download and the folder it unpacks into (pb#814). A call
+    // that waited takes what the other fetched.
+    const FileLock fetching(cache / "examples.lock");
+    if (!refresh && current()) return kept;
+    const std::string body = github_get("paperboatlab/paperboat-examples/tarball", "application/vnd.github+json", !refresh, fs::is_directory(kept, ec));
     fs::remove_all(fresh, ec);
     fs::create_directories(fresh);
     std::ofstream(tgz, std::ios::binary) << body;
-    const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
-    fs::remove(tgz, ec);
-    if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", paperboat::text::one_line(x.stderr_text)}});
+    unpack(tgz, fresh, "the examples");
+    test_hold("examples-unpacked");
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
+    list_touched();
   } catch (const std::exception& e) {
     if (!fs::is_directory(kept, ec))
       throw say("paperboat.msg.examples-unfetched", {{"error", e.what()}});
-    fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // stale beats waiting on GitHub every time
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::last_write_time(kept, ec));
+    std::cerr << "paperboat: examples: using the copy from " << when_words(std::time(nullptr) - age.count()) << " (" << paperboat::text::one_line(e.what()) << ")\n";
+    const auto* f = dynamic_cast<const Failure*>(&e);
+    if (!f || !f->extra.contains("stale")) fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // GitHub answered, with nothing to use: the next day
   }
   return kept;
 }
@@ -2773,7 +3202,7 @@ fs::path examples_root(bool refresh) {
 // beside this one), else "". Asks nothing of GitHub: `app open` runs on every morph. A copy is the user's: none.
 std::string example_at(const fs::path& folder) { return paperboat::hub::example_at(folder); }
 
-// Every example, <group>/<example>/example.toml, by id (that path). A hub opens in Malachite. A pending one (not
+// Every example, <group>/<example>/example.toml, by id (that path). A pending one (not
 // ready yet: `pending` says why) only when asked for.
 std::vector<json> examples(const fs::path& root, bool pending) {
   std::vector<json> out;
@@ -2787,7 +3216,7 @@ std::vector<json> examples(const fs::path& root, bool pending) {
         if (!pending && t.contains("pending")) continue;
         const std::string kind = t["kind"].value_or(std::string());
         out.push_back({{"id", g.path().filename().string() + "/" + x.path().filename().string()},
-                       {"app", kind == "hub" ? "malachite" : t["app"].value_or(std::string())},
+                       {"app", t["app"].value_or(std::string())},
                        {"kind", kind},
                        {"name", t["name"].value_or(std::string())},
                        {"description", t["description"].value_or(std::string())},
@@ -2800,11 +3229,6 @@ std::vector<json> examples(const fs::path& root, bool pending) {
   return out;
 }
 
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
-
 void set_writable(const fs::path& dir, bool writable);
 std::vector<json> package_examples(bool pending);  // the installed packages' (below, by the record)
 std::optional<json> index_example(const std::string& id);
@@ -2813,13 +3237,13 @@ int package_install(Args& a);
 // Every example: the installed packages' and the loose ones' (<home>/examples, pb#296), then paperboat-examples' (until
 // it is retired, P9) whose id no package's has: a group moved into its app's package wins. Each entry has `source`
 // (package, local or examples), `package` and `version` (null but a package's), `root` and `cache`. paperboat-examples
-// out of reach is said, not fatal, when packages have examples.
-std::vector<json> every_example(bool refresh, bool pending) {
+// out of reach is said, not fatal, when packages have examples. Without `fetch`, the copy of it that is here, however old.
+std::vector<json> every_example(bool refresh, bool pending, bool fetch = true) {
   std::vector<json> out = package_examples(pending);
   std::set<std::string> ids;
   for (const auto& x : out) ids.insert(x["id"].get<std::string>());
   try {
-    const fs::path root = examples_root(refresh);
+    const fs::path root = examples_root(refresh, fetch);
     for (auto& x : examples(root, pending))
       if (!ids.contains(x["id"].get<std::string>())) {
         x["source"] = "examples", x["package"] = nullptr, x["version"] = nullptr;
@@ -3773,24 +4197,9 @@ int module_build(Args& a) {
   if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
   ControlClient& c = daemon(a);
   const json listed = c.call("runtimes.list");
-  const json* rt = nullptr;
-  for (const auto& r : listed["runtimes"])
-    if (r["name"] == kBuildRuntime) rt = &r;
-  if (!rt) throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
-  std::set<std::string> available;  // the backends this daemon has and can use now
-  for (const auto& b : listed["backends"])
-    if (b.value("available", false)) available.insert(b["name"].get<std::string>());
-  bool container = false;
-  for (const auto& [b, s] : (*rt)["backends"].items())
-    if (b != "native" && available.contains(b) && s["usable"].get<bool>()) container = true;
-  if (!container) {  // the daemon's one sentence (paperboat.msg.no-backend): what is missing or not running, what to do
-    try {
-      c.call("pull", {{"runtime", kBuildRuntime}});
-    } catch (const ControlError& e) {
-      if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
-    }
-    throw say("paperboat.msg.no-container");
-  }
+  if (std::ranges::none_of(listed["runtimes"], [](const json& r) { return r["name"] == kBuildRuntime; }))
+    throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
+  // whether an engine can run it is the lease's to say: it starts a podman machine that is stopped (pb#712)
   if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
@@ -3914,18 +4323,23 @@ int runtime_interrupt(Args& a) {
 }
 
 // The package volumes of deleted projects (paperboatd's), and the precompiled station modules no run used for 30
-// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another)
+// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another). Each says why (pb#373).
 int runtime_prune(Args& a) {
   const bool dry = a.has("--dry-run");
   json r = daemon(a).call("prune", {{"dry_run", dry}});
   r["modules"] = json::array();
   for (const auto& m : module_cache::prune(module_cache::root(), std::chrono::hours(24 * 30), dry))
-    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}});
+    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}, {"reason", m.temp ? "a temp file left by a run that stopped" : "unused for 30 days"}});
   if (a.json_out) return print_json(r), 0;
   const char* verb = dry ? "would remove " : "removed ";
-  for (const auto& x : r["removed"])
-    std::cout << verb << x["path"].get<std::string>() << " (" << x["project"].get<std::string>() << " is gone)\n";
-  for (const auto& x : r["modules"]) std::cout << verb << x["path"].get<std::string>() << " (a module no run used for 30 days)\n";
+  for (const auto& x : r["removed"]) {
+    const std::string why = x.value("reason", "gone");  // a paperboatd from before says none
+    std::cout << verb << x["path"].get<std::string>() << " (" << (why == "gone" ? x["project"].get<std::string>() + " is gone" : why) << ")\n";
+  }
+  for (const auto& x : r["modules"]) {
+    const std::string why = x.value("reason", "");
+    std::cout << verb << x["path"].get<std::string>() << " (" << (why == "unused for 30 days" ? "a module no run used for 30 days" : why) << ")\n";
+  }
   if (r["removed"].empty() && r["modules"].empty()) std::cout << "Nothing to remove.\n";
   return 0;
 }
@@ -4139,12 +4553,13 @@ std::string read_file(const fs::path& f) {
 }
 
 // `file` younger than a day: its text; else what fetch() gives, kept; fetch() failing: the kept text, and `stale` why.
-std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string()>& fetch) {
+// `have`, given to fetch(): a kept text is here.
+std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string(bool have)>& fetch) {
   std::error_code ec;
   const auto at = fs::last_write_time(file, ec);
   if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return {read_file(file), nullptr};
   try {
-    std::string text = fetch();
+    std::string text = fetch(!ec);
     fs::create_directories(file.parent_path());
     std::ofstream(file) << text;
     return {text, nullptr};
@@ -4162,8 +4577,8 @@ fs::path registry_cache() { return paths::home() / "cache" / "registries" / "jul
 
 // {name: {uuid, path}} of General; `stale` why when it is the last copy, else null.
 std::map<std::string, std::pair<std::string, std::string>> general(bool refresh, json& stale) {
-  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh] {
-    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh);
+  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh](bool have) {
+    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh, have);
     if (!toml::parse(t)["packages"].is_table()) throw say("paperboat.msg.registry-empty");  // a bad read is never kept
     return t;
   });
@@ -4176,14 +4591,15 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
 }
 
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
-void julia_only(const std::string& runtime) {
-  const Manifest m = with_packages(runtime);
+Manifest searched(const std::string& runtime) {
+  Manifest m = with_packages(runtime);
   if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}}, 2);
+  return m;
 }
 
 // Names that hold the query: those that start with it first, then the shorter; the first 50.
 int package_search(Args& a) {
-  julia_only(need_arg(a, "runtime"));
+  const Manifest m = searched(need_arg(a, "runtime"));
   const std::string q = a.arg(1), needle = lower(q);
   if (needle.empty()) throw say("paperboat.msg.search-what", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   json stale;
@@ -4193,7 +4609,7 @@ int package_search(Args& a) {
   std::ranges::sort(hits);
   json results = json::array();
   for (std::size_t i = 0; i < hits.size() && i < 50; ++i) results.push_back({{"name", std::get<2>(hits[i])}, {"uuid", std::get<3>(hits[i])}});
-  const json out = {{"runtime", "julia"}, {"registry", "General"}, {"query", q}, {"total", hits.size()}, {"results", results}, {"stale", stale}};
+  const json out = {{"runtime", m.name}, {"registry", "General"}, {"query", q}, {"total", hits.size()}, {"results", results}, {"stale", stale}};
   if (a.json_out) return print_json(out), 0;
   if (!stale.is_null()) std::cout << "(the last copy of General: " << stale_words(stale) << ")\n";
   for (const auto& r : results) std::cout << r["name"].get<std::string>() << "\n";
@@ -4201,18 +4617,18 @@ int package_search(Args& a) {
   return 0;
 }
 
-json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll) {
+json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll, bool have) {
   const std::string dir = kGeneral + "/contents/" + path + "/";
-  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll));
+  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll, have)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll, have));
   std::vector<std::string> versions;
   for (const auto& [v, t] : vers)
     if (!t.as_table() || !(*t.as_table())["yanked"].value_or(false)) versions.emplace_back(v.str());
   std::ranges::sort(versions, [](const std::string& x, const std::string& y) { return compare_versions(x, y) > 0; });
   const std::string repo = pkg["repo"].value_or(std::string());
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
-  json out = {{"runtime", "julia"}, {"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
+  json out = {{"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
-      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll));
+      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll, have));
       if (gh["description"].is_string()) out["description"] = gh["description"];
       out["stars"] = gh.value("stargazers_count", 0);
       if (gh["topics"].is_array()) out["topics"] = gh["topics"];
@@ -4236,7 +4652,8 @@ struct KindHandler {
   std::string via;             // the platform's own (kinds.toml): app or runtime
   fs::path cli;                // an app's kind: the program its install, remove and list run
   std::vector<std::string> install, remove, list;
-  std::vector<std::string> make;  // the file name endings `package make` turns into this kind's add-ons (".kit")
+  std::vector<std::string> make;    // the file name endings `package make` turns into this kind's add-ons (".kit")
+  std::vector<std::string> builds;  // an app's kind: what its install builds an add-on with on this computer when that brings no plugin ("cmake", "c++")
 };
 
 std::vector<std::string> argv_of(const toml::table& h, const char* key) {
@@ -4279,6 +4696,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime" && k.via != "example")))
         throw std::runtime_error("via is the platform's own: app, runtime or example");
       k.cli = cli, k.install = argv_of(h, "install"), k.remove = argv_of(h, "remove"), k.list = argv_of(h, "list"), k.make = argv_of(h, "make");
+      k.builds = argv_of(h, "builds");
       file.push_back(std::move(k));
     }
     for (auto& h : file) add(std::move(h));
@@ -4347,6 +4765,45 @@ std::string example_id(const std::string& package, const std::string& name) { re
 std::string flat_name(std::string name) {
   std::ranges::replace(name, '/', '-');
   return name;
+}
+
+// What an app's install may build an add-on with (its kind's `builds`): the programs of which any will do, and the packages
+// that bring them. A name this Paperboat doesn't know asks for nothing here, as one in an app's `needs`.
+struct BuildTool {
+  std::string_view name, label;
+  std::vector<std::string> programs;
+  std::string_view dnf, apt, mac;
+};
+// What building with `builds` needs ("CMake and a C++ compiler"), what of it isn't on PATH ("CMake isn't here"), and the command
+// that installs that ("" where there is none to say).
+struct BuildNeeds {
+  std::string all, missing, install;
+};
+BuildNeeds build_needs(const std::vector<std::string>& builds) {
+  const char* cxx = std::getenv("CXX");
+  const std::string named = cxx ? cxx : "";  // the compiler asked for, with its flags: that one, and no other
+  const BuildTool tools[] = {
+      {"cmake", "CMake", {"cmake"}, "cmake", "cmake", "brew install cmake"},
+      {"c++", "a C++ compiler", named.empty() ? std::vector<std::string>{"c++", "g++", "clang++"} : std::vector<std::string>{named.substr(0, named.find(' '))}, "gcc-c++", "g++", "xcode-select --install"},
+  };
+  BuildNeeds out;
+  std::string dnf, apt, mac;
+  for (const auto& t : tools) {
+    if (std::ranges::find(builds, t.name) == builds.end()) continue;
+    out.all += (out.all.empty() ? "" : " and ") + std::string(t.label);
+    if (std::ranges::any_of(t.programs, [](const std::string& p) { return !which(p).empty(); })) continue;
+    out.missing += (out.missing.empty() ? "" : " and ") + std::string(t.label);
+    dnf += " " + std::string(t.dnf), apt += " " + std::string(t.apt), mac += (mac.empty() ? "" : " && ") + std::string(t.mac);
+  }
+  if (out.missing.empty()) return out;
+  out.missing += out.missing.find(" and ") == std::string::npos ? " isn't here" : " aren't here";
+#ifdef __APPLE__
+  out.install = mac;
+#else
+  if (!which("dnf").empty()) out.install = "sudo dnf install" + dnf;
+  else if (!which("apt-get").empty()) out.install = "sudo apt install" + apt;
+#endif
+  return out;
 }
 
 PackageManifest package_from(const std::string& from) {
@@ -4454,6 +4911,14 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
         state = "conflict", why = p.name + " has " + a.name + " " + wants + ", and you have " + have + ", which is newer: it stays; " +
                                   (again.empty() ? "paperboat package install " + p.name : again) + " --replace puts " + wants + " in its place";
     }
+    // an app that builds an add-on here says so before anything is fetched, and what of it this computer lacks (pb#444)
+    if (const bool goes_in = state == "install" || state == "replace"; goes_in && a.plugin.url.empty())
+      if (const BuildNeeds needs = build_needs(by[0]->builds); !needs.all.empty()) {
+        why += ", built on this computer with " + needs.all;
+        if (!needs.missing.empty()) why += "; " + needs.missing;
+        if (!needs.missing.empty() && !a.optional)
+          problems.push_back(a.kind + " " + a.name + " is built on this computer, and " + needs.missing + (needs.install.empty() ? "" : ": " + needs.install));
+      }
     if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
@@ -4548,25 +5013,21 @@ State load_all() {
 void save_all(const State& s) {
   // the class closed (NEW-3): a command that writes the record without the write lock is this build's mistake
   if (writes_held() == 0) throw std::logic_error("installed.toml written without the packages write lock");
-  fs::create_directories(state_file().parent_path());
   toml::array addons, packages;
   for (const auto& r : s.addons) addons.push_back(r);
   for (const auto& r : s.packages) packages.push_back(r);
-  const fs::path tmp = state_file().string() + ".tmp";
-  {
-    std::ofstream out(tmp);
-    out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
-           "# `paperboat addon` and `paperboat package`.\n\n"
-        << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
-             toml::table t;
-             if (!packages.empty()) t.insert("package", packages);
-             if (!addons.empty()) t.insert("addon", addons);
-             return t;
-           }()
-        << "\n";
-    if (!out) throw say("paperboat.msg.write-failed", {{"file", tmp.string()}});
-  }
-  fs::rename(tmp, state_file());  // whole or not at all
+  std::ostringstream out;
+  out << "# What Paperboat packages and loose app packages installed, and where (pb#254). Written by paperboat: edit with\n"
+         "# `paperboat addon` and `paperboat package`.\n\n"
+      << [&] {  // an empty list is left out, so the file is [[package]] and [[addon]] tables only
+           toml::table t;
+           if (!packages.empty()) t.insert("package", packages);
+           if (!addons.empty()) t.insert("addon", addons);
+           return t;
+         }()
+      << "\n";
+  write_whole(state_file(), out.str());
+  list_touched();
 }
 
 std::vector<toml::table> load_state() { return load_all().addons; }
@@ -4641,9 +5102,10 @@ std::pair<std::string, std::string> git_tag(const std::string& s) {
 }
 
 // The library's fetch (paperboat/fetch.hpp), its errors as the CLI's.
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "") {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "",
+                      const network::Wait& wait = network::kInstall) {
   try {
-    return paperboat::fetch_git(url, tag, dir, pin);
+    return paperboat::fetch_git(url, tag, dir, pin, only, wait);
   } catch (const FetchError& e) {
     throw Failure(e.what(), e.code);
   }
@@ -4682,7 +5144,7 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
   fs::path part = to;
   part += ".part";
   std::cerr << "downloading " << file << "\n";
-  const auto r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "600", "-o", part.string(), url}), {}, {}, std::chrono::seconds(660));
+  const auto r = network::curl(release_curl({"--retry", "2", "-o", part.string(), url}), network::kInstall);
   if (!r.ok()) {
     fs::remove(part, ec);
     throw say("paperboat.msg.plugin-not-fetched", {{"file", file}, {"url", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
@@ -4718,8 +5180,7 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
     std::cerr << line << "\n";
     if (line.find_first_not_of(" \t\r") == std::string_view::npos) return;
     handler_said.emplace_back(line);
-    if (handler_said.size() > 2) handler_said.erase(handler_said.begin());
-  });
+    if (handler_said.size() > 2) handler_said.erase(handler_said.begin()); }, {}, /*forward_signals=*/true);
 }
 
 // What the handler said last (its last two lines), for a failure's why: the app's own error, not only its exit code
@@ -4863,6 +5324,72 @@ std::string provided_by(const std::string& kind, const std::string& name);
 std::optional<std::pair<std::string, std::string>> component_name(const std::string& source);
 std::vector<std::string> package_owners_of_component(const std::string& kind, const std::string& name);
 
+// packages() for a runtime's kind with nothing printed: what it lists afterwards.
+json packages_quietly(Args a, const std::string& op, const std::vector<std::string>& pos) {
+  a.pos = pos, a.json_out = true;
+  std::ostringstream quiet;
+  auto* const out = std::cout.rdbuf(quiet.rdbuf());
+  try {
+    packages(a, op);
+  } catch (...) {
+    std::cout.rdbuf(out);
+    throw;
+  }
+  std::cout.rdbuf(out);
+  return last_packages;
+}
+
+// What came with a runtime's add, on its record as "name@version" (pb#477: omc installs a library's dependencies, and
+// keeps a folder per version, so only the record says what to take out with it).
+std::vector<std::string> brought_of(const toml::table& r) {
+  std::vector<std::string> out;
+  if (const auto* list = r["brought"].as_array())
+    for (const auto& e : *list)
+      if (const auto v = e.value<std::string>()) out.push_back(*v);
+  return out;
+}
+
+// What came with `gone`'s add goes on to the last one added of its kind since, which found it there and may use it: only
+// that one's going takes it out then. False when none was added since, or that one is what came.
+bool pass_on(std::vector<toml::table>& rows, const toml::table& gone, const std::string& entry) {
+  const std::string kind = gone["kind"].value_or(std::string());
+  const auto last = std::find_if(rows.rbegin(), rows.rend(), [&](const toml::table& r) { return r["kind"].value_or(std::string()) == kind; });
+  const std::string name = last == rows.rend() ? "" : (*last)["name"].value_or(std::string());
+  if (name.empty() || name == gone["name"].value_or(std::string()) || entry.starts_with(name + "@")) return false;
+  if (!last->contains("brought")) last->insert("brought", toml::array{});
+  if (std::ranges::count(brought_of(*last), entry) == 0) (*last)["brought"].as_array()->push_back(entry);
+  return true;
+}
+
+// Takes out what came with `gone`'s add, as that version of it goes. What another record names stays: one added since
+// (it "was there before") takes it over, so that removing it takes it out.
+void remove_brought(const Args& a, const std::string& runtime, const toml::table& gone, std::vector<toml::table>& rows) {
+  const auto brought = brought_of(gone);
+  if (brought.empty()) return;
+  const std::string kind = gone["kind"].value_or(std::string()), by = gone["name"].value_or(std::string());
+  const json listed = packages_quietly(a, "list", {runtime});
+  for (const auto& entry : brought) {
+    const auto at = entry.rfind('@');
+    const std::string name = entry.substr(0, at), version = entry.substr(at + 1);
+    bool held = false;
+    for (auto& r : rows) {
+      if (r["kind"].value_or(std::string()) != kind || same_addon(r, kind, by)) continue;
+      if (std::ranges::count(brought_of(r), entry)) held = true;
+      if (!same_addon(r, kind, name)) continue;
+      if (r["there_before"].value_or(std::string()) == version) r.erase("there_before"), r.insert_or_assign("version", version);
+      if (r["version"].value_or(std::string()) == version) held = true;
+    }
+    if (held || std::ranges::none_of(listed, [&](const json& p) { return p["name"] == name && p["version"] == version; }) ||
+        pass_on(rows, gone, entry)) continue;
+    try {
+      packages_quietly(a, "remove", {runtime, entry});
+      std::cerr << "removed " << name << " " << version << ": it came with " << by << "\n";
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: " << name << " " << version << " stays on disk: " << e.what() << "\n";
+    }
+  }
+}
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw say("paperboat.msg.from-where", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
@@ -4884,6 +5411,7 @@ int addon_add(Args& a) {
   const auto [url, tag] = git_tag(source);
   const bool git = !folder && !file && (valid_git_url(url) || (url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos));
   std::string name = a.get("--name"), commit, version, there_before;  // there_before: added nothing new
+  std::vector<std::string> brought;                                   // what came with a runtime's add (pb#477)
   bool runtime_added = false;
   const auto base = [](std::string s) {
     while (!s.empty() && (s.back() == '/' || s.back() == '\\')) s.pop_back();
@@ -4957,6 +5485,12 @@ int addon_add(Args& a) {
       if (p["name"] == name && !had.contains(p["version"].get<std::string>()) && (version.empty() || p["version"] == asked))
         version = p["version"].get<std::string>();
     if (version.empty() && !had.empty()) there_before = asked.empty() || !had.contains(asked) ? *had.rbegin() : asked;
+    // what the add put in besides it; only a runtime that removes one version of one (others keep their own books)
+    if (with_packages(h.runtime).packages->scripts.contains("remove_version"))
+      for (const auto& p : last_packages)
+        if (p["name"] != name && !p["version"].get<std::string>().empty() &&
+            std::ranges::none_of(listed_before, [&](const json& q) { return q["name"] == p["name"] && q["version"] == p["version"]; }))
+          brought.push_back(p["name"].get<std::string>() + "@" + p["version"].get<std::string>());
     // The record this add replaces (review of articula#206). The same version again is still the one Paperboat put in,
     // never "there before". Another one that the old record had put in, still listed beside the new (omc keeps a folder
     // per version; Pkg and pip have replaced it already), goes from the disk as remove would take it, so nothing is
@@ -5104,6 +5638,10 @@ int addon_add(Args& a) {
     if (same_addon(r, kind, name) && !tag.empty() && r["source"].value_or(std::string()) == source)
       if (const std::string was = r["commit"].value_or(std::string()); !was.empty() && !commit.empty() && was != commit)
         std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
+  // what the record it replaces had brought goes with this one: not now, as this version may use it too
+  if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
+    for (const auto& e : brought_of(*old))
+      if (!pass_on(rows, *old, e) && std::ranges::find(brought, e) == brought.end()) brought.push_back(e);
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   // an app's own kind: the version of the app it went in for (QA of 0.6.0, NB4). Another version may not load it (a
@@ -5112,6 +5650,11 @@ int addon_add(Args& a) {
   if (!commit.empty()) row.insert("commit", commit);
   if (!version.empty()) row.insert("version", version);
   if (!there_before.empty()) row.insert("there_before", there_before);
+  if (!brought.empty()) {
+    toml::array list;
+    for (const auto& e : brought) list.push_back(e);
+    row.insert("brought", std::move(list));
+  }
   char added[32];
   const std::time_t now = std::time(nullptr);
   std::strftime(added, sizeof added, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
@@ -5139,6 +5682,7 @@ int addon_remove(Args& a) {
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
     const std::string version = (*it)["version"].value_or(std::string());  // the one it added: never every version there
     const std::string before = (*it)["there_before"].value_or(std::string());
+    remove_brought(a, h.runtime, *it, rows);  // first, so the list the remove prints is as it is after both
     a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (!before.empty()) {  // its add put nothing in: what was there stays
       if (a.json_out) print_json({{"kind", kind}, {"name", name}, {"removed", false}, {"there_before", before}});
@@ -5239,7 +5783,9 @@ void refuse_if_waits(const State& s, const std::string& name) {
 
 // An add-on of an app's kind, installed for another version of that app than the one here now (QA of 0.6.0, NB4: after
 // app update simplicial, the toolkits it hosts were built for the old one and aren't loaded). Its record's
-// host_version is the version it went in for; one from before that was recorded is never said.
+// host_version is the version it went in for. One Paperboat installed before it noted that (before 0.6.0, pb#537) may
+// be for any version, so it is one too, with `was` empty; one doctor found has nothing to install it again from.
+constexpr std::string_view kFoundByDoctor = "found by paperboat package doctor";  // the source of one doctor adopted
 struct StaleHosted {
   std::string kind, name, owner, app, was, now;
 };
@@ -5248,9 +5794,11 @@ std::vector<StaleHosted> stale_hosted(const std::string& only_app = "") {
   const auto kinds = declared_kinds();
   for (const auto& r : load_state()) {
     const std::string was = r["host_version"].value_or(std::string()), kind = r["kind"].value_or(std::string()), by = r["by"].value_or(std::string());
-    if (was.empty() || r["state"].value_or(std::string()) == "pending") continue;
+    if (r["state"].value_or(std::string()) == "pending") continue;
     const auto h = std::ranges::find_if(kinds, [&](const KindHandler& k) { return k.kind == kind && k.by == by; });
     if (h == kinds.end() || h->version.empty() || h->version == was) continue;
+    const std::string source = r["source"].value_or(std::string());
+    if (was.empty() && (!h->via.empty() || !h->runtime.empty() || h->cli.empty() || source.empty() || source == kFoundByDoctor)) continue;
     const std::string app = by.starts_with("app ") ? by.substr(4) : by;
     if (only_app.empty() || app == only_app) out.push_back({kind, r["name"].value_or(std::string()), r["owner"].value_or(std::string("loose")), app, was, h->version});
   }
@@ -5305,6 +5853,16 @@ std::string reinstall_hosted(Args& a, const StaleHosted& s) {
   return "";
 }
 
+// What is said of one installed again, or not; a form of its own when the version it went in for wasn't noted
+std::string hosted_reinstalled(const StaleHosted& s) {
+  return said::words(s.was.empty() ? "paperboat.msg.hosted-unnoted-reinstalled" : "paperboat.msg.hosted-reinstalled",
+                     {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"was", s.was}, {"now", s.now}});
+}
+std::string hosted_not_reinstalled(const StaleHosted& s, const std::string& why) {
+  return said::words(s.was.empty() ? "paperboat.msg.hosted-unnoted-not-reinstalled" : "paperboat.msg.hosted-not-reinstalled",
+                     {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"was", s.was}, {"now", s.now}, {"error", why}});
+}
+
 // After an app's update: each add-on of its kinds that went in for its old version, installed again for this one, and
 // said (each package once).
 void reinstall_hosted_by(Args& a, const std::string& app) {
@@ -5312,17 +5870,16 @@ void reinstall_hosted_by(Args& a, const std::string& app) {
   for (const auto& s : stale_hosted(app)) {
     if (s.owner != "loose" && !done.insert(s.owner).second) continue;
     const std::string why = reinstall_hosted(a, s);
-    std::cerr << "paperboat: "
-              << (why.empty() ? said::words("paperboat.msg.hosted-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}})
-                              : said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(app)}, {"was", s.was}, {"now", s.now}, {"error", why}}))
-              << "\n";
+    std::cerr << "paperboat: " << (why.empty() ? hosted_reinstalled(s) : hosted_not_reinstalled(s, why)) << "\n";
   }
 }
 
 // The record against what each handler says it installed. --fix adopts what is installed but not recorded (as loose)
 // and drops records with nothing behind them; what it can't fix (a kind two apps declare, a file it skipped) it says.
+fs::path update_journal(const std::string& name);
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 fs::path kept_source(const std::string& name, const std::string& version);
+std::vector<std::string> indexes_needing_newer();  // below, with the indexes
 int package_doctor(Args& a) {
   std::vector<std::pair<std::string, std::string>> skipped;
   const auto kinds = declared_kinds(&skipped);
@@ -5331,13 +5888,22 @@ int package_doctor(Args& a) {
   const json cut_short = heal_updates(a, fix);
   json problems = json::array(), fixed = json::array();
   const auto problem = [&](const std::string& what, const std::string& how) { problems.push_back({{"what", what}, {"fix", how}}); };
-  json from_hubs = json::array();  // what came from a hub (paperboat#259), and whether its folder is still there
+  json from_hubs = json::array();  // what came from a hub (paperboat#259), whether its folder is still there, and why it can't be read
   for (const auto& r : load_all().packages)
     if (r["hub"].is_string()) {
-      std::error_code hec;
       const std::string hub_path = r["hub_path"].value_or(std::string()), pkg = r["name"].value_or(std::string()), hub_name = r["hub_name"].value_or(std::string());
-      const bool gone = hub_path.empty() || !fs::is_regular_file(hub_toml_path(fs::path(hub_path)), hec);
+      bool gone = hub_path.empty();
+      std::string unread;  // its hub.toml is there and can't be read: not gone (#977)
+      try {
+        gone = gone || !paperboat::hub::hub_text(hub_path);
+      } catch (const paperboat::hub::HubError& e) {
+        unread = hub_unreadable(hub_path, e.reason).what();
+      }
       from_hubs.push_back({{"name", pkg}, {"version", r["version"].value_or(std::string())}, {"hub", hub_name}, {"hub_id", r["hub"].value_or(std::string())}, {"path", hub_path}, {"gone", gone}});
+      if (!unread.empty()) {
+        from_hubs.back()["problem"] = unread;
+        problem(pkg + " came from hub " + hub_name + ": " + unread, "it keeps working as installed");
+      }
       if (gone) problem(pkg + " came from hub " + hub_name + ", whose folder isn't at " + hub_path + " any more",
                         "it keeps working as installed; open the hub where it is now to follow it, or remove " + pkg);
     }
@@ -5352,6 +5918,7 @@ int package_doctor(Args& a) {
     if (d.done) fixed.push_back(d.what);
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
+  for (const auto& what : indexes_needing_newer()) notes.push_back({{"what", what}, {"fix", "update Paperboat"}});
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
     std::vector<std::string> apps;
@@ -5386,7 +5953,8 @@ int package_doctor(Args& a) {
       const std::string pkg = r["name"].value_or(std::string()), ver = r["version"].value_or(std::string());
       std::error_code mec;
       const fs::path m = kept_source(pkg, ver) / "paperboat-package.toml";
-      if (!fs::is_regular_file(m, mec)) continue;
+      // an update of it, running or cut short, is said above: what it has taken out so far isn't missing (pb#360)
+      if (!fs::is_regular_file(m, mec) || fs::exists(update_journal(pkg), mec)) continue;
       std::optional<PackageManifest> man;
       json plan;
       try {
@@ -5408,7 +5976,9 @@ int package_doctor(Args& a) {
         const std::string wants = want && want->source.type == "registry" ? want->source.version : "";
         const std::string have = row != st.addons.end() ? (*row)["version"].value_or(std::string()) : "";
         if (row != st.addons.end() && owners.empty() && !wants.empty() && !have.empty() && have != wants)
-          problem(kind + " " + name + " " + have + " is loose, but " + pkg + " " + ver + " asks for it at " + wants, again);
+          problem(kind + " " + name + " " + have + " is loose, but " + pkg + " " + ver + " asks for it at " + wants,
+                  // the install is refused while yours is there, at another version: yours goes first (pb#360)
+                  "paperboat addon remove " + shell_word(kind) + " " + shell_word(name) + ", then " + again);
         else
           problem(pkg + " " + ver + " asks for " + kind + " " + name + ", which isn't recorded as its", again);
       }
@@ -5450,12 +6020,12 @@ int package_doctor(Args& a) {
     std::set<std::string> done;
     for (const auto& st : stale_hosted()) {
       if (st.owner != "loose" && !done.insert(st.owner).second) continue;
-      const auto v = [&](const char* id) { return said::words(id, {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}); };
       std::string why;
-      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(v("paperboat.msg.hosted-reinstalled"));
-      else if (fix) problem(said::words("paperboat.msg.hosted-not-reinstalled", {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}, {"error", why}}),
-                            "fix what it says, then paperboat package doctor --fix installs it again");
-      else problem(v("paperboat.msg.hosted-stale"), "paperboat package doctor --fix installs it again");
+      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(hosted_reinstalled(st));
+      else if (fix) problem(hosted_not_reinstalled(st, why), "fix what it says, then paperboat package doctor --fix installs it again");
+      else problem(said::words(st.was.empty() ? "paperboat.msg.hosted-unnoted" : "paperboat.msg.hosted-stale",
+                               {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}),
+                   "paperboat package doctor --fix installs it again");
     }
   }
 
@@ -5538,7 +6108,7 @@ int package_doctor(Args& a) {
     for (const auto& name : *have) {
       if (recorded.contains(name)) continue;
       if (fix) {
-        adopt.push_back(toml::table{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", "found by paperboat package doctor"}});
+        adopt.push_back(toml::table{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", kFoundByDoctor}});
         fixed.push_back("adopted " + kind + " " + name + " (installed, not recorded)");
       } else {
         problem(kind + " " + name + " is installed but not recorded", "paperboat package doctor --fix adopts it");
@@ -5570,7 +6140,7 @@ int package_doctor(Args& a) {
   for (const auto& n : notes) std::cout << "· " << n["what"].get<std::string>() << "\n    " << n["fix"].get<std::string>() << "\n";
   for (const auto& p : problems) std::cout << "✗ " << p["what"].get<std::string>() << "\n    " << p["fix"].get<std::string>() << "\n";
   for (const auto& h : from_hubs)
-    if (!h["gone"].get<bool>())  // a gone one is a problem, said above
+    if (!h["gone"].get<bool>() && !h.contains("problem"))  // a gone one, or one that can't be read, is a problem, said above
       std::cout << h["name"].get<std::string>() << " " << h["version"].get<std::string>() << " came from hub " << h["hub"].get<std::string>() << "\n";
   if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
@@ -5813,12 +6383,22 @@ int package_new(Args& a) {
 // kind whose installer says it takes files ending so (`make` in its addons.toml, or the platform's kinds.toml). Files of
 // one kind become one add-on, a folder named after the kind; a runtime manifest is an add-on of its own. The files are
 // copied, never moved, into <folder>/<name>/ with a manifest at 0.1.0.
+
+// The text of a hub's hub.toml, as the hub verbs read it (hub.hpp hub_text): refused where there is none, or it can't be read.
+std::string hub_toml_text(const fs::path& root, const std::string& folder) {
+  try {
+    if (const auto text = paperboat::hub::hub_text(root)) return *text;
+  } catch (const paperboat::hub::HubError& e) {
+    throw hub_unreadable(root, e.reason);
+  }
+  throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+}
+
 HubInfo read_hub(const std::string& folder) {
   const fs::path root = fs::weakly_canonical(fs::absolute(folder)), file = hub_toml_path(root);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+  const std::string text = hub_toml_text(root, folder);
   try {
-    const toml::table t = toml::parse_file(file.string());
+    const toml::table t = toml::parse(text, file.string());
     HubInfo h{root, t["id"].value_or(std::string()), t["name"].value_or(std::string())};
     if (h.id.empty()) throw say("paperboat.msg.hub-no-id", {{"file", file.string()}}, 2);
     if (!valid_hub_id_chars(h.id)) throw say("paperboat.msg.hub-bad-id", {{"id", h.id}, {"file", file.string()}}, 2);
@@ -5893,12 +6473,19 @@ std::string module_name(const std::string& package) {
 }
 
 // One installed package as `package list --json` gives it; `package make --dry-run` gives the same row for a name taken.
+fs::path kept_source(const std::string& name, const std::string& version);
+
 json package_row(const State& s, const toml::table& r) {
   const std::string name = r["name"].value_or(std::string());
   int installed = 0, pending = 0;
   for (const auto& x : s.addons)
     if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
-  return {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
+  PackageManifest said;  // what it says of itself, from the manifest kept with it: known with no index
+  try {
+    said = load_package(kept_source(name, r["version"].value_or(std::string())) / "paperboat-package.toml");
+  } catch (const PackageError&) {  // being replaced, or kept by none
+  }
+  return {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
 
 int package_make(Args& a) {
@@ -6128,6 +6715,7 @@ void save_user_indexes(const std::vector<IndexSource>& all) {
   fs::create_directories(user_indexes_file().parent_path());
   std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
                                      << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+  list_touched();
 }
 
 bool git_index(const std::string& source) {
@@ -6183,14 +6771,17 @@ std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TES
 }
 
 // A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
-// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then. How long
+// it waits for a server that says nothing is network.hpp's (paperboat#981); with no copy at all, one that said nothing isn't
+// waited for again for a minute, so that the reads of one page wait once. An update asked for always tries.
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
 // Two locks, never unlinked (a waiter holding the old file's lock would race a new one):
 // - <name>.fetch.lock: fetchers only, held exclusive while cloning into their own folder. Readers never touch it, so no
 //   read waits on a clone (pb#369). A read whose copy is due while another command fetches uses the copy it has; one
-//   with no copy at all, or an update asked for, waits for that fetch and then sees whether it still needs one.
+//   with no copy at all (for as long as it would fetch itself), or an update asked for, waits for that fetch and then sees
+//   whether it still needs one.
 // - <name>.lock: the copy. Every read holds it shared from its check of the copy until it is done reading (`reading`,
 //   held when this returns), so a read never sees the copy half swapped (pb#367). The swap takes it exclusive, for the
 //   remove and the rename only: within 10 s, else the fetch keeps the copy there and says so. It never waits long for a
@@ -6207,7 +6798,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   index_found().erase(s.name);
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock",
-                 fetch_lock = dir.string() + ".fetch.lock";
+                 fetch_lock = dir.string() + ".fetch.lock", silent = dir.string() + ".silent";  // no copy, and its host said nothing
   std::error_code ec;
   const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
   const auto text = [](const fs::path& f) {
@@ -6230,14 +6821,21 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     return false;
   };
   const bool fetched = index_readers()[s.name] > 0 ? keep("in use by this command") : [&] {
-    std::optional<TryLock> tried;
+    std::optional<TimedLock> tried;
     std::optional<FileLock> waited;
-    if (have && !force) {  // a copy to read meanwhile: never wait for another command's fetch
-      tried.emplace(fetch_lock);
+    const network::Wait wait = force ? network::kAsked : have ? network::with_copy()
+                                                              : network::without_copy();
+    if (!force) {  // a copy to read meanwhile: never wait for another command's fetch
+      tried.emplace(fetch_lock, have ? std::chrono::seconds(0) : wait.whole);
       if (tried->fd < 0) return keep("being fetched by another command");
     } else {
       waited.emplace(fetch_lock);
     }
+    // with the fetch lock held no other fetch of this index is alive: a folder of one is what a killed command left (pb#374)
+    std::vector<fs::path> left;
+    for (const auto& e : fs::directory_iterator(dir.parent_path(), ec))
+      if (e.path().filename().string().starts_with(dir.filename().string() + ".fetching-")) left.push_back(e.path());
+    for (const auto& f : left) fs::remove_all(f, ec);
     if (!force && current()) return true;  // fetched by another command while this one waited
     if (!force && fs::exists(failed, ec) && age(failed) < std::chrono::minutes(10)) {
       std::cerr << "paperboat: index " << s.name << ": offline: using the cache from " << text(stamp) << " (not tried again until 10 minutes after "
@@ -6245,16 +6843,25 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       index_found()[s.name] = "offline";
       return false;
     }
+    const auto unreachable = [&](const std::string& why) { return say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1); };
+    if (!force && !have && fs::exists(silent, ec) && age(silent) < std::chrono::minutes(1))
+      throw unreachable("could not fetch " + s.source + ": its host doesn't answer (not tried again until a minute after " + text(silent) + ")");
     const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
-    fs::remove_all(fresh, ec);  // a process of the same pid killed mid-fetch
     try {
-      fetch_git(s.source, "", fresh);
+      fetch_git(s.source, "", fresh, "", "", wait);
+    } catch (const network::Interrupted& i) {
+      fs::remove_all(fresh, ec);
+      if (have && i.unanswered) std::ofstream(failed) << now_utc() << "\n";  // stopped because nothing came: the next command doesn't wait for it either
+      throw;
     } catch (const std::exception& e) {
       fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
       const bool no_git = std::string(e.what()).ends_with(kGitMissing);  // not offline: git isn't here (QA of 0.7.0, P2)
       const std::string why = "could not fetch " + s.source + ": " + (no_git ? kGitMissing : paperboat::text::fetch_words(e.what()));
       if (no_git) git_found_missing() = true;
-      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1);
+      if (!fs::exists(dir, ec)) {
+        if (std::string(e.what()).find("no answer in") != std::string::npos) std::ofstream(silent) << now_utc() << "\n";
+        throw unreachable(why);
+      }
       std::ofstream(failed) << now_utc() << "\n";
       std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << why << ")\n";
       index_found()[s.name] = "offline";
@@ -6269,8 +6876,10 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
         return keep("in use by another command");
       }
       fs::remove_all(dir);
+      fs::remove(silent, ec);
       test_hold("index-swap");
       fs::rename(fresh, dir);
+      list_touched();
     } catch (...) {
       fs::remove_all(fresh, ec);
       throw;
@@ -6281,10 +6890,10 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   return fetched;
 }
 
-// A signed index (pb#256): SHA256SUMS lists index.toml and every entry with its SHA-256, and SHA256SUMS.sig is
-// `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index (never one the index
-// itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole index; an entry not
-// listed, or not matching, is skipped and said.
+// A signed index (pb#256): SHA256SUMS lists index.toml and every entry of packages/ and packages-2/ with its SHA-256,
+// and SHA256SUMS.sig is `ssh-keygen -Y sign -n paperboat-index` over it. Checked against the key recorded for the index
+// (never one the index itself brings, except to trust it on first add). A signature that doesn't verify refuses the whole
+// index; an entry not listed, or not matching, is skipped and said, as is a listed file that isn't there.
 // An Ed25519 public key, wherever it comes from (--key, [signing] key, indexes.toml): exactly one key, `.pub` text with
 // its comment allowed (printable, one line) and dropped, so a hand-edited indexes.toml can't slip a second line into
 // allowed_signers. Recorded and used bare (bare_key). scripts/check_index.py reads it the same way.
@@ -6296,7 +6905,7 @@ std::string bare_key(const std::string& k) { return k.substr(0, k.find(' ', 12))
 fs::path serials_file() { return paths::home() / "index-serials.toml"; }
 std::int64_t seen_serial(const std::string& index) {
   std::error_code ec;
-  if (!fs::exists(serials_file(), ec)) return 0;
+  if (!fs::is_regular_file(serials_file(), ec)) return 0;  // a folder there: read as empty on btrfs, an error on ext4
   return toml::parse_file(serials_file().string())[index].value_or(std::int64_t{0});
 }
 // Written by every read that sees a newer serial, so under its own lock, from a temp file of this process's own (pb#367:
@@ -6304,14 +6913,13 @@ std::int64_t seen_serial(const std::string& index) {
 void set_serial(const std::string& index, std::optional<std::int64_t> serial) {
   const FileLock writing(serials_file().string() + ".lock");
   std::error_code ec;
-  toml::table t = fs::exists(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
+  toml::table t = fs::is_regular_file(serials_file(), ec) ? toml::parse_file(serials_file().string()) : toml::table{};
   if (serial) t.insert_or_assign(index, std::max(*serial, t[index].value_or(std::int64_t{0})));
   else t.erase(index);
-  const fs::path tmp = serials_file().string() + ".new-" + std::to_string(::getpid());
-  std::ofstream(tmp) << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
-                     << t << "\n";
-  test_hold("serial-written");
-  fs::rename(tmp, serials_file());
+  std::ostringstream out;
+  out << "# The highest serial each signed index has shown here: an older one is refused (pb#256)\n"
+      << t << "\n";
+  write_whole(serials_file(), out.str(), {std::nullopt, [] { test_hold("serial-written"); }});
 }
 
 std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs::path& dir) {
@@ -6338,7 +6946,7 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
 }
 
 // An index read for use: a signed one checked first, its entries that don't match its signature dropped.
-Index read_index(const IndexSource& s, const std::string& only = "") {
+Index checked_index(const IndexSource& s, const std::string& only) {
   const fs::path dir = index_dir(s);
   if (s.key.empty()) return load_index(dir, only);
   const auto sums = verified_sums(s, dir);
@@ -6351,21 +6959,35 @@ Index read_index(const IndexSource& s, const std::string& only = "") {
     } catch (const std::exception& e) {  // the index read is checked already: only its record is lost, never the read (pb#367)
       i.warnings.push_back("couldn't record serial " + std::to_string(i.serial) + ": " + e.what());
     }
-  std::erase_if(i.entries, [&](const IndexEntry& e) {
-    const std::string rel = e.file.lexically_relative(dir).generic_string();  // packages/<name>/<version>.toml, or …/<version>/paperboat-package.toml
+  const auto refused = [&](const fs::path& file) {  // an entry's file, not as it was signed: said
+    const std::string rel = file.lexically_relative(dir).generic_string();  // packages/<name>/<version>.toml, or …/<version>/paperboat-package.toml
     const auto it = sums.find(rel);
     if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: skipped");
-    else if (it->second != update::sha256_file(e.file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
+    else if (it->second != update::sha256_file(file)) i.warnings.push_back(rel + " doesn't match its signature: skipped");
     else return false;
     return true;
-  });
+  };
+  std::erase_if(i.entries, [&](const IndexEntry& e) { return refused(e.file); });
+  std::erase_if(i.newer, [&](const NewerEntry& e) { return refused(e.file); });  // passed over, but never unchecked
   for (auto& e : i.entries)  // an app's app.toml beside its entry (P9): signed as the entry is, else not read
     if (!e.app_toml.empty()) {
-      const std::string rel = (fs::path("packages") / e.name() / e.version() / "app.toml").generic_string();
+      const std::string rel = e.app_toml.lexically_relative(dir).generic_string();
       const auto it = sums.find(rel);
       if (it == sums.end()) i.warnings.push_back(rel + " isn't signed: its app isn't read from the index"), e.app_toml.clear();
       else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
     }
+  std::error_code ec;
+  for (const auto& [rel, sum] : sums)  // taken away since it was signed
+    if ((only.empty() || rel.find("/" + only + "/") != std::string::npos) && !fs::exists(fs::symlink_status(dir / rel, ec)))
+      i.warnings.push_back(rel + " is signed but isn't there");
+  return i;
+}
+
+// checked_index, with what it found wrong said here, so that no command that reads an index drops it (pb#374).
+Index read_index(const IndexSource& s, const std::string& only = "", bool say_warnings = true) {
+  Index i = checked_index(s, only);
+  if (say_warnings)
+    for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
   return i;
 }
 
@@ -6377,7 +6999,7 @@ struct LoadedIndex {
 
 // Every index, read and checked; one that can't be is skipped and said, so one broken index never hides the others.
 // Without `fetch`, only the copies already here: a git index never fetched is skipped, unsaid, and none is refreshed.
-std::vector<LoadedIndex> load_indexes(bool fetch = true) {
+std::vector<LoadedIndex> load_indexes(bool fetch = true, bool say_warnings = true) {
   std::vector<LoadedIndex> out;
   for (const auto& s : index_sources()) {
     try {
@@ -6389,8 +7011,7 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
         reading = std::make_shared<IndexRead>(index_dir(s).string() + ".lock", s.name);
       }
       test_hold("index-refreshed");
-      Index i = read_index(s);
-      for (const auto& w : i.warnings) std::cerr << "paperboat: index " << s.name << ": " << w << "\n";
+      Index i = read_index(s, "", say_warnings);
       out.push_back({s, std::move(i), reading});
     } catch (const std::exception& e) {
       // once for each index in a command, on one line without git's repeated url: a failed fetch's answer is 250 characters (QA of 0.6.0, N14a)
@@ -6404,6 +7025,25 @@ std::vector<LoadedIndex> load_indexes(bool fetch = true) {
       std::shared_ptr<IndexRead> again;
       refresh_index(li.source, true, again);
     }
+  return out;
+}
+
+// The packages of an index with an entry of a later format than this paperboat reads, which it passed over: what
+// `index list` and `package doctor` say, so that it is not lost without a trace (nothing else says it).
+std::set<std::string> packages_passed_over(const Index& i) {
+  std::set<std::string> names;
+  for (const auto& e : i.newer) names.insert(e.package);
+  return names;
+}
+std::string need_newer(std::size_t n) {
+  return n == 1 ? std::string("1 package needs a newer Paperboat") : std::to_string(n) + " packages need a newer Paperboat";
+}
+
+// "index <name>: 2 packages need a newer Paperboat", for each index that has some (package doctor's notes)
+std::vector<std::string> indexes_needing_newer() {
+  std::vector<std::string> out;
+  for (const auto& li : load_indexes(false, false))
+    if (const std::size_t n = packages_passed_over(li.index).size(); n > 0) out.push_back("index " + li.source.name + ": " + need_newer(n));
   return out;
 }
 
@@ -6452,7 +7092,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
       if (const auto it = newest.find(e.name()); it == newest.end() || compare_versions(e.version(), it->second->version()) > 0) newest[e.name()] = &e;
     }
     for (const auto& [package, e] : newest) {
-      const std::string shown = "index " + li.source.name + ": " + (fs::path("packages") / package / e->version() / "app.toml").generic_string();
+      const std::string shown = "index " + li.source.name + ": " + e->app_toml.lexically_relative(li.index.root).generic_string();
       toml::table t;
       try {
         t = toml::parse_file(e->app_toml.string());
@@ -6471,6 +7111,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
         continue;
       }
       if (!names.insert(app).second) continue;  // the first index that has it, as for a package's name
+      t = app_keys(t);
       t.insert_or_assign("_from", e->app_toml.string());
       r.apps.push_back({package, e->version(), li.source.name, !li.source.key.empty(), std::move(t)});
     }
@@ -6498,6 +7139,21 @@ fs::path kept_source(const std::string& name, const std::string& version) { retu
 fs::path kept_addon(const std::string& name, const std::string& version, const std::string& kind, const std::string& addon,
                     const std::string& commit) {
   return packages_root() / "src" / name / (version + "-addons") / (kind + "-" + flat_name(addon) + "-" + commit);
+}
+
+// A git add-on's folder (the repository, not its subdir) and the commit it is at: the copy kept beside its package's
+// source, else fetched at its pinned commit into `stage` (the caller's, removed with it) and kept there.
+std::pair<std::string, std::string> package_git_addon(const PackageManifest& p, const Addon& x, fs::path& stage) {
+  const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
+  std::error_code ec;
+  if (fs::is_directory(kept, ec)) return {kept.string(), x.source.commit};  // kept by an earlier install of this version at this commit: no fetch
+  stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
+  // an example is its folder alone, and its repository may hold a hundred of them
+  const std::string pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit, example_kinds().contains(x.kind) ? x.source.subdir : "");
+  fs::create_directories(kept.parent_path());
+  fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  fs::remove_all(kept / ".git", ec);
+  return {stage.string(), pin};
 }
 
 void keep_source(const fs::path& dir, const std::string& name, const std::string& version) {
@@ -6569,12 +7225,12 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
   Cleanup file, stage;
   file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack");
-  std::vector<std::string> curl{"curl", "-fsSL", "-o", file.p.string()};
+  std::vector<std::string> curl{"-fsSL", "-o", file.p.string()};
   std::string from = url;
   if (const char* t = std::getenv("PAPERBOAT_TEST_HTTPS"); t && *t && url.starts_with("https://")) from = std::string(t) + "/" + url.substr(8);
   else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
   curl.push_back(from);
-  if (const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::minutes(10)); !r.ok())
+  if (const auto r = network::curl(curl, network::kInstall); !r.ok())
     throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
                                 : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
   if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
@@ -6828,6 +7484,15 @@ std::vector<AppAdoption> apps_off_their_index() {
   return out;
 }
 
+// Every package `p` needs is installed, at a version that fits.
+void require_dependencies(const PackageManifest& p, const std::vector<toml::table>& installed) {
+  for (const auto& [dep, range] : p.dependencies) {
+    const auto it = std::ranges::find_if(installed, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
+    if (it == installed.end() || !fits((*it)["version"].value_or(std::string()), range))
+      throw say("paperboat.msg.needs-package", {{"package", p.name}, {"dep", dep}, {"range", range}, {"have", it == installed.end() ? "" : " (" + (*it)["version"].value_or(std::string()) + " is installed)"}}, 2);
+  }
+}
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--dry-run"))  // apps installed from their releases, on the first package command (P9)
@@ -6852,6 +7517,10 @@ int package_install(Args& a) {
     dir = fs::absolute(from).lexically_normal();
     if (!dir.has_filename() && dir != dir.root_path()) dir = dir.parent_path();  // `--from .`: never recorded as <folder>/.
     source = dir.string();
+  } else if (a.has("fetched")) {  // `package update`'s clone of it, made before it took the old version out
+    dir = package_stage.p = a.get("fetched");
+    commit = a.get("fetched-commit");
+    refuse_links_out(dir, "repository");
   } else {
     const auto [url, tag] = git_tag(from);
     if (!valid_git_url(url) && !(url.starts_with("file:///") && url.find_first_of(" \t\n") == std::string::npos))
@@ -6907,11 +7576,7 @@ int package_install(Args& a) {
     for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
     throw say("paperboat.msg.package-cant-install", {{"package", p.name}, {"version", p.version}, {"why", why}});
   }
-  for (const auto& [dep, range] : p.dependencies) {
-    const auto it = std::ranges::find_if(before.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == dep; });
-    if (it == before.packages.end() || !fits((*it)["version"].value_or(std::string()), range))
-      throw say("paperboat.msg.needs-package", {{"package", p.name}, {"dep", dep}, {"range", range}, {"have", it == before.packages.end() ? "" : " (" + (*it)["version"].value_or(std::string()) + " is installed)"}}, 2);
-  }
+  require_dependencies(p, before.packages);
 
   // what goes in for every folder, checked together on a scratch copy per runtime before anything is applied (§7)
   std::map<std::string, std::vector<PackageAdd>> for_everyone;
@@ -6974,19 +7639,7 @@ int package_install(Args& a) {
           src = x.source.git, pin = x.source.commit;
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
         } else if (x.source.type == "git") {
-          const fs::path kept = kept_addon(p.name, p.version, x.kind, x.name, x.source.commit);
-          std::error_code kec;
-          if (fs::is_directory(kept, kec)) {  // kept by an earlier install of this version at this commit: no fetch
-            src = kept.string(), pin = x.source.commit;
-          } else {
-            const fs::path stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
-            addon_stage.p = stage;
-            pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
-            src = stage.string();
-            fs::create_directories(kept.parent_path());
-            fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, kec);
-            fs::remove_all(kept / ".git", kec);
-          }
+          std::tie(src, pin) = package_git_addon(p, x, addon_stage.p);
           src = in_subdir(src, x.source.subdir);
           recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
         } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
@@ -7349,9 +8002,13 @@ std::string rewritten(const std::string& source, const std::string& name, const 
   if (was.empty()) return "";
   for (const auto& s : index_sources())
     if (s.name == idx) {
-      fs::path entry = index_dir(s) / "packages" / name / (version + ".toml");
+      fs::path entry;
       std::error_code ec;
-      if (!fs::exists(fs::symlink_status(entry, ec))) entry = index_dir(s) / "packages" / name / version / "paperboat-package.toml";  // NB3
+      for (const char* tree : kIndexTrees) {  // the later folder's, as the loader takes it
+        fs::path f = index_dir(s) / tree / name / (version + ".toml");
+        if (!fs::exists(fs::symlink_status(f, ec))) f = index_dir(s) / tree / name / version / "paperboat-package.toml";  // NB3
+        if (fs::exists(fs::symlink_status(f, ec))) entry = f;
+      }
       if (!fs::is_regular_file(entry, ec) || fs::is_symlink(entry, ec)) return "";
       if (update::sha256_file(entry) != was)
         return "index " + idx + " rewrote " + name + " " + version + " since it was installed here: the installed one keeps its pins";
@@ -7603,10 +8260,9 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   fs::create_directories(update_journal(name).parent_path());
   const PackageLock live(name);  // held while the move runs: refused while another command has it (pb#351)
   const auto journal = [&](const char* step) {
-    const fs::path tmp = update_journal(name).string() + ".tmp";
-    std::ofstream(tmp) << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}}
-                       << "\n";
-    fs::rename(tmp, update_journal(name));
+    std::ostringstream out;
+    out << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+    write_whole(update_journal(name), out.str());
   };
   journal("removing");
   in_update = true;
@@ -7736,11 +8392,8 @@ int package_remove(Args& a) {
 
 // The highest version tag of a repository (v1.2.3 or 1.2.3), or "". Pre-releases (1.2.0-beta.1) only with `pre`.
 std::string newest_tag(const std::string& url, bool pre) {
-  const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
-                                          "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
-                                         std::chrono::minutes(2));
-  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
+  const auto r = remote_tags(url);
+  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
   for (std::string line; std::getline(in, line);) {
@@ -7751,6 +8404,25 @@ std::string newest_tag(const std::string& url, bool pre) {
     if (best.empty() || compare_versions(v, best.starts_with('v') ? best.substr(1) : best) > 0) best = tag;
   }
   return best;
+}
+
+// The updates another command is in the middle of, by their journals. While one installs, its package is in no record.
+struct RunningUpdate {
+  std::string name, from, to, source;
+};
+std::vector<RunningUpdate> running_updates() {
+  std::vector<RunningUpdate> out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(packages_root() / "updating", ec)) {
+    if (e.path().extension() != ".toml" || PackageLock(e.path().stem().string(), false).held) continue;  // none has it: cut short
+    try {
+      const toml::table j = toml::parse_file(e.path().string());
+      const auto get = [&](const char* k) { return j[k].value_or(std::string()); };
+      out.push_back({get("name"), get("from"), get("to"), get("source")});
+    } catch (const std::exception&) {  // it finished meanwhile
+    }
+  }
+  return out;
 }
 
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
@@ -7842,11 +8514,34 @@ json heal_updates(Args& a, bool fix) {
   return out;
 }
 
+// What installing `next` over the installed `name` would download, downloaded and checked while the old version is still
+// there: its add-ons that nothing else keeps (yours, or another package's) go with the old one and come in again.
+void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name) {
+  const auto rows = load_state();
+  for (std::size_t i = 0; i < next.addons.size(); ++i) {
+    const Addon& x = next.addons[i];
+    const json& step = plan["addons"][i];
+    const std::string state = step["state"].get<std::string>();
+    const bool kept = std::ranges::any_of(rows, [&](const toml::table& r) {
+      return same_addon(r, x.kind, x.name) && (!owned_by(r, name) || owners_of(r).size() > 1 || r["yours"].value_or(false));
+    });
+    if (state != "replace" && (kept || (state != "install" && state != "share" && state != "adopt"))) continue;
+    const bool by_runtime = !step["handler"].is_null() && step["handler"]["by"].get<std::string>().starts_with("runtime ");
+    if (x.source.type == "url") {
+      in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive");
+    } else if (x.source.type == "git" && !(by_runtime && x.source.subdir.empty())) {  // a whole repository the runtime fetches itself
+      Cleanup stage;
+      in_subdir(package_git_addon(next, x, stage.p).first, x.source.subdir);
+    }
+    if (!x.plugin.url.empty()) fetch_plugin(x.plugin.url, x.plugin.sha256);
+  }
+}
+
 // `package update [<package>…] [--pre] [--dry-run]`: each installed package to the newer version where it came from (a
 // folder's manifest, a repository's highest version tag, pre-releases only with --pre; a .pbpkg doesn't update).
-// Nothing is removed before the newer version is planned, every package that needs this one takes its version, and the
-// update is written down. Then the old one goes and the new one comes in; if that fails, the old one is put back from
-// its kept source.
+// Nothing is removed before the newer version is planned, every package that needs this one takes its version, what it
+// needs is installed, what it installs is downloaded and checked, and the update is written down. Then the old one goes
+// and the new one comes in; if that fails, the old one is put back from its kept source.
 int package_update(Args& a) {
   refuse_update_version(a);
   heal_updates(a, true);
@@ -7855,9 +8550,12 @@ int package_update(Args& a) {
   std::vector<std::string> names = a.pos;
   {
     const State first = load_all();
-    if (names.empty())  // every package, but those that come with an app: they update with it
+    if (names.empty()) {  // every package, but those that come with an app: they update with it
       for (const auto& r : first.packages)
         if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
+      for (const auto& u : running_updates())  // one being updated may be in no record: a dry run says so below
+        if (std::ranges::find(names, u.name) == names.end()) names.push_back(u.name);
+    }
     for (const auto& r : first.packages)
       if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
         throw say("paperboat.msg.updates-with-app", {{"package", r["name"].value_or(std::string())}, {"app", app_label(app)}}, 2);
@@ -7880,7 +8578,7 @@ int package_update(Args& a) {
     const std::string source = (*rec)["source"].value_or(std::string()), version = (*rec)["version"].value_or(std::string()),
                       commit = (*rec)["commit"].value_or(std::string());
     std::error_code ec;
-    std::string from;
+    std::string from, fetched_commit;
     std::optional<PackageManifest> next;
     Cleanup stage;
     if (source.ends_with(".pbpkg")) {
@@ -7911,7 +8609,8 @@ int package_update(Args& a) {
         continue;
       }
       stage.p = paths::home() / "cache" / "packages" / ("update-" + std::to_string(::getpid()));
-      fetch_git(url, newest, stage.p);
+      fetched_commit = fetch_git(url, newest, stage.p);
+      refuse_links_out(stage.p, "repository");
       from = url + "@" + newest, next = package_from(stage.p.string());
     }
     if (compare_versions(next->version, version) <= 0) {
@@ -7942,12 +8641,19 @@ int package_update(Args& a) {
       for (const auto& pr : plan["problems"]) why += "\n  " + pr.get<std::string>();
       throw say("paperboat.msg.update-cant-install", {{"package", name}, {"next", next->version}, {"version", version}, {"why", why}});
     }
+    require_dependencies(*next, s.packages);
+    try {
+      StdoutToStderr quiet;
+      fetch_ahead(*next, plan, name);
+    } catch (const std::exception& e) {
+      const auto* f = dynamic_cast<const Failure*>(&e);
+      throw say("paperboat.msg.update-not-fetched", {{"package", name}, {"version", next->version}, {"error", e.what()}, {"was", version}}, f && f->code ? f->code : 1);
+    }
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
-      const fs::path tmp = update_journal(name).string() + ".tmp";
-      std::ofstream(tmp) << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}}
-                         << "\n";
-      fs::rename(tmp, update_journal(name));
+      std::ostringstream out;
+      out << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+      write_whole(update_journal(name), out.str());
     };
     toml::table from_hub;  // a hub's package stays recorded from its hub (paperboat#259)
     for (const char* k : {"hub", "hub_name", "hub_path"})
@@ -7973,6 +8679,7 @@ int package_update(Args& a) {
     Args sub = a;
     sub.pos.clear();
     sub.opt = {{"--from", from}};
+    if (!fetched_commit.empty()) sub.opt["fetched"] = stage.p.string(), sub.opt["fetched-commit"] = fetched_commit;
     sub.json_out = false;
     try {
       StdoutToStderr quiet;
@@ -8017,11 +8724,19 @@ int package_list_installed(Args& a) {
   const State s = load_all();
   json out = json::array();
   for (const auto& r : s.packages) out.push_back(package_row(s, r));
+  for (const auto& u : running_updates()) {
+    auto row = std::find_if(out.begin(), out.end(), [&](const json& r) { return r["name"] == u.name; });
+    if (row == out.end()) {  // taken out, and the new version isn't in yet
+      out.push_back(package_row(s, toml::table{{"name", u.name}, {"version", u.from}, {"source", u.source}}));
+      row = out.end() - 1;
+    }
+    (*row)["updating"] = u.to;
+  }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
-    rows.push_back({r["name"], r["version"], std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
+    rows.push_back({r["name"], r["version"].get<std::string>() + (r.contains("updating") ? " → " + r["updating"].get<std::string>() + ", updating now" : ""), std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
                     r["hub"].is_string() ? "from hub " + r["hub"].get<std::string>() : r["source"].get<std::string>()});
   print_table({"PACKAGE", "VERSION", "APP PACKAGES", "FROM"}, rows);
   return 0;
@@ -8077,7 +8792,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
       } else if (get("type") == "git") {
         if (!h.runtime.empty() && h.make.empty()) throw say("paperboat.msg.runtime-takes-no-folder", {{"runtime", h.runtime}}, 2);  // a subdir
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
-        pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
+        pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"), example_kinds().contains(kind) ? get("subdir") : "");
         src = in_subdir(addon_stage.p.string(), get("subdir"));
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again
@@ -8140,12 +8855,18 @@ int index_list(Args& a) {
         std::ifstream in(index_dir(s) / ".paperboat-fetched");
         if (std::string t; std::getline(in, t) && !t.empty()) row["fetched"] = t;
       }
-      read_index(s, "\x01");  // its index.toml (and signature) only: no package is named so
-      std::size_t n = 0;
-      std::error_code dec;
-      for (const auto& d : fs::directory_iterator(index_dir(s) / "packages", dec))
-        if (!d.is_symlink(dec) && d.is_directory(dec)) ++n;
-      row["packages"] = n;
+      const Index i = read_index(s);  // every entry: how many packages have one only a newer paperboat reads
+      std::set<std::string> names;
+      for (const char* tree : kIndexTrees) {
+        std::error_code dec;
+        for (const auto& d : fs::directory_iterator(index_dir(s) / tree, dec))
+          if (!d.is_symlink(dec) && d.is_directory(dec)) names.insert(d.path().filename().string());
+      }
+      const std::set<std::string> newer = packages_passed_over(i);
+      for (const auto& n : newer)  // one with no entry read here isn't counted among the packages it has
+        if (std::ranges::none_of(i.entries, [&](const IndexEntry& e) { return e.name() == n; })) names.erase(n);
+      row["packages"] = names.size();
+      row["newer"] = newer.size();
     } catch (const std::exception& e) {
       row["error"] = e.what();
       row["state"] = std::string(e.what()).find("can't be reached") != std::string::npos ? "unreachable" : "unreadable";  // no copy to read
@@ -8164,6 +8885,8 @@ int index_list(Args& a) {
                     r["platform"].get<bool>() ? "the platform's" : "yours"});
   }
   print_table({"INDEX", "FROM", "PACKAGES", ""}, rows);
+  for (const auto& r : out)
+    if (const std::size_t n = r.value("newer", std::size_t{0}); n > 0) std::cout << r["name"].get<std::string>() << ": " << need_newer(n) << "\n";
   if (!errors.empty()) std::cout << "\n"
                                  << errors << "\n";
   return 0;
@@ -8194,9 +8917,9 @@ int index_add(Args& a) {
         std::cerr << "paperboat: index " << name << " is signed: trusting the key it declares, from now on (" << declared << ")\n";
       }
     }
-    for (const auto& w : read_index(s).warnings) std::cerr << "paperboat: index " << name << ": " << w << "\n";
+    read_index(s);
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
-    if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
+    if (git_index(s.source)) fs::remove_all(index_dir(s), ec), fs::remove(index_dir(s).string() + ".silent", ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
     throw say("paperboat.msg.not-an-index", {{"error", e.what()}}, 2);
   } catch (const std::exception& e) {
@@ -8217,7 +8940,7 @@ int index_remove(Args& a) {
   if (it == all.end()) throw say("paperboat.msg.no-index", {{"index", name}}, 2);
   if (it->platform) throw say("paperboat.msg.platform-index", {{"index", name}}, 2);
   std::error_code ec;
-  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec);
+  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec), fs::remove(index_dir(*it).string() + ".silent", ec);
   if (seen_serial(name)) set_serial(name, std::nullopt);
   all.erase(it);
   save_user_indexes(all);
@@ -8243,14 +8966,9 @@ int index_update(Args& a) {
   return all_fetched ? 0 : 1;  // an update asked for that couldn't fetch says so in its exit code
 }
 
-std::string lower_text(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
-
-// `package search <text>`: the newest version of every package whose name, label, description or provides has it.
+// `package search <text>`: the newest version of every package whose name, label, description, other words or provides has it.
 int package_index_search(Args& a) {
-  const std::string want = lower_text(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
+  const std::string want = lower(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
   const auto indexes = load_indexes();
   for (const auto& li : indexes) {
@@ -8260,16 +8978,18 @@ int package_index_search(Args& a) {
       const PackageManifest* m = li.index.newest(n, "");
       if (!m) continue;
       std::string hay = m->name + " " + m->label + " " + m->description;
+      for (const auto& w : m->alias) hay += " " + w;
       for (const auto& x : m->addons) {
         hay += " " + x.name + " " + x.description;  // an example's name and line too (pb#296)
         for (const auto& p : x.provides) hay += " " + p;
+        for (const auto& w : x.alias) hay += " " + w;
       }
-      if (lower_text(hay).find(want) == std::string::npos) continue;
+      if (lower(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
       json addons = json::array();
       for (const auto& x : m->addons)
-        addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"app", x.app}});
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
+        addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"alias", x.alias}, {"app", x.app}});
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"alias", m->alias}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -8278,6 +8998,189 @@ int package_index_search(Args& a) {
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
   print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
+  return 0;
+}
+
+// ── the list: what a search can find of the manifests here and in the indexes (docs/technical/packages.md, "The list") ──
+
+// A package of the list: what its manifest says, of the version installed, else of the newest in its index.
+struct ListedPackage {
+  PackageManifest said;
+  json from;  // whose()
+  bool installed = false;
+  std::set<std::string> in_place;  // an installed one's add-ons that are in, as kind:name (one may wait for its app)
+};
+
+// Where an installed package is from, which says what a guest of a shared hub may see of it: "paperboat" for one of
+// Paperboat's own index, "hub" for one of the packages/ of the hub in `hub` (its folder), "yours" for any other.
+json whose(const toml::table& record, const std::vector<IndexSource>& indexes) {
+  if (record["hub"].is_string()) return {{"from", "hub"}, {"hub", record["hub_path"].value_or(std::string())}};
+  const std::string source = record["source"].value_or(std::string());
+  for (const auto& s : indexes)
+    if (source.starts_with("index:" + s.name + " ")) return {{"from", s.platform ? "paperboat" : "yours"}};
+  return {{"from", "yours"}};
+}
+
+// The packages, each name once: what is installed, then of each index what isn't and has a build for this computer.
+// Only the copies of the indexes here are read, however old: the network is never asked.
+std::vector<ListedPackage> listed_packages(const State& s) {
+  std::vector<ListedPackage> out;
+  std::set<std::string> names;
+  std::vector<IndexSource> sources;
+  std::vector<LoadedIndex> indexes;
+  try {
+    sources = index_sources();
+    indexes = load_indexes(false, false);
+  } catch (const Failure& e) {  // your indexes.toml unreadable: said, and what is installed is listed all the same
+    std::cerr << "paperboat: " << e.what() << "\n";
+  }
+  for (const auto& r : s.packages) {
+    ListedPackage p;
+    const std::string name = r["name"].value_or(std::string());
+    try {
+      p.said = load_package(kept_source(name, r["version"].value_or(std::string())) / "paperboat-package.toml");
+    } catch (const PackageError&) {  // being replaced: known by its name
+    }
+    p.said.name = name, p.from = whose(r, sources), p.installed = true;
+    for (const auto& x : s.addons)
+      if (owned_by(x, name) && x["state"].value_or(std::string("installed")) != "pending")
+        p.in_place.insert(x["kind"].value_or(std::string()) + ":" + x["name"].value_or(std::string()));
+    names.insert(name);
+    out.push_back(std::move(p));
+  }
+  for (const auto& li : indexes)
+    for (const auto& e : li.index.entries) {
+      if (names.contains(e.name()) || owner_of(indexes, e.name()) != &li) continue;
+      const PackageManifest* newest = li.index.newest(e.name(), "");
+      if (!newest) continue;
+      names.insert(e.name());
+      ListedPackage p{*newest, {{"from", li.source.platform ? "paperboat" : "yours"}}, false, {}};
+      if (std::erase_if(p.said.addons, [](const Addon& x) { return !x.built_here; }) > 0 && p.said.addons.empty()) continue;
+      out.push_back(std::move(p));
+    }
+  return out;
+}
+
+// `paperboat list`: a row for each thing a search can find of a manifest: an app and what it can do, a package and what
+// it brings, a runtime, an example; installed or not. Each thing once: an app or a runtime stands for the package it
+// comes in, and a package that brings one thing is one row. No app, package or runtime is named here, so one that exists
+// only as a manifest is a row as the others are. What a manifest says is text, and short (sentence(), aliases()).
+//   id           never changes: app:solid, solid.pad (what an app can do), runtime:julia, package:kit, and for a thing of
+//                a package <kind>:<package>/<name> (toolkit:kit/arm, block:kit/kalman, example:kit/hello)
+//   kind         app, action, runtime, package, block, or an add-on's kind as its package says it
+//   on           what has to be picked for it (`face`, `file.mo`), when something has to be
+//   app          the app it is of or opens in; package: the package it comes in
+//   from, hub    whose()
+json list_rows() {
+  json rows = json::array();
+  std::set<std::string> ids;
+  struct Said {
+    std::string label, description;
+    std::vector<std::string> alias;
+  };
+  const auto add = [&](const std::string& id, const std::string& kind, const std::string& name, const Said& said, json more) {
+    std::vector<std::string> odd;
+    const std::string label = sentence(said.label, "", odd), shown = label.empty() ? sentence(name, "", odd) : label;
+    if (shown.empty() || !ids.insert(id).second) return;
+    more.update({{"id", id}, {"kind", kind}, {"label", shown}, {"description", sentence(said.description, "", odd)}, {"alias", aliases(said.alias, "", odd)}});
+    rows.push_back(std::move(more));
+  };
+  const auto with = [](json from, bool here, const std::string& app, const std::string& package) {
+    from["installed"] = here;
+    if (!app.empty()) from["app"] = app;
+    if (!package.empty()) from["package"] = package;
+    return from;
+  };
+  const State s = load_all();
+  const auto packages = listed_packages(s);
+  const auto package_named = [&](const std::string& name) -> const ListedPackage* {
+    const auto it = std::ranges::find_if(packages, [&](const ListedPackage& p) { return p.said.name == name; });
+    return it == packages.end() ? nullptr : &*it;
+  };
+
+  for (const auto& e : app_entries()) {
+    const std::string name = e["name"].value_or(std::string());
+    const json inst = installed(name), origin = app_origin(name, inst);
+    const bool here = !inst.is_null();
+    const std::string package = text_of(origin, "package"), source = text_of(origin, "source");
+    const ListedPackage* in = package_named(package);
+    if (!here && (source == "index" ? !in || std::ranges::none_of(in->said.addons, [&](const Addon& x) { return x.kind == "app" && x.name == name; }) : !app_on_offer(e)))
+      continue;
+    const json from = in ? in->from : json{{"from", source == "release" || source == "apps.toml" ? "paperboat" : "yours"}};
+    add("app:" + name, "app", name, {e["label"].value_or(std::string()), e["description"].value_or(std::string()), strings_of(e.get("alias"))}, with(from, here, "", package));
+    for (const auto& x : app_actions_json(e)) {
+      const auto where = x.value("where", std::vector<std::string>{"search"});
+      if (!x.contains("name") || std::ranges::find(where, "search") == where.end()) continue;
+      json more = with(from, here, name, package);
+      std::vector<std::string> on = x.value("on", std::vector<std::string>{});
+      if (!x.contains("on"))
+        for (const auto& type : x.value("types", std::vector<std::string>{}))
+          if (!type.starts_with("@")) on.push_back("file." + type);
+      if (!on.empty()) more["on"] = on;
+      add(text_of(x, "name"), "action", text_of(x, "id"), {text_of(x, "label"), text_of(x, "description"), x["alias"].get<std::vector<std::string>>()}, std::move(more));
+    }
+  }
+
+  const Catalog catalog = default_catalog();
+  const auto shipped = [](const Manifest& m) {
+    const fs::path bin = paths::exe_dir();
+    return !path_within(m.source, paths::home()) && (path_within(m.source, bin.parent_path() / "share" / "paperboat") || path_within(m.source, bin / "runtimes"));
+  };
+  for (const Manifest& m : catalog.all()) {
+    if (catalog.resolve(m.name) != &m) continue;  // its newest version
+    json from = {{"from", shipped(m) ? "paperboat" : "yours"}};
+    std::string package;
+    if (!shipped(m))
+      for (const auto& p : packages)
+        if (p.in_place.contains("runtime:" + m.name)) from = p.from, package = p.said.name;
+    add("runtime:" + m.name, "runtime", m.name, {m.label, m.description, m.alias}, with(from, true, "", package));
+  }
+
+  // before the packages': one that is here goes before the same one in a package that isn't
+  const std::string examples_copy = (paths::home() / "cache" / "examples").string();
+  for (const auto& x : every_example(false, false, false)) {
+    const std::string id = text_of(x, "id"), package = text_of(x, "package");
+    const ListedPackage* in = package_named(package);
+    const json from = in ? in->from : json{{"from", text_of(x, "root") == examples_copy ? "paperboat" : "yours"}};
+    add("example:" + id, "example", id, {text_of(x, "name"), text_of(x, "description"), {}}, with(from, true, text_of(x, "app"), package));
+  }
+
+  const auto example = example_kinds();
+  for (const auto& p : packages) {
+    const auto& m = p.said;
+    const Addon* only = m.addons.size() == 1 ? &m.addons.front() : nullptr;
+    const auto stands = [&](const Addon& x) { return ids.contains(x.kind + ":" + x.name) || x.kind == "runtime"; };
+    if (std::ranges::none_of(m.addons, stands) && !(only && example.contains(only->kind))) {
+      Said said{m.label, m.description, m.alias};
+      if (only) {
+        if (said.description.empty()) said.description = only->description;
+        said.alias.insert(said.alias.end(), only->alias.begin(), only->alias.end());
+      }
+      add("package:" + m.name, "package", m.name, said, with(p.from, p.installed, "", m.name));
+    }
+    for (const auto& x : m.addons) {
+      const bool is_example = example.contains(x.kind);
+      const std::string own = m.name + "/" + x.name;
+      const bool here = p.in_place.contains(x.kind + ":" + (is_example ? own : x.name));
+      if (is_example && p.installed) continue;  // it says what it is itself, above
+      if (x.kind == "runtime") add("runtime:" + x.name, x.kind, x.name, {only ? m.label : "", x.description.empty() && only ? m.description : x.description, x.alias}, with(p.from, here, "", m.name));
+      else if (is_example || (!only && x.kind != "app")) add(x.kind + ":" + own, x.kind, x.name, {"", x.description, x.alias}, with(p.from, here, x.app, m.name));
+      if (x.kind == "toolkit")
+        for (const auto& block : x.provides) add("block:" + m.name + "/" + block, "block", block, {}, with(p.from, here, "", m.name));
+    }
+  }
+  return rows;
+}
+
+int list_command(Args& a) {
+  const json rows = list_rows();
+  if (a.json_out) return print_json(rows), 0;
+  std::vector<std::vector<std::string>> table;
+  for (const auto& r : rows)
+    table.push_back({r["label"], r["kind"], r["installed"].get<bool>() ? "installed" : r.contains("package") ? "(install " + r["package"].get<std::string>() + ")"
+                                                                                                             : "available",
+                     r["description"]});
+  print_table({"NAME", "KIND", "STATE", "DESCRIPTION"}, table);
   return 0;
 }
 
@@ -8589,11 +9492,10 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
 // lives in the hub, wanted at exactly the version its manifest there says.
 json hub_needs(const fs::path& hub, std::map<std::string, std::string>& paths_of) {
   const fs::path file = hub_toml_path(hub);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", hub.string()}}, 2);
+  const std::string text = hub_toml_text(hub, hub.string());
   toml::table t;
   try {
-    t = toml::parse_file(file.string());
+    t = toml::parse(text, file.string());
   } catch (const std::exception& e) {
     throw say("paperboat.msg.hub-unreadable", {{"file", file.string()}, {"error", e.what()}}, 2);
   }
@@ -8677,7 +9579,120 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
   return row;
 }
 
+// A name as a person types it: small letters, without the "…" of a menu.
+std::string as_typed(const std::string& name) {
+  const std::string s = lower(name);
+  return s.ends_with("…") ? s.substr(0, s.size() - 3) : s;
+}
+
+// What the search shows by name of what this Paperboat knows, but for `own` (what is checked is often installed too):
+// the apps with their actions, the runtimes and the packages of the indexes, as they were read last.
+std::map<std::string, std::string> names_known(const std::set<std::string>& own) {
+  std::map<std::string, std::string> out;
+  const auto add = [&](const std::string& name, const std::string& what) {
+    if (!name.empty()) out.emplace(as_typed(name), what);
+  };
+  try {
+    for (const auto& e : app_entries()) {
+      const std::string name = e["name"].value_or(std::string()), label = e["label"].value_or(name);
+      if (own.contains(name)) continue;
+      for (const auto& n : {name, label}) add(n, "the app " + label);
+      for (const auto& x : app_actions_json(e)) add(x["label"], "what " + label + " does, " + x["label"].get<std::string>());
+    }
+  } catch (const std::exception&) {  // a registry that can't be read: what else is here
+  }
+  const Catalog catalog = default_catalog();
+  for (const Manifest& m : catalog.all())
+    if (!own.contains(m.name))
+      for (const auto& n : {m.name, m.label}) add(n, "the runtime " + m.label);
+  try {
+    for (const auto& li : load_indexes(false, false))
+      for (const auto& e : li.index.entries)
+        if (const PackageManifest* m = li.index.newest(e.name(), ""); m && !own.contains(m->name))
+          for (const auto& n : {m->name, m->label}) add(n, "the package " + (m->label.empty() ? m->name : m->label));
+  } catch (const std::exception&) {
+  }
+  return out;
+}
+
+// `package check <a package's folder>` (or an index's entry, or a runtime.toml): the manifest itself, before it is
+// published. Every key Paperboat doesn't know is named, those an install passes over too, and so are the manifests of
+// the apps and runtimes the package's own folder holds.
+int manifest_check(Args& a, const fs::path& file) {
+  std::vector<std::string> problems, warnings;
+  std::set<std::string> own;  // a package, and the app or runtime in it, often have one name
+  const auto warn = [&](const fs::path& f, const std::vector<std::string>& said) {
+    for (const auto& w : said) warnings.push_back(f.string() + ": " + w);
+  };
+  const auto unknown = [&](const fs::path& f, const std::vector<std::string>& keys) {
+    for (const auto& k : keys) problems.push_back(f.string() + ": " + k + ": unknown (a typo, or a newer format?)");
+  };
+  const auto runtime = [&](const fs::path& f) -> std::string {
+    try {
+      const Manifest m = load_manifest(f);
+      unknown(f, m.unknown);
+      own.insert(m.name);
+      warn(f, m.odd);
+      warn(f, word_warnings({{"", m.label, !m.description.empty(), m.alias}}, own));
+      return m.name;
+    } catch (const ManifestError& e) {
+      problems.emplace_back(e.what());
+      return "";
+    }
+  };
+  if (file.filename().string().ends_with("runtime.toml")) {
+    const std::string name = runtime(file);
+    return say_checked(a, file, name, problems, warnings);
+  }
+  PackageManifest p;
+  try {
+    p = load_package(file);
+  } catch (const PackageError& e) {
+    problems.emplace_back(e.what());
+  }
+  unknown(file, p.unknown);
+  warn(file, p.odd);
+  own.insert(p.name);
+  const auto kinds = declared_kinds();
+  std::vector<Findable> rows = {{"package.", p.label.empty() ? p.name : p.label, !p.description.empty(), p.alias}};
+  for (std::size_t i = 0; i < p.addons.size() && p.addons.size() > 1; ++i) {  // one thing alone is found by its package
+    const Addon& x = p.addons[i];
+    own.insert(x.name);
+    const auto h = std::ranges::find(kinds, x.kind, &KindHandler::kind);
+    if (h == kinds.end() || (h->via != "app" && h->via != "runtime"))  // these two say it in a manifest of their own
+      rows.push_back({"addon[" + std::to_string(i) + "].", x.name, !x.description.empty(), x.alias});
+  }
+  if (!p.name.empty()) warn(file, word_warnings(rows, own));
+  for (std::size_t i = 0; i < p.addons.size(); ++i) {
+    const Addon& x = p.addons[i];
+    if (x.source.type != "path") continue;
+    const fs::path at = file.parent_path() / x.source.path;
+    std::error_code ec;
+    if (!fs::exists(at, ec)) {
+      problems.push_back(file.string() + ": addon[" + std::to_string(i) + "].source.path: '" + x.source.path + "' isn't in the folder");
+      continue;
+    }
+    const auto h = std::ranges::find(kinds, x.kind, &KindHandler::kind);
+    if (h == kinds.end()) continue;
+    if (h->via == "runtime") runtime(fs::is_directory(at, ec) ? at / "runtime.toml" : at);
+    if (h->via != "app" || !fs::is_regular_file(at / "app.toml", ec)) continue;
+    try {
+      const toml::table t = toml::parse_file((at / "app.toml").string());
+      std::ranges::copy(app_manifest_problems(t, at, "", true), std::back_inserter(problems));
+      warn(at / "app.toml", app_word_warnings(t));
+    } catch (const toml::parse_error& e) {
+      problems.push_back((at / "app.toml").string() + ": " + std::string(e.description()));
+    }
+  }
+  return say_checked(a, file, p.name, problems, warnings);
+}
+
 int package_check(Args& a) {
+  if (std::error_code ec; !a.has("--needs") && !a.arg(0).empty()) {
+    const fs::path at = fs::absolute(a.arg(0)).lexically_normal();
+    if (fs::is_regular_file(at, ec)) return manifest_check(a, at);
+    if (!fs::exists(hub_toml_path(at), ec) && fs::is_regular_file(at / "paperboat-package.toml", ec)) return manifest_check(a, at / "paperboat-package.toml");
+  }
   json needs;
   std::map<std::string, std::string> paths_of;  // a hub's own package → its folder there
   if (a.has("--needs")) {
@@ -8718,7 +9733,7 @@ int package_check(Args& a) {
 
 int package_info(Args& a) {
   if (a.has("--from")) return package_manifest_info(a);  // a Paperboat package; else Julia's General, until pb#254
-  julia_only(need_arg(a, "runtime"));
+  const Manifest m = searched(need_arg(a, "runtime"));
   const std::string want = a.arg(1);
   if (want.empty()) throw say("paperboat.msg.which", {{"what", "package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   json stale;
@@ -8732,8 +9747,9 @@ int package_info(Args& a) {
   try {
     p = json::parse(read_file(file));
   } catch (...) {}
-  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh")).dump(); });
+  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&](bool have) { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh"), have).dump(); });
   p = json::parse(text);
+  p["runtime"] = m.name;  // the one asked for: the copy kept is the registry's, for every runtime that searches it
   p["stale"] = old.is_null() ? stale : old;
   if (a.json_out) return print_json(p), 0;
   std::cout << name << " " << p["latest"].get<std::string>() << (p["stars"].is_number() ? " · " + std::to_string(p["stars"].get<long>()) + " stars" : "")
@@ -8746,7 +9762,7 @@ int package_info(Args& a) {
     for (const auto& t : p["topics"]) std::cout << " " << t.get<std::string>();
     std::cout << "\n";
   }
-  std::cout << "\nadd it: paperboat addon add julia-package " << name << "\n";
+  if (!m.packages->kind.empty()) std::cout << "\nadd it: paperboat addon add " << m.packages->kind << " " << name << "\n";
   return 0;
 }
 
@@ -8779,27 +9795,6 @@ json read_settings(bool* broken = nullptr) {
   json j = parse_settings_json(text);
   if (broken) *broken = !j.is_object() && text.find_first_not_of(" \t\r\n") != std::string::npos;
   return j.is_object() ? j : json::object();
-}
-// `text` to `to`, all of it or nothing: a temp file written, synced and closed, each checked, then renamed over.
-void write_whole(const fs::path& to, const std::string& text) {
-  const fs::path tmp = to.string() + "." + std::to_string(::getpid()) + ".tmp";
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-  bool ok = fd >= 0;
-  for (std::size_t at = 0; ok && at < text.size();) {
-    const ssize_t n = ::write(fd, text.data() + at, text.size() - at);
-    if (n < 0 && errno == EINTR) continue;
-    ok = n > 0;
-    if (ok) at += static_cast<std::size_t>(n);
-  }
-  ok = ok && ::fsync(fd) == 0;
-  const std::string why = std::strerror(errno);
-  if (fd >= 0 && ::close(fd) != 0) ok = false;
-  std::error_code ec;
-  if (ok) fs::rename(tmp, to, ec);
-  if (!ok || ec) {
-    fs::remove(tmp, ec);
-    throw say("paperboat.msg.cant-write-kept", {{"path", to.string()}, {"error", ok ? ec.message() : why}});
-  }
 }
 int paperboat_settings(Args& a) {
   if (a.arg(0) == "set") {
@@ -8835,7 +9830,7 @@ int paperboat_settings(Args& a) {
       else s[k] = v;   // a value of any kind (the editor's own themes are a table): the kit's schema checks them
     s["version"] = 1;
     s["rev"] = (s.contains("rev") && s["rev"].is_number_integer() ? s["rev"].get<std::int64_t>() : 0) + 1;
-    write_whole(settings_file(), s.dump(2) + "\n");
+    write_whole(settings_file(), s.dump(2) + "\n", {0600, {}});
   } else if (!a.arg(0).empty()) {
     throw say("paperboat.msg.usage", {{"command", "settings"}, {"args", "[set [<json>]]"}}, 2);
   }
@@ -8849,6 +9844,7 @@ int paperboat_channel(Args& a) {
     if (want != "release" && want != "beta" && want != "dev") throw say("paperboat.msg.bad-channel", {}, 2);
     fs::create_directories(config_file().parent_path());
     std::ofstream(config_file()) << "channel = \"" << want << "\"\n";
+    list_touched();  // which apps have a release to install
   }
   if (a.json_out) return print_json({{"channel", channel()}}), 0;
   std::cout << channel() << "\n";
@@ -8888,7 +9884,7 @@ std::string megabytes(std::int64_t n) {
 
 // curl for a release's file: https only, redirects too, unless $PAPERBOAT_GITHUB_API stands in for GitHub (the tests' file://)
 std::vector<std::string> release_curl(std::initializer_list<std::string> args) {
-  std::vector<std::string> c{"curl", "-fsSL"};
+  std::vector<std::string> c{"-fsSL"};
   if (const char* api = std::getenv("PAPERBOAT_GITHUB_API"); !api || !*api) c.insert(c.end(), {"--proto", "=https", "--proto-redir", "=https"});
   c.insert(c.end(), args);
   return c;
@@ -8901,9 +9897,14 @@ void download(const update::Asset& f, const fs::path& to) {
   std::error_code ec;
   fs::remove(part, ec);
   ProcessResult r;
+  std::optional<network::Interrupted> ended;
   std::atomic<bool> done{false};
   std::jthread t([&] {
-    r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "1800", "-o", part.string(), f.url}), {}, {}, std::chrono::seconds(1900));
+    try {
+      r = network::curl(release_curl({"--retry", "2", "-o", part.string(), f.url}), network::kDownload);
+    } catch (const network::Interrupted& i) {
+      ended = i;
+    }
     done = true;
   });
   std::cerr << "downloading " << f.name << (f.size ? ": 0.0 of " + megabytes(f.size) + " MB" : "") << "\n";
@@ -8915,8 +9916,9 @@ void download(const update::Asset& f, const fs::path& to) {
     std::cerr << "downloading " << f.name << ": " << megabytes(got) << " of " << megabytes(f.size) << " MB\n";
   }
   t.join();
-  if (!r.ok()) {
+  if (ended || !r.ok()) {
     fs::remove(part, ec);
+    if (ended) throw *ended;
     throw say("paperboat.msg.download-failed-why", {{"file", f.name}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
   }
   if (f.size) std::cerr << "downloading " << f.name << ": " << megabytes(f.size) << " of " << megabytes(f.size) << " MB\n";
@@ -8946,8 +9948,7 @@ std::pair<int, std::string> run_installer(const std::vector<std::string>& argv, 
   const int code = ProcessRunner::run_stream(cmd, {}, {}, [&](std::string_view, std::string_view l) {
     std::cerr << l << "\n";
     said.emplace_back(l);
-    if (said.size() > 12) said.pop_front();
-  });
+    if (said.size() > 12) said.pop_front(); }, {}, /*forward_signals=*/true);
   std::string tail;
   for (const auto& l : said) tail += l + "\n";
   return {code, tail};
@@ -8958,7 +9959,7 @@ std::map<std::string, std::string> release_sums(const std::vector<update::Asset>
   if (std::ranges::all_of(want, [](const update::Asset& f) { return !update::expected_sha256(f, {}).empty(); })) return {};
   const auto it = std::ranges::find(files, std::string("SHA256SUMS"), &update::Asset::name);
   if (it == files.end()) return {};
-  const auto r = ProcessRunner::run_sync(release_curl({"--max-time", "60", it->url}), {}, {}, std::chrono::seconds(70));
+  const auto r = network::curl(release_curl({it->url}), network::kInstallSums);
   if (!r.ok()) throw say("paperboat.msg.download-failed", {{"file", "the release's SHA256SUMS"}});
   return update::parse_sums(r.stdout_text);
 }
@@ -9133,6 +10134,7 @@ int paperboat_about(Args& a) {
     const json h = c.call("hello");
     about["daemon"] = {{"version", h["version"]}, {"pid", h["pid"]}, {"runtimes", c.call("runtimes.list")["runtimes"].size()}};
   } catch (const ControlError&) {
+    if (const int pid = unreachable_daemon(a).pid) about["daemon_unreachable"] = pid;
   } catch (const std::runtime_error& e) {  // the runtime dir refused (pb#176): no paperboatd can be reached here, and why
     about["daemon_error"] = e.what();
   }
@@ -9151,6 +10153,7 @@ int paperboat_about(Args& a) {
   if (a.json_out) return print_json(about), 0;
   std::cout << "paperboat " << PAPERBOAT_VERSION << " (" << channel() << ")\n";
   if (about.contains("daemon_error")) std::cout << "paperboatd can't run here: " << about["daemon_error"].get<std::string>() << "\n";
+  else if (about.contains("daemon_unreachable")) std::cout << unreachable_words(about["daemon_unreachable"].get<int>());
   else if (about["daemon"].is_null()) std::cout << "paperboatd not running (it starts when needed)\n";
   else std::cout << "paperboatd " << about["daemon"]["version"].get<std::string>() << ", " << paperboat::text::count_of(about["daemon"]["runtimes"].get<std::size_t>(), "runtime")
                  << other_version(about["daemon"]["version"]) << "\n";
@@ -9173,6 +10176,11 @@ int paperboat_daemon(Args& a) {
       std::cout << "paperboatd " << r["version"].get<std::string>() << " (pid " << r["pid"] << ") on " << a.socket().string() << other_version(r["version"]) << "\n";
       return 0;
     } catch (const ControlError&) {
+      if (const int pid = unreachable_daemon(a).pid) {
+        if (a.json_out) return print_json({{"running", true}, {"reachable", false}, {"pid", pid}}), 1;
+        std::cout << unreachable_words(pid);
+        return 1;
+      }
       if (a.json_out) return print_json({{"running", false}}), 1;
       std::cout << "paperboatd is not running (it starts when needed)\n";
       return 1;
@@ -9180,18 +10188,36 @@ int paperboat_daemon(Args& a) {
   }
   if (sub == "stop") {
     // --if-idle: only when nothing runs in it (the package's %posttrans after an upgrade, cmake/cli-posttrans.sh)
+    pid_t still = 0;
+    const auto stopped = [&] {
+      if (still) throw say("paperboat.msg.daemon-not-stopped", {{"pid", std::to_string(still)}});
+      if (a.json_out) print_json({{"stopped", true}});
+      return 0;
+    };
+    if (const DaemonLock lock = unreachable_daemon(a); lock.held) {
+      if (!lock.pid) throw say("paperboat.msg.daemon-lock-held", {{"lock", a.socket().string() + ".lock"}});
+      const std::string named = "paperboatd (pid " + std::to_string(lock.pid) + ")";
+      if (a.has("--if-idle")) {
+        if (a.json_out) return print_json({{"stopped", false}, {"reachable", false}, {"pid", lock.pid}}), 1;
+        std::cout << named << " keeps running: no command can reach it, so paperboat can't tell whether a runtime runs in it\n";
+        return 1;
+      }
+      ::kill(lock.pid, SIGTERM);  // it ends its runtimes itself, as after a shutdown
+      if (!paperboatd_went(a, lock.pid)) still = lock.pid;
+      else if (!a.json_out) std::cout << "stopped " << named << ", which no command could reach\n";
+      return stopped();
+    }
     std::string v;
     if (a.has("--if-idle")) try {
         v = ControlClient(a.socket(), false).call("hello").value("version", std::string());
       } catch (const ControlError&) {
       }
-    if (const auto n = stop_paperboatd(a, a.has("--if-idle"))) {
+    if (const auto n = stop_paperboatd(a, a.has("--if-idle"), false, &still)) {
       if (a.json_out) return print_json({{"stopped", false}, {"version", v}, {"running", n}}), 1;
       std::cout << "paperboatd " << v << " keeps running: " << runtimes_words(n) << " in it\n";
       return 1;
     }
-    if (a.json_out) print_json({{"stopped", true}});
-    return 0;
+    return stopped();
   }
   throw say("paperboat.msg.usage", {{"command", "daemon"}, {"args", "status|stop [--if-idle]"}}, 2);
 }
@@ -9204,11 +10230,15 @@ int pbr_command(Args& a) {
   std::size_t most = sub == "kinds" ? 0 : 1;
   if (sub == "edit" && a.has("--undo")) most = 2;  // the edit to undo
   if (a.pos.size() < least || a.pos.size() > most) throw usage();
+  std::vector<const char*> valued;  // flags that each take a value
+  if (sub == "edit") valued = {"--title", "--description", "--note", "--summary", "--ops"};
+  if (sub == "export") valued = {"--as", "--signals", "--from", "--to", "--out"};
+  if (sub == "convert") valued = {"--out", "--init", "--title"};
+  for (const char* flag : valued)
+    if (const auto at = std::ranges::find(a.raw, flag);
+        at != a.raw.end() && (at + 1 == a.raw.end() || (at + 1)->starts_with("--")))
+      throw usage();
   if (sub == "edit") {
-    for (const char* flag : {"--title", "--description", "--note", "--summary", "--ops"})  // each takes a value
-      if (const auto at = std::ranges::find(a.raw, flag);
-          at != a.raw.end() && (at + 1 == a.raw.end() || (at + 1)->starts_with("--")))
-        throw usage();
     // one change, one mark
     const bool meta = a.has("--title") || a.has("--description");
     if (static_cast<int>(meta) + static_cast<int>(a.has("--ops")) + static_cast<int>(a.has("--undo")) != 1) throw usage();
@@ -9329,7 +10359,7 @@ int package_status(Args& a) {
       if (k.kind == kind) return json{{"by", k.by}, {"label", k.label}};
     return json(nullptr);
   };
-  // an example's app is its example.toml's (a hub's: malachite), read from its folder <home>/examples/<id> (QA of P8, B5)
+  // an example's app is its example.toml's, read from its folder <home>/examples/<id> (QA of P8, B5)
   const auto example_kind = example_kinds();
   const auto addon = [&](const toml::table& r) {
     json j = addon_json(r);
@@ -9338,7 +10368,7 @@ int package_status(Args& a) {
       j["app"] = "";
       try {
         const toml::table t = toml::parse_file((paths::home() / "examples" / j["name"].get<std::string>() / "example.toml").string());
-        j["app"] = t["kind"].value_or(std::string()) == "hub" ? "malachite" : t["app"].value_or(std::string());
+        j["app"] = t["app"].value_or(std::string());
       } catch (const std::exception&) {  // not there (pending, or gone: doctor says so): no app
       }
     }
@@ -9477,6 +10507,31 @@ void report_refusal(Args& a, const std::string& why) {
   tell_daemon(a, "packages.failed", {{"package", subject}, {"why", why}, {"command", a.cmd->name}, {"from", started_from()}});
 }
 
+// list.changed: the rows of `paperboat list` are other ones than those last told, so every open app asks for them again.
+// Told at the end of a command that wrote something they are made of (list_touched()), a refused or failed one too, and
+// only when they differ: an index fetched again that is the same is no news.
+void report_list(Args& a) {
+  if (!g_list_touched) return;
+  std::ostringstream unsaid;  // what the list warns about isn't this command's to say
+  std::streambuf* const err = std::cerr.rdbuf(unsaid.rdbuf());
+  try {
+    ControlClient c(a.socket(), false);  // none runs: no app is listening
+    c.timeout(2000);
+    index_apps_read() = {};  // read before this command changed the indexes, maybe
+    const std::string now = std::to_string(std::hash<std::string>{}(list_rows().dump()));
+    const fs::path told = paths::home() / "cache" / "list.told";
+    std::ifstream in(told);
+    std::string last;
+    std::getline(in, last);
+    if (last != now) {
+      c.call("list.changed");
+      write_whole(told, now + "\n");
+    }
+  } catch (const std::exception&) {  // as tell_daemon: nothing changes for the command
+  }
+  std::cerr.rdbuf(err);
+}
+
 // Runs a command that can change packages and tells paperboatd what it did: packages.changed when the record differs
 // afterwards, packages.failed when an install, update or remove was refused or rolled back (the record as it was).
 int with_report(Args& a, const Handler& run) {
@@ -9492,7 +10547,13 @@ int with_report(Args& a, const Handler& run) {
   // reported as its own (the Launcher's Developer tab, read again after Repair, said a terminal's install was its)
   if (a.cmd->id == "package.doctor" && !a.has("--fix")) return run(a);
   // held from before the record is read until after its report: the whole command (NEW-3)
-  const WriteLock writing(command_words(a), true);
+  std::optional<WriteLock> writing;
+  try {
+    writing.emplace(command_words(a), true);
+  } catch (const Failure& f) {  // another command holds it: a refusal as any other, and told as one (pb#360)
+    if (refusable(a.cmd->id)) report_refusal(a, f.what());
+    throw;
+  }
   const auto before = recorded();
   const auto finish = [&](int code, const std::string& why) {
     const auto after = recorded();
@@ -9515,7 +10576,7 @@ int with_report(Args& a, const Handler& run) {
 
 int hub_command(Args& a) {
   try {
-    return paperboat::hub::run_command(a.cmd->id, a.pos, a.get("--in"), a.get("--limit"), a.json_out);
+    return paperboat::hub::run_command(a.cmd->id, a.pos, a.get("--in"), a.get("--limit"), a.json_out, a.has("--no-counts"));
   } catch (const paperboat::hub::HubError& e) {
     throw Failure(e.what(), e.code, e.extra);
   }
@@ -9530,23 +10591,38 @@ struct Brought {
 Brought brought_by(const paperboat::hub::Listed& h) {
   const State s = load_all();
   const auto kinds = declared_kinds();
-  // what each hub's hub.toml [packages] asks for; one that can't be read asks for nothing
+  // what a hub's hub.toml [packages] asks for: nothing where there is none; thrown when it can't be read (#977)
   const auto asked_by = [](const std::string& folder) {
     std::set<std::string> names;
     try {
-      const toml::table t = toml::parse_file(hub_toml_path(fs::path(folder)).string());
+      const auto text = paperboat::hub::hub_text(folder);
+      if (!text) return names;
+      const toml::table t = toml::parse(*text);
       if (const auto* pk = t["packages"].as_table())
         for (const auto& [k, v] : *pk)
           if (k.str() != "inherit_user") names.insert(std::string(k.str()));
-    } catch (const std::exception&) {
+    } catch (const paperboat::hub::HubError& e) {
+      throw hub_unreadable(folder, e.reason);
+    } catch (const toml::parse_error& e) {
+      throw hub_unreadable(folder, std::string(e.description()));
     }
     return names;
   };
   std::map<std::string, std::string> others;  // package → another hub on the list that asks for it
-  for (const auto& o : paperboat::hub::listed_hubs())
-    if (folder_key(o.path) != folder_key(h.path))
+  std::string unread;                         // why another hub's can't be read: it may ask for any package, so none goes
+  for (const auto& o : paperboat::hub::listed_hubs()) {
+    if (folder_key(o.path) == folder_key(h.path)) continue;
+    try {
       for (const auto& name : asked_by(o.path)) others.emplace(name, o.name);
-  const auto wanted = asked_by(h.path);
+    } catch (const Failure& e) {
+      if (unread.empty()) unread = e.what();
+    }
+  }
+  std::set<std::string> wanted;
+  try {
+    wanted = asked_by(h.path);
+  } catch (const Failure&) {  // its own: what it brought is in the record
+  }
   Brought out;
   std::map<std::string, const toml::table*> go;
   for (const auto& r : s.packages) {
@@ -9555,7 +10631,7 @@ Brought brought_by(const paperboat::hub::Listed& h) {
     if (!mine && !wanted.contains(name)) continue;
     const std::string why = !pin.empty()            ? "it comes with " + app_label(pin)
                             : others.contains(name) ? others.at(name) + " asks for it too"
-                            : mine                  ? ""
+                            : mine                  ? unread
                             : !from.empty()         ? "it came from " + r["hub_name"].value_or(std::string())
                                                     : "you installed it yourself";
     if (why.empty()) go.emplace(name, &r);
@@ -9620,7 +10696,7 @@ std::pair<json, json> remove_brought(Args& a, std::set<std::string> names) {
 int hub_remove(Args& a) {
   const std::string word = need_arg(a, "hub");
   try {
-    const auto h = paperboat::hub::listed_hub(word);
+    const auto h = paperboat::hub::listed_hub(word, a.json_out);
     const Brought b = brought_by(h);
     const bool dry = a.has("--dry-run"), terminal = !a.json_out && ::isatty(0) && ::isatty(1);
     bool take = a.has("--yes");
@@ -9801,7 +10877,7 @@ std::optional<int> component_package_offer(Args& a) {
     std::cout << question << " " << std::flush;
     std::string answer;
     if (!std::getline(std::cin, answer)) throw say("paperboat.msg.component-offer-input-ended", {{"kind", component->kind}, {"name", component->name}}, 2);
-    answer = lower_text(answer);
+    answer = lower(answer);
     if (answer == "n" || answer == "no") throw say("paperboat.msg.component-offer-declined", {{"kind", component->kind}, {"name", component->name}}, 1);
     if (!answer.empty() && answer != "y" && answer != "yes") throw say("paperboat.msg.component-offer-bad-choice", {{"answer", answer}}, 2);
     take = true;
@@ -9917,6 +10993,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.interrupt", runtime_interrupt},
       {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events},
+      {"paperboat.list", list_command},
       {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }},
       {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},
@@ -9951,7 +11028,9 @@ const std::map<std::string, Handler>& handlers() {
       {"pbr.check", pbr_command},
       {"pbr.kinds", pbr_command},
       {"pbr.edit", pbr_command},
-      {"pbr.find", pbr_command}};
+      {"pbr.find", pbr_command},
+      {"pbr.export", pbr_command},
+      {"pbr.convert", pbr_command}};
   return h;
 }
 
@@ -9963,7 +11042,7 @@ int main(int argc, char** argv) {
   paperboat::paths::add_tool_dirs(true);
   Args a = parse(argc, argv);
   try {
-    if (a.has("--version")) {
+    if (a.has("--version") && (!a.cmd || a.cmd->exec.empty())) {  // an app's own command may take one (`hub site … --version 1.2`)
       std::cout << "paperboat " << PAPERBOAT_VERSION << "\n";
       return 0;
     }
@@ -9980,11 +11059,20 @@ int main(int argc, char** argv) {
       a.pos = words(a.cmd->name);
       return paperboat_help(a);
     }
+    refuse_unknown_flags(a);
+    const struct Telling {
+      Args& a;
+      ~Telling() { report_list(a); }
+    } telling{a};
     if (const auto offered = component_package_offer(a)) return *offered;
     if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);
+  } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one
+    std::signal(i.signal, SIG_DFL);
+    std::raise(i.signal);
+    return 128 + i.signal;
   } catch (const Failure& f) {
     if (a.json_out) {
       json e = f.extra;

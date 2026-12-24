@@ -43,7 +43,6 @@ const openSettings = async () => {
 test.beforeAll(async () => {
   mkdirSync(data, {recursive: true});
   writeFileSync(join(data, 'apps.toml'), '');
-  writeFileSync(join(data, 'indexes.toml'), '');
   // the releases an earlier check kept: `about` names this version's page, so Settings has its Release notes key
   mkdirSync(join(home, 'cache/releases'), {recursive: true});
   writeFileSync(

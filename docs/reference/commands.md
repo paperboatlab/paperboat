@@ -76,7 +76,7 @@ An installed app can add commands of its own, such as Simplicial's `station` com
 | `package new <name> [--to <folder>]` | Start a Paperboat package: a folder with its manifest. |
 | `package make <name> <file>… [--to <folder> \| --hub <hub folder>] [--license <spdx>] [--dry-run]` | Make a package from your own files: each to the kind that takes it. |
 | `package pack [<folder>] [--to <folder>]` | Check a package and write it as one .pbpkg file to share. |
-| `package check --needs <json> \| <hub folder>` | What a file or a hub needs: what you have, and the install known to fit. |
+| `package check --needs <json> \| <hub folder> \| <package folder>` | What a file or a hub needs: what you have, and the install known to fit. Of a package you make: what is wrong with its manifest. |
 | `package provides <kind> <symbol>` | Which packages provide a block, a module or a library. |
 | `package offer <kind> <name>[@<version>]` | Which packages contain one app package, and what each brings. |
 | `index list` | The indexes packages are found in. Also `indexes`. |

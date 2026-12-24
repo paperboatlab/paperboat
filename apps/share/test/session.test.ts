@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
@@ -62,6 +63,21 @@ async function start(
           res.end();
           return;
         }
+        if (req.url === '/stream' || req.url === '/cut') {
+          // as the pbr service answers a HEAD of a data route: it says the trailer, and chunks that don't come
+          if (req.method === 'HEAD') {
+            req.socket.end('HTTP/1.1 200 OK\r\nETag: "sha256:1"\r\nTrailer: Paperboat-Hash\r\nTransfer-Encoding: chunked\r\n\r\n');
+            return;
+          }
+          // as a pbr data route: a tag up front, the hash of what was sent after it
+          res.writeHead(200, {etag: '"sha256:1"', trailer: 'Paperboat-Hash'});
+          res.write('rows', () => {
+            if (req.url === '/cut') return void res.destroy();
+            res.addTrailers({'Paperboat-Hash': 'sha256:2'});
+            res.end();
+          });
+          return;
+        }
         if (req.url === '/events') {
           res.writeHead(200).write('hello');
           return;
@@ -109,13 +125,12 @@ async function start(
     : undefined;
   const a = {...(await make('a')), julix, packages, stations, station: await backend()},
     b = await make('b');
-  const probe = http.createServer().listen(0, host);
-  await once(probe, 'listening');
-  const port = (probe.address() as AddressInfo).port;
-  probe.close();
-  await once(probe, 'close');
+  // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
+  const held = http.createServer().listen(0, host);
+  await once(held, 'listening');
+  const {port} = held.address() as AddressInfo;
   const origin = 'http://' + host + ':' + port;
-  const server = gateway([a, b], origin, lifetime).listen(port, host);
+  const server = gateway([a, b], origin, lifetime).listen(held);
   await once(server, 'listening');
   t.after(() => {
     server.closeAllConnections();
@@ -162,7 +177,7 @@ test('a private return link and a single authenticated identity in both apps', a
   assert.deepEqual(await (await fetch(base + '/simplicial/__paperboat/stations', {headers: {cookie}})).json(), [
     {engine: 'scratchpad', port: a.station},
   ]);
-  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong'};
+  const headers = {cookie, 'x-paperboat-person-id': 'forged', 'x-paperboat-person-name': 'forged', 'x-paperboat-gateway': 'wrong'};
   assert.equal((await fetch(base + '/julix/', {headers})).status, 404);
   const first = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
   const second = (await (await fetch(base + '/simplicial/', {headers})).json()) as Record<string, string>;
@@ -923,6 +938,45 @@ test('visible station packages start with protected hosts under aliased TMPDIR a
   ]);
 });
 
+test('two stations that start at once get a port each, also where a port let go is given out again at once', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-ports-')));
+  const home = mkdtempSync(join(tmpdir(), 'shared-ports-home-'));
+  const runtime = fakeRuntime(home, join(home, 'station-starts.txt'));
+  const stations = new StationLifecycle(root, runtime.engine, runtime.station, runtime.app, runtime.shareHome);
+  t.after(async () => {
+    await stations.close();
+    rmSync(root, {recursive: true, force: true});
+    rmSync(home, {recursive: true, force: true});
+  });
+  const rows = ['one', 'two'].map(name => {
+    makePst(root, `${name}.pst`, name, '1.0');
+    return {kind: 'file', path: `${name}.pst`, station: {name, version: '1.0'}};
+  });
+  // no station takes its port before both have looked for one
+  const looked = join(home, 'looked');
+  const wait = `while (!require('node:fs').existsSync(${JSON.stringify(looked)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);`;
+  writeFileSync(runtime.station, readFileSync(runtime.station, 'utf8').replace('\n', '\n' + wait + '\n'));
+  // the system gives the second one who asks the port the first one let go
+  const {listen} = net.Server.prototype as {listen: (...how: unknown[]) => net.Server};
+  let asked = 0,
+    port = 0,
+    letGo: Promise<unknown>;
+  t.mock.method(net.Server.prototype, 'listen', function (this: net.Server, ...how: unknown[]) {
+    if (++asked === 1) {
+      this.once('listening', () => (port = (this.address() as AddressInfo).port));
+      letGo = once(this, 'close');
+    } else if (asked === 2) {
+      this.once('close', () => writeFileSync(looked, ''));
+      void letGo.then(() => listen.call(this, port, '127.0.0.1'));
+      return this;
+    }
+    return listen.apply(this, how);
+  });
+  const found = await stations.discover(rows);
+  const [one, two] = await Promise.all([...found].map(([path, {sha256}]) => stations.start(path, sha256)));
+  assert.notEqual(one.port, two.port);
+});
+
 test('a full hub protects connected stations and coalesces starts while reclaiming one idle host', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'shared-capacity-')));
   const home = mkdtempSync(join(tmpdir(), 'shared-capacity-home-'));
@@ -1110,4 +1164,44 @@ test('a full hub protects connected stations and coalesces starts while reclaimi
   await fetch(base + '/auth/sign-out', {method: 'POST', headers: {cookie: secondUser, origin}, redirect: 'manual'});
   await Promise.all(closes);
   assert.equal(stations.activeStations().length, 0);
+});
+
+test('a pbr write and its answer pass the gateway: If-Match, Paperboat-Pbr, the ETag and the hash trailer', async t => {
+  const {base, login} = await start(t);
+  const cookie = await login();
+  const asked = await fetch(base + '/malachite/', {headers: {cookie, 'if-match': '"sha256:1"', 'paperboat-pbr': '0'}});
+  const heard = (await asked.json()) as Record<string, string>;
+  assert.equal(heard['if-match'], '"sha256:1"');
+  assert.equal(heard['paperboat-pbr'], '0');
+
+  const get = (path: string) =>
+    new Promise<{etag: string | undefined; body: string; hash: string | undefined; whole: boolean}>((resolve, reject) => {
+      http
+        .get(base + path, {headers: {cookie}}, res => {
+          let body = '';
+          res.setEncoding('utf8').on('data', part => {
+            body += part;
+          });
+          const done = () => resolve({etag: res.headers.etag, body, hash: res.trailers['paperboat-hash'], whole: res.complete});
+          res.on('end', done).on('error', done).on('close', done);
+        })
+        .on('error', reject);
+    });
+  assert.deepEqual(await get('/malachite/stream'), {etag: '"sha256:1"', body: 'rows', hash: 'sha256:2', whole: true});
+  const cut = await get('/malachite/cut');
+  assert.deepEqual([cut.hash, cut.whole], [undefined, false]);
+
+  // no trailer can follow these, and saying one there threw where nothing catches it: the share ended for everybody
+  for (const line of ['HEAD /malachite/stream HTTP/1.1', 'GET /malachite/stream HTTP/1.0']) {
+    const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
+    let answer = '';
+    socket.on('data', part => (answer += part));
+    socket.write(
+      `${line.replace(' /', ' ' + new URL(base).pathname + '/')}\r\nHost: ${new URL(base).host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`,
+    );
+    await once(socket, 'close');
+    assert.match(answer, /^HTTP\/1\.1 200 OK\r\n[\s\S]*etag: "sha256:1"/i);
+    assert.doesNotMatch(answer, /trailer:/i);
+  }
+  assert.equal((await get('/malachite/stream')).whole, true);
 });

@@ -66,7 +66,7 @@ A toolkit, a set of blocks, is built on your computer when you install it. That 
 
 | Problem | Cause and fix |
 | --- | --- |
-| *… was not installed*, with a reason | Nothing was changed. Press **Details** to read everything, repair the cause and install again |
+| *… was not installed*, with a reason | Nothing was changed. Read the reason, and press **Details**, when the message has it, for the rest. Repair the cause and install again |
 | Some parts are on a tab **Waiting** | They are for an app you don't have. They are installed when you install the app |
 | *… is running; try again when it is done* | One command changes packages at a time. Wait for the other |
 | Something you added by hand is in the way | The message says so. In a terminal, `--replace` puts the package's version in its place |

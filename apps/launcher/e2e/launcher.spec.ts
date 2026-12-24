@@ -5,8 +5,9 @@ import {_electron as electron, expect, test, type ElectronApplication, type Page
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {connect} from 'node:net';
-import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {connect, type AddressInfo} from 'node:net';
+import {createServer, type Server} from 'node:http';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -49,7 +50,7 @@ test.beforeAll(async () => {
   slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27410\n',
   );
   writeFileSync(
     join(checkout, 'bin/serve'),
@@ -96,11 +97,13 @@ test.beforeAll(async () => {
   );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
-  // before an add (on a scratch copy, mktempdir) changes nothing
+  // before an add (on a scratch copy, mktempdir) changes nothing. While there is a file `refuse`, both the check and
+  // Pkg.rm say what is in it and fail
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
-    '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *mktempdir*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
+      'case "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
       'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\n' +
@@ -244,7 +247,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   const opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
-  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47410\//);
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:27410\//);
   await expect(w).toHaveTitle('demo hub');
   // an app's window: the system's dialogs (window.paperboatShell), never the CLI (window.paperboat)
   expect(
@@ -254,7 +257,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
     ]),
   ).toEqual(['object', 'undefined']);
 
-  const row = page.locator('table.table tr', {hasText: '47410/'});
+  const row = page.locator('table.table tr', {hasText: '27410/'});
   await expect(row).toBeVisible();
   await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
@@ -265,7 +268,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
-  await expect(page.locator('table.table tr', {hasText: '47410/'})).toHaveCount(0, {timeout: 15_000});
+  await expect(page.locator('table.table tr', {hasText: '27410/'})).toHaveCount(0, {timeout: 15_000});
   await expect(page.getByText('Nothing is running.')).toBeVisible();
   await expect(card.locator('.pill')).toHaveCount(0); // installed and at rest: its keys say it
 });
@@ -293,7 +296,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
   const card = page.locator('.acard.app-demo'),
-    row = page.locator('table.table tr', {hasText: '47410/'});
+    row = page.locator('table.table tr', {hasText: '27410/'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -324,7 +327,7 @@ test("a hub example's row Open, just after its window closed: waits out the stop
     },
     timeout: 30_000,
   });
-  const row = page.locator('table.table tr', {hasText: '47410/'}),
+  const row = page.locator('table.table tr', {hasText: '27410/'}),
     key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');
@@ -365,7 +368,7 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
   await w.evaluate(() => void setTimeout(() => (location.href = 'https://example.org/away')));
   await expect.poll(opened).toContain('https://example.org/away');
   await w.evaluate(() => void setTimeout(() => (location.href = '/?within=1')));
-  await expect.poll(() => w.url()).toBe('http://127.0.0.1:47410/?within=1');
+  await expect.poll(() => w.url()).toBe('http://127.0.0.1:27410/?within=1');
   await w.close();
   await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
 });
@@ -376,6 +379,11 @@ test('stations: the list by source, one in detail, its keys run its commands', a
   await expect(page.getByRole('group', {name: 'Installed'}).locator('.item-row')).toHaveCount(3);
   await expect(page.getByRole('group', {name: 'Installed'})).toContainText('jl');
   await expect(page.getByRole('button', {name: 'Fetch examples'})).toHaveCount(0); // examples open from each app's Ctrl+K
+  // a station's language, by the name its runtime's manifest gives (paperboat#164)
+  await page.locator('.item-row', {hasText: 'pendulum'}).click();
+  await page.locator('.bay .detail-name').hover();
+  await expect(page.locator('.bay').getByRole('tooltip')).toContainText('Julia');
+  await page.mouse.move(0, 0);
   await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
   await expect(page.locator('.detail-name')).toHaveText('02-cart-pole');
   // the kit's list (paperboat-ui#158): the picked row is the listbox's selected option, raised
@@ -464,6 +472,20 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
   await expect(page.locator('.pk-heading')).toHaveText(/^\d+ packages found$/);
   await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
+  // an add that Julia refuses: why stands under that package's row, once, and goes as the next add starts
+  const refusal = page.locator('.pk-error'),
+    refuse = join(home, 'refuse');
+  writeFileSync(refuse, 'CONFLICT Unsatisfiable requirements detected for package OrderedCollections\n');
+  await page.locator('.pk-row', {hasText: 'DataStructures'}).getByRole('button', {name: 'Add'}).click();
+  await expect(page.locator('.pk-row:has-text("DataStructures") + .pk-error')).toHaveText(
+    'Unsatisfiable requirements detected for package OrderedCollections',
+  );
+  await expect(refusal).toHaveCount(1);
+  // the box has what the command printed, once, without advice for a terminal
+  await expect(page.locator('.pk-log')).toHaveText(/^checking DataStructures(?!.*checking).*OrderedCollections$/s);
+  await expect(page.locator('.pk-log')).not.toContainText('the new form');
+  await shot('package-refused');
+  rmSync(refuse);
   await page.locator('.pk-name', {hasText: 'DataFrames'}).click();
   await expect(page.locator('.pk-card')).toContainText("from Julia's General registry");
   await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
@@ -473,6 +495,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await shot('packages');
   await page.getByRole('button', {name: 'Add DataFrames'}).click();
   await expect(page.locator('.pk-card')).toContainText('installed');
+  await expect(refusal).toHaveCount(0);
   await page.getByRole('tab', {name: TABS.installed}).click();
   await expect(page.locator('.pk-pkg')).toContainText('DataFrames');
   // the list comes right under the switch: no text about where packages go or what an add reaches
@@ -486,6 +509,13 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(said).toContainText('DataFrames added');
   await expect(said).toContainText('1.10.0');
   await expect(said).not.toContainText(/PACKAGE|julia-package/);
+  // a remove that fails: why stands under the package, in the list that stays
+  writeFileSync(refuse, 'the package folder is read-only\n');
+  await page.getByRole('button', {name: 'Remove DataFrames'}).click();
+  await expect(page.locator('.pk-pkg:has-text("DataFrames") + .pk-error')).toBeVisible();
+  await expect(refusal).toHaveCount(1);
+  await shot('package-not-removed');
+  rmSync(refuse);
   // nothing matches; then General out of reach and its copy two days old: the sentence under the field, gone once it answers
   await page.getByRole('tab', {name: TABS.add}).click();
   const find = page.getByRole('textbox', {name: 'Search Julia packages'});
@@ -839,14 +869,55 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   ) as {name: string; tui: boolean}[];
   await page.keyboard.press('ControlOrMeta+k');
   const box = page.getByRole('combobox');
+  await expect(page.locator('.search-row')).toContainText(['Go to Apps', 'Hubs', 'Go to Packages', 'Documentation']); // the first steps
+  await shot('search');
   for (const c of commands.filter(x => !x.tui)) {
     await box.fill(c.name);
-    await expect(page.locator('.search-row').first(), c.name).toContainText(c.name);
+    await expect(page.locator('.search-row').first(), c.name).toContainText(c.name, {ignoreCase: true}); // Settings
   }
+  // a page's name lists the page first, before the commands that begin with that word (apps: `app list`)
+  for (const name of ['Apps', 'Packages', 'Runtimes', 'Console']) {
+    await box.fill(name.toLowerCase());
+    await expect(page.locator('.search-row').first(), name).toContainText(`Go to ${name}`);
+  }
+  // a word only the sentence of a command has
+  await box.fill('memory');
+  await expect(page.locator('.search-row').first()).toContainText('runtime stats');
+  await expect(page.locator('.search-help')).toContainText('CPU, memory and processes of an instance.');
+  await box.fill('pkg'); // another word for it
+  await expect(page.locator('.search-row').first()).toContainText('package add');
+  await shot('search-word');
+  // beside Enter: a command that takes something more is filled in, the others run
+  const keys = page.locator('.search-foot');
+  await box.fill('pkg add');
+  await expect(page.locator('.search-row').first()).toContainText('package add');
+  await expect(keys).toContainText('fill in');
+  await box.fill('list');
+  await expect(keys).toContainText('run');
+  // Tab keeps the picked row's heading alone, its name in the field, and again shows them all
+  const rows = page.getByRole('dialog').getByRole('option'),
+    headings = page.locator('.search-group');
+  await expect.poll(() => headings.count()).toBeGreaterThan(1);
+  const first = (await headings.first().textContent()) ?? '';
+  const all = await rows.count();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.search-scope')).toHaveText(first);
+  expect(await rows.count()).toBeLessThan(all);
+  await page.keyboard.press('Tab');
+  await expect(rows).toHaveCount(all);
+  // a page says what it is for
+  await box.fill('');
+  await expect(page.locator('.search-help')).toContainText('Open, install and update your apps.');
   await box.fill('app open');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');
   await shot('console');
+  // what was chosen comes back, before the first steps
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.locator('.search-group')).toHaveText(['Lately', 'First steps']);
+  await expect(page.locator('.search-row').first()).toContainText('app open');
+  await shot('search-lately');
+  await page.keyboard.press('Escape');
 });
 
 test('console: a command line with completion, the CLI words back', async () => {
@@ -1045,26 +1116,30 @@ test('window keys: the bar is the title bar, its keys act on the window', async 
 test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
   // the app redirects /away to another origin, which counts what reaches it
   let reached = 0;
-  const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere'))).listen(47414, '127.0.0.1');
+  // ports the system gives: a fixed one in its range can be an outgoing connection's, and then nothing can listen on it
+  const serve = async (s: Server) => {
+    s.listen(0, '127.0.0.1');
+    await once(s, 'listening');
+    return `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+  };
+  const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere')));
+  const other = await serve(elsewhere);
   const appServer = createServer((q, r) =>
-    q.url === '/away' ? r.writeHead(302, {location: 'http://127.0.0.1:47414/'}).end() : r.end('<title>redirector</title>'),
-  ).listen(47413, '127.0.0.1');
+    q.url === '/away' ? r.writeHead(302, {location: other}).end() : r.end('<title>redirector</title>'),
+  );
+  const url = await serve(appServer);
   try {
     const next = app.waitForEvent('window');
-    await page.evaluate(() =>
-      (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(
-        'http://127.0.0.1:47413/',
-        'redirector',
-      ),
+    await page.evaluate(
+      u => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u, 'redirector'),
+      url,
     );
     const w = await next;
     await expect(w).toHaveTitle('redirector');
     await w.evaluate(() => void setTimeout(() => (location.href = '/away'))); // within the app: followed, its redirect isn't
     await w.waitForTimeout(1500);
     expect(reached).toBe(0);
-    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain(
-      'http://127.0.0.1:47413/',
-    );
+    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain(url);
     await w.close();
   } finally {
     elsewhere.close();
@@ -1075,8 +1150,8 @@ test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
 // last: it leaves Playwright waiting on a denied navigation, and reloads the Launcher's page
 test("the Launcher's window stays on its page; the bridge answers only that page (pb#180)", async () => {
   const launcherUrl = page.url();
-  await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:47410/')));
-  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:47410/'); // to the browser
+  await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:27410/')));
+  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:27410/'); // to the browser
   expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getURL())).toBe(launcherUrl);
   // a page elsewhere in its window (loaded by the main process, so no navigation to deny) keeps the preload's bridge
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].loadURL('data:text/html,<title>elsewhere</title>'));

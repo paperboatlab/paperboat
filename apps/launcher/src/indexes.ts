@@ -1,7 +1,7 @@
 // What Packages says of an index in plain words (#372): the CLI's `index list --json` gives each one a state (ok, offline,
 // in use, unreachable, unreadable) and the time of the copy it read; git's own stderr never reaches the page.
 
-import {plural, refusalReason} from '@paperboat/client/browser';
+import {plural} from '@paperboat/client/browser';
 
 /** "2 h ago", "5 min ago", "just now": when an index was read. */
 export const ago = (iso: string, now = Date.now()) => {
@@ -16,11 +16,6 @@ export const ago = (iso: string, now = Date.now()) => {
           ? `${Math.floor(m / 60)} h ago`
           : `${Math.floor(m / 1440)} days ago`;
 };
-
-/** What Update index says when it failed: the page's own sentence for the index that isn't read as it should be (pb#687: the
- *  toast had git's words), else the CLI's. */
-export const updateFailed = (why: string, indexes: IndexRow[], now?: number) =>
-  indexSentence(indexes, now) || refusalReason(why) || 'failed';
 
 export interface IndexRow {
   name: string;

@@ -76,6 +76,14 @@ export function validateOpenHubFolder(hubPath: unknown): OpenFolderResult {
 
 export const isLocalAppUrl = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(url);
 
+/** The running session on a local page's port, among what `paperboat session list --json` gave; else undefined. */
+export function sessionOn(list: unknown, url: string) {
+  const {port} = new URL(url);
+  return (Array.isArray(list) ? (list as ({id?: unknown; app?: unknown; port?: unknown} | null)[]) : []).find(
+    s => String(s?.port) === port,
+  );
+}
+
 export type WindowTarget = {kind: 'local'} | {kind: 'remote'; hub: RemoteHubConnection; partition: string};
 
 /**
