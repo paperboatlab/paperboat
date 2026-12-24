@@ -291,6 +291,7 @@ History::History(const fs::path& root, const HubConfig& cfg, bool example)
       git_dir_(paths::home() / "hubs" / cfg.id / "git"),
       lock_dir_(paths::home() / "hubs" / cfg.id / "git.lock"),
       id_(cfg.id),
+      name_(cfg.name),
       author_(cfg.author.empty() ? "user" : cfg.author),
       ignore_(cfg.ignore) {
   if (example) return;
@@ -534,7 +535,9 @@ std::string History::save_locked(const std::string& what) {
 }
 
 json History::versions(const std::string& rel_in, int limit) {
-  if (!ok_ || !has_head()) return json::array();
+  if (!ok_) return json::array();  // no Git, or an example: nothing to wait for, and nothing made in the data folder
+  DirLock lock(lock_dir_);         // once for all of it: a wait that ends without the lock is said, not read as "no versions"
+  if (!has_head()) return json::array();
   const std::string rel = rel_in.empty() || rel_in == "." ? rel_in : inside_hub(rel_in);
   std::error_code ec;
   const bool one = !rel.empty() && rel != "." && fs::is_regular_file(root_ / rel, ec);
@@ -735,6 +738,33 @@ void History::checkout(const std::string& id, const std::string& under) const {
   }
 }
 
+void clear_stopped_git(const std::string& hub_id, long long pid) {
+  const fs::path home = paths::home() / "hubs" / hub_id, git = home / "git";
+  const std::string p = std::to_string(pid);
+  DirLock lock(home / "git.lock");
+  for (const std::string& left : {std::string("index.lock"), std::string("HEAD.lock"), std::string("refs/heads/main.lock"),
+                                  "restore-" + p + ".index", "restore-" + p + ".index.lock", "stdin-" + p + ".tmp"})
+    ::unlink((git / left).c_str());
+}
+
+void History::drop_stopped(const std::string& id, const std::string& rel, long long pid) const {
+  if (!ok_) return;
+  for (const auto& entry : split(git({"ls-tree", "-r", "-z", id, "--", rel.empty() ? "." : rel}), '\0')) {
+    const std::size_t tab = entry.find('\t');  // "<mode> <type> <sha><TAB><path>"
+    if (tab == std::string::npos) continue;
+    const auto cols = split(entry.substr(0, tab), ' ');
+    const std::string file = entry.substr(tab + 1);
+    if (cols.size() != 3 || inside_hub(file) != file) continue;
+    const fs::path tmp = root_ / (file + "." + std::to_string(pid) + ".tmp");  // as write_file and checkout name it
+    struct stat st{};
+    if (::lstat(tmp.c_str(), &st) != 0) continue;
+    std::error_code ec;
+    const bool ours = cols[0] == "120000" ? S_ISLNK(st.st_mode) && fs::read_symlink(tmp, ec).string() == git({"cat-file", "blob", cols[2]})
+                                          : S_ISREG(st.st_mode) && from_pointer(git_dir_, git({"cat-file", "--filters", "--path=" + file, cols[2]})).starts_with(read_whole(tmp));
+    if (ours) ::unlink(tmp.c_str());
+  }
+}
+
 std::string History::restore(const std::string& id, const std::string& rel_in) {
   if (!ok_) throw HubError("this hub keeps no versions", 2);
   static const std::regex ver("^[0-9a-f]{7,40}$");
@@ -749,7 +779,11 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
   }
   check_paths(id);  // before anything is written
   DirLock lock(lock_dir_);
+  json note = {{"id", id_}, {"name", name_}, {"root", root_.string()}, {"version", id}, {"path", rel}};
+  UnderWay under_way(id_, "restore", note);
   (void)save_locked("Before a restore");
+  note["before"] = head_id();
+  under_way.say(note);
   try {
     checkout(id, under);
   } catch (const HubError& e) {

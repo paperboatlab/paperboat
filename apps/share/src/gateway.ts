@@ -466,6 +466,9 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         'x-paperboat-page',
         'x-paperboat-server',
         'if-none-match',
+        // what a write to the pbr service carries (docs/pbr/api.md 1)
+        'if-match',
+        'paperboat-pbr',
       ]);
       Object.assign(headers, {
         'X-Paperboat-Station': String(stationPort ?? ''),
@@ -489,21 +492,33 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
             .catch(() => deny(res, 502));
           return;
         }
-        res.writeHead(
-          r.statusCode ?? 502,
-          pick(r.headers, [
-            'content-type',
-            'content-length',
-            'content-encoding',
-            'content-range',
-            'content-disposition',
-            'content-security-policy',
-            'x-paperboat-msg',
-            'x-paperboat-server',
-            'x-frame-options',
-          ]),
-        );
-        r.on('error', () => res.destroy()).pipe(res);
+        const answer = pick(r.headers, [
+          'content-type',
+          'content-length',
+          'content-encoding',
+          'content-range',
+          'content-disposition',
+          'content-security-policy',
+          'x-paperboat-msg',
+          'x-paperboat-server',
+          'x-frame-options',
+          'etag',
+          'trailer',
+        ]);
+        // A trailer goes only after a body in chunks. Node throws on one said for any other answer, and here nothing
+        // would catch it: a HEAD, or an HTTP/1.0 client (what nginx is to the servers behind it), would end the share.
+        if (req.method === 'HEAD' || req.httpVersion !== '1.1' || !r.headers['transfer-encoding']) delete answer.trailer;
+        res.writeHead(r.statusCode ?? 502, answer);
+        // A trailer (the hash a pbr data stream ends with) follows the body. An answer cut upstream stays cut here,
+        // never ended as if whole.
+        r.on('aborted', () => res.destroy())
+          .on('error', () => res.destroy())
+          .on('end', () => {
+            if (r.errored || r.aborted) return res.destroy();
+            if (Object.keys(r.trailers).length) res.addTrailers(r.trailers as Record<string, string>);
+            res.end();
+          })
+          .pipe(res, {end: false});
       });
       const stop = () => {
         upstream.destroy();

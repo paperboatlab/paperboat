@@ -334,9 +334,9 @@ export function createLauncherService(
         // `hub show` answers a guest as the overview does: the settings and what the hub holds, none of where it is
         const answer = argv[0] === 'hub' && argv[1] === 'show' ? (toGuestOverview(result, hub.name) ?? {}) : result;
         return {ok: true as const, argv: rawArgv, result: scrub(answer)};
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        return {ok: false as const, status: 500, error: scrub(msg)};
+      } catch {
+        // not why: Node's words name the program's folder on this server, and the command's own may name the hub's (#752)
+        return {ok: false as const, status: 500, error: `paperboat ${(rawArgv as string[]).join(' ')} failed on the server`};
       }
     },
   };

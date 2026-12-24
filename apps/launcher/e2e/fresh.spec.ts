@@ -61,7 +61,6 @@ test.beforeAll(async () => {
     join(data, 'apps.toml'),
     '[[apps]]\nname = "demo"\nlabel = "Demo"\ndescription = "Demo"\nrepo = "x/demo"\nlaunch = "bin/serve"\nport = 30490\n',
   );
-  writeFileSync(join(data, 'indexes.toml'), '');
   publish('0.5.1');
   cli('app', 'install', 'demo');
   cli('app', 'list'); // kept: the Launcher's polls would take it for the next hour
