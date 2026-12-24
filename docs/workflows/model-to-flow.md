@@ -107,7 +107,13 @@ Press {kbd}`Ctrl R`. The arm passes 9 rad/s one second after the step and settle
 
 ## 5. Try a heavier arm
 
-The parameters of the model came along. Choose **Navigator** and press {kbd}`Alt 1`: the **Station** page shows the motor with `R`, `k` and `J`. Set `J` to `0.00046`, twice the inertia, and run again. The arm now takes 1.3 s to pass 9 rad/s, and swings on to 10.9 before it comes back. The controller is no longer a good match. [[workflows/controller-in-julix|Design a controller in Julix]] computes a better one.
+The parameters of the model came along. Choose **Navigator** and press {kbd}`Alt 1`: the **Station** page shows the motor with `R`, `k` and `J`. Set `J` to `0.00046`, twice the inertia, and run again.
+
+![[heavier-arm.csv]]
+
+*The speed of the arm in rad/s: the wanted speed, the motor as it was, and with twice the inertia.*
+
+The arm now takes 1.3 s to pass 9 rad/s, and swings on to 10.9 before it comes back. The controller is no longer a good match. [[workflows/controller-in-julix|Design a controller in Julix]] computes a better one.
 
 That change belongs to this flow only. To change the motor itself, edit the model in Articula and export it to the same file again. The flow stays as it is.
 

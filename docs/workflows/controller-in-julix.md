@@ -104,6 +104,10 @@ While Julix is open, Simplicial sees the variables of its session. Open `speed.p
 
 Now the design and the flow go together. Change `ω` to `8.0` in the script, press {kbd}`F5`, and run the flow again: the PID has the new gains, 0.694 and 2.94, and the arm is steady after two thirds of a second. It also starts with 7 V instead of 4 V, which a real supply has to give.
 
+![[gains.csv]]
+
+*Three runs of the flow, in rad/s: with the guess of the first example, and with the gains of both designs.*
+
 The flow keeps the names, not the values. To make it work without Julix, type the two numbers into the PID.
 
 ## 4. Take them back into the model

@@ -91,13 +91,15 @@ One table for each part. Kind and name together are used once in a package.
 | `name` | The name of the part, such as the module that a script will import. Required |
 | `source` | Where the part is. Required |
 | `provides` | What a file can ask for: types of blocks, modules, libraries |
-| `description` | One line, 500 letters at most. The search finds the package by it, before it is installed |
+| `description` | One line, 500 letters at most, which the search looks through |
 | `alias` | Other words, as for the package |
 | `blocks` | [Words for single blocks](#blocks) of a toolkit |
 | `host` | The versions of the app or runtime that the part works with |
 | `optional` | With `true`, the package installs even if this part can't |
 | `app` | For an example, the app it opens in |
-| `plugin` | A toolkit that is built already, so that nobody needs a compiler: `{ url = "…", sha256 = "…" }`, one file for all systems |
+| `plugin` | A toolkit that is built already, one file for all systems |
+
+With a `plugin`, written `{ url = "…", sha256 = "…" }`, nobody needs a compiler to install the toolkit.
 
 ### blocks
 
@@ -119,10 +121,12 @@ A source always names one exact state, in one of these forms:
 | Form | For |
 | --- | --- |
 | `{ path = "toolkit" }` | A folder in the package |
-| `{ git = "…", commit = "…", tag = "…" }` | A repository, at a commit with all its 40 digits. The tag is for people, because a tag can be moved |
+| `{ git = "…", commit = "…", tag = "…" }` | A repository, at one commit |
 | `{ url = "https://…", sha256 = "…" }` | An archive |
-| `{ registry = "…", version = "…" }` | The language's own registry (Julia's General, PyPI, OpenModelica's index), at one version |
+| `{ registry = "…", version = "…" }` | One version in the language's own registry |
 | `{ store = "…", artifact = "…" }` | A [paid part](#paid-packages) |
+
+A `git` source needs the commit with all its 40 digits. The tag is there for people, because a tag can be moved. The registries are Julia's General, PyPI and OpenModelica's index.
 
 A `git` or `url` source can have `subdir`, a folder inside it. One repository can so hold a toolkit and its examples.
 
@@ -182,13 +186,13 @@ make    = [".kit"]
 
 | Key | What it is |
 | --- | --- |
-| `install`, `remove` | The words after the app's own command. `{name}` is the part, `{dir}` a folder with its files, which Paperboat has fetched and checked |
+| `install`, `remove` | The words after the app's own command |
 | `list` | Prints an array of `{name, version?, installed?, builtin?}` |
 | `scope` | Always `user` |
 | `after` | A sentence for the person who installed it |
 | `make` | Endings of files that `package make` may turn into this kind |
 
-While `install` runs, `PAPERBOAT_ADDON_VERSION` holds the version of the part, and `PAPERBOAT_ADDON_PLUGIN` the path of a ready-built plugin if there is one. An `addons.toml` with a mistake in its shape is left out whole, with a warning.
+In `install` and `remove`, `{name}` is the part and `{dir}` a folder with its files, which Paperboat has fetched and checked. While `install` runs, `PAPERBOAT_ADDON_VERSION` holds the version of the part, and `PAPERBOAT_ADDON_PLUGIN` the path of a ready-built plugin if there is one. An `addons.toml` with a mistake in its shape is left out whole, with a warning.
 
 ## Examples in packages: the `example` kind
 

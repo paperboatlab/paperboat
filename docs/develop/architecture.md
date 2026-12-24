@@ -10,14 +10,16 @@ Which program does what, and how they talk to each other. [[concepts/platform|Th
 
 | Part | In the repository | What it does |
 | --- | --- | --- |
-| `paperboat` | `src/cli` | Every command. They are listed in `src/cli/commands.toml`, and an installed app adds its own |
-| The Launcher | `apps/launcher` | A window for these commands, built with Electron. It has no logic of its own |
+| `paperboat` | `src/cli` | Every command, with those that installed apps add |
+| The Launcher | `apps/launcher` | A window for these commands, built with Electron |
 | The terminal interface | `apps/cli` | The same in a terminal |
 | The client | `packages/client` | The TypeScript library with which both run commands |
-| `paperboatd` | `src/daemon`, `src/lib` | Starts, watches and ends runtimes |
-| The runtimes | `runtimes/<name>` | Julia, Python and OpenModelica, each a `runtime.toml` and a small library |
+| `paperboatd` | `src/daemon` | Starts, watches and ends runtimes |
+| The runtimes | `runtimes/<name>` | Julia, Python and OpenModelica |
 | `paperboat-station` | `src/station` | Runs a station that is compiled to WebAssembly |
-| The apps | In repositories of their own | A server that `paperboat app open` starts, and its page in a window |
+| The apps | Their own repositories | A server that `paperboat app open` starts, and its page |
+
+The commands are listed in `src/cli/commands.toml`. The Launcher has no logic of its own: whatever you press there runs one of them. The command and the service share the code in `src/lib`, and a runtime is a `runtime.toml` with a small library.
 
 What the programs say to people is in catalogues: `src/cli/messages.toml` for the command and the service, `apps/launcher/src/messages.ts` for the Launcher. Each message has a name, which `--json` gives as `msg`, so that a window can link to its [[reference/messages/index|entry]].
 

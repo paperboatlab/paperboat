@@ -43,6 +43,10 @@ t (s),scope-1.a,scope-1.b
 0.01,0,0
 ```
 
+Each column is one input of the flow's Scope. `scope-1.a` is the speed that was asked for and `scope-1.b` the speed of the arm:
+
+![[speed.csv]]
+
 Name a file that ends in `.mat` to get one for MATLAB. To take less than everything, name the signals and the time:
 
 ```sh

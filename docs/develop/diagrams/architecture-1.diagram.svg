@@ -18,19 +18,19 @@ text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
 {"id":"D","kind":"box","x":720,"y":48,"w":152,"h":44,"text":"paperboatd"},
 {"id":"R","kind":"box","x":960,"y":48,"w":152,"h":44,"text":"Runtime"}
 ],"arrows":[
-{"from":"L","to":"C","text":"client"},
-{"from":"T","to":"C","text":"client"},
+{"from":"L","to":"C","text":""},
+{"from":"T","to":"C","text":""},
 {"from":"C","to":"A","text":"starts"},
-{"from":"A","to":"P","text":"serves"},
+{"from":"A","to":"P","text":""},
 {"from":"A","to":"D","text":"control/0"},
 {"from":"D","to":"R","text":"runtime/0"}
 ]}
 </metadata>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
-<g><path class="w" d="M152 22H196V70H240" marker-end="url(#ah)"/><text class="wl" x="196" y="16">client</text></g>
-<g><path class="w" d="M152 118H196V70H240" marker-end="url(#ah)"/><text class="wl" x="196" y="112">client</text></g>
+<g><path class="w" d="M152 22H196V70H240" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M152 118H196V70H240" marker-end="url(#ah)"/></g>
 <g><path class="w" d="M392 70H480" marker-end="url(#ah)"/><text class="wl" x="436" y="64">starts</text></g>
-<g><path class="w" d="M556 92V168" marker-end="url(#ah)"/><text class="wl" x="562" y="134" text-anchor="start">serves</text></g>
+<g><path class="w" d="M556 92V168" marker-end="url(#ah)"/></g>
 <g><path class="w" d="M632 70H720" marker-end="url(#ah)"/><text class="wl" x="676" y="64">control/0</text></g>
 <g><path class="w" d="M872 70H960" marker-end="url(#ah)"/><text class="wl" x="916" y="64">runtime/0</text></g>
 <g class="box"><rect class="s" x="0" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="76">Launcher</tspan></text></g>

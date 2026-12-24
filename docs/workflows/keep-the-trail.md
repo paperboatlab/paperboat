@@ -89,6 +89,10 @@ fig
 
 Press {kbd}`Ctrl Enter`. The cell never defines `a`, `b` or `Figure`. It has them from the card above, because the scripts and cells of a hub share one Julia session.
 
+![[bench.csv]]
+
+*The measured speed in rad/s after 0.5 V was switched on, and what the model says.*
+
 The points lie on the curve for the first two seconds and end below it: 11.2 rad/s where the model says 11.8. Write down what you make of that, right below the figure: *The friction of the bearings is missing from the model. The integral part of the controller makes up for it.*
 
 {kbd}`Ctrl Shift Enter` runs everything in the note from top to bottom, which shows whether the story still holds after a change.

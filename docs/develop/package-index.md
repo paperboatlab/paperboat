@@ -87,15 +87,16 @@ An app that no index has is known from `apps.toml`, which comes with Paperboat a
 
 | Field | What it is |
 | --- | --- |
-| `id` | Never changes: `app:julix`, `runtime:julia`, `package:control`, and for a part `<kind>:<package>/<name>`, such as `block:control/kalman` |
+| `id` | A name that never changes, such as `app:julix` or `block:control/kalman` |
 | `kind` | `app`, `action`, `runtime`, `package`, `block`, or the kind of a part |
-| `label`, `description`, `alias` | What the package file says |
+| `label`, `alias` | Its name and the other words for it, from the package file |
+| `description` | Its sentence in the package file |
 | `on` | What must be chosen for it, for an [action of an app](config.md#what-an-app-can-do-actions) |
 | `installed` | Whether it is here |
 | `app`, `package` | The app it opens in, and the package that brings it |
 | `from` | `paperboat`, `hub` or `yours` |
 
-A package with a single part is one row. What has no build for this computer isn't in the list. When the list changes, `paperboatd` tells the open apps with `list.changed`.
+The `id` of a part is `<kind>:<package>/<name>`. A package with a single part is one row. What has no build for this computer isn't in the list. When the list changes, `paperboatd` tells the open apps with `list.changed`.
 
 With `--guest <hub folder>`, the list has only what a guest of that shared hub may be told of: what comes with Paperboat or from its own index, and what the hub's own packages bring. Packages from a folder, a file, another index or another hub belong to the person who shares, and are left out. The rows then have no `from`. An empty folder stands for a share without a hub.
 

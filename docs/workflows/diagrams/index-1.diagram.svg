@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 744 204" width="744" height="204">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 776 232" width="776" height="232">
 <style>
 .s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
 .label .s{fill:none;stroke:none}
@@ -10,26 +10,26 @@ text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif
 </style>
 <metadata id="malachite-diagram">
 {"malachite-diagram":1,"shapes":[
-{"id":"A","kind":"box","x":0,"y":64,"w":152,"h":44,"text":"Articula: model"},
-{"id":"S","kind":"box","x":280,"y":0,"w":152,"h":44,"text":"Simplicial: flow"},
-{"id":"J","kind":"box","x":280,"y":128,"w":152,"h":44,"text":"Julix: script"},
-{"id":"M","kind":"box","x":560,"y":64,"w":152,"h":44,"text":"Malachite: note"}
+{"id":"A","kind":"box","x":0,"y":72,"w":168,"h":56,"text":"Articula\nthe model"},
+{"id":"S","kind":"box","x":272,"y":0,"w":184,"h":56,"text":"Simplicial\nthe model in a flow"},
+{"id":"J","kind":"box","x":272,"y":144,"w":184,"h":56,"text":"Julix\na script for the gains"},
+{"id":"M","kind":"box","x":560,"y":72,"w":184,"h":56,"text":"Malachite\na note with all of it"}
 ],"arrows":[
-{"from":"A","to":"S","text":"station"},
-{"from":"A","to":"J","text":"linear model"},
+{"from":"A","to":"S","text":""},
+{"from":"A","to":"J","text":""},
 {"from":"J","to":"S","text":""},
-{"from":"S","to":"M","text":"drawing"},
-{"from":"J","to":"M","text":"run card"}
+{"from":"S","to":"M","text":""},
+{"from":"J","to":"M","text":""}
 ]}
 </metadata>
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
-<g><path class="w" d="M152 86H216V22H280" marker-end="url(#ah)"/><text class="wl" x="216" y="80">station</text></g>
-<g><path class="w" d="M152 86H216V150H280" marker-end="url(#ah)"/><text class="wl" x="216" y="80">linear model</text></g>
-<g><path class="w" d="M356 128V44" marker-end="url(#ah)"/></g>
-<g><path class="w" d="M432 22H496V86H560" marker-end="url(#ah)"/><text class="wl" x="496" y="16">drawing</text></g>
-<g><path class="w" d="M432 150H496V86H560" marker-end="url(#ah)"/><text class="wl" x="496" y="144">run card</text></g>
-<g class="box"><rect class="s" x="0" y="64" width="152" height="44" rx="6"/><text y="90.5"><tspan x="76">Articula: model</tspan></text></g>
-<g class="box"><rect class="s" x="280" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="356">Simplicial: flow</tspan></text></g>
-<g class="box"><rect class="s" x="280" y="128" width="152" height="44" rx="6"/><text y="154.5"><tspan x="356">Julix: script</tspan></text></g>
-<g class="box"><rect class="s" x="560" y="64" width="152" height="44" rx="6"/><text y="90.5"><tspan x="636">Malachite: note</tspan></text></g>
+<g><path class="w" d="M168 100H220V28H272" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M168 100H220V172H272" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M364 144V56" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M456 28H508V100H560" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M456 172H508V100H560" marker-end="url(#ah)"/></g>
+<g class="box"><rect class="s" x="0" y="72" width="168" height="56" rx="6"/><text y="97"><tspan x="84">Articula</tspan><tspan x="84" dy="15">the model</tspan></text></g>
+<g class="box"><rect class="s" x="272" y="0" width="184" height="56" rx="6"/><text y="25"><tspan x="364">Simplicial</tspan><tspan x="364" dy="15">the model in a flow</tspan></text></g>
+<g class="box"><rect class="s" x="272" y="144" width="184" height="56" rx="6"/><text y="169"><tspan x="364">Julix</tspan><tspan x="364" dy="15">a script for the gains</tspan></text></g>
+<g class="box"><rect class="s" x="560" y="72" width="184" height="56" rx="6"/><text y="97"><tspan x="652">Malachite</tspan><tspan x="652" dy="15">a note with all of it</tspan></text></g>
 </svg>
