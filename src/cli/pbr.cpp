@@ -399,17 +399,27 @@ std::string extension_of(const fs::path& file) {
 
 // Writes `file` whole or not at all: `fill` writes a part file beside it, which takes its name once that returns.
 void write_file(const fs::path& file, const std::function<void(std::ostream&)>& fill) {
-  const fs::path part = file.parent_path() / ("." + std::to_string(::getpid()) + ".export");
-  std::ofstream out(part, std::ios::binary | std::ios::trunc);
-  std::error_code ec;
+  const pbr::Beneath whole = pbr::Beneath::to_write(file), part = whole.beside("." + std::to_string(::getpid()) + ".export");
+  std::ofstream out;
   try {
-    if (out) fill(out);
+    out = part.write();
+  } catch (const pbr::Refused&) {
+    throw;
+  } catch (const std::exception&) {
+    throw std::runtime_error("cannot write " + file.string());
+  }
+  try {
+    fill(out);
     out.close();
-    if (out.good()) fs::rename(part, file, ec);
-    if (!out.good() || ec) throw std::runtime_error("cannot write " + file.string());
+    if (!out.good()) throw std::runtime_error("cannot write " + file.string());
+    try {
+      part.rename(whole);
+    } catch (const std::exception&) {
+      throw std::runtime_error("cannot write " + file.string());
+    }
   } catch (...) {
     const bool full = !out.good();  // a write that failed stops the stream: that is what went wrong
-    fs::remove(part, ec);
+    part.remove();
     if (full) throw std::runtime_error("cannot write " + file.string());
     throw;
   }
