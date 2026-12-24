@@ -16,7 +16,7 @@ Every command prints JSON with `--json`, and ends with 0, 1 or 2. [[guides/termi
 
 ## The service: paperboat-control/0
 
-`paperboatd` listens on the socket `control.sock` in its [runtime folder](architecture.md#where-things-live). You send one JSON object in a line and get one back. This asks for the list of runtimes:
+`paperboatd` listens on the socket `control.sock` in its [[develop/architecture#where-things-live|runtime folder]]. You send one JSON object in a line and get one back. This asks for the list of runtimes:
 
 ```sh
 printf '%s\n' '{"id": 1, "op": "runtimes.list", "args": {}}' \
@@ -44,7 +44,7 @@ The [specification](https://github.com/paperboatlab/paperboat/blob/main/docs/con
 
 After `subscribe`, a line arrives for each thing that happens, such as `lease.released`, `runtime.stopped` or `packages.changed`. In a terminal, `paperboat runtime events` shows those about runtimes.
 
-An app hears of changed packages this way. `packages.changed` names the kinds that changed, and the variable `PAPERBOAT_USES` tells the app's server which kinds concern it. [How packages are installed](package-install.md#telling-the-apps) lists the three events about packages.
+An app hears of changed packages this way. `packages.changed` names the kinds that changed, and the variable `PAPERBOAT_USES` tells the app's server which kinds concern it. [[develop/package-install#telling-the-apps|How packages are installed]] lists the three events about packages.
 
 ## A runtime: paperboat-runtime/0
 
@@ -56,7 +56,7 @@ A runtime is a language in a container, with a small library that speaks this pr
 | `station` | Objects that are asked for a value at each step of a run. Simplicial uses it |
 | `exec` | One command, such as a build |
 
-[The specification](https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md) describes the frames, and [Configuration files](config.md#a-runtime-runtime-toml) the `runtime.toml`.
+[The specification](https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md) describes the frames, and [[develop/config#a-runtime-runtime-toml|Configuration files]] the `runtime.toml`.
 
 ### Run code from a program
 

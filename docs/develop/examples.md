@@ -36,7 +36,7 @@ The rest of the folder belongs to the app:
 
 | App | What the folder holds |
 | --- | --- |
-| Simplicial | A [station](stations.md) and, in its `descriptor.toml`, the flow it opens with |
+| Simplicial | A [[develop/stations\|station]] and, in its `descriptor.toml`, the flow it opens with |
 | Julix | Scripts, such as `main.jl`, and the project files that name their packages |
 | Articula | A model, `.mo` |
 | Malachite | A hub |
@@ -118,7 +118,7 @@ ok      labblocks/01-shaft-angle
 
 An installed example can't be changed. Its check runs in a copy that is removed afterwards, and `--update` works only in your own folder.
 
-If an [index](package-index.md) lists the package, the search also finds the example for people who don't have the package, and offers to install it.
+If an [[develop/package-index|index]] lists the package, the search also finds the example for people who don't have the package, and offers to install it.
 
 ## Check a script
 

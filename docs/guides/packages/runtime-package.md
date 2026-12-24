@@ -68,5 +68,5 @@ Press the cross in its row under **Installed**, or type `paperboat addon remove 
 
 ## See also
 
-- **Topics:** [[guides/packages/update-remove|Update and remove packages]], [use a package in Julix](pb:julix/guides/run/use-a-package), [add packages in Malachite](pb:malachite/guides/run/add-packages)
+- **Topics:** [[guides/packages/update-remove|Update and remove packages]], [Use a Julia package](pb:julix/guides/run/use-a-package), [Add Julia and Python packages in Malachite](pb:malachite/guides/run/add-packages)
 - **Concepts:** [[concepts/runtimes|Runtimes and containers]], [[concepts/packages|Packages and indexes]]

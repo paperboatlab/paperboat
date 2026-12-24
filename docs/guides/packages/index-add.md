@@ -42,4 +42,4 @@ Paperboat reads a folder as it is. Of a repository it keeps a copy, and fetches 
 
 - **Topics:** [[guides/packages/install|Install a Paperboat package]]
 - **Concepts:** [[concepts/packages|Packages and indexes]]
-- **Reference:** [[develop/package-index|An index]], [[develop/package-signing|Signing]]
+- **For developers:** [[develop/package-index|Package indexes]], [[develop/package-signing|Sign an index]]

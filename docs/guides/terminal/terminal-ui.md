@@ -54,5 +54,5 @@ A package that came with an app can't be updated or removed by itself. It goes a
 
 ## See also
 
-- **Topics:** [[guides/terminal/command-line|Use the command line]], [[guides/packages/install|Install a package]]
+- **Topics:** [[guides/terminal/command-line|Use the command line]], [[guides/packages/install|Install a Paperboat package]]
 - **Reference:** [[reference/commands|Commands]]

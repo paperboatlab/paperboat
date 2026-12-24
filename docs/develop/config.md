@@ -82,13 +82,13 @@ The other keys are for the apps that need them:
 | `[types.<ext>]` | How a type in `opens` looks: `label`, `icon` and `new` |
 | `[[actions]]` | What it can do with a file: the next section |
 | `uses` | The kinds of app packages that it uses: `["julia-package"]` |
-| `packages` | Packages that come with it: `{ julixplot = "0.4.1" }` |
+| `packages` | Packages that come with it: `{ julixplot = "0.2.3" }` |
 | `commands` | The first word of each command in its `commands.toml` |
 | `hosts` | The kinds in its `addons.toml` |
 
 - **File types:** A type in `opens` belongs to one app only, and the other apps open such a file in this one. Every app has `pbr`, the [[develop/results|results files]], in `views`. A type is never in both. In `[types.<ext>]`, `icon` is the name of a picture in the interface library, and `new` the words for a new file.
 - **Programs of the computer:** Paperboat knows `node`, which means Node.js 22.18 or newer. If it is missing, `app install` says so and `app open` refuses, both with the command that installs it.
-- **Packages:** A package that comes with the app has [[develop/package-versions|one exact version]]. For the kinds in `uses`, the app [hears of changes](api.md#events).
+- **Packages:** A package that comes with the app has [[develop/package-versions|one exact version]]. For the kinds in `uses`, the app [[develop/api#events|hears of changes]].
 - **Commands and kinds:** `hosts` lists exactly the kinds of `addons.toml`. An app can add a command to a word of Paperboat's own only for a kind it hosts: Simplicial has `toolkit install` beside Paperboat's `toolkit list`.
 
 There is no key for the version or for the version of Paperboat that the app needs. Both belong to the [[develop/packages|package]] that the app is published in.
@@ -230,7 +230,7 @@ pids   = 512
 | `name`, `version` | What you ask for: `julia@1.11` finds the newest 1.11 |
 | `label` | The name of the language, as people write it |
 | `description`, `alias` | [Words for the search](#words-for-the-search) |
-| `protocol` | `paperboat-runtime/0`, [the protocol](api.md#a-runtime-paperboat-runtime-0) that its library speaks |
+| `protocol` | `paperboat-runtime/0`, [[develop/api#a-runtime-paperboat-runtime-0\|the protocol]] that its library speaks |
 | `modes` | At least one of `session`, `station` and `exec` |
 | `enabled` | `false` keeps the file without offering the runtime |
 

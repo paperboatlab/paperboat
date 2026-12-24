@@ -149,5 +149,5 @@ The motor of this example is linear, so model and script agree. With a pendulum 
 ## See also
 
 - **Topics:** [Export a linear model](pb:articula/guides/share/export-a-linear-model), [Use variables](pb:simplicial/guides/write/use-variables), [Import parameters and data](pb:articula/guides/share/import-data)
-- **Examples:** [[workflows/keep-the-trail|Keep the trail in a note]], [Balance a cart-pole](pb:julix/tutorials/balance-a-cart-pole)
+- **Examples:** [[workflows/keep-the-trail|Keep the trail in a note]], [Balance a cart-pole from a script](pb:julix/tutorials/balance-a-cart-pole)
 - **Concepts:** [[concepts/sessions|Sessions]]

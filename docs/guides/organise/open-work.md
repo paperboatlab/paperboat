@@ -54,5 +54,5 @@ On Linux, a double-click on a results file (`.pbr`) in your file manager opens i
 
 ## See also
 
-- **Topics:** [[guides/organise/files|Manage files]], [[guides/hubs/open|Open a hub]], [[guides/packages/examples|Open an example]]
+- **Topics:** [[guides/organise/files|Manage files]], [[guides/hubs/open|Open and close a hub]], [[guides/packages/examples|Open an example]]
 - **Reference:** [[reference/interface#start|The Start page]], [[reference/formats|File formats]]

@@ -61,5 +61,5 @@ A Julia session ends with its app. Set the last value higher if a script should 
 
 ## See also
 
-- **Topics:** [[workflows/index|Work across apps]], [[guides/launcher/sessions|See what is running, and stop it]]
+- **Topics:** [[workflows/index|Work across apps]], [[guides/launcher/sessions|See and stop what runs]]
 - **Reference:** [[reference/interface#switch-app|Switch app]], [[reference/settings|Settings]]

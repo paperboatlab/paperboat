@@ -66,7 +66,7 @@ $ paperboat package check ~/new/my-blocks
 - keys that Paperboat doesn't know, which are often typos,
 - a `path` that isn't there.
 
-These are problems, and the exit code is 1. It also warns, without failing, about what makes the package hard to find: no `description`, no `alias`, blocks of a toolkit [without words](packages.md#blocks), a word that is too long to count, or one that is the name of something else. `--json` gives `{folder, name, ok, problems, warnings}`.
+These are problems, and the exit code is 1. It also warns, without failing, about what makes the package hard to find: no `description`, no `alias`, blocks of a toolkit [[develop/packages#blocks|without words]], a word that is too long to count, or one that is the name of something else. `--json` gives `{folder, name, ok, problems, warnings}`.
 
 After a change, raise the version and run `paperboat package update`: a package that came from a folder is updated from there.
 
@@ -86,7 +86,7 @@ Whoever installs the file is protected from what a broken or hostile one could d
 - more than 50,000 files, or more than 2 GiB,
 - more than 1000 times its own size, once it is over 64 MiB.
 
-The variables `PAPERBOAT_UNPACK_MAX_MEMBERS` and `PAPERBOAT_UNPACK_LIMIT` change the two middle limits. Everything is counted before anything is unpacked.
+The variables `PAPERBOAT_UNPACK_MAX_MEMBERS` and `PAPERBOAT_UNPACK_LIMIT` change the number of files and the size in bytes. Everything is counted before anything is unpacked.
 
 ## A package that lives in a hub
 
@@ -110,6 +110,6 @@ If `hub.toml` has its `[packages]` in a form that can't be extended, such as `pa
 
 ## See also
 
-- **Tutorials:** [[tutorials/own-package|Make a package of your own]]
-- **Reference:** [[develop/packages|The package file]], [[develop/package-install|What an install does]], [[develop/package-index|Indexes]]
+- **Examples:** [[tutorials/own-package|Make a package of your own]]
+- **Reference:** [[develop/packages|The package file]], [[develop/package-install|How packages are installed]], [[develop/package-index|Package indexes]]
 - **Commands:** [[reference/commands/packages#package-make|package make]], [[reference/commands/packages#package-pack|package pack]], [[reference/commands/packages#package-check|package check]]

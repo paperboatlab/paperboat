@@ -53,7 +53,7 @@ The [[guides/hubs/history|history]] names the guest beside each version they mad
 
 ## Let guests run code
 
-Scripts, cells and simulations of models run for guests only when you share with `--run-code`:
+Scripts, cells and simulations of models run for guests only when you share with `--run-code`. Without it, they also can't make a package that holds more than subsystems of Simplicial.
 
 ```text
 $ paperboat share ~/Documents/paperboat/"Furuta Lab" --run-code
@@ -80,4 +80,4 @@ One Julia runs for the whole hub, so everybody sees the same variables and who s
 ## See also
 
 - **Topics:** [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/organise|Rename, move or remove a hub]]
-- **Reference:** [[reference/commands|Commands]]
+- **Reference:** [[reference/commands/hubs#share|paperboat share]]

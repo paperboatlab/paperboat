@@ -73,6 +73,6 @@ Packages that come with an app, such as `julixplot` with Julix, change with the 
 
 ## See also
 
-- **Topics:** [[guides/packages/install|Install a package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]]
+- **Topics:** [[guides/packages/install|Install a Paperboat package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]]
 - **Concepts:** [[concepts/packages|Packages and indexes]]
-- **For developers:** [[develop/packages|The package file]], [[develop/package-versions|Versions and what a file needs]]
+- **For developers:** [[develop/packages|The package file]], [[develop/package-versions|Versions and dependencies]]

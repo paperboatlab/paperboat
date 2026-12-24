@@ -39,7 +39,7 @@ Every source is checked before an app sees it:
 | --- | --- |
 | Repository | It is fetched without submodules and without asking for a password. The tag must still point to the pinned commit |
 | Archive | It is downloaded once, over `https` only, and must have its SHA-256. It must hold one folder at its top |
-| Folder, `.pbpkg` | It is read where it is, or unpacked after the [checks of its contents](package-build.md#into-one-file) |
+| Folder, `.pbpkg` | It is read where it is, or unpacked after the [[develop/package-build#into-one-file\|checks of its contents]] |
 | All | No link may lead out of the source. Otherwise a package could carry off your files |
 
 Archives are kept in `cache/sources`, so an app and its examples from one archive are one download.

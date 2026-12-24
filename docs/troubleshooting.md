@@ -61,5 +61,5 @@ Look at what the app wrote: **Logs** on its row under **Active sessions**, or `p
 
 ## See also
 
-- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/launcher/sessions|See what is running, and stop it]]
+- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/launcher/sessions|See and stop what runs]]
 - **Reference:** [[reference/messages/index|Messages]], [[reference/requirements|System requirements]]

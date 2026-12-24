@@ -41,5 +41,5 @@ Choose {menu}`File > Close hub`. The app goes back to its Start page. In the Lau
 
 ## See also
 
-- **Topics:** [[guides/organise/open-work|Open your work]], [[guides/organise/switch-app|Turn a window into another app]], [[guides/hubs/connect-remote|Connect to a remote hub]]
+- **Topics:** [[guides/organise/open-work|Open your work]], [[guides/organise/switch-app|Switch to another app]], [[guides/hubs/connect-remote|Connect to a remote hub]]
 - **Reference:** [[reference/launcher#hubs|The Hubs window]]

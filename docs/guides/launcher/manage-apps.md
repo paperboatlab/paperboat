@@ -69,5 +69,5 @@ The Launcher opens it in the app that wrote it, and in another app that can show
 
 ## See also
 
-- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/launcher/sessions|See and stop what runs]], [[guides/hubs/open|Open a hub]]
-- **Reference:** [[reference/launcher#apps|The Apps page]], [[reference/commands|Commands]]
+- **Topics:** [[guides/install/add-an-app|Install an app]], [[guides/launcher/sessions|See and stop what runs]], [[guides/hubs/open|Open and close a hub]]
+- **Reference:** [[reference/launcher#apps|The Apps page]], [[reference/commands/apps|Commands for apps and sessions]]

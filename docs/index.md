@@ -36,4 +36,4 @@ One motor, followed through all four apps.
 - [[getting-started|Getting started with Paperboat]]
 - [[apps/index|The apps]], with links to their guides
 - [[concepts/platform|The platform]]: what Paperboat is made of
-- [The open-core charter](https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md): Paperboat and the apps are free and open source, and what stays so
+- [The open-core charter](https://github.com/paperboatlab/paperboat/blob/main/CHARTER.md): what is free and open source, and stays so

@@ -62,6 +62,6 @@ The first run of a new module prepares it for your processor, which takes up to 
 
 ## See also
 
-- **Topics:** [Write a C++ station](pb:simplicial/guides/stations/write-a-cpp-station), [Pack a station](pb:simplicial/guides/share/pack-a-station), [[guides/launcher/stations|Manage stations]]
+- **Topics:** [Write a station in C++](pb:simplicial/guides/stations/write-a-cpp-station), [Pack a station](pb:simplicial/guides/share/pack-a-station), [[guides/launcher/stations|Manage stations]]
 - **Concepts:** [[concepts/runtimes|Runtimes and containers]]
 - **For developers:** [[develop/stations|Write a station]]

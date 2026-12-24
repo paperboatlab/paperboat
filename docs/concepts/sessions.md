@@ -43,5 +43,5 @@ A computation that never ends doesn't take the app with it. Julia runs apart fro
 
 ## See also
 
-- **Topics:** [[guides/launcher/sessions|See what is running, and stop it]], [[guides/organise/switch-app|Switch to another app]]
-- **Concepts:** [[concepts/runtimes|Runtimes and containers]], [Folders and sessions in Julix](pb:julix/concepts/folder-and-session)
+- **Topics:** [[guides/launcher/sessions|See and stop what runs]], [[guides/organise/switch-app|Switch to another app]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]], [The folder and its session in Julix](pb:julix/concepts/folder-and-session)

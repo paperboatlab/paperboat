@@ -41,11 +41,11 @@ Make one hub for each project or course. Nothing is locked in: the files stay pl
 
 | Command | Description |
 | --- | --- |
-| [[reference/commands\|paperboat hub new]] | Make a hub |
-| [[reference/commands\|paperboat hub list]] | List the hubs you have |
-| [[reference/commands\|paperboat hub history]] | List the versions of a hub or of one file |
-| [[reference/commands\|paperboat hub restore]] | Go back to a version |
-| [[reference/commands\|paperboat share]] | Share a hub |
+| [[reference/commands/hubs#hub-new\|paperboat hub new]] | Make a hub |
+| [[reference/commands/hubs#hub-list\|paperboat hub list]] | List the hubs you have |
+| [[reference/commands/hubs#hub-history\|paperboat hub history]] | List the versions of a hub or of one file |
+| [[reference/commands/hubs#hub-restore\|paperboat hub restore]] | Go back to a version |
+| [[reference/commands/hubs#share\|paperboat share]] | Share a hub |
 
 ## Related information
 

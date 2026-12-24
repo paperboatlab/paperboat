@@ -61,7 +61,7 @@ An app that you linked from your own checkout is updated with Git, so its card h
 
 **Active sessions** has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three round keys restart it, show its logs and stop it. **Stop all** ends every session.
 
-Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See what is running, and stop it]].
+Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See and stop what runs]].
 
 ## An app's logs
 
@@ -132,7 +132,7 @@ What you have installed and what you can get. Only one change runs at a time, bu
 
 The line at the foot names the index and when it was read. **Update index** reads it again. The packages of a remote hub are shown, but can't be changed.
 
-Tasks: [[guides/packages/install|Install a package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]].
+Tasks: [[guides/packages/install|Install a Paperboat package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]].
 
 ## Install from Git or disk
 
@@ -167,7 +167,7 @@ The languages at the left, each with its version and *ready* or *not downloaded*
 
 **Download** fetches a runtime before an app needs it, and **Download again** repairs one.
 
-Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-package|Add a runtime package]].
+Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]].
 
 ## Hubs
 
@@ -191,7 +191,7 @@ The hubs you know, those on this computer above those on others. It opens from t
 | **Settings** | Its name and author, **Move…**, how long versions are kept, what is left out of them, and **Remove from the list** |
 | **Commands** | Shows the command behind each key, for the terminal |
 
-Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]].
+Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]].
 
 ## New hub
 

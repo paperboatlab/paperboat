@@ -36,11 +36,11 @@ Nothing installs without you. The Launcher looks for newer versions and shows wh
 
 | Command | Description |
 | --- | --- |
-| [[reference/commands\|paperboat app install]] | Install an app |
-| [[reference/commands\|paperboat app update]] | Update an app |
-| [[reference/commands\|paperboat update]] | Look for a newer Paperboat, and install it |
-| [[reference/commands\|paperboat channel]] | Show or change the update channel |
-| [[reference/commands\|paperboat about]] | Show which versions are installed |
+| [[reference/commands/apps#app-install\|paperboat app install]] | Install an app |
+| [[reference/commands/apps#app-update\|paperboat app update]] | Update an app |
+| [[reference/commands/paperboat#update\|paperboat update]] | Look for a newer Paperboat, and install it |
+| [[reference/commands/paperboat#channel\|paperboat channel]] | Show or change the update channel |
+| [[reference/commands/paperboat#about\|paperboat about]] | Show which versions are installed |
 
 ## Related information
 

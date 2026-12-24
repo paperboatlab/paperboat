@@ -42,11 +42,11 @@ Both are installed once, for you. Every folder, hub and app on your computer the
 
 | Command | Description |
 | --- | --- |
-| [[reference/commands\|paperboat package search]] | Find a package in the indexes |
-| [[reference/commands\|paperboat package install]] | Install a package |
-| [[reference/commands\|paperboat addon add]] | Add a Julia, Python or Modelica package |
-| [[reference/commands\|paperboat example open]] | Open an example |
-| [[reference/commands\|paperboat package make]] | Make a package from your files |
+| [[reference/commands/packages#package-search\|paperboat package search]] | Find a package in the indexes |
+| [[reference/commands/packages#package-install\|paperboat package install]] | Install a package |
+| [[reference/commands/packages#addon-add\|paperboat addon add]] | Add a Julia, Python or Modelica package |
+| [[reference/commands/examples#example-open\|paperboat example open]] | Open an example |
+| [[reference/commands/packages#package-make\|paperboat package make]] | Make a package from your files |
 
 ## Related information
 

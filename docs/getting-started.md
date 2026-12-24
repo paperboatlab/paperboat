@@ -55,7 +55,7 @@ The Launcher downloads Julix, and Julia with it, about 330 MB together. A notifi
 
 5. Press {kbd}`F5`.
 
-Julix saves the script and starts Julia. The very first start also installs JulixPlot, the package that draws figures, and takes a few minutes; a notification shows how far it is. From then on Julia starts in seconds.
+Julix saves the script and starts Julia. The first start also installs JulixPlot, the package that draws figures, and takes a few minutes; a notification shows how far it is. From then on Julia starts in seconds.
 
 When the script has run, `t` and `y` appear in the **Workspace**, the panel that lists your variables. `t` is the time, from 0 to 10 in steps of 0.1. `y` has 101 values: the swing of a pendulum that slowly comes to rest.
 

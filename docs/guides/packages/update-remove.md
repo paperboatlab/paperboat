@@ -40,5 +40,5 @@ A package with the tag *with* and the name of an app belongs to that app. It has
 
 ## See also
 
-- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/install/update|Update Paperboat and its apps]], [restart a session in Julix](pb:julix/guides/run/stop-or-restart)
+- **Topics:** [[guides/packages/repair|Repair packages]], [[guides/install/update|Update Paperboat and the apps]], [Stop a run or restart Julia](pb:julix/guides/run/stop-or-restart)
 - **Reference:** [[reference/packages|Packages]]

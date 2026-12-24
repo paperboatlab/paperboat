@@ -130,8 +130,8 @@ paperboat readings <folder>
 
 - **Run code.** The server asks `paperboatd` for a session in Julia, Python or OpenModelica: [[develop/api#run-code-from-a-program|Run code from a program]]. For an example it adds `"readonly": true`, so that the code can't change the example either.
 - **Use packages.** List the kinds you use in `uses`. When one of them is installed, updated or removed, `paperboatd` sends `packages.changed`, and the app can load it again: [[develop/api#events|Events]].
-- **Offer something for a file.** An [action](config.md#what-an-app-can-do-actions) in `app.toml` puts an entry for a file into the menus of the other apps.
-- **Show results.** With `views = ["pbr"]`, results files can be opened in the app. [[develop/results|Libraries]] read them.
+- **Offer something for a file.** An [[develop/config#what-an-app-can-do-actions|action]] in `app.toml` puts an entry for a file into the menus of the other apps.
+- **Show results.** With `views = ["pbr"]`, results files can be opened in the app. [[develop/results|The libraries for Python and C++]] read them.
 - **Use the system's dialogs.** In a Paperboat window, `window.paperboatShell` opens the dialogs for files and shows a file in the file manager. In a browser it isn't there.
 - **Look like the others.** [`@paperboatlab/ui`](https://github.com/paperboatlab/paperboat-ui) has the windows, menus, dialogs, the tree of files and the plots of Paperboat's apps as React components.
 
@@ -139,7 +139,7 @@ paperboat readings <folder>
 
 1. Make one archive for each system: `readings-0.1.0-linux-x86_64.tar.gz`, `readings-0.1.0-darwin-arm64.tar.gz`. Each has one folder at the top, with `app.toml` in it.
 2. Publish the archives, for example as a release on GitHub.
-3. Write a [package](packages.md) with the app as its `app` part, and list it in a [package index](package-index.md). With the app's `app.toml` beside the entry, the app is in the list of apps before anybody has installed it.
+3. Write a [[develop/packages|package]] with the app as its `app` part, and list it in a [[develop/package-index|package index]]. With the app's `app.toml` beside the entry, the app is in the list of apps before anybody has installed it.
 4. Run `paperboat app check` in the tests of your repository. It ends with 1 when something in `app.toml` is wrong.
 
 For a guide like this one, write the pages as a hub in `docs`: [[develop/writing-docs|Write docs]].

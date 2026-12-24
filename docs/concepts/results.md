@@ -29,7 +29,7 @@ created: 2026-12-24T20:58:52Z by simplicial …
 source: speed.psf (current)
 ```
 
-Change a gain in `speed.psf`, and the last line says *stale*. The results are as good as before. They just don't belong to the flow as it is now.
+Change a gain in `speed.psf`, and the last line says *stale*. The results are as good as before. They belong to the flow as it was then.
 
 ## Has somebody changed it?
 

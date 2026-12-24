@@ -80,7 +80,7 @@ Each app is a repository of its own. Clone it, and tell your Paperboat to use th
 scripts/sandbox.sh ../try build/paperboat app install julix --from ../julix
 ```
 
-After a change, restart the app's [session](architecture.md#app-sessions). [[develop/writing-an-app|Write an app]] explains what a folder needs to be an app.
+After a change, restart the app's [[develop/architecture#app-sessions|session]]. [[develop/writing-an-app|Write an app]] explains what a folder needs to be an app.
 
 ## Troubleshooting
 
@@ -92,5 +92,5 @@ After a change, restart the app's [session](architecture.md#app-sessions). [[dev
 
 ## See also
 
-- **Reference:** [[develop/architecture|How Paperboat fits together]], [[reference/commands/apps|Commands for apps]]
+- **Reference:** [[develop/architecture|How Paperboat fits together]], [[reference/commands/apps|Commands for apps and sessions]]
 - **For developers:** [[develop/writing-docs|Write docs]], [ARCHITECTURE.md](https://github.com/paperboatlab/paperboat/blob/main/ARCHITECTURE.md), the map of the code

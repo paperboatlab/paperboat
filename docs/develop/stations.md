@@ -91,7 +91,7 @@ The [specification](https://github.com/paperboatlab/paperboat/blob/main/docs/run
 
 ## Give it to others
 
-Send the `.pst` file, or put the station into a [package](packages.md) as an [example](examples.md). Then it is in the Launcher under **Examples** and **Stations** for everybody who installs the package.
+Send the `.pst` file, or put the station into a [[develop/packages|package]] as an [[develop/examples|example]]. Then it is in the Launcher under **Examples** and **Stations** for everybody who installs the package.
 
 ## See also
 

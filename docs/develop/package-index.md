@@ -12,7 +12,7 @@ packages/<name>/<version>/app.toml                  for an app: its app.toml
 packages-2/…                                        read in the same way
 ```
 
-To publish a version, copy its [package file](packages.md) to its place. The packages themselves aren't in the index, only where they are. So every source in an entry is a repository, an archive or a registry, never a `path`.
+To publish a version, copy its [[develop/packages|package file]] to its place. The packages themselves aren't in the index, only where they are. So every source in an entry is a repository, an archive or a registry, never a `path`.
 
 An entry is left out, with a warning, if
 
@@ -71,7 +71,7 @@ Paperboat remembers the checksum of each entry it installed from. If the entry i
 An app is a package with an `app` part, and has its `app.toml` beside the entry. Paperboat therefore knows the app before it is installed: its name and icon, the types of files it opens, and the commands it adds.
 
 - The package has the name of the app. The part is the archive of its release, with one source for each system.
-- `app install`, `app update` and `app uninstall` are `package install`, `update` and `remove` of that package, with its runtimes, its examples and the [packages that come with it](packages.md#packages-that-come-with-an-app).
+- `app install`, `app update` and `app uninstall` are `package install`, `update` and `remove` of that package, with its runtimes, its examples and the [[develop/packages#packages-that-come-with-an-app|packages that come with it]].
 - An app that was installed from its release on GitHub is taken over by its package once an index has it, without a new download. `package doctor` says which ones that concerns.
 - If the `app.toml` in the index isn't the one in the archive, `package doctor` says so.
 
@@ -81,7 +81,7 @@ An app that no index has is known from `apps.toml`, which comes with Paperboat a
 
 ## What a search finds
 
-`package search` looks for the text in names, labels, descriptions, the other words under `alias`, in what the parts provide and in the [words of single blocks](packages.md#blocks). `package provides toolkit kalman` names the package that has the block `kalman`.
+`package search` looks for the text in names, labels, descriptions, the other words under `alias`, in what the parts provide and in the [[develop/packages#blocks|words of single blocks]]. `package provides toolkit kalman` names the package that has the block `kalman`.
 
 `paperboat list --json` gives everything in one array, for the search of an app. It reads only what is on the computer:
 
@@ -91,7 +91,7 @@ An app that no index has is known from `apps.toml`, which comes with Paperboat a
 | `kind` | `app`, `action`, `runtime`, `package`, `block`, or the kind of a part |
 | `label`, `alias` | Its name and the other words for it, from the package file |
 | `description` | Its sentence in the package file |
-| `on` | What must be chosen for it, for an [action of an app](config.md#what-an-app-can-do-actions) |
+| `on` | What must be chosen for it, for an [[develop/config#what-an-app-can-do-actions\|action of an app]] |
 | `installed` | Whether it is here |
 | `app`, `package` | The app it opens in, and the package that brings it |
 | `from` | `paperboat`, `hub` or `yours` |
@@ -126,5 +126,5 @@ It always checks that
 ## See also
 
 - **Topics:** [[guides/packages/index-add|Add an index]]
-- **Reference:** [[develop/package-signing|Sign an index]], [[develop/packages|The package file]], [[develop/package-install|What an install does]]
+- **Reference:** [[develop/package-signing|Sign an index]], [[develop/packages|The package file]], [[develop/package-install|How packages are installed]]
 - **Commands:** [[reference/commands/packages#index-add|index add]], [[reference/commands/paperboat#list|list]]

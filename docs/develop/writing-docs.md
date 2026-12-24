@@ -99,7 +99,7 @@ The specifications in `docs`, such as `control.md` and the folder `pbr`, are rea
 
 ## See also
 
-- **Topics:** [Write notes](pb:malachite/index), [Export a hub as a website](pb:malachite/guides/share/export-a-site)
+- **Topics:** [Write notes](pb:malachite/guides/write/index), [Export a hub as a website](pb:malachite/guides/share/export-a-site)
 - **Concepts:** [[concepts/hubs|Hubs]]
-- **Reference:** [[reference/commands/hubs#hub-site|hub site]], [[reference/screenshots|Screenshots]]
+- **Reference:** [Note syntax](pb:malachite/reference/note-syntax), [[reference/commands/hubs#hub-site|hub site]], [[reference/screenshots|Screenshots]]
 - **For developers:** [[develop/building|Build from source]]

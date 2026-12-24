@@ -61,5 +61,5 @@ When the window has changed, choose **Retake the last screenshot** in the **View
 
 ## See also
 
-- **Topics:** [[guides/organise/files|Manage files]], [Add pictures to a note](pb:malachite/guides/write/add-pictures-and-files)
+- **Topics:** [[guides/organise/files|Manage files]], [Add pictures and files in Malachite](pb:malachite/guides/write/add-pictures-and-files)
 - **Reference:** [[reference/screenshots|Screenshots]]

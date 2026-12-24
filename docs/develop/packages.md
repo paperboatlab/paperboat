@@ -75,7 +75,7 @@ Two complete packages to look at are in the repository, under [`tests/data/packa
 | `publisher` | Who publishes it |
 | `repo` | Its repository |
 | `icon` | A `.svg` or `.png` in the package, 64 KB at most. The Packages page shows it for an installed package |
-| `paperboat` | The versions of Paperboat that it works with, as a [range](package-versions.md#the-version-rule) |
+| `paperboat` | The versions of Paperboat that it works with, as a [[develop/package-versions#the-version-rule\|range]] |
 
 ### dependencies
 
@@ -148,7 +148,7 @@ Opening or installing a package stops at the first of these, and the error names
 - a source that isn't pinned to one state, such as a branch or `latest`,
 - a path that leaves the package, also through a link,
 - a repository address that `git` or `ssh` could read as an option, a local path or a helper (`ext::`),
-- a range that [the version rule](package-versions.md#the-version-rule) can't read,
+- a range that [[develop/package-versions#the-version-rule|the version rule]] can't read,
 - a package that depends on itself, or lists a part twice.
 
 There is no key for a script that runs at the installation. A part is installed only by the app or runtime that takes its kind.

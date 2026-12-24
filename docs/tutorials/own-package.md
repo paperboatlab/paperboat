@@ -93,6 +93,6 @@ That one file is the package. Whoever gets it installs it on the **Packages** pa
 
 ## See also
 
-- **Topics:** [[guides/packages/make|Make a package]], [[guides/packages/from-git-or-disk|Install a package from Git or disk]], [Use a package in Julix](pb:julix/guides/run/use-a-package)
+- **Topics:** [[guides/packages/make|Make a package]], [[guides/packages/from-git-or-disk|Install a package from Git or disk]], [Use a Julia package](pb:julix/guides/run/use-a-package)
 - **Concepts:** [[concepts/packages|Packages and indexes]]
 - **For developers:** [[develop/packages|The package file]], to put a package into an index

@@ -30,7 +30,7 @@ $ paperboat hub new "Tank study"
 made Tank study in ~/Documents/paperboat/Tank study · paperboat app open malachite …
 ```
 
-With `--in`, that very folder becomes the hub, and the files in it stay.
+With `--in`, that folder itself becomes the hub, and the files in it stay.
 
 ## hub add
 

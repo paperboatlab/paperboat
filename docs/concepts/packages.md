@@ -45,7 +45,7 @@ A package names the exact state of everything in it, by a checksum or a commit o
 
 ## See also
 
-- **Topics:** [[guides/packages/install|Install a package]], [[guides/packages/make|Make a package]], [[guides/packages/index-add|Add an index]]
+- **Topics:** [[guides/packages/install|Install a Paperboat package]], [[guides/packages/make|Make a package]], [[guides/packages/index-add|Add an index]]
 - **Examples:** [[tutorials/own-package|Make a package of your own]]
 - **Reference:** [[reference/packages|Packages]]
 - **For developers:** [[develop/packages|The package file]]

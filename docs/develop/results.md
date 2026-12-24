@@ -198,5 +198,5 @@ The [specification of the container](https://github.com/paperboatlab/paperboat/b
 
 - **Topics:** [[guides/terminal/check-results|Work with results files]]
 - **Concepts:** [[concepts/results|Results files]]
-- **Reference:** [[reference/commands/results|Commands for results]], [[reference/formats#pbr|File formats]]
+- **Reference:** [[reference/commands/results|Commands for results files]], [[reference/formats#pbr|File formats]]
 - **For developers:** [[develop/building|Build from source]]

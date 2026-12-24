@@ -82,7 +82,7 @@ Without arguments in a terminal, `paperboat` starts the terminal interface with 
 | New versions of Paperboat and its apps | GitHub | An hour |
 | The details of a toolkit | GitHub | An hour |
 | Julia's General registry | GitHub | A day |
-| Packages | [The indexes](package-index.md) | An hour |
+| Packages | [[develop/package-index\|The indexes]] | An hour |
 
 If you are signed in with `gh`, or `GITHUB_TOKEN` or `GH_TOKEN` is set, that token raises the limit that GitHub has for anonymous questions. It goes to GitHub's API only, and is never written on a command line.
 

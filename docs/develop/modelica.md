@@ -40,7 +40,7 @@ end ArmMotor;
 
 `package.order` lists the models in the order in which the Library shows them, one name in a line.
 
-`paperboat-package.toml` makes the outer folder a [package](packages.md) that brings the library:
+`paperboat-package.toml` makes the outer folder a [[develop/packages|package]] that brings the library:
 
 ```toml
 paperboat-package = 1

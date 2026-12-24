@@ -62,6 +62,6 @@ A package that you add for a runtime is kept outside the container, once for eac
 
 ## See also
 
-- **Topics:** [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-package|Add a runtime package]], [[guides/install/linux|Install on Linux]]
+- **Topics:** [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]], [[guides/install/linux|Install on Linux]]
 - **Concepts:** [[concepts/sessions|Sessions]]
 - **Reference:** [[reference/requirements|System requirements]]

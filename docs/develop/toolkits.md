@@ -76,7 +76,7 @@ register = ["register_labblocks"]
 
 ## Its package
 
-`paperboat-package.toml` makes the folder a [package](packages.md):
+`paperboat-package.toml` makes the folder a [[develop/packages|package]]:
 
 ```toml
 paperboat-package = 1
@@ -99,7 +99,7 @@ provides = ["encoder"]
 
 ## Tell Simplicial about it
 
-Simplicial installs a toolkit only if a [package index](package-index.md) lists it. While you work on yours, that is an index of your own, a folder with two files:
+Simplicial installs a toolkit only if a [[develop/package-index|package index]] lists it. While you work on yours, that is an index of your own, a folder with two files:
 
 ```text
 lab-index/
@@ -165,7 +165,7 @@ name   = "optimization"
 plugin = { url = "https://github.com/…/v0.2.3/optimization.plugin.wasm", sha256 = "1dc1cbf8…" }
 ```
 
-The file is built in the image that [builds stations](stations.md#the-module-of-a-c-station), with the CMake function `paperboat_add_toolkit_plugin`. [Simplicial's guide](pb:simplicial/technical/toolkit-plugins) says how, and which blocks can't be built this way.
+The file is built in the image that [[develop/stations#the-module-of-a-c-station|builds stations]], with the CMake function `paperboat_add_toolkit_plugin`. [Simplicial's guide](pb:simplicial/technical/toolkit-plugins) says how, and which blocks can't be built this way.
 
 ## Troubleshooting
 

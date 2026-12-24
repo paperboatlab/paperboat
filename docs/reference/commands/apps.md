@@ -162,6 +162,6 @@ stopped julix-30473
 
 ## See also
 
-- **Topics:** [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See what is running, and stop it]], [[guides/install/add-an-app|Install an app]]
+- **Topics:** [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See and stop what runs]], [[guides/install/add-an-app|Install an app]]
 - **Concepts:** [[concepts/sessions|Sessions]]
 - **Reference:** [[reference/commands|All commands]]
