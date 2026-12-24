@@ -250,9 +250,12 @@ export function createLauncherService(
     },
 
     async apps() {
-      const rawApps = await runCli(['app', 'list']).catch(() => []);
+      const rawApps = await runCli(['app', 'list']).catch(() => null);
       const rawSessions = await runCli(['session', 'list']).catch(() => []);
-      const list = Array.isArray(rawApps) ? rawApps : [];
+      // which apps the hub shares is known without `app list`: when that fails they are still named, only with less about each
+      const list = Array.isArray(rawApps)
+        ? rawApps
+        : hub.apps.map(({name, label}) => ({name, label, description: '', installed: {version: ''}, sessions: 0, runtimes: [], repo: ''}));
       const apps = list.map(a => {
         const entry = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
         const name = String(entry.name ?? '');

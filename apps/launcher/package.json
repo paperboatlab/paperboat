@@ -1,7 +1,7 @@
 {
   "name": "@paperboat/launcher",
   "private": true,
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Paperboat Launcher: apps, runtimes and every command, a view of @paperboat/client in Electron",
   "license": "GPL-3.0-only",
   "homepage": "https://github.com/paperboatlab/paperboat",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@paperboat/client": "*",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#4f2de1941ee0d2382d656ee5c825d9593dbb26b9",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#feaff28cca46347162329065db6e4cb9c4146dfa",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",

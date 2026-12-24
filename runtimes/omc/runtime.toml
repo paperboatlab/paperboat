@@ -9,6 +9,9 @@ label    = "OpenModelica"
 version  = "1.27.1"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "exec"]
+# what a search finds it by
+description = "Compiles and simulates Modelica models."
+alias       = ["omc", "modelica", "mo", "simulation", "compiler"]
 
 [image]
 ref    = "docker.io/openmodelica/openmodelica:v1.27.1-minimal"  # until ghcr.io/paperboatlab/paperboat-runtime-omc

@@ -94,7 +94,8 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const [shared, set] = useSettings(settingsIO, loaded);
   useTheme(shared.theme);
   useScale(shared.scale);
-  // out of room, the version goes, then the words on the bar's keys (the kit's bar fit, as in the apps)
+  // out of room, the channel goes, then the hub pill's place and the end of its name, then the words on the bar's keys (the
+  // kit's bar fit, as in the apps)
   const barFit = useBarFit();
   const auto = shared['launcher.updates'] as AutoUpdate;
   const [wide, setWide] = useState(() => readStored('paperboat.launcher.rail.wide', isBool) ?? false);
@@ -302,22 +303,20 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             <PaperboatLogo />
             <Icon name="mark-paperboat" className="launcher-logo-small" label="Paperboat" />
           </span>
-          <div className="launcher-hub-slot">
-            <HubButton
-              hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
-              recentHubs={toRecentHubItems(recentHubs)}
-              managerOpen={hubManagerOpen}
-              expanded={hubManagerOpen}
-              missing={scope.kind === 'local' && (localHubMissing || localHubNotHub)}
-              onClick={() => setHubManagerOpen(o => !o)}
-              onSelectRecent={item => {
-                const entry = recentHubs.find(r =>
-                  r.kind === 'local' ? `local:${r.id}:${r.path}` === item.id : `remote:${r.url}` === item.id,
-                );
-                if (entry) void connectRecent(entry);
-              }}
-            />
-          </div>
+          <HubButton
+            barFold={2}
+            hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
+            recentHubs={toRecentHubItems(recentHubs)}
+            managerOpen={hubManagerOpen}
+            missing={scope.kind === 'local' && (localHubMissing || localHubNotHub)}
+            onClick={() => setHubManagerOpen(o => !o)}
+            onSelectRecent={item => {
+              const entry = recentHubs.find(r =>
+                r.kind === 'local' ? `local:${r.id}:${r.path}` === item.id : `remote:${r.url}` === item.id,
+              );
+              if (entry) void connectRecent(entry);
+            }}
+          />
           <span className="bend">
             {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
             <RuntimesKey
@@ -394,7 +393,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {search && (
           <HelpScope id={HELP.search}>
-            <Search items={items} start={FIRST_STEPS} onClose={() => setSearch(false)} />
+            <Search items={items} app="launcher" start={FIRST_STEPS} onClose={() => setSearch(false)} />
           </HelpScope>
         )}
         {aboutOpen && (

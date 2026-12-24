@@ -1,5 +1,5 @@
 // The Launcher at its smallest window width, 960 CSS px at every text size: the bar's window keys and bell stay in view,
-// what gives way first is the version, then the words on the keys (the kit's bar fit); nothing in the bar lies over
+// what gives way first is the channel, then the hub pill, then the words on the keys (the kit's bar fit); nothing in the bar lies over
 // anything else, and nothing on a page leaves its card.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -333,14 +333,31 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
 });
 
 // last, as it sets the page's size apart from the window's, whose least width is 960: with no room the channel goes
-// first, then the version keeps its icon alone
-test('the bar with no room: the channel folds, then the version shows its icon alone', async () => {
+// first, then the hub pill's address and the end of its name, then the version keeps its icon alone
+test('the bar with no room: the channel folds, then the hub pill, then the version shows its icon alone', async () => {
   await open('Apps');
-  const version = page.locator('header.bar .launcher-check');
+  const version = page.locator('header.bar .launcher-check'),
+    pill = page.locator('header.bar .pb-hub-pill'),
+    channel = page.locator('header.bar .launcher-channel');
+  await expect(channel).toBeVisible(); // there once the daemon has said it: a bar without it folds the pill first
   await page.setViewportSize({width: 780, height: 700});
-  await expect(page.locator('header.bar .launcher-channel')).toBeHidden();
+  await expect(channel).toBeHidden();
   await expect.poll(async () => (await version.boundingBox())!.width).toBeGreaterThan(60);
   await expect.poll(barFaults, 'the bar at 780 px').toEqual([]);
+  // down to the first width where the pill has folded: the version still has its words
+  let width = 780;
+  const fit = () => page.locator('header.bar').getAttribute('data-fit');
+  while (width > 600 && (await fit()) === 'fold1') {
+    width -= 10;
+    await page.setViewportSize({width, height: 700});
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  }
+  expect(await fit(), `the pill's fold comes next, at ${width} px`).toBe('fold1 fold2');
+  await expect(pill.locator('.pb-hub-pill-address')).toBeHidden();
+  await expect(pill.locator('.pb-hub-pill-name')).toBeVisible();
+  await expect(pill.locator('.pb-hub-pill-status')).toContainText('sign in');
+  expect((await version.boundingBox())!.width).toBeGreaterThan(60);
+  await expect.poll(barFaults, `the bar at ${width} px`).toEqual([]);
   await page.setViewportSize({width: 600, height: 700});
   await expect(page.locator('header.bar')).toHaveAttribute('data-fit', /(^| )icons( |$)/);
   await expect.poll(async () => (await version.boundingBox())!.width).toBe(30);

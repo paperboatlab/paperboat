@@ -19,7 +19,9 @@ its app.toml is byte for byte packages/<name>/<version>/app.toml, which must be 
 install. Of each app's newest version, the home port is in 30471-30499 and one app's only, and a file type it opens,
 a command word it adds and an add-on kind it hosts are each one app's only: the index is the referee for its apps (the
 owner, 2026-12-08). The app's folder in its archive passes `paperboat app check`, run with --paperboat (the CLI the
-index's CI builds): the same rules, not a copy, so what paperboat refuses the index refuses (QA of 0.6.0, NB2).
+index's CI builds): the same rules, not a copy, so what paperboat refuses the index refuses (QA of 0.6.0, NB2). Each
+entry, and each runtime add-on's runtime.toml, passes its `paperboat package check` as well: an install passes over a key
+it doesn't know, so a typo has to be found here.
 A runtime add-on (a kind installed `via = "runtime"`) has its runtime.toml's image pinned by digest, with a signer,
 and that digest signed by it: scripts/check_runtime_signers.py (cosign) checks it.
 PAPERBOAT_TEST_HTTPS=<file:// folder> stands in for the web in the tests (https://host/path is <folder>/host/path).
@@ -246,6 +248,21 @@ def app_check(paperboat: str | None, t: tarfile.TarFile, folder: str) -> list[st
         return [p.replace(f"{d}/", "") for p in problems]
 
 
+def package_check(paperboat: str, f: Path) -> list[str]:
+    """What `paperboat package check` says about an entry or a runtime.toml, without its file's name."""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "HOME": d, "PAPERBOAT_HOME": f"{d}/home", "PAPERBOAT_RUNTIME_DIR": f"{d}/run"}
+        r = subprocess.run([paperboat, "package", "check", "--json", str(f.resolve())], capture_output=True, text=True, env=env)
+        try:
+            return [p.removeprefix(f"{f.resolve()}: ") for p in json.loads(r.stdout)["problems"]]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return [f"paperboat package check failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()}"]
+
+
+def manifests(root: Path, paperboat: str | None) -> list[str]:
+    return [f"{f.relative_to(root)}: {p}" for f in entries(root) for p in package_check(paperboat, f)] if paperboat else []
+
+
 def platform_kinds(paperboat: str) -> set[str] | None:
     """The add-on kinds the paperboat the index's CI builds declares: the platform's own and the runtimes' (`addon kinds`),
     in a home of its own where no app is installed; None when it can't say."""
@@ -304,7 +321,7 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
                     newest[pkg] = ver, tomllib.loads(beside.read_text()), shown
                 except tomllib.TOMLDecodeError as err:
                     bad.append(f"{shown} doesn't read: {err}")
-    ports, opens, words, hosts = {}, {}, {}, {}
+    ports, opens, words, hosts, primary = {}, {}, {}, {}, {}
     for pkg in sorted(newest):
         ver, t, at = newest[pkg]
         app = t.get("name", pkg)
@@ -327,6 +344,21 @@ def apps(root: Path, paperboat: str | None = None) -> list[str]:
             if k in hosts:
                 bad.append(f"{at}: the add-on kind {k} is hosted by both {hosts[k]} and {app}: one app hosts a kind")
             hosts.setdefault(k, app)
+        # Actions may name another app's file types, and may combine file types and places such as @hub or @station.
+        # Primary handlers apply to file types only; the places don't own a file's default action.
+        for action in t.get("actions", []):
+            if not isinstance(action, dict) or action.get("primary") is not True:
+                continue
+            types = action.get("types", [])
+            if not isinstance(types, list):
+                continue  # paperboat app check reports the malformed declaration
+            for ext in types:
+                if not isinstance(ext, str) or ext.startswith("@"):
+                    continue
+                if ext in primary and primary[ext] != app:
+                    bad.append(f"{at}: .{ext} has primary actions in both {primary[ext]} and {app}")
+                else:
+                    primary[ext] = app
     # a kind an app uses that nobody declares hears no packages.changed, ever: a typo (QA of 0.6.0, N12). Known: the
     # platform's and the runtimes' (paperboat's own), and what the index's apps host
     if paperboat and any(newest[pkg][1].get("uses") for pkg in newest):
@@ -363,7 +395,7 @@ def runtime_toml(s: dict) -> tuple[bytes | None, str]:
     return None, "a runtime add-on in an index is an archive or a repository at a commit"
 
 
-def runtimes(root: Path) -> list[str]:
+def runtimes(root: Path, paperboat: str | None = None) -> list[str]:
     bad = []
     signers = Path(__file__).resolve().parent / "check_runtime_signers.py"
     for f in entries(root):
@@ -375,6 +407,10 @@ def runtimes(root: Path) -> list[str]:
             if text is None:
                 bad.append(f"{at}: {why}")
                 continue
+            if paperboat:
+                with tempfile.TemporaryDirectory() as d:
+                    (Path(d) / "runtime.toml").write_bytes(text)
+                    bad += [f"{at}: {p}" for p in package_check(paperboat, Path(d) / "runtime.toml")]
             image = tomllib.loads(text.decode()).get("image", {})
             if not image.get("digest"):
                 bad.append(f"{at}: its image isn't pinned by digest (image.digest): an index's runtime is the image it was checked as")
@@ -431,7 +467,8 @@ def main(argv: list[str]) -> int:
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
     root = Path(argv[0])
-    bad = layout(root) + pins(root) + plugins(root) + examples(root) + apps(root, opts.get("--paperboat")) + runtimes(root) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    paperboat = opts.get("--paperboat")
+    bad = layout(root) + manifests(root, paperboat) + pins(root) + plugins(root) + examples(root) + apps(root, paperboat) + runtimes(root, paperboat) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

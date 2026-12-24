@@ -29,6 +29,14 @@ struct ControlError : std::runtime_error {
   std::string msg;  // the refusal's id in the platform's catalogue, when paperboatd said one
 };
 
+// Who holds the lock of `socket`'s daemon. Held while nobody answers on the socket: one that starts or stops, or one that
+// runs and can't be reached, as its socket's file is gone (#946).
+struct DaemonLock {
+  bool held = false;
+  int pid = 0;  // of this user's paperboatd that holds it; 0: another user's, or another program
+};
+DaemonLock daemon_lock(const std::filesystem::path& socket);
+
 class ControlClient {
  public:
   // Connect to the daemon's socket; with autostart, start paperboatd (beside this binary, or on PATH)

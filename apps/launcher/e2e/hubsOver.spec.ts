@@ -40,6 +40,8 @@ let server: http.Server;
 let origin = '';
 let folder = ''; // the hub Furuta Lab's
 let bench = ''; // the hub Pendulum Bench's
+let answers: Record<string, object> = {}; // what the shared hubs' server answers, by address
+const answered: string[] = []; // the addresses it answered
 
 // an app's page with the hub's key: what it says of itself is the folder it is on (a remote hub's page says none)
 const PAGE = (on: string) => `<!doctype html><title>Probe</title>
@@ -143,13 +145,16 @@ test.beforeAll(async () => {
     },
     [`/h/${id}/api/launcher/apps`]: {apps},
   });
-  const answers: Record<string, object> = {
+  answers = {
     ...shared('srv1', [{name: 'demo', label: 'Demo', launchUrl: '/h/srv1/demo/'}]),
     ...shared('srv2', [{name: 'demo', label: 'Demo'}]), // it has the app, and does not serve it
   };
   server = http.createServer((req, res) => {
     const json = answers[req.url ?? ''];
-    if (json) return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(json));
+    if (json) {
+      answered.push(req.url!);
+      return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(json));
+    }
     // a remote hub's page says no folder of this computer
     res.writeHead(200, {'content-type': 'text/html'}).end(PAGE(req.url?.startsWith('/h/') ? '' : folder));
   });
@@ -519,6 +524,25 @@ test('a shared hub that does not serve the app says so, its key greyed', async (
   await expect(page.getByRole('button', {name: 'Use this hub'})).toBeDisabled();
   await row(page, 'Remote', 'Pump Study').click();
   await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await pressEscape(page);
+  await gone();
+  await w.close();
+});
+
+test('a shared hub whose server could not read its apps is not said to lack this one', async () => {
+  const list = '/h/srv2/api/launcher/apps';
+  const was = answers[list]!;
+  answers[list] = {apps: []}; // a server up to 0.15 answers this when its `app list` fails
+  const w = await openHub(folder, 'Furuta Lab');
+  await click(w);
+  const page = await opened();
+  answered.length = 0;
+  await row(page, 'Remote', 'Shaker Table').click();
+  await expect.poll(() => answered.includes(list)).toBe(true);
+  await settle(page); // the answer changes nothing in the window: there is nothing to wait for
+  await expect(page.getByRole('button', {name: 'Use this hub'})).toBeEnabled();
+  await expect(page.getByText("Demo isn't shared on this hub")).toHaveCount(0);
+  answers[list] = was;
   await pressEscape(page);
   await gone();
   await w.close();

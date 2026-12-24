@@ -3,6 +3,8 @@
 // Git is never let into a folder of the hub that is a repository of its own (Malachite's server/git.ts).
 #include "hub_history.hpp"
 
+#include "../lib/text_util.hpp"
+
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 
@@ -42,12 +44,7 @@ constexpr const char* kAttributes = "* !text !eol !crlf !ident !working-tree-enc
 constexpr const char* kEmptyTree1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 constexpr const char* kEmptyTree256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 
-std::string trim(std::string s) {
-  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
-  s.erase(s.begin(), std::ranges::find_if(s, not_space));
-  s.erase(std::ranges::find_if(s.rbegin(), s.rend(), not_space).base(), s.end());
-  return s;
-}
+using text::trim;
 
 std::vector<std::string> split(const std::string& s, char sep) {
   std::vector<std::string> out;
@@ -293,13 +290,16 @@ History::History(const fs::path& root, const HubConfig& cfg, bool example)
       id_(cfg.id),
       name_(cfg.name),
       author_(cfg.author.empty() ? "user" : cfg.author),
-      ignore_(cfg.ignore) {
+      ignore_(cfg.ignore),
+      folding_(folds(root)),
+      left_out_(left_out(cfg.ignore, folding_)) {
   if (example) return;
   forget_git_variables();
   program_ = git_program(root_);
   ok_ = !program_.empty() && ProcessRunner::run_sync({program_, "--version"}).ok();  // no Git: no history, the hub still works
   if (!ok_) return;
-  const Env kept = user_settings(root_, program_);
+  Env kept = user_settings(root_, program_);
+  put(kept, "core.ignorecase", folding_ ? "true" : "false");  // as the hub's disk has names, which may not be the disk this history is on
   DirLock lock(lock_dir_);
   std::error_code ec;
   const bool fresh = !fs::exists(git_dir_ / "HEAD", ec), there = fs::exists(git_dir_, ec);
@@ -373,26 +373,26 @@ History::Run History::exec(const std::vector<std::string>& args, const std::vect
     cmd = {program_};
   }
   cmd.insert(cmd.end(), args.begin(), args.end());
-  const auto r = ProcessRunner::run_sync(cmd, root_, e);  // no time limit: a first version of a big hub takes what it takes
+  auto r = ProcessRunner::run_sync(cmd, root_, e);  // no time limit: a first version of a big hub takes what it takes
   if (input) {
     std::error_code ec;
     fs::remove(stdin_file, ec);
   }
-  return {r.exit_code, r.stdout_text, r.stderr_text};
+  return {r.exit_code, std::move(r.stdout_text), std::move(r.stderr_text)};  // it may be a whole file: moved, never held twice
 }
 
 std::string History::git(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env) const {
   DirLock lock(lock_dir_);
-  const Run r = exec(args, env, nullptr);
+  Run r = exec(args, env, nullptr);
   if (r.code != 0) throw_git(r.code, r.err);
-  return r.out;
+  return std::move(r.out);
 }
 
 std::string History::batch(const std::vector<std::string>& args, const std::string& input) const {
   DirLock lock(lock_dir_);
-  const Run r = exec(args, {}, &input);
+  Run r = exec(args, {}, &input);
   if (r.code != 0) throw_git(r.code, r.err);
-  return r.out;
+  return std::move(r.out);
 }
 
 bool History::has_head() const {
@@ -405,13 +405,13 @@ bool History::has_head() const {
 }
 
 // What is never versioned: what no file tree shows (dot files and folders: Malachite's own but hub.toml, reader.toml, icons.toml and
-// views/*.toml, an app's own like `.julix/`) and the hub's `ignore`. History, trash, log and serving.pid stay out.
+// views/*.toml, an app's own like `.julix/`) and the hub's `ignore`, as far as Git can say it (git_ignore). History, trash, log and
+// serving.pid stay out.
 void History::excludes() const {
   std::string text =
       ".*\n!/.paperboat/\n/.paperboat/*\n!/.paperboat/hub.toml\n!/.paperboat/reader.toml\n!/.paperboat/icons.toml\n"
       "!/.paperboat/views/\n/.paperboat/views/*\n!/.paperboat/views/*.toml\n*.tmp\n";
-  std::istringstream in(ignore_);
-  for (std::string tok; in >> tok;) text += tok + "\n";
+  for (const auto& p : git_ignore(ignore_, folding_)) text += p + "\n";
   write_whole(git_dir_ / "info" / "exclude", text);  // whole or not at all: Git reads this file in another process meanwhile
 }
 
@@ -441,16 +441,21 @@ void History::drop(const std::vector<std::string>& paths) const {
 // The folders of the hub that are repositories of their own, which Git is never let into, before it looks at the files. `links`:
 // those the history holds one commit of, as Malachite 0.14 and before recorded one for each: they stay as they are, marked so Git
 // never looks at the folder; one whose folder is gone leaves, as a removed file does. `others`, asked for with `untracked`: those
-// it has nothing of, as Git finds them, for `add` to leave out.
+// it has nothing of, as Git finds them, for `add` to leave out; and `left`, the files and folders the hub leaves out that Git's own
+// list missed.
 History::Folders History::folders(bool untracked) const {
   std::vector<std::string> args = {"ls-files", "-z", "-t", "-s"};
   if (untracked) args.insert(args.end(), {"-o", "--exclude-standard"});
   Folders out;
-  std::vector<std::string> unmarked, gone;
+  std::vector<std::string> unmarked, gone, files;
+  std::set<std::string> left;
   for (const auto& l : split(git(args), '\0')) {
     // "<tag> <mode> <sha> <stage><TAB><path>", or "? <path>" for what the index lacks
     if (l.starts_with("? ")) {
-      if (l.ends_with("/")) out.others.push_back(l.substr(2, l.size() - 3));
+      const bool dir = l.ends_with("/");
+      const std::string rel = l.substr(2, l.size() - (dir ? 3 : 2)), by = left_out_(rel, dir);
+      if (!by.empty()) left.insert(by);
+      else if (dir) out.others.push_back(rel);
     } else if (l.size() > 2 && l.compare(2, 7, "160000 ") == 0) {
       const std::string rel = l.substr(l.find('\t') + 1);
       if (!is_folder(root_ / rel)) {
@@ -459,10 +464,14 @@ History::Folders History::folders(bool untracked) const {
       }
       out.links.push_back(rel);
       if (l[0] != 'S') unmarked.push_back(rel);
-    }
+    } else if (const auto tab = l.find('\t'); tab != std::string::npos) files.push_back(l.substr(tab + 1));
   }
+  // a file renamed only in case: Git finds it by its old name on such a disk, and would keep that
+  if (untracked && folding_)
+    for (auto& f : other_case(root_, files)) gone.push_back(std::move(f));
   drop(gone);
   if (!unmarked.empty()) (void)batch({"update-index", "--skip-worktree", "-z", "--stdin"}, nul_ended(unmarked));
+  out.left.assign(left.begin(), left.end());
   return out;
 }
 
@@ -485,13 +494,14 @@ void History::add(const std::vector<std::string>& args, const std::vector<std::p
   if (!any || !all) throw_git(r.code, r.err);
 }
 
-// `git add -A` over the hub, but for the folders that are repositories of their own: they are answered.
+// `git add -A` over the hub, but for what it leaves out and the folders that are repositories of their own: those are answered.
 std::vector<std::string> History::add_all() const {
   Folders f = folders(true);
-  if (f.others.empty()) add({"-A"});
+  if (f.others.empty() && f.left.empty()) add({"-A"});
   else {
     std::string specs = ".";
-    for (const auto& d : f.others) specs += '\0' + (":(exclude,literal)" + d);
+    for (const auto* some : {&f.others, &f.left})
+      for (const auto& d : *some) specs += '\0' + (":(exclude,literal)" + d);
     add({"-A", "--pathspec-from-file=-", "--pathspec-file-nul"}, {{"GIT_LITERAL_PATHSPECS", "0"}}, &specs);
   }
   f.links.insert(f.links.end(), f.others.begin(), f.others.end());
@@ -512,8 +522,12 @@ void History::stage() const {
   }
   // files versioned before they were excluded (an older hub, a new `ignore`) leave the history from here on
   std::vector<std::string> stale;
-  for (const auto& f : split(git({"ls-files", "-z", "-c", "-i", "--exclude-standard"}), '\0'))
+  const auto leaves = [&](const std::string& f) {
     if (!f.empty() && std::ranges::find(keep, f) == keep.end()) stale.push_back(f);
+  };
+  for (const auto& f : split(git({"ls-files", "-z", "-c", "-i", "--exclude-standard"}), '\0')) leaves(f);
+  for (const auto& f : split(git({"ls-files", "-z", "-c"}), '\0'))
+    if (!left_out_(f, false).empty()) leaves(f);
   drop(stale);
 }
 
@@ -662,10 +676,16 @@ void History::checkout(const std::string& id, const std::string& under) const {
     for (const auto& f : part) input += (filters ? f.sha + " " + f.rel : f.sha) + "\n";
     std::vector<std::string> args = {"cat-file", "--buffer", "--batch=" + mark.substr(0, mark.size() - 1)};
     if (filters) args.emplace_back("--filters");
-    const std::string out = batch(args, input);
+    std::string out = batch(args, input);
     for (std::size_t at = out.find(mark); at != std::string::npos;) {
       const std::size_t start = at + mark.size(), next = out.find(mark, start);
-      parts.push_back(out.substr(start, (next == std::string::npos ? out.size() : next) - 1 - start));  // the line break Git puts after each
+      if (next == std::string::npos) {  // the last one, which a big file always is, is cut out where it is: no second copy of it
+        out.pop_back();                 // the line break Git puts after each
+        out.erase(0, start);
+        parts.push_back(std::move(out));
+        break;
+      }
+      parts.push_back(out.substr(start, next - 1 - start));
       at = next;
     }
     if (parts.size() != part.size()) throw HubError("a file of the version is missing", 1);
@@ -730,9 +750,9 @@ void History::checkout(const std::string& id, const std::string& under) const {
     std::size_t pi = 0, li = 0;
     for (const auto& f : part) {
       std::string data;
-      if (f.mode == "120000") data = link_bytes[li++];
+      if (f.mode == "120000") data = std::move(link_bytes[li++]);
       else if (f.rel.find('\n') != std::string::npos) data = git({"cat-file", "--filters", "--path=" + f.rel, f.sha});
-      else data = plain_bytes[pi++];
+      else data = std::move(plain_bytes[pi++]);
       write(f, f.mode == "120000" ? std::move(data) : from_pointer(git_dir_, std::move(data)));
     }
   }
@@ -791,9 +811,10 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
     // after the other, and those before the one that failed stay (malachite#541)
     bool changed = false;
     try {
-      // a folder that is a repository of its own shows as one unknown folder: it is none of the history's
+      // a folder that is a repository of its own shows as one unknown folder: it is none of the history's, and neither is what
+      // the hub leaves out
       for (const auto& l : split(git({"--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty", "--", under}), '\0'))
-        changed = changed || (!l.empty() && !(l.starts_with("??") && l.ends_with("/")));
+        changed = changed || (!l.empty() && !(l.starts_with("??") && (l.ends_with("/") || !left_out_(l.substr(3), false).empty())));
     } catch (const HubError&) {
       changed = false;  // Git can't tell: the failure as it is
     }

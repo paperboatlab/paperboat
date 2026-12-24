@@ -9,6 +9,7 @@
 // POSIX only for now.
 
 #include "../lib/posix.hpp"
+#include "../lib/text_util.hpp"
 
 #ifdef __APPLE__
 #include <libproc.h>
@@ -32,6 +33,7 @@
 #include <list>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -67,20 +69,19 @@ void log(const std::string& line) { std::cerr << "paperboatd: " << line << std::
 void run_cleaner(int in) {
   for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, SIG_IGN);  // a terminal's Ctrl-C must not take it too
   std::map<std::string, std::vector<std::string>> live;  // instance -> its remove command
-  std::string buf;
+  std::string buf, line;
   char chunk[4096];
   for (;;) {
     const ssize_t r = ::read(in, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
+    while (text::take_line(buf, line)) {
       try {
-        const json msg = json::parse(buf.substr(0, nl));
+        const json msg = json::parse(line);
         if (msg["op"] == "+") live[msg["name"]] = msg["cmd"].get<std::vector<std::string>>();
         else live.erase(msg["name"].get<std::string>());
       } catch (...) {
       }
-      buf.erase(0, nl + 1);
     }
   }
   for (const auto& [name, cmd] : live) {
@@ -170,6 +171,8 @@ long long now_s();
 
 struct PbrService {
   fs::path exe, socket;
+  fs::path control;                          // this daemon's control socket,
+  std::optional<posix::FileId> control_own;  // and the file it bound there
   std::atomic<bool> up{false};
   std::atomic<int> clients{0};
   std::atomic<pid_t> pid{-1};
@@ -191,6 +194,12 @@ bool may_retire(const Manager& m) {
   return false;
 }
 
+// Whether another paperboatd serves at this one's path (its folder went and came back): pbr.sock is its helper's then.
+bool path_taken() {
+  const auto there = posix::file_id(g_pbr.control.c_str());
+  return there && there != g_pbr.control_own;
+}
+
 pid_t spawn_pbr(int child_end) {
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
@@ -207,7 +216,10 @@ pid_t spawn_pbr(int child_end) {
   posix_spawnattr_setsigmask(&attr, &none);
   posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
   pid_t pid = -1;
-  const int r = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  const int r = [&] {
+    const posix::ForkTurn turn;
+    return ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+  }();
   posix_spawn_file_actions_destroy(&actions);
   posix_spawnattr_destroy(&attr);
   if (r != 0) errno = r;
@@ -240,6 +252,10 @@ void watch_pbr(const std::atomic<bool>& stopping) {
   int failures = 0;
   bool said_cannot = false;
   while (!stopping) {
+    if (path_taken()) {
+      log("pbr service: not started, as another paperboatd serves on " + g_pbr.control.string());
+      return;
+    }
     const long long started = now_s();
     int end = -1;
     const pid_t pid = start_helper(end);
@@ -258,7 +274,7 @@ void watch_pbr(const std::atomic<bool>& stopping) {
       ::kill(pid, SIGTERM);
     }
     // up once its socket is there; told how many connections it has open from then on
-    std::string buf;
+    std::string buf, line;
     char chunk[256];
     int status = 0;
     bool reaped = false;
@@ -275,9 +291,7 @@ void watch_pbr(const std::atomic<bool>& stopping) {
       if (n <= 0) break;
       if (!g_pbr.up && fs::exists(g_pbr.socket)) g_pbr.up = true;
       buf.append(chunk, static_cast<std::size_t>(n));
-      for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-        const std::string line = buf.substr(0, nl);
-        buf.erase(0, nl + 1);
+      while (text::take_line(buf, line)) {
         if (line.starts_with("clients ")) {
           g_pbr.clients = std::atoi(line.c_str() + 8);
           g_last_activity = now_s();
@@ -314,9 +328,11 @@ void watch_pbr(const std::atomic<bool>& stopping) {
   }
 }
 
-void start_pbr(const fs::path& control_socket, const std::atomic<bool>& stopping) {
+void start_pbr(const fs::path& control_socket, const std::optional<posix::FileId>& own, const std::atomic<bool>& stopping) {
   g_pbr.exe = paths::exe_dir() / "paperboat-pbr";
   g_pbr.socket = control_socket.parent_path() / "pbr.sock";
+  g_pbr.control = control_socket;
+  g_pbr.control_own = own;
   if (!fs::exists(g_pbr.exe)) {
     log("no paperboat-pbr beside paperboatd: no pbr service");
     return;
@@ -493,15 +509,13 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
 constexpr std::size_t kLongestLine = std::size_t{1} << 20;
 
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
-  std::string buf;
+  std::string buf, line;
   char chunk[16384];
   for (;;) {
     const ssize_t r = ::read(c->fd, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-      const std::string line = buf.substr(0, nl);
-      buf.erase(0, nl + 1);
+    while (text::take_line(buf, line)) {
       g_last_activity = now_s();
       json req;
       try {
@@ -720,6 +734,7 @@ int main(int argc, char** argv) {
   };
 
   const int listen_fd = listen_on(socket);
+  const auto own_socket = posix::file_id(socket.c_str());
   int wake[2];
   if (listen_fd < 0 || posix::pipe_cloexec(wake) != 0) {
     log("cannot listen on " + socket.string() + ": " + std::strerror(errno));
@@ -741,7 +756,7 @@ int main(int argc, char** argv) {
   });
   settling.detach();
 
-  start_pbr(socket, g_stop);
+  start_pbr(socket, own_socket, g_stop);
 
   std::thread signals([&] {
     int sig = 0;
@@ -816,7 +831,7 @@ int main(int argc, char** argv) {
     std::lock_guard lock(g_clients_mutex);
     for (const auto& c : g_clients) ::shutdown(c->fd, SHUT_RDWR);
   }
-  ::unlink(socket.c_str());
+  posix::unlink_own(socket.c_str(), own_socket);
   ::close(cleaner_fd);  // nothing left for it to remove; it exits
   ::waitpid(cleaner, nullptr, 0);
   ::close(listen_fd);

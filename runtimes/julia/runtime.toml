@@ -11,6 +11,9 @@ label    = "Julia"
 version  = "1.11.9"
 protocol = "paperboat-runtime/0"
 modes    = ["session", "station", "exec"]
+# what a search finds it by
+description = "Julia code in scripts, notes and stations."
+alias       = ["jl", "julialang", "kernel", "repl"]
 
 [image]
 ref    = "docker.io/library/julia:1.11.9-bookworm"  # until ghcr.io/paperboatlab/paperboat-runtime-julia (phase 1b)

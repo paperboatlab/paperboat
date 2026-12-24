@@ -61,7 +61,7 @@ struct OverviewStats {
 struct HubError : std::runtime_error {
   int code;
   json extra;  // what --json adds to {"error": …}: {"missing": true}, {"notHub": true}, {"problem": "…"}
-  std::string reason;  // of a write that failed (write_file): why, without the file's name
+  std::string reason;  // of a write that failed (write_file) or a hub.toml that can't be read (hub_text): why, without the file's name
   explicit HubError(const std::string& msg, int c = 1, json x = json::object()) : std::runtime_error(msg), code(c), extra(std::move(x)) {}
 };
 // A write that found no room: a history is still made without its lock, and a failed restore says so.
@@ -86,8 +86,9 @@ inline void write_whole(const fs::path& file, const std::string& text) { write_f
 
 // A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
 // folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
-// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). Held again by this
-// process, it is not waited for twice; where the disk has no room for it, the work goes on without.
+// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). A dead one is removed only
+// under a second lock, `<dir>.free`, by Malachite as well. Held again by this process, it is not waited for twice; where the
+// disk has no room for it, the work goes on without.
 class DirLock {
  public:
   explicit DirLock(const fs::path& dir);
@@ -129,6 +130,11 @@ std::string dump_json(const json& j, int indent = 2);
 // This machine's name in the files only it writes (its log, its history bundle).
 std::string machine_name();
 
+// The text of the hub.toml in `root`, in three answers (paperboat#751): the text; nothing, when it isn't there (`root` is no hub);
+// a HubError naming the file and why, when it is there and can't be read or is empty (a drive that hasn't loaded it yet). A
+// folder with such a file is never "no hub", and nothing is written over it.
+std::optional<std::string> hub_text(const fs::path& root);
+
 // Whether `id` is what a hub's id is: letters, digits, `_` and `-`, up to 64. It becomes a folder under <home>/hubs/ and a Git directory.
 bool valid_hub_id(const std::string& id);
 
@@ -145,8 +151,21 @@ std::string example_above(const fs::path& folder);
 // 5. others : all remaining visible files
 std::string classify_category(const std::string& posix_rel);
 
-// Git-style ignore pattern matcher (matches Malachite's ignoreTest rules).
-bool is_ignored(const std::string& patterns, const std::string& posix_rel, bool is_dir = false);
+// Whether a hub's disk takes `A` and `a` for one name, as a Mac's does: its settings are there by another name, too. Git finds it out
+// the same way.
+bool folds(const fs::path& root);
+// Those of the hub's `files` that have another name by now on such a disk (`tank.md`, renamed `Tank.md`; or a folder one is in), which
+// still finds them by the old one.
+std::vector<std::string> other_case(const fs::path& root, const std::vector<std::string>& files);
+// What leaves a path out by a hub's `ignore` (Git-style patterns, Malachite's ignoreTest rules): the highest folder above it that is
+// left out, or the path itself; "" when nothing does. The patterns are read once, for any number of paths. `folding`: in either case.
+std::function<std::string(const std::string& posix_rel, bool is_dir)> left_out(const std::string& patterns, bool folding);
+// What of a hub's `ignore` Git is given for the history (info/exclude), as Malachite's gitIgnore says it. Git leaves nothing out by it
+// that `left_out` doesn't, or a file would have no versions and nothing would say so; what it misses, the history names to it. Git's
+// `?` is a byte: here a character of one byte. `[` and `\` are letters in `ignore`. What a `!` with a `?` or `**` takes back can't be
+// said by bytes, so nothing before it is given; nor, where the disk is `folding`, what one with an accent does: Git has `A` and `a`
+// as one there, but not `É` and `é`.
+std::vector<std::string> git_ignore(const std::string& patterns, bool folding);
 
 // Cloud sync client detection from folder path.
 std::string place_of(const std::string& path);

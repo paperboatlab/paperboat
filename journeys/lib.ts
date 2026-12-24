@@ -147,6 +147,14 @@ export async function shot(page: Page, info: TestInfo, name = 'end') {
     await info.attach(name, {path, contentType: 'image/png'});
 }
 
+/** What a window's bell says, a line per message: a toast that told why is gone when the picture of a failure is taken. */
+async function bell(page: Page) {
+  await page.keyboard.press('Escape'); // a menu or a dialog that is open takes the click
+  await page.getByRole('button', {name: /^Notifications/}).click({timeout: 5_000});
+  const notes = await page.locator('.popover.notifications li').allInnerTexts();
+  return notes.map(n => n.replace(/\s*\n\s*/g, ' · ')).join('\n');
+}
+
 export const label = (app: App) => app[0].toUpperCase() + app.slice(1);
 
 /** The Launcher's own window. */
@@ -418,8 +426,13 @@ export const test = base.extend<{open: (app: App) => Promise<Page>}, Fixtures>({
       return page;
     });
     if (info.status !== info.expectedStatus)
-      // every window as it was, for the report
-      for (const [i, w] of launcher.windows().entries()) await shot(w, info, `failed-${i}`);
+      // every window as it was, and what its bell says, for the report and the log
+      for (const [i, w] of launcher.windows().entries()) {
+        await shot(w, info, `failed-${i}`);
+        const said = await bell(w).catch(() => '');
+        if (said) console.log(`${await w.title()}, its messages:\n${said}`);
+        if (said) await info.attach(`messages-${i}`, {body: said, contentType: 'text/plain'});
+      }
     // the Launcher stops a window's session as it closes (detached): wait for that, or its late stop ends the next
     // server on the same port (paperboat#99)
     const ports = launcher

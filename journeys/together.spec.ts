@@ -235,6 +235,8 @@ direct('Julix → Simplicial by a .psf, the hub tree, Alt Left back to Julix, Al
   await page.keyboard.press('Alt+ArrowLeft');
   await expect(page).toHaveTitle(/Julix/, {timeout: 60_000});
   await expect(page.getByRole('treeitem', {name: /^fit\.jl/})).toBeVisible({timeout: 60_000});
+  // its card has landed: a switch that begins before stops with an error in the apps published so far (paperboat-ui#658)
+  await expect(page.locator('.morph')).toHaveCount(0);
   await shot(page, info, 'back');
 
   // Alt A: Simplicial runs on this folder; choosing it takes the window there
