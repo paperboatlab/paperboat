@@ -156,7 +156,11 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
       // had just made in its place: one at a time removes it, under a lock for that alone, and looks at it again first
       const DirLock one(dir.string() + ".free");
       std::error_code stuck;
-      if (stale_lock(dir, pid)) fs::remove_all(dir, stuck);
+      if (stale_lock(dir, pid)) {
+        // its own file first: a Mac's remove_all goes on after a file it can't remove, and says only that the folder isn't empty
+        fs::remove(dir / "pid", stuck);
+        if (!stuck) fs::remove_all(dir, stuck);
+      }
       if (disk_full(stuck.value())) return;
       // a command run as root left it, say: the next try would find the same, for ever
       if (stuck && stale_lock(dir, pid)) throw HubError("can't remove " + dir.string() + ": " + plain_errno(stuck.value()), 1);
