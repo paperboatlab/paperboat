@@ -415,6 +415,20 @@ args = "[<folder>] [--deep] [--kind <kind>] [--app <app>] [--source <path>] [--s
 desc = "The .pbr files in a folder, newest first"
 group = "Paperboat"
 
+[[command]]
+id = "pbr.export"
+name = "pbr export"
+args = "<file.pbr> [--as csv|mat|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]"
+desc = "A results file's signals as CSV, MAT or a smaller .pbr"
+group = "Paperboat"
+
+[[command]]
+id = "pbr.convert"
+name = "pbr convert"
+args = "<file.csv|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]"
+desc = "A CSV, or OpenModelica's or Dymola's results, as a .pbr results file"
+group = "Paperboat"
+
 # ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
 [[command]]
 id = "hub.list"

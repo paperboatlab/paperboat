@@ -105,7 +105,9 @@ export function switching(x: Windows) {
     // a hub of another computer closed: the app as it is on this one (its running window, else its Start page), and
     // where it isn't installed the window goes
     if (to.kind === 'none' && !local?.installed) return void w.close();
-    const hub = to.kind === 'local' ? ((await x.cli(['hub', 'list'])) as ListedHub[]).find(h => h.path === to.path) : undefined;
+    // the hub's name, for a new window's title only: `hub list` reads every file of every hub, so one that stays isn't made
+    // to wait for a second one
+    const hub = here && to.kind === 'local' ? ((await x.cli(['hub', 'list'])) as ListedHub[]).find(h => h.path === to.path) : undefined;
     let page = (await x.cli(['app', 'open', app, ...(to.kind === 'local' ? [to.path] : ['--start']), '--no-open'])) as Running;
     // a server taken off its folder inside the app (its Close hub, its Open recent) is still that folder's for the CLI:
     // one known to be, this window's own or one whose hub was closed here, is started there again

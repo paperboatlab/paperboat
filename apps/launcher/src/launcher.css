@@ -17,6 +17,10 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
    the keys ("icons"), then the wordmark ("bare"). The bell and the window keys stay */
 .win > .bar.launcher-bar { display: grid; grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr); align-items: center; gap: var(--space-3); }
 .launcher-logo { display: flex; padding: 10.4px 10.4px 10.4px 0; justify-self: start; }
+/* macOS keeps its lights at the bar's left, and the kit pads the whole bar for them (80px): here the logo's column holds
+   that room instead, so both ends have the same half and the pill stands in the window's middle, not in what is left */
+html[data-window="darwin"] .win > .bar.launcher-bar { padding-left: var(--space-3); }
+html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space-3)); }
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
 .launcher-hub-slot { justify-self: center; min-width: 0; max-width: 30vw; display: flex; align-items: center; justify-content: center; }  /* a long hub name ends in an ellipsis before it takes the keys' room */

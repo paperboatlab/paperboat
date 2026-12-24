@@ -1,4 +1,4 @@
-// `paperboat pbr inspect | check | kinds | edit | find` (docs/pbr/api.md): through paperboatd's pbr service when it
+// `paperboat pbr inspect | check | kinds | edit | find | export | convert` (docs/pbr/api.md): through paperboatd's pbr service when it
 // runs, else the same routes in this process, through the library alone (the plan's open question 7, settled: CI and
 // scripts need no daemon). Either way the answers are the routes', and --json prints them.
 #include "pbr.hpp"
@@ -6,9 +6,14 @@
 #include "paperboat/control.hpp"
 #include "service.hpp"
 
+#include "../pbr/internal.hpp"  // Sha256
+
 #include <httplib.h>
 
+#include <unistd.h>
+
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -73,6 +78,39 @@ class Client {
     return ask({.method = method, .route = route, .query = std::move(query), .headers = {{"paperboat-pbr", "0"}}, .body = body.dump()});
   }
 
+  // An export's bytes, handed to `sink` as they come and checked against the hash that follows them: a refusal, a
+  // stream cut short or a missing or wrong hash throws. Returns how many they were.
+  std::uint64_t fetch(const std::string& route, std::map<std::string, std::string> query, const pbrd::Write& sink) {
+    pbrd::Request request{.method = "GET", .route = route, .query = std::move(query)};
+    if (!root_.empty()) request.query["root"] = root_;
+    pbr::Sha256 hash;
+    std::uint64_t bytes = 0;
+    const pbrd::Write counted = [&](std::string_view s) {
+      hash.add(s);
+      bytes += s.size();
+      return sink(s);
+    };
+    std::string sent;
+    if (socket_) {
+      sent = receive(request, counted);
+    } else {
+      const pbrd::Response r = alone_.handle(request);
+      if (r.status != 200) refuse(route, r.body);
+      for (const auto& [k, v] : r.stream(counted))
+        if (k == "Paperboat-Hash") sent = v;
+    }
+    if (sent != "sha256:" + hash.hex()) throw std::runtime_error("the export did not arrive whole: its hash is missing or wrong");
+    return bytes;
+  }
+  // A file sent as the body, for POST import.
+  ojson upload(const std::string& route, std::map<std::string, std::string> query, std::string body, const std::string& type) {
+    return ask({.method = "POST",
+                .route = route,
+                .query = std::move(query),
+                .headers = {{"paperboat-pbr", "0"}, {"content-type", type}},
+                .body = std::move(body)});
+  }
+
   bool through_service() const { return socket_.has_value(); }
 
  private:
@@ -86,27 +124,64 @@ class Client {
     } catch (const ojson::exception&) {
       throw std::runtime_error("the pbr service's answer to " + route + " is not JSON");
     }
-    if (r.status != 200) {
-      const auto& e = j.contains("error") ? j["error"] : ojson::object();
-      throw std::runtime_error(e.value("message", "the pbr service refused " + route));
-    }
+    if (r.status != 200) refuse(route, j.dump());
     return j;
+  }
+
+  // An error's answer, in the service's own words.
+  [[noreturn]] static void refuse(const std::string& route, const std::string& body) {
+    const ojson j = ojson::parse(body, nullptr, false);
+    const ojson e = j.is_object() && j.contains("error") ? j["error"] : ojson::object();
+    throw std::runtime_error(e.value("message", "the pbr service refused " + route));
+  }
+
+  // GET through the socket, a 200 answer's body handed to `sink` as it comes: the hash that followed it, "" when none.
+  std::string receive(const pbrd::Request& r, const pbrd::Write& sink) {
+    httplib::Client http = over_socket();
+    int status = 0;
+    std::string refused;
+    const httplib::Result res = http.Get(
+        "/pbr/0/" + r.route, httplib::Params(r.query.begin(), r.query.end()), httplib::Headers{},
+        [&](const httplib::Response& head) {
+          status = head.status;
+          return true;
+        },
+        [&](const char* data, std::size_t n) {
+          if (status == 200) return sink({data, n});
+          refused.append(data, n);
+          return true;
+        });
+    if (!res) unanswered(res);
+    if (status != 200) refuse(r.route, refused);
+    return res->get_trailer_value("Paperboat-Hash");
+  }
+
+  httplib::Client over_socket() const {
+    httplib::Client http(*socket_);
+    http.set_address_family(AF_UNIX);
+    http.set_read_timeout(std::chrono::seconds(120));
+    return http;
+  }
+
+  [[noreturn]] void unanswered(const httplib::Result& res) const {
+    throw std::runtime_error("the pbr service on " + *socket_ + " didn't answer: " + httplib::to_string(res.error()));
   }
 
   pbrd::Response call(const pbrd::Request& r) {
     if (!socket_) return alone_.handle(r);
-    httplib::Client http(*socket_);
-    http.set_address_family(AF_UNIX);
-    http.set_read_timeout(std::chrono::seconds(120));
+    httplib::Client http = over_socket();
     httplib::Headers headers;
-    for (const auto& [k, v] : r.headers) headers.emplace(k, v);
+    std::string type = "application/json";
+    for (const auto& [k, v] : r.headers)
+      if (k == "content-type") type = v;
+      else headers.emplace(k, v);
     httplib::Params params(r.query.begin(), r.query.end());
     const std::string path = "/pbr/0/" + r.route, asked = path + "?" + httplib::detail::params_to_query_str(params);
     httplib::Result res = r.method == "GET"     ? http.Get(path, params, headers)
-                          : r.method == "POST"  ? http.Post(asked, headers, r.body, "application/json")
-                          : r.method == "PATCH" ? http.Patch(asked, headers, r.body, "application/json")
+                          : r.method == "POST"  ? http.Post(asked, headers, r.body, type)
+                          : r.method == "PATCH" ? http.Patch(asked, headers, r.body, type)
                                                 : http.Delete(path, headers);
-    if (!res) throw std::runtime_error("the pbr service on " + *socket_ + " didn't answer: " + httplib::to_string(res.error()));
+    if (!res) unanswered(res);
     pbrd::Response out;
     out.status = res->status;
     out.body = res->body;
@@ -309,13 +384,109 @@ void not_in_hub_folder(const std::string& file) {
     if (name == ".paperboat") throw std::runtime_error(file + " is in .paperboat/, where nothing is changed by hand");
 }
 
+// The deepest folder that holds both.
+fs::path common(const fs::path& a, const fs::path& b) {
+  fs::path out;
+  for (auto i = a.begin(), j = b.begin(); i != a.end() && j != b.end() && *i == *j; ++i, ++j) out /= *i;
+  return out;
+}
+
+std::string extension_of(const fs::path& file) {
+  std::string e = file.extension().string();
+  for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return e;
+}
+
+// Writes `file` whole or not at all: `fill` writes a part file beside it, which takes its name once that returns.
+void write_file(const fs::path& file, const std::function<void(std::ostream&)>& fill) {
+  const fs::path part = file.parent_path() / ("." + std::to_string(::getpid()) + ".export");
+  std::ofstream out(part, std::ios::binary | std::ios::trunc);
+  std::error_code ec;
+  try {
+    if (out) fill(out);
+    out.close();
+    if (out.good()) fs::rename(part, file, ec);
+    if (!out.good() || ec) throw std::runtime_error("cannot write " + file.string());
+  } catch (...) {
+    const bool full = !out.good();  // a write that failed stops the stream: that is what went wrong
+    fs::remove(part, ec);
+    if (full) throw std::runtime_error("cannot write " + file.string());
+    throw;
+  }
+}
+
+// GET export: written where --out says, or a CSV to the output.
+int export_file(Client& c, const std::string& path, const std::string& file, const Options& opt, bool json_out) {
+  const fs::path out = opt.contains("--out") ? fs::absolute(opt.at("--out")).lexically_normal() : fs::path();
+  std::string as = opt.contains("--as") ? opt.at("--as") : std::string();
+  if (as.empty() && !out.empty() && !extension_of(out).empty()) as = extension_of(out).substr(1);
+  if (as.empty()) as = "csv";
+  if (out.empty() && as != "csv") throw std::runtime_error("a ." + as + " is written to a file: name it with --out");
+  std::error_code ec;
+  if (!out.empty() && (out == fs::absolute(file).lexically_normal() || fs::equivalent(out, file, ec)))
+    throw std::runtime_error("an export is a new file: --out is not the file exported");
+  std::map<std::string, std::string> query = {{"path", path}, {"as", as}};
+  for (const auto& [flag, key] : {std::pair{"--signals", "signals"}, std::pair{"--from", "from"}, std::pair{"--to", "to"}})
+    if (opt.contains(flag)) query[key] = opt.at(flag);
+  if (as == "pbr") query["app"] = "paperboat";
+  auto into = [&](std::ostream& to) {
+    return c.fetch("export", query, [&to](std::string_view s) {
+      to.write(s.data(), static_cast<std::streamsize>(s.size()));
+      return to.good();
+    });
+  };
+  if (out.empty()) {
+    into(std::cout);
+    return 0;
+  }
+  std::uint64_t bytes = 0;
+  write_file(out, [&](std::ostream& to) { bytes = into(to); });
+  if (json_out) std::cout << ojson{{"path", out.string()}, {"bytes", bytes}}.dump(2) << "\n";
+  else std::cout << opt.at("--out") << ": " << bytes << " bytes\n";
+  return 0;
+}
+
+// POST import: a CSV or a dsres results file, sent as it is, made a .pbr beside it or where --out says.
+int convert(Client& c, const std::string& input, const Options& opt, bool json_out) {
+  const fs::path in = fs::absolute(input).lexically_normal();
+  const std::string extension = extension_of(in);
+  if (extension != ".csv" && extension != ".mat") throw std::runtime_error("convert takes a .csv or a .mat file");
+  std::error_code ec;
+  if (!fs::is_regular_file(in, ec)) throw std::runtime_error("cannot read " + input);
+  fs::path out = opt.contains("--out") ? fs::absolute(opt.at("--out")).lexically_normal() : fs::path(in).replace_extension(".pbr");
+  if (!opt.contains("--out") && fs::exists(fs::symlink_status(out, ec)))
+    throw std::runtime_error(out.filename().string() + " is there: name another with --out");
+  not_in_hub_folder(out.string());
+  const fs::path init = opt.contains("--init") ? fs::absolute(opt.at("--init")).lexically_normal() : fs::path();
+  if (!init.empty() && extension != ".mat") throw std::runtime_error("--init goes with a .mat file");
+  // the service writes and reads in one folder: the one that holds what is written and the _init.xml
+  const fs::path root = init.empty() ? out.parent_path() : common(out.parent_path(), init.parent_path());
+
+  std::ifstream file(in, std::ios::binary);
+  std::string bytes(std::istreambuf_iterator<char>(file), {});
+  if (!file.good() && !file.eof()) throw std::runtime_error("cannot read " + input);
+  std::map<std::string, std::string> query = {{"as", extension.substr(1)},
+                                              {"target", out.lexically_relative(root).generic_string()},
+                                              {"title", opt.contains("--title") ? opt.at("--title") : in.stem().string()},
+                                              {"app", "paperboat"}};
+  if (!init.empty()) query["init"] = init.lexically_relative(root).generic_string();
+  c.open_root(root, true);
+  const ojson head = c.upload("import", std::move(query), std::move(bytes),
+                              extension == ".csv" ? "text/csv" : "application/octet-stream");
+  if (json_out) std::cout << head.dump(2) << "\n";
+  else std::cout << (opt.contains("--out") ? opt.at("--out") : out.string()) << ": made of " << input << "\n";
+  return 0;
+}
+
 }  // namespace
 
 int run(const std::string& sub, const std::vector<std::string>& args, const Options& opt, bool json_out,
         const fs::path& control_socket) {
   const std::string first = args.empty() ? std::string() : args[0];
   if (sub == "edit") not_in_hub_folder(first);
+  if (sub == "export" && opt.contains("--out")) not_in_hub_folder(opt.at("--out"));
   Client c(control_socket);
+  if (sub == "convert") return convert(c, first, opt, json_out);
   if (sub == "kinds") return kinds(c, json_out);
   if (sub == "find") {
     // the folder listed, as this one's when it is beneath it
@@ -334,6 +505,7 @@ int run(const std::string& sub, const std::vector<std::string>& args, const Opti
   c.open_root(root, sub == "edit");
   if (sub == "edit") return edit(c, path, opt, args.size() > 1 ? args[1] : std::string(), json_out);
   if (sub == "inspect") return inspect(c, path, json_out);
+  if (sub == "export") return export_file(c, path, first, opt, json_out);
   return check(c, path, json_out);
 }
 

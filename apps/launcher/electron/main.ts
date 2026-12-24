@@ -355,8 +355,13 @@ function window(
     });
   }
   if (opts.app) {
-    // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it
+    // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it. A close that comes while
+    // the person is asked (the window manager's, a quit) is turned down: let through, it closes the window whatever the
+    // answer, Keep open too (#711)
+    let asking = false;
+    w.on('close', e => asking && e.preventDefault());
     w.webContents.on('will-prevent-unload', e => {
+      asking = true;
       const close =
         dialog.showMessageBoxSync(w, {
           type: 'question',
@@ -366,6 +371,7 @@ function window(
           message: `${opts.title} is still working`,
           detail: "Closing now stops it; what it is doing or hasn't saved is lost.",
         }) === 1;
+      asking = false;
       if (close) e.preventDefault();
       else switches.keep(w);
     });

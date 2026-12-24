@@ -441,7 +441,7 @@ function AppCard({
               {more && <span className="more">· {more}</span>}
             </dd>
           </>
-        ) : (
+        ) : absent ? null : ( // the tag says "no release yet", once
           <>
             <dt>Version</dt>
             <dd>
@@ -450,8 +450,6 @@ function AppCard({
                   <span className="mono">{linked ? 'your checkout' : a.installed.version}</span>
                   {offer && <span className="newer mono"> → {shortVersion(offer)}</span>}
                 </>
-              ) : absent ? (
-                <span className="muted">no release yet</span>
               ) : noBuild ? (
                 <span className="muted">no build for {platform} yet</span>
               ) : (

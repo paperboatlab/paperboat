@@ -164,3 +164,55 @@ TEST_CASE("an entry in packages/<name>/<version>/paperboat-package.toml reads, w
   REQUIRE(i.warnings.size() == 1);
   CHECK_THAT(i.warnings[0], ContainsSubstring("says optimization 0.2.3"));
 }
+
+TEST_CASE("packages-2/ is read beside packages/: one list of a name's versions, packages-2's for a version in both (P9)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.2.0");
+  t.package("control", "0.3.0");
+  fs::create_directories(t.root / "packages-2/control");
+  fs::rename(t.root / "packages/control/0.3.0.toml", t.root / "packages-2/control/0.3.0.toml");
+  t.put("packages-2/control/0.3.0/app.toml", "name = \"control\"\n");
+  t.package("optimization", "0.1.1");
+  Index i = load_index(t.root);
+  CHECK(i.warnings.empty());
+  REQUIRE(i.entries.size() == 3);
+  CHECK(i.newest("control", "")->version == "0.3.0");
+  CHECK(i.entries[1].file == t.root / "packages-2/control/0.3.0.toml");
+  CHECK(i.entries[1].app_toml == t.root / "packages-2/control/0.3.0/app.toml");
+
+  t.package("control", "0.3.0");  // in both, a fault of the index: packages-2/'s, with nothing said
+  i = load_index(t.root, "control");
+  CHECK(i.warnings.empty());
+  REQUIRE(i.entries.size() == 2);
+  CHECK(i.entries[1].file == t.root / "packages-2/control/0.3.0.toml");
+
+  // links are never followed there either
+  fs::create_symlink(t.root / "packages/optimization", t.root / "packages-2/linked");
+  i = load_index(t.root);
+  REQUIRE(i.warnings.size() == 1);
+  CHECK_THAT(i.warnings[0], ContainsSubstring("packages-2/linked is a link"));
+  fs::remove_all(t.root / "packages-2");
+  fs::create_directory_symlink(t.root / "packages", t.root / "packages-2");
+  CHECK_THROWS_WITH(load_index(t.root), ContainsSubstring("is a link"));
+}
+
+TEST_CASE("an entry of a later format is passed over without a warning, and kept count of (P9)", "[index]") {
+  TempIndex t;
+  t.package("control", "0.3.0");
+  t.put("packages-2/later/2.0.0/paperboat-package.toml", "paperboat-package = 2\n[shape]\nof = \"another\"\n");
+  t.put("packages/control/0.4.0.toml", "paperboat-package = 3\n");
+  Index i = load_index(t.root);
+  CHECK(i.warnings.empty());
+  REQUIRE(i.entries.size() == 1);
+  CHECK(i.newest("control", "")->version == "0.3.0");
+  REQUIRE(i.newer.size() == 2);
+  CHECK(i.newer[0].package == "control");
+  CHECK(i.newer[1].package == "later");
+
+  // one that doesn't read, or whose number isn't a later one, is still said
+  t.put("packages-2/broken/1.0.0.toml", "paperboat-package = \n");
+  t.put("packages-2/zero/1.0.0.toml", "paperboat-package = 0\n");
+  i = load_index(t.root);
+  CHECK(i.warnings.size() == 2);
+  CHECK(i.newer.size() == 2);
+}

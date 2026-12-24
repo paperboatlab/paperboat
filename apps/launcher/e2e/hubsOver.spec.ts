@@ -55,9 +55,9 @@ function demoApp() {
   writeFileSync(join(start, 'index.html'), PAGE(''));
   writeFileSync(
     join(home, 'data', 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47450\n' +
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27450\n' +
       // listed, and not installed
-      '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "x/bench"\ndescription = "Bench app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47451\n',
+      '[[apps]]\nname = "bench"\nlabel = "Bench"\nrepo = "x/bench"\ndescription = "Bench app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27451\n',
   );
   // nothing is kept: one folder's server comes after another's on the same port
   writeFileSync(
