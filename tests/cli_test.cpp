@@ -4136,6 +4136,22 @@ TEST_CASE("removing a runtime's package takes out what its add brought, unless i
   CHECK(fs::exists(host / "Dep 4.0.0"));
   remove("Dep");
   CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
+
+  // one added since may use it: it stays for that one, whatever goes or is added again first, and goes with the last
+  add("Lib@4.0.0");
+  add("Other@1.0.0");
+  remove("Lib");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  add("Lib@4.2.0");  // brings its own
+  remove("Other");
+  CHECK(fs::exists(host / "Dep 4.0.0"));
+  add("Other@1.0.0");
+  add("Lib@4.3.0");  // Other may use what the 4.2.0 brought
+  remove("Lib");
+  CHECK_FALSE(fs::exists(host / "Dep 4.3.0"));
+  CHECK(fs::exists(host / "Dep 4.2.0"));
+  CHECK_THAT(remove("Other"), ContainsSubstring("removed Dep 4.2.0: it came with Other"));
+  CHECK_FALSE(fs::exists(host / "Dep 4.0.0"));
   CHECK(fs::exists(host / "Dep 4.1.0"));
   fs::remove_all(kHome);
 }

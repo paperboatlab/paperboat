@@ -4888,6 +4888,18 @@ std::vector<std::string> brought_of(const toml::table& r) {
   return out;
 }
 
+// What came with `gone`'s add goes on to the last one added of its kind since, which found it there and may use it: only
+// that one's going takes it out then. False when none was added since, or that one is what came.
+bool pass_on(std::vector<toml::table>& rows, const toml::table& gone, const std::string& entry) {
+  const std::string kind = gone["kind"].value_or(std::string());
+  const auto last = std::find_if(rows.rbegin(), rows.rend(), [&](const toml::table& r) { return r["kind"].value_or(std::string()) == kind; });
+  const std::string name = last == rows.rend() ? "" : (*last)["name"].value_or(std::string());
+  if (name.empty() || name == gone["name"].value_or(std::string()) || entry.starts_with(name + "@")) return false;
+  if (!last->contains("brought")) last->insert("brought", toml::array{});
+  if (std::ranges::count(brought_of(*last), entry) == 0) (*last)["brought"].as_array()->push_back(entry);
+  return true;
+}
+
 // Takes out what came with `gone`'s add, as that version of it goes. What another record names stays: one added since
 // (it "was there before") takes it over, so that removing it takes it out.
 void remove_brought(const Args& a, const std::string& runtime, const toml::table& gone, std::vector<toml::table>& rows) {
@@ -4906,7 +4918,8 @@ void remove_brought(const Args& a, const std::string& runtime, const toml::table
       if (r["there_before"].value_or(std::string()) == version) r.erase("there_before"), r.insert_or_assign("version", version);
       if (r["version"].value_or(std::string()) == version) held = true;
     }
-    if (held || std::ranges::none_of(listed, [&](const json& p) { return p["name"] == name && p["version"] == version; })) continue;
+    if (held || std::ranges::none_of(listed, [&](const json& p) { return p["name"] == name && p["version"] == version; }) ||
+        pass_on(rows, gone, entry)) continue;
     try {
       packages_quietly(a, "remove", {runtime, entry});
       std::cerr << "removed " << name << " " << version << ": it came with " << by << "\n";
@@ -5023,9 +5036,6 @@ int addon_add(Args& a) {
     // left that no record names. One that was there before stays.
     const auto rows = load_state();
     if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end()) {
-      // what the record it replaces had brought goes with this one: not now, as this version may use it too
-      for (const auto& e : brought_of(*old))
-        if (std::ranges::find(brought, e) == brought.end()) brought.push_back(e);
       const std::string was = (*old)["version"].value_or(std::string());
       if (!was.empty() && (*old)["there_before"].value_or(std::string()).empty()) {
         if (version.empty() && there_before == was) version = was, there_before.clear();
@@ -5167,6 +5177,10 @@ int addon_add(Args& a) {
     if (same_addon(r, kind, name) && !tag.empty() && r["source"].value_or(std::string()) == source)
       if (const std::string was = r["commit"].value_or(std::string()); !was.empty() && !commit.empty() && was != commit)
         std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
+  // what the record it replaces had brought goes with this one: not now, as this version may use it too
+  if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
+    for (const auto& e : brought_of(*old))
+      if (!pass_on(rows, *old, e) && std::ranges::find(brought, e) == brought.end()) brought.push_back(e);
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   // an app's own kind: the version of the app it went in for (QA of 0.6.0, NB4). Another version may not load it (a
