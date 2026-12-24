@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <condition_variable>
 #include <fstream>
 #include <iomanip>
@@ -1537,11 +1538,21 @@ std::vector<std::string> Manager::reap(const std::function<bool(const std::strin
     if (!availability(b->name()).ok) continue;
     for (auto& name : reap_engine(*b, daemon_alive)) removed.push_back(std::move(name));
   }
-  // Lease folders no live lease owns (a previous daemon's).
+  // Lease folders no live lease owns (a previous daemon's). One of another daemon that still runs (its socket's folder
+  // went, so this one was started) is in use: its job's results can be in it (#947).
+  const auto another_runs = [&](const std::string& lease) {  // "<its daemon's pid in hex>-<n>" (acquire)
+    int pid = 0;
+    const char* const end = lease.data() + lease.size();
+    const auto [at, bad] = std::from_chars(lease.data(), end, pid, 16);
+    if (bad != std::errc() || at == end || *at != '-') return false;
+    const std::string id = options_.daemon_id.substr(0, options_.daemon_id.rfind(':') + 1) + std::to_string(pid);
+    return id != options_.daemon_id && daemon_alive(id);
+  };
   std::error_code ec;
   for (const auto& dir : {options_.state / "leases", options_.ipc})
     for (const auto& e : fs::directory_iterator(dir, ec)) {
       const std::string id = e.path().filename().string();
+      if (another_runs(id)) continue;
       std::lock_guard lock(mutex_);
       if (leases_.contains(id)) continue;
       // a folder check's probes in the user's folders: never left there. Read only from the lease folders under the
