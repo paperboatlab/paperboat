@@ -1,7 +1,7 @@
 {
   "name": "@paperboat/cli",
   "private": true,
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "The terminal UI: `paperboat` on a terminal, a view of @paperboat/client in Ink",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -20,7 +20,7 @@
     "react": "^19.3.1"
   },
   "devDependencies": {
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#4f2de1941ee0d2382d656ee5c825d9593dbb26b9",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#feaff28cca46347162329065db6e4cb9c4146dfa",
     "@types/node": "^22.19.0",
     "@types/react": "^19.3.0",
     "esbuild": "^0.28.2",

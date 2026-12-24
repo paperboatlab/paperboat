@@ -93,6 +93,9 @@ class ProcessRunner {
   // runtime started for a run (a compiler, a simulator), not the runtime itself. Empty on Windows.
   // `keep`: names (as the process table has them) never listed.
   static std::vector<int> in_group_under(int pgid, const std::filesystem::path& folder, const std::vector<std::string>& keep = {});
+
+  // This user's processes of the program `name` that have `file` open. None on Windows.
+  static std::vector<int> with_open(const std::filesystem::path& file, std::string_view name);
 };
 
 #ifdef _WIN32
