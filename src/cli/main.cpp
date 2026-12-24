@@ -8938,6 +8938,10 @@ int package_index_search(Args& a) {
         hay += " " + x.name + " " + x.description;  // an example's name and line too (pb#296)
         for (const auto& p : x.provides) hay += " " + p;
         for (const auto& w : x.alias) hay += " " + w;
+        for (const auto& b : x.blocks) {
+          hay += " " + b.label + " " + b.description;
+          for (const auto& w : b.alias) hay += " " + w;
+        }
       }
       if (lower(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
@@ -9121,7 +9125,10 @@ json list_rows() {
       if (x.kind == "runtime") add("runtime:" + x.name, x.kind, x.name, {only ? m.label : "", x.description.empty() && only ? m.description : x.description, x.alias}, with(p.from, here, "", m.name));
       else if (is_example || (!only && x.kind != "app")) add(x.kind + ":" + own, x.kind, x.name, {"", x.description, x.alias}, with(p.from, here, x.app, m.name));
       if (x.kind == "toolkit")
-        for (const auto& block : x.provides) add("block:" + m.name + "/" + block, "block", block, {}, with(p.from, here, "", m.name));
+        for (const auto& block : x.provides) {
+          const auto w = std::ranges::find(x.blocks, block, &BlockWords::type);
+          add("block:" + m.name + "/" + block, "block", block, w == x.blocks.end() ? Said{} : Said{w->label, w->description, w->alias}, with(p.from, here, "", m.name));
+        }
     }
   }
   return rows;
@@ -9618,7 +9625,20 @@ int manifest_check(Args& a, const fs::path& file) {
     if (h == kinds.end() || (h->via != "app" && h->via != "runtime"))  // these two say it in a manifest of their own
       rows.push_back({"addon[" + std::to_string(i) + "].", x.name, !x.description.empty(), x.alias});
   }
-  if (!p.name.empty()) warn(file, word_warnings(rows, own));
+  std::vector<std::string> unsaid;  // the blocks that have no words at all, on one line for each toolkit
+  for (std::size_t i = 0; i < p.addons.size(); ++i) {
+    const Addon& x = p.addons[i];
+    if (x.kind != "toolkit") continue;  // whose blocks a search finds each by itself (list_rows)
+    const std::string at = "addon[" + std::to_string(i) + "].blocks";
+    std::string none;
+    for (const auto& block : x.provides) {
+      const auto w = std::ranges::find(x.blocks, block, &BlockWords::type);
+      if (w == x.blocks.end()) none += (none.empty() ? "" : ", ") + block;
+      else rows.push_back({at + "." + block + ".", w->label.empty() ? block : w->label, !w->description.empty(), w->alias});
+    }
+    if (!none.empty()) unsaid.push_back(at + ": missing: one sentence that says what it is for, of " + none + " (a Paperboat up to 0.15.0 refuses a manifest with [[addon.blocks]])");
+  }
+  if (!p.name.empty()) warn(file, word_warnings(rows, own)), warn(file, unsaid);
   for (std::size_t i = 0; i < p.addons.size(); ++i) {
     const Addon& x = p.addons[i];
     if (x.source.type != "path") continue;

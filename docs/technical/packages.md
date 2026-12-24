@@ -29,6 +29,12 @@ name     = "optimization"
 source   = { git = "https://github.com/paperboatlab/simplicial-toolkit-optimization.git", tag = "v0.1.1", commit = "4fb48b07af4a0797471ce548675a433bfa3111fd" }
 provides = ["lp", "nlp", "qp"]        # block types, modules, libraries: what files can ask for
 host     = ">=0.1.0"                  # the range of the declaring app's or runtime's version
+
+[[addon.blocks]]                      # optional: a block of `provides` in words, for the search
+type        = "qp"
+label       = "Quadratic program"
+description = "Solves a quadratic program at each step"
+alias       = ["optimiser", "mpc"]
 ```
 
 - **`[package]`**: `name` and `version` are required, and the rest are optional. `version` is strictly a version (`1.2.3`, `1.2.3-beta.1`), because it names folders.
@@ -40,6 +46,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
   - `kind` is matched against the kinds installed apps and runtimes declare, so a new app brings new kinds without a change to Paperboat.
 
   - `provides`: what the add-on provides (block types, modules, libraries).
+
+  - `blocks` (from Paperboat 0.16.0): the words of single blocks, each an `[[addon.blocks]]` table with the block's `type` as in `provides`, and its `label`, `description` and `alias`, with the limits of the add-on's own. `package search` matches them, and the search of every app has them (`paperboat list`, below). A block without them is found by its type. Words for a block that `provides` doesn't list, or a second table for one, don't count, and `package check` warns about them. A package that must still install in an older Paperboat leaves them out: up to 0.15.0 the key is refused.
 
   - `host`: a version range over the app or runtime that declares the kind.
 
@@ -430,7 +438,7 @@ A `runtime` add-on's `runtime.toml` (from its archive or repository, in its `sub
 
 An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<index>]` runs that release's own client over `tests/data/index-apps` (an app's package, its `<version>/app.toml`, `paperboat = ">=0.6.0"`, and an entry with a `plugin` in `<version>/paperboat-package.toml`) and over paperboat-index, in paperboat's CI and in the index's own. It must list every package and say nothing about the index: its own reader reads every entry it sees, and any warning fails the check, since every user of that release would see it on every command.
 
-`package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
+`package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, `provides`, or the words of its blocks have the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
 
 **The list.** `paperboat list --json` is what a search can find of all manifests, as one array: the apps and what they can do (their `[[actions]]` for the search), the packages and what they bring, the runtimes and the examples, installed or not. It reads what is installed and the copies of the indexes and of the examples that are here, however old, and never asks the network; `app list` and `package search` are what fetches an index again. Each thing is there once: an app or a runtime stands for the package it comes in, and a package that brings one thing is one row. What has no build for this computer has no row. Each row is short, plain text (the limits of `alias` and `description` above):
 
@@ -438,7 +446,7 @@ An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<i
 | --- | --- |
 | `id` | never changes: `app:solid`, `solid.extrude`, `runtime:julia`, `package:kit`; a thing of a package is `<kind>:<package>/<name>` (`toolkit:kit/arm`, `block:kit/kalman`, `example:kit/hello`) |
 | `kind` | `app`, `action`, `runtime`, `package`, `block` (what a toolkit `provides`), or the add-on's kind |
-| `label`, `description`, `alias` | what the manifest says; the name when it has no label |
+| `label`, `description`, `alias` | what the manifest says (a block's are in its `[[addon.blocks]]`); the name when it has no label |
 | `on` | what has to be picked for it, when something has to be |
 | `installed` | whether it is here; an add-on that waits for its app isn't |
 | `app`, `package` | the app it is of or opens in, and the package that brings it |
@@ -607,6 +615,7 @@ It reads the package's manifest, and the manifests of the apps and runtimes in i
 Its warnings are about the search, and so are those of `app check`. They never make the check fail:
 
 - a sentence that is missing (`description`), or other words that are (`alias`): of the package, of each thing in it when there is more than one, and of the runtimes, apps and actions in its folder;
+- a toolkit's blocks that have no words in `[[addon.blocks]]`, in one line, and what is missing of those that have some;
 - a word that doesn't count, because it is too long or isn't text;
 - a word that is the name of something else: another row of the same manifest, or an app, an action, a runtime or a package that this Paperboat knows. Who types it looks for that.
 

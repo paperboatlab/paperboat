@@ -228,7 +228,7 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
       const std::string a = "addon[" + std::to_string(i) + "].";
       const auto* at_i = arr->get(i)->as_table();
       if (!at_i) r.fail(a.substr(0, a.size() - 1), "must be a table");
-      r.note(*at_i, a, {"kind", "name", "source", "provides", "host", "optional", "edition", "description", "alias", "app", "plugin"}, p.unknown);
+      r.note(*at_i, a, {"kind", "name", "source", "provides", "blocks", "host", "optional", "edition", "description", "alias", "app", "plugin"}, p.unknown);
       Addon x;
       x.kind = r.str(*at_i, a, "kind", true), x.name = r.str(*at_i, a, "name", true);
       r.match(x.kind, kAddonName, a + "kind", "a kind (letters, digits, . _ -)");
@@ -261,6 +261,24 @@ PackageManifest parse_package(std::string_view text, const fs::path& source) {
         x.source = x.built_here ? *it : x.sources.front();
       }
       x.provides = r.strings(*at_i, a, "provides");
+      if (const auto* listed = at_i->get("blocks")) {
+        const auto* blocks = listed->as_array();
+        if (!blocks) r.fail(a + "blocks", "must be a list of [[addon.blocks]] tables");
+        for (std::size_t k = 0; k < blocks->size(); ++k) {
+          const std::string block = a + "blocks[" + std::to_string(k) + "]", bat = block + ".";
+          const auto* said = blocks->get(k)->as_table();
+          if (!said) r.fail(block, "must be a table");
+          r.note(*said, bat, {"type", "label", "description", "alias"}, p.unknown);
+          BlockWords w;
+          w.type = r.str(*said, bat, "type", true);
+          w.label = sentence(r.str(*said, bat, "label", false), bat + "label", p.odd);
+          w.description = sentence(r.str(*said, bat, "description", false), bat + "description", p.odd);
+          w.alias = aliases(r.strings(*said, bat, "alias"), bat + "alias", p.odd);
+          if (std::ranges::find(x.provides, w.type) == x.provides.end()) p.odd.push_back(bat + "type: '" + w.type + "' isn't in this add-on's provides: it doesn't count");
+          else if (std::ranges::find(x.blocks, w.type, &BlockWords::type) != x.blocks.end()) p.odd.push_back(bat + "type: '" + w.type + "' has its words already: it doesn't count");
+          else x.blocks.push_back(std::move(w));
+        }
+      }
       x.host = r.str(*at_i, a, "host", false);
       if (!valid_range(x.host)) r.fail(a + "host", "'" + x.host + "' isn't a version range");
       if (const auto* o = at_i->get("optional")) {
@@ -351,6 +369,7 @@ nlohmann::json to_json(const PackageManifest& p) {
       for (const auto& s : a.sources) addons.back()["sources"].push_back(source_json(s));
     }
     if (!a.built_here) addons.back()["built_here"] = false;
+    for (const auto& w : a.blocks) addons.back()["blocks"].push_back({{"type", w.type}, {"label", w.label}, {"description", w.description}, {"alias", w.alias}});
     if (!a.plugin.url.empty()) addons.back()["plugin"] = {{"url", a.plugin.url}, {"sha256", a.plugin.sha256}};
   }
   return {{"format", p.format}, {"name", p.name}, {"version", p.version}, {"label", p.label}, {"description", p.description}, {"alias", p.alias}, {"license", p.license}, {"publisher", p.publisher}, {"repo", p.repo}, {"paperboat", p.paperboat}, {"icon", p.icon}, {"dependencies", p.dependencies}, {"paid", p.paid()}, {"entitlement", p.entitlement}, {"editions", p.editions}, {"addons", addons}};

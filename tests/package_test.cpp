@@ -149,6 +149,34 @@ TEST_CASE("package: other words for it and for each add-on, plain text and short
   fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nalias = \"tracking\"\n" + kGit), "addon[0].alias: must be a list of strings");
 }
 
+TEST_CASE("package: the words of a block, beside the list of an add-on's blocks", "[package]") {
+  const std::string toolkit = "kind = \"toolkit\"\nname = \"x\"\nprovides = [\"kalman\", \"pid\"]\n" + kGit + "\n";
+  const auto block = [](const std::string& rest) { return "[[addon.blocks]]\n" + rest; };
+  const PackageManifest p = parse_package(with_addon(toolkit + block("type = \"kalman\"\nlabel = \"Kalman filter\"\ndescription = \"Estimates a state.\"\nalias = [\"observer\", \"<b>" + std::string(25, 'x') + "\"]\ncolour = \"red\"\n") +
+                                                     block("type = \"kalman\"\nlabel = \"Again\"\n") + block("type = \"lqr\"\nlabel = \"Of another one\"\n")));
+  REQUIRE(p.addons.size() == 1);
+  REQUIRE(p.addons[0].blocks.size() == 1);  // its first words, and only of a block it provides
+  CHECK(p.addons[0].blocks[0].type == "kalman");
+  CHECK(p.addons[0].blocks[0].label == "Kalman filter");
+  CHECK(p.addons[0].blocks[0].description == "Estimates a state.");
+  CHECK(p.addons[0].blocks[0].alias == std::vector<std::string>{"observer"});
+  CHECK(p.unknown == std::vector<std::string>{"addon[0].blocks[0].colour"});
+  REQUIRE(p.odd.size() == 3);
+  CHECK_THAT(p.odd[0], ContainsSubstring("addon[0].blocks[0].alias: '<b>") && ContainsSubstring("longer than 24 characters"));
+  CHECK(p.odd[1] == "addon[0].blocks[1].type: 'kalman' has its words already: it doesn't count");
+  CHECK(p.odd[2] == "addon[0].blocks[2].type: 'lqr' isn't in this add-on's provides: it doesn't count");
+  const nlohmann::json said = to_json(p)["addons"][0];
+  REQUIRE(said["blocks"].size() == 1);
+  CHECK(said["blocks"][0]["type"] == "kalman");
+  CHECK(said["blocks"][0]["alias"] == nlohmann::json::array({"observer"}));
+  CHECK_FALSE(to_json(parse_package(with_addon(toolkit)))["addons"][0].contains("blocks"));
+
+  fails(with_addon(toolkit + "blocks = [\"kalman\"]\n"), "addon[0].blocks[0]: must be a table");
+  fails(with_addon(toolkit + "blocks = \"kalman\"\n"), "addon[0].blocks: must be a list");
+  fails(with_addon(toolkit + block("label = \"Kalman filter\"\n")), "addon[0].blocks[0].type: missing");
+  fails(with_addon(toolkit + block("type = \"kalman\"\nalias = \"observer\"\n")), "addon[0].blocks[0].alias: must be a list of strings");
+}
+
 TEST_CASE("package: a key a newer Paperboat added is passed over, and noted", "[package]") {
   const PackageManifest p = parse_package("summary = \"x\"\n" + with_addon("kind = \"toolkit\"\nname = \"x\"\ncolours = [\"y\"]\n" + kGit, "keywords = [\"z\"]\n"));
   CHECK(p.unknown == std::vector<std::string>{"summary", "package.keywords", "addon[0].colours"});

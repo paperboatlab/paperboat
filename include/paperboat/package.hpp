@@ -50,6 +50,14 @@ struct AddonPlugin {
   std::string url, sha256;  // https, and its SHA-256 (64 lowercase hex)
 };
 
+// What one block of an add-on is, in words, for a search ([[addon.blocks]]): plain text within the limits of sentence() and
+// aliases() (manifest.hpp).
+struct BlockWords {
+  std::string type;  // one of the add-on's `provides`
+  std::string label, description;
+  std::vector<std::string> alias;
+};
+
 struct Addon {
   std::string kind;  // matched against what installed apps and runtimes declare (pb#254)
   std::string name;
@@ -57,6 +65,7 @@ struct Addon {
   std::vector<AddonSource> sources;   // every source listed: `source = [{ url, sha256, platforms }, …]` (pb#415)
   bool built_here = true;             // whether one of them serves this machine
   std::vector<std::string> provides;  // symbols in the kind's namespace: block types, modules, libraries
+  std::vector<BlockWords> blocks;     // the words of those that are blocks, each once
   std::string host;                   // a range over the declaring app's or runtime's version
   bool optional = false;              // its failure doesn't fail the package
   std::string edition;                // installed only with an entitlement covering it (pb#262)
