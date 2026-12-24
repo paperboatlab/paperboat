@@ -4672,9 +4672,9 @@ std::pair<std::string, std::string> git_tag(const std::string& s) {
 }
 
 // The library's fetch (paperboat/fetch.hpp), its errors as the CLI's.
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "") {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "") {
   try {
-    return paperboat::fetch_git(url, tag, dir, pin);
+    return paperboat::fetch_git(url, tag, dir, pin, only);
   } catch (const FetchError& e) {
     throw Failure(e.what(), e.code);
   }
@@ -6672,7 +6672,8 @@ std::pair<std::string, std::string> package_git_addon(const PackageManifest& p, 
   std::error_code ec;
   if (fs::is_directory(kept, ec)) return {kept.string(), x.source.commit};  // kept by an earlier install of this version at this commit: no fetch
   stage = paths::home() / "cache" / "addons" / ("pkg-" + x.kind + "-" + flat_name(x.name));
-  const std::string pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit);
+  // an example is its folder alone, and its repository may hold a hundred of them
+  const std::string pin = fetch_git(x.source.git, x.source.tag, stage, x.source.commit, example_kinds().contains(x.kind) ? x.source.subdir : "");
   fs::create_directories(kept.parent_path());
   fs::copy(stage, kept, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   fs::remove_all(kept / ".git", ec);
@@ -8288,7 +8289,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
       } else if (get("type") == "git") {
         if (!h.runtime.empty() && h.make.empty()) throw say("paperboat.msg.runtime-takes-no-folder", {{"runtime", h.runtime}}, 2);  // a subdir
         addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
-        pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"));
+        pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"), example_kinds().contains(kind) ? get("subdir") : "");
         src = in_subdir(addon_stage.p.string(), get("subdir"));
         recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
       } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again

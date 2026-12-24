@@ -33,6 +33,7 @@ import {
   withRecentHub,
   type RecentHubEntry,
 } from '../src/index.ts';
+import {hubIgnoreTest} from '../src/stations-fs.ts';
 
 function makeTempHub(t: import('node:test').TestContext, id = 'lab-1', extraToml = '') {
   const dir = mkdtempSync(join(tmpdir(), 'pb-hub-test-'));
@@ -426,4 +427,11 @@ test('readHubMeta: a hub.toml that says nothing of keep and ignore has the defau
   mkdirSync(join(bad, HUB_META_DIR), {recursive: true});
   writeFileSync(join(bad, HUB_META_DIR, HUB_TOML_NAME), 'id = "../../x"\nname = "Bad"\n');
   assert.equal(readHubMeta(bad), null);
+});
+
+test('hubIgnoreTest leaves out what tests/data/hub-ignore.json says, as the CLI and Malachite do', () => {
+  const {cases} = JSON.parse(readFileSync(new URL('../../../tests/data/hub-ignore.json', import.meta.url), 'utf8')) as {
+    cases: {why: string; patterns: string; path: string; leftOut: boolean}[];
+  };
+  for (const c of cases) assert.equal(hubIgnoreTest(c.patterns)(c.path), c.leftOut, `${c.why}: ${c.patterns} · ${c.path}`);
 });
