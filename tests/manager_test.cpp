@@ -507,7 +507,9 @@ TEST_CASE("a program podman didn't find on paperboatd's PATH is said, with what 
   std::vector<json> events;
   Manager manager(std::move(c), std::move(b), o, [&](const json& e) { events.push_back(e); });
   const std::string sentence = "paperboatd didn't find pasta on its PATH: run `paperboat daemon stop`, then try again";
-  CHECK_THROWS_WITH(manager.acquire({.runtime = "julia"}, 1), sentence);
+  AcquireRequest req;
+  req.runtime = "julia";
+  CHECK_THROWS_WITH(manager.acquire(req, 1), sentence);
   CHECK(std::ranges::any_of(events, [&](const json& e) { return e["event"] == "runtime.failed" && e["error"] == sentence; }));
   CHECK(manager.empty());
   fs::remove_all(dir);
