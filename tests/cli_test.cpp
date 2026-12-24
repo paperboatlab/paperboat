@@ -9237,6 +9237,59 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
   CHECK_FALSE(after[0].contains("notHub"));
 }
 
+TEST_CASE("a hub whose hub.toml can't be read, or is empty, is no plain folder: every verb says why and writes nothing (#751)", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  HubFx h = make_hub("unread");
+  h.dir = fs::canonical(h.dir);  // as the commands name it: a Mac's folder for temporary files is reached through a link
+  const fs::path file = h.dir / ".paperboat" / "hub.toml";
+  const std::string text = slurp(file);
+  struct How {
+    const char *what, *why;
+    std::function<void()> spoil;
+  };
+  std::vector<How> all = {{"empty", "the file is empty", [&] { std::ofstream(file, std::ios::trunc) << "\n"; }}};
+  if (::getuid() != 0) {  // nothing is closed to root
+    all.push_back({"no access", "permission is denied", [&] { fs::permissions(file, fs::perms::none); }});
+    all.push_back({"no access to .paperboat", "permission is denied", [&] { fs::permissions(file.parent_path(), fs::perms::none); }});
+  }
+  for (const auto& how : all) {
+    INFO(how.what);
+    const std::string list_was = slurp(kHome / "hubs.toml");
+    how.spoil();
+    const json l = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+    REQUIRE(l.size() == 1);
+    CHECK(l[0]["missing"] == true);
+    CHECK_FALSE(l[0].contains("notHub"));
+    CHECK(l[0].value("problem", "") == "can't read " + file.string() + ": " + how.why);
+
+    const std::string dir = h.dir.string();
+    for (const auto& args : std::vector<std::vector<std::string>>{{"hub", "show", h.id},
+                                                                  {"hub", "show", dir},
+                                                                  {"hub", "add", dir},
+                                                                  {"hub", "new", "Another", "--in", dir},
+                                                                  {"hub", "config", h.id, "keep", "90d"},
+                                                                  {"hub", "rename", h.id, "Another"},
+                                                                  {"hub", "history", h.id},
+                                                                  {"package", "check", dir}}) {
+      const auto r = cli(args);
+      INFO(args[0] << " " << args[1] << ": " << r.stdout_text << r.stderr_text);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stderr_text, ContainsSubstring(file.string()));
+      CHECK_THAT(r.stderr_text, ContainsSubstring(how.why));
+      CHECK_THAT(r.stderr_text, !ContainsSubstring("a hub"));  // neither "is not a hub" nor "is a hub already"
+    }
+
+    if (::getuid() != 0) {
+      fs::permissions(file.parent_path(), fs::perms::owner_all);
+      fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    }
+    CHECK(slurp(file) == (std::string(how.what) == "empty" ? "\n" : text));  // nothing written over it
+    CHECK(slurp(kHome / "hubs.toml") == list_was);
+    std::ofstream(file, std::ios::trunc) << text;
+    CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["id"] == h.id);  // readable again: the hub as it was
+  }
+}
+
 TEST_CASE("a hub id that isn't one never reaches a path or Git", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const fs::path dir = kHome / "hub-safe-badid";
