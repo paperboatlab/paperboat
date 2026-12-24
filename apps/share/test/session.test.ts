@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {createHash, randomBytes} from 'node:crypto';
@@ -63,6 +64,11 @@ async function start(
           return;
         }
         if (req.url === '/stream' || req.url === '/cut') {
+          // as the pbr service answers a HEAD of a data route: it says the trailer, and chunks that don't come
+          if (req.method === 'HEAD') {
+            req.socket.end('HTTP/1.1 200 OK\r\nETag: "sha256:1"\r\nTrailer: Paperboat-Hash\r\nTransfer-Encoding: chunked\r\n\r\n');
+            return;
+          }
           // as a pbr data route: a tag up front, the hash of what was sent after it
           res.writeHead(200, {etag: '"sha256:1"', trailer: 'Paperboat-Hash'});
           res.write('rows', () => {
@@ -1138,8 +1144,7 @@ test('a pbr write and its answer pass the gateway: If-Match, Paperboat-Pbr, the 
           res.setEncoding('utf8').on('data', part => {
             body += part;
           });
-          const done = () =>
-            resolve({etag: res.headers.etag, body, hash: res.trailers['paperboat-hash'], whole: res.complete});
+          const done = () => resolve({etag: res.headers.etag, body, hash: res.trailers['paperboat-hash'], whole: res.complete});
           res.on('end', done).on('error', done).on('close', done);
         })
         .on('error', reject);
@@ -1147,4 +1152,18 @@ test('a pbr write and its answer pass the gateway: If-Match, Paperboat-Pbr, the 
   assert.deepEqual(await get('/malachite/stream'), {etag: '"sha256:1"', body: 'rows', hash: 'sha256:2', whole: true});
   const cut = await get('/malachite/cut');
   assert.deepEqual([cut.hash, cut.whole], [undefined, false]);
+
+  // no trailer can follow these, and saying one there threw where nothing catches it: the share ended for everybody
+  for (const line of ['HEAD /malachite/stream HTTP/1.1', 'GET /malachite/stream HTTP/1.0']) {
+    const socket = net.connect(Number(new URL(base).port), '127.0.0.1');
+    let answer = '';
+    socket.on('data', part => (answer += part));
+    socket.write(
+      `${line.replace(' /', ' ' + new URL(base).pathname + '/')}\r\nHost: ${new URL(base).host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`,
+    );
+    await once(socket, 'close');
+    assert.match(answer, /^HTTP\/1\.1 200 OK\r\n[\s\S]*etag: "sha256:1"/i);
+    assert.doesNotMatch(answer, /trailer:/i);
+  }
+  assert.equal((await get('/malachite/stream')).whole, true);
 });
