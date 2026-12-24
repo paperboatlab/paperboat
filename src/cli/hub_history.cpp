@@ -8,6 +8,8 @@
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
 
+#include <httplib.h>
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -785,6 +787,28 @@ void History::drop_stopped(const std::string& id, const std::string& rel, long l
   }
 }
 
+namespace {
+
+// Who wrote what in a shared hub is known only to the Malachite that shares it, until it has made their versions: a version of this
+// program would put all of it under the hub's author, and then it stands there twice (malachite#687). Its server says where it is in
+// `sharing.json` (Malachite's server/sharing.ts: the two change together), and is asked for them. One that was killed, stands still or
+// can't make them holds nothing up.
+void versions_of_who_wrote(const std::string& hub_id, const fs::path& root) {
+  const json at = json::parse(read_whole(paths::home() / "hubs" / hub_id / "sharing.json"), nullptr, false);
+  if (!at.is_object()) return;
+  const json pid = at.value("pid", json()), port = at.value("port", json()), key = at.value("key", json()), shared = at.value("root", json());
+  std::error_code ec;
+  if (!pid.is_number_integer() || !port.is_number_integer() || !key.is_string() || !shared.is_string() || !ProcessRunner::is_alive(pid.get<int>()) ||
+      !fs::equivalent(shared.get<std::string>(), root, ec))  // a copy of the hub has its id too
+    return;
+  httplib::Client http("127.0.0.1", port.get<int>());
+  http.set_connection_timeout(std::chrono::seconds(5));
+  http.set_read_timeout(std::chrono::seconds(15));
+  (void)http.Post("/api/versions/checkpoint", httplib::Headers{{"x-paperboat-versions", key.get<std::string>()}});
+}
+
+}  // namespace
+
 std::string History::restore(const std::string& id, const std::string& rel_in) {
   if (!ok_) throw HubError("this hub keeps no versions", 2);
   static const std::regex ver("^[0-9a-f]{7,40}$");
@@ -798,6 +822,7 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
     if (known.code != 0) throw HubError("no version " + id, 2);  // before a version is made of what is there now
   }
   check_paths(id);  // before anything is written
+  versions_of_who_wrote(id_, root_);  // before the lock: the other program needs it
   DirLock lock(lock_dir_);
   json note = {{"id", id_}, {"name", name_}, {"root", root_.string()}, {"version", id}, {"path", rel}};
   UnderWay under_way(id_, "restore", note);
