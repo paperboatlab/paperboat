@@ -2834,6 +2834,55 @@ int app_open(Args& a) {
 // installed apps', the folder's own addons.toml, and the `hosts` of every app the registry and the indexes' copies know:
 // an app can use a kind another app, that isn't installed here, declares.
 std::set<std::string> known_kinds(const fs::path& folder);
+std::map<std::string, std::string> names_known(const std::set<std::string>& own);
+std::string as_typed(const std::string& name);
+
+// One thing a search finds: where its manifest says it, its name, and what helps to find it.
+struct Findable {
+  std::string at, name;
+  bool said = false;  // it has a sentence
+  std::vector<std::string> alias;
+};
+
+// What makes `rows` hard to find: a row without a sentence, one without other words, and a word that is another row's
+// name, of this manifest or of anything this Paperboat knows, which would stand beside it. Only advice: warnings.
+std::vector<std::string> word_warnings(const std::vector<Findable>& rows, const std::set<std::string>& own) {
+  std::vector<std::string> out;
+  const auto known = names_known(own);
+  for (const auto& r : rows) {
+    if (!r.said) out.push_back(r.at + "description: missing: one sentence that says what it is for");
+    if (r.alias.empty()) out.push_back(r.at + "alias: missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)");
+    for (const auto& w : r.alias) {
+      const std::string typed = as_typed(w);
+      if (typed == as_typed(r.name)) continue;
+      const auto mine = std::ranges::find_if(rows, [&](const Findable& x) { return &x != &r && as_typed(x.name) == typed; });
+      const auto it = known.find(typed);
+      if (mine != rows.end() || it != known.end()) out.push_back(r.at + "alias: '" + w + "' is the name of " + (mine != rows.end() ? "another one here, " + mine->name : it->second) + ": who types it looks for that");
+    }
+  }
+  return out;
+}
+
+// The same for an app.toml: the app, and each action that is offered in a search. First the words that don't count.
+std::vector<std::string> app_word_warnings(const toml::table& t) {
+  std::vector<std::string> odd;
+  const std::string name = t["name"].value_or(std::string());
+  std::vector<Findable> rows = {{"", t["label"].value_or(name), !t["description"].value_or(std::string()).empty(), aliases(strings_of(t.get("alias")), "alias", odd)}};
+  std::set<std::size_t> unread;
+  app_action_problems(t, "", &unread);
+  if (const auto* actions = t["actions"].as_array())
+    for (std::size_t i = 0; i < actions->size(); ++i) {
+      const auto* action = (*actions)[i].as_table();
+      if (!action || unread.contains(i)) continue;
+      const std::string at = "actions[" + std::to_string(i) + "].";
+      const json said = app_words_json(*action, at, odd);
+      const auto where = strings_of(action->get("where"));
+      if (!action->contains("where") || std::ranges::find(where, "search") != where.end())
+        rows.push_back({at, (*action)["label"].value_or(std::string()), !said["description"].get<std::string>().empty(), said["alias"].get<std::vector<std::string>>()});
+    }
+  std::ranges::copy(word_warnings(rows, {name}), std::back_inserter(odd));
+  return odd;
+}
 
 // What a check found: each problem and warning on its line, else that the manifest is good. Exit 1 with a problem.
 int say_checked(Args& a, const fs::path& file, const std::string& name, const std::vector<std::string>& problems, const std::vector<std::string>& warnings) {
@@ -2862,14 +2911,7 @@ int app_check(Args& a) {
   // a kind it uses that nobody declares: a typo (`julia-pakage`) hears nothing, ever. With no index read, only what is
   // here counts, so the kind may be an index app's: a warning then
   std::vector<std::string> warnings;
-  {  // the words that don't count: the app opens and is found without them
-    std::vector<std::string> odd;
-    aliases(strings_of(t.get("alias")), "alias", odd);
-    if (const auto* actions = t["actions"].as_array())
-      for (std::size_t i = 0; i < actions->size(); ++i)
-        if (const auto* action = (*actions)[i].as_table()) app_words_json(*action, "actions[" + std::to_string(i) + "].", odd);
-    for (const auto& w : odd) warnings.push_back(file.string() + ": " + w);
-  }
+  for (const auto& w : app_word_warnings(t)) warnings.push_back(file.string() + ": " + w);
   if (const auto* u = t["uses"].as_array(); u && problems.empty()) {
     const auto known = known_kinds(folder);
     for (const auto& x : *u)
@@ -9222,11 +9264,51 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
   return row;
 }
 
+// A name as a person types it: small letters, without the "…" of a menu.
+std::string as_typed(const std::string& name) {
+  const std::string s = lower_text(name);
+  return s.ends_with("…") ? s.substr(0, s.size() - 3) : s;
+}
+
+// What the search shows by name of what this Paperboat knows, but for `own` (what is checked is often installed too):
+// the apps with their actions, the runtimes and the packages of the indexes, as they were read last.
+std::map<std::string, std::string> names_known(const std::set<std::string>& own) {
+  std::map<std::string, std::string> out;
+  const auto add = [&](const std::string& name, const std::string& what) {
+    if (!name.empty()) out.emplace(as_typed(name), what);
+  };
+  try {
+    for (const auto& e : app_entries()) {
+      const std::string name = e["name"].value_or(std::string()), label = e["label"].value_or(name);
+      if (own.contains(name)) continue;
+      for (const auto& n : {name, label}) add(n, "the app " + label);
+      for (const auto& x : app_actions_json(e)) add(x["label"], "what " + label + " does, " + x["label"].get<std::string>());
+    }
+  } catch (const std::exception&) {  // a registry that can't be read: what else is here
+  }
+  const Catalog catalog = default_catalog();
+  for (const Manifest& m : catalog.all())
+    if (!own.contains(m.name))
+      for (const auto& n : {m.name, m.label}) add(n, "the runtime " + m.label);
+  try {
+    for (const auto& li : load_indexes(false, false))
+      for (const auto& e : li.index.entries)
+        if (const PackageManifest* m = li.index.newest(e.name(), ""); m && !own.contains(m->name))
+          for (const auto& n : {m->name, m->label}) add(n, "the package " + (m->label.empty() ? m->name : m->label));
+  } catch (const std::exception&) {
+  }
+  return out;
+}
+
 // `package check <a package's folder>` (or an index's entry, or a runtime.toml): the manifest itself, before it is
 // published. Every key Paperboat doesn't know is named, those an install passes over too, and so are the manifests of
 // the apps and runtimes the package's own folder holds.
 int manifest_check(Args& a, const fs::path& file) {
   std::vector<std::string> problems, warnings;
+  std::set<std::string> own;  // a package, and the app or runtime in it, often have one name
+  const auto warn = [&](const fs::path& f, const std::vector<std::string>& said) {
+    for (const auto& w : said) warnings.push_back(f.string() + ": " + w);
+  };
   const auto unknown = [&](const fs::path& f, const std::vector<std::string>& keys) {
     for (const auto& k : keys) problems.push_back(f.string() + ": " + k + ": unknown (a typo, or a newer format?)");
   };
@@ -9234,7 +9316,9 @@ int manifest_check(Args& a, const fs::path& file) {
     try {
       const Manifest m = load_manifest(f);
       unknown(f, m.unknown);
-      for (const auto& w : m.odd) warnings.push_back(f.string() + ": " + w);
+      own.insert(m.name);
+      warn(f, m.odd);
+      warn(f, word_warnings({{"", m.label, !m.description.empty(), m.alias}}, own));
       return m.name;
     } catch (const ManifestError& e) {
       problems.emplace_back(e.what());
@@ -9252,8 +9336,18 @@ int manifest_check(Args& a, const fs::path& file) {
     problems.emplace_back(e.what());
   }
   unknown(file, p.unknown);
-  for (const auto& w : p.odd) warnings.push_back(file.string() + ": " + w);
+  warn(file, p.odd);
+  own.insert(p.name);
   const auto kinds = declared_kinds();
+  std::vector<Findable> rows = {{"package.", p.label.empty() ? p.name : p.label, !p.description.empty(), p.alias}};
+  for (std::size_t i = 0; i < p.addons.size() && p.addons.size() > 1; ++i) {  // one thing alone is found by its package
+    const Addon& x = p.addons[i];
+    own.insert(x.name);
+    const auto h = std::ranges::find(kinds, x.kind, &KindHandler::kind);
+    if (h == kinds.end() || (h->via != "app" && h->via != "runtime"))  // these two say it in a manifest of their own
+      rows.push_back({"addon[" + std::to_string(i) + "].", x.name, !x.description.empty(), x.alias});
+  }
+  if (!p.name.empty()) warn(file, word_warnings(rows, own));
   for (std::size_t i = 0; i < p.addons.size(); ++i) {
     const Addon& x = p.addons[i];
     if (x.source.type != "path") continue;
@@ -9268,7 +9362,9 @@ int manifest_check(Args& a, const fs::path& file) {
     if (h->via == "runtime") runtime(fs::is_directory(at, ec) ? at / "runtime.toml" : at);
     if (h->via != "app" || !fs::is_regular_file(at / "app.toml", ec)) continue;
     try {
-      std::ranges::copy(app_manifest_problems(toml::parse_file((at / "app.toml").string()), at, "", true), std::back_inserter(problems));
+      const toml::table t = toml::parse_file((at / "app.toml").string());
+      std::ranges::copy(app_manifest_problems(t, at, "", true), std::back_inserter(problems));
+      warn(at / "app.toml", app_word_warnings(t));
     } catch (const toml::parse_error& e) {
       problems.push_back((at / "app.toml").string() + ": " + std::string(e.description()));
     }

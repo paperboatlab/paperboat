@@ -1005,7 +1005,8 @@ TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[c
                                     "alias = [\"cad\", \"solid modelling\"]\n" + action +
                                         "description = \"Push a flat profile into a solid along a direction.\"\nalias = [\"pad\", \"make 3d\"]\non = [\"face\", \"file.step\"]\n");
   const auto check = [&](const std::string& extra) {
-    std::ofstream(solid / "app.toml") << "name = \"solid\"\nlabel = \"solid app\"\nlaunch = \"bin/serve\"\nport = 27260\n" << extra;
+    std::ofstream(solid / "app.toml") << "name = \"solid\"\nlabel = \"solid app\"\nlaunch = \"bin/serve\"\nport = 27260\n"
+                                      << extra;
     const auto r = cli({"app", "check", solid.string(), "--json"}, data);
     INFO(r.stderr_text);
     json out = json::parse(r.stdout_text);
@@ -1018,13 +1019,12 @@ TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[c
   const json listed = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "solid");
   CHECK(listed["alias"] == json{"cad", "solid modelling"});
   // without `types` it is for what is picked in the app itself, and without `run` the app's page does it
-  CHECK(listed["actions"] == json::array({json{{"id", "extrude"}, {"name", "solid.extrude"}, {"label", "Extrude…"}, {"run", "page"}, {"on", {"face", "file.step"}},
-                                               {"description", "Push a flat profile into a solid along a direction."}, {"alias", {"pad", "make 3d"}}}}));
+  CHECK(listed["actions"] == json::array({json{{"id", "extrude"}, {"name", "solid.extrude"}, {"label", "Extrude…"}, {"run", "page"}, {"on", {"face", "file.step"}}, {"description", "Push a flat profile into a solid along a direction."}, {"alias", {"pad", "make 3d"}}}}));
 
   // what doesn't count is a warning, and the rest is read: the app opens without it
   json out = check("alias = [\"cad\", \"" + std::string(25, 'x') + "\"]\n" + action + "on = [\"face\"]\ndescription = \"" + std::string(81, 'y') + "\"\nalias = [\"pad\", \"two\\nlines\"]\n");
   CHECK(out["ok"] == true);
-  REQUIRE(out["warnings"].size() == 3);
+  REQUIRE(out["warnings"].size() == 4);  // and that the app itself has no sentence
   CHECK_THAT(out["warnings"][0].get<std::string>(), ContainsSubstring("is longer than 24 characters"));
   CHECK_THAT(out["warnings"][1].get<std::string>(), ContainsSubstring("actions[0].description: 81 characters, and 80 are shown"));
   CHECK_THAT(out["warnings"][2].get<std::string>(), ContainsSubstring("actions[0].alias: a word is empty or isn't text"));
@@ -1045,6 +1045,68 @@ TEST_CASE("app actions: a sentence, other words, and what has to be picked", "[c
     CHECK(out["ok"] == false);
     CHECK(out["problems"] == json::array({said}));
   }
+  fs::remove_all(kHome);
+}
+
+// What a search finds badly is named before it is published, and is never more than a warning
+TEST_CASE("app check and package check name what has no sentence, no other words, or a word that is another's name", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data";
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"other\"\nlabel = \"Other app\"\ndescription = \"Something else\"\nopens = [\"mo\"]\n"
+                                    << "[[apps.actions]]\nid = \"check\"\nlabel = \"Check model…\"\ntypes = [\"mo\"]\nrun = \"page\"\n";
+  const auto warnings = [&](const std::string& what, const fs::path& at, const fs::path& file) {
+    const auto r = cli({what, "check", at.string(), "--json"}, data);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    std::vector<std::string> out;
+    const json said = json::parse(r.stdout_text);
+    for (const json& w : said["warnings"]) {
+      CHECK(w.get<std::string>().starts_with(file.string() + ": "));
+      out.push_back(w.get<std::string>().substr(file.string().size() + 2));
+    }
+    return out;
+  };
+  const std::string sentence = "missing: one sentence that says what it is for",
+                    words = "missing: four to eight other words people use for it, for the search (a Paperboat up to 0.15.0 refuses a manifest with them)";
+
+  const fs::path app = app_folder("solid", 27260, "");
+  const auto write = [&](const std::string& rest) {
+    std::ofstream(app / "app.toml") << "name = \"solid\"\nlabel = \"Solid\"\nlaunch = \"bin/serve\"\nport = 27260\n"
+                                    << rest;
+    return warnings("app", app, app / "app.toml");
+  };
+  const std::string open = "[[actions]]\nid = \"open\"\nlabel = \"Open in Solid\"\non = [\"face\"]\n", mine = "description = \"Solids from faces.\"\nalias = [\"cad\", \"solid\"]\n";
+  CHECK(write("") == std::vector<std::string>{"description: " + sentence, "alias: " + words});
+  CHECK(write(mine + open) == std::vector<std::string>{"actions[0].description: " + sentence, "actions[0].alias: " + words});
+  CHECK(write(mine + open + "where = [\"card\"]\n").empty());  // not in the search
+  // its own name is no news; another's would stand beside it: of this app, another app, what that does, a runtime
+  CHECK(write("description = \"Solids from faces.\"\nalias = [\"solid\", \"open in solid\", \"other\", \"check model\", \"Python\"]\n" + open +
+              "description = \"Opens it.\"\nalias = [\"pad\"]\n") ==
+        std::vector<std::string>{"alias: 'open in solid' is the name of another one here, Open in Solid: who types it looks for that",
+                                 "alias: 'other' is the name of the app Other app: who types it looks for that",
+                                 "alias: 'check model' is the name of what Other app does, Check model…: who types it looks for that",
+                                 "alias: 'Python' is the name of the runtime Python: who types it looks for that"});
+
+  // a package: itself, and each thing in it when there is more than one
+  const fs::path pkg = kHome / "pkg", file = pkg / "paperboat-package.toml";
+  const auto package = [&](const std::string& said, const std::string& addons) {
+    fs::create_directories(pkg / "a");
+    fs::create_directories(pkg / "b");
+    std::ofstream(file) << "paperboat-package = 1\n[package]\nname = \"kit\"\nversion = \"1.0.0\"\n"
+                        << said << addons;
+    return warnings("package", pkg, file);
+  };
+  const std::string one = "[[addon]]\nkind = \"demo-kit\"\nname = \"one\"\nsource = { path = \"a\" }\n", two = "[[addon]]\nkind = \"demo-kit\"\nname = \"two\"\nsource = { path = \"b\" }\n";
+  CHECK(package("", one) == std::vector<std::string>{"package.description: " + sentence, "package.alias: " + words});
+  CHECK(package("description = \"A kit.\"\nalias = [\"tools\"]\n", one).empty());
+  CHECK(package("description = \"A kit.\"\nalias = [\"tools\"]\n", one + "description = \"The first.\"\nalias = [\"two\"]\n" + two) ==
+        std::vector<std::string>{"addon[0].alias: 'two' is the name of another one here, two: who types it looks for that", "addon[1].description: " + sentence, "addon[1].alias: " + words});
+
+  // a runtime's manifest
+  const fs::path rt = kHome / "tiny.runtime.toml";
+  std::ofstream(rt) << "name = \"tinyrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\nalias = [\"julia\"]\n[native]\nrequires = \"sh\"\n";
+  CHECK(warnings("package", rt, rt) == std::vector<std::string>{"description: " + sentence, "alias: 'julia' is the name of the runtime Julia: who types it looks for that"});
   fs::remove_all(kHome);
 }
 
@@ -1143,7 +1205,9 @@ TEST_CASE("app check: a kind in uses that nothing declares is a problem, one tha
   }
   const auto bad = check("[\"julia-pakage\", \"julia-package\"]");
   INFO(bad.stdout_text << bad.stderr_text);
-  const json j = json::parse(bad.stdout_text);
+  json j = json::parse(bad.stdout_text);
+  for (std::size_t i = j["warnings"].size(); i-- > 0;)  // but for those about the words of a search
+    if (j["warnings"][i].get<std::string>().find("uses has") == std::string::npos) j["warnings"].erase(i);
   const std::string said = j["problems"].dump() + j["warnings"].dump();
   CHECK_THAT(said, ContainsSubstring("uses has 'julia-pakage', a kind no runtime, app or index declares"));
   CHECK_THAT(said, !ContainsSubstring("'julia-package'"));
