@@ -32,6 +32,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 ```
 
 - **`[package]`**: `name` and `version` are required, and the rest are optional. `version` is strictly a version (`1.2.3`, `1.2.3-beta.1`), because it names folders.
+  - `alias` (from Paperboat 0.15.1): other words people use for it, four to eight: `alias = ["solver", "minimise"]`. `package search` matches them, and `package search` and `package list` give them in `--json`. Plain text, at most 8 words of 24 characters: what is past that doesn't count, and `package check` warns about it. A package that must still install in an older Paperboat leaves it out: up to 0.15.0 the key is refused.
+
 - **`[dependencies]`**: Other packages, each with a range read by the version rule below. A package with no add-ons and only dependencies is a bundle.
 - **`[[addon]]`**: `kind`, `name` and `source` are required.
 
@@ -44,6 +46,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
   - `optional = true`: the add-on may fail without failing the package.
 
   - `description`: what it is, in one line (at most 500 characters). `package search` matches it, and an index shows it before the package is installed (an example's, pb#296).
+
+  - `alias`: other words for the add-on, as for the package.
 
   - `app`: the app it opens in, for an add-on that is opened in one (an example). It is said before install; installed, an example's own `example.toml` decides.
 
@@ -68,7 +72,14 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 
 **Paid fields.** `package.entitlement` (`publisher/product`, one or a list), `package.editions`, an add-on's `edition` and `store` sources are read and checked now. They do nothing until paid packages are switched on (pb#262). A gated add-on (a store source or an edition) needs `package.entitlement`. Paperboat and every app are free to use. paperboatlab sells paid packages and services; only paperboatlab sells packages, and anyone else publishes free packages only (the open-core charter, `CHARTER.md`).
 
-**What is refused.** Paperboat refuses an unknown key (a typo, or a newer format), an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+**What is refused.** Paperboat refuses an unpinned source, a path that leaves the package, a range the version rule can't read, a package that depends on itself, and an add-on listed twice. The error names the key (`addon[1].source.commit: missing`). For a TOML syntax error, it names the line and column. There is no key for scripts: installing an add-on runs only the installer of the app or runtime that declares its kind.
+
+**A key it doesn't know.** Opening or installing passes over it, so a manifest written for a newer Paperboat works in an older one (from 0.15.1; before, every unknown key was refused). `package check <package folder>` names it, because it can also be a typo. Two things are still refused:
+
+- a key that decides what may run or be reached, who signed it, where it comes from or what it needs (`permissions`, `network`, `mounts`, `signer`, `repo`, `paperboat`; the list is `decides()` in `src/lib/manifest.cpp`), or one a letter away from such a key (`mouts`): passing over it would drop a limit without a word;
+- any unknown key inside `source` and `plugin`.
+
+A new key that limits something gets one of those words, or its package says which Paperboat it needs (`paperboat = ">=0.16.0"`), which an older one refuses by name. An `app.toml` and a `runtime.toml` are read the same way.
 
 ## Kinds: who installs what
 
@@ -401,6 +412,8 @@ The index is the source from now on. For one release `toolkits.toml` is still sh
 
 An index's CI runs `scripts/check_index.py <index> [--base <rev>] [--paperboat <CLI>]`: every pinned git source must still be what its tag points at, and with `--base` (a pull request's base) an entry that already existed there must be unchanged: a published version is never rewritten, a new version is added. An entry may move, byte for byte, from `<version>.toml` to `<version>/paperboat-package.toml`; a version with both is refused. With `--platform <indexes.toml>` (a paperboat release's), a declared `[signing]` key must be the one that release records. Every example add-on must say its `description` and `app`, and its pinned commit (or archive) must have an `example.toml` (in its `subdir`, else at its top) whose `app` is that app (pb#296).
 
+With `--paperboat`, each entry, and each runtime add-on's `runtime.toml`, passes that CLI's `package check` too: an install passes over a key it doesn't know, so a mistyped one is found before it is published.
+
 For apps (P9, pb#261) it checks, of every package with an `app` add-on:
 
 - the package is named after its app, and the app add-on is its release's archive (`url` and `sha256`), or one per platform (a list, pb#415), each checked as below;
@@ -415,7 +428,7 @@ A `runtime` add-on's `runtime.toml` (from its archive or repository, in its `sub
 
 An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<index>]` runs that release's own client over `tests/data/index-apps` (an app's package, its `<version>/app.toml`, `paperboat = ">=0.6.0"`, and an entry with a `plugin` in `<version>/paperboat-package.toml`) and over paperboat-index, in paperboat's CI and in the index's own. It must list every package and say nothing about the index: its own reader reads every entry it sees, and any warning fails the check, since every user of that release would see it on every command.
 
-`package search <text>` lists the newest version of every package whose name, label, description, add-on names and descriptions, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
+`package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
 
 **Signed indexes.** A signed index has two more files:
 
@@ -572,6 +585,16 @@ It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.
 - past 64 MiB, more than 1000 times its compressed size.
 
 It then unpacks into `<PAPERBOAT_HOME>/cache/packages/`, makes everything there readable and writable by you (a folder stored as `0644` couldn't be entered or removed otherwise), refuses links out, and installs as it would from the folder. A copy that can't be removed afterwards is named on stderr. A file tar can't read says `isn't a package archive`, with tar's own words.
+
+## A package you make: `package check <package folder>`
+
+It reads the package's manifest, and the manifests of the apps and runtimes in its folder, and names every problem: what an install refuses, each key Paperboat doesn't know, and a `path` source that isn't there. An index's entry or a `runtime.toml` can be given too. `--json` answers `{folder, name, ok, problems, warnings}`, as `app check` does; the exit code is 1 when there is a problem.
+
+Its warnings are about the search, and so are those of `app check`. They never make the check fail:
+
+- a sentence that is missing (`description`), or other words that are (`alias`): of the package, of each thing in it when there is more than one, and of the runtimes, apps and actions in its folder;
+- a word that doesn't count, because it is too long or isn't text;
+- a word that is the name of something else: another row of the same manifest, or an app, an action, a runtime or a package that this Paperboat knows. Who types it looks for that.
 
 ## What a file needs: `package check`
 

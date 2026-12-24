@@ -54,8 +54,39 @@ julixplot = "0.4.1"
 | `commands` | the first words it adds; every first word its `commands.toml` adds is listed. A word of paperboat's own only when it is a kind the app hosts: Simplicial adds `toolkit install` to paperboat's `toolkit list` and `toolkit info` |
 | `hosts` | optional: the add-on kinds it hosts. Given, it is exactly the kinds its `addons.toml` declares (`[[handles]]`), never one paperboat installs itself (`app`, `runtime`, `example`); in the index, a kind is one app's. An app without it hosts its kinds as before 0.6.0, but adds to no word of paperboat's own |
 | `opens`, `views`, `uses`, `packages` | as in `apps.toml`, below |
+| `alias` | optional: other words people use for the app, for the search: `alias = ["notebook"]`. Plain text, at most 8 words of 24 characters: `app check` warns about what doesn't count |
+| `[types.<ext>]` | optional: how a type it opens looks. `label` ("Modelica model"), and optional `icon` (a kit icon's name) and `new` (what New file… calls it) |
+| `[[actions]]` | optional: what it can do with a file or a place, below |
 
-It has no `version` and no `repo`: the version is its package's, and so is where it comes from. A key it doesn't know is a problem (a typo, or a newer format). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
+It has no `version` and no `repo`: the version is its package's, and so is where it comes from. `app check` names a key it doesn't know (a typo, or a newer format); an install passes over it, unless it decides what may run or be reached ([Packages](packages.md)). An app is refused at install when it opens a type or adds a first word that an installed app already does, the clash named: one app opens a type, and one adds a word.
+
+### What an app can do: `[[actions]]`
+
+Each says one thing the app does with a file, its own or another app's, so that other apps can offer it. `app list --json` lists them, of installed apps and of the apps in the indexes, each with its full `name` (`demo.check`), beside the app's `types` and `alias`. Paperboat only lists them: it runs none, and what they say is plain text.
+
+```toml
+[[actions]]
+id    = "check"
+label = "Check model"
+types = ["mo"]
+run   = "cli"
+cli   = "demo check {file}"
+```
+
+| Key | What it is |
+| --- | --- |
+| `id` | lower case letters, digits and `-`; one of its kind in the app |
+| `label` | what menus call it |
+| `description`, `alias` | optional: one sentence that says what it does, at most 80 characters, and other words for it, as the app's own. A search finds it by them |
+| `types` | the file types it is for (any app's), or a place: `@hub` (the hub or folder a window works in), `@station` (a running station). Left out only with `on` |
+| `on` | optional: what has to be picked for it in the app: `on = ["block", "face", "file.mo"]`. The search starts with it while that is picked |
+| `run` | `page`, also when it is left out: the app's page opens on the file; `cli`: a command of the app |
+| `cli` | with `run = "cli"`: the words after `paperboat`, with `{file}`, `{hub}` and `{port}` filled in. The first is one of the app's `commands` |
+| `icon`, `key` | optional: a kit icon's name, and the app's own shortcut for it |
+| `where` | optional: where it is offered: `menu`, `search`, `card`, `notch`. Everywhere when it is left out |
+| `primary` | optional: `true` on what a double click does. One for each type, over all the apps of an index |
+
+`app check` names everything that is wrong with them, and warns about what a search would find badly ([Packages](packages.md)). An action this Paperboat can't read is left out of the list, and the app installs and opens all the same: a newer Paperboat may read it.
 
 ## The app registry: `apps.toml`
 
@@ -113,12 +144,21 @@ The indexes packages are found in out of the box ([Packages](packages.md)). It i
 
 Read by `paperboatd` (`src/lib/manifest.cpp`; any `runtime.toml` or `*.runtime.toml` in the catalog). From the Julia one:
 
-- top: `name`, `version`, `protocol` (`paperboat-runtime/0`), `modes` (`session`, `station`, `exec`), `enabled` (`false` keeps a runtime in the tree without offering it: the catalog skips it, so `runtime list`, apps and the Launcher don't see it; default `true`)
+- top: `name`, `label` (as people write it, "OpenModelica"), `description` and `alias` (below), `version`, `protocol` (`paperboat-runtime/0`), `modes` (`session`, `station`, `exec`), `enabled` (`false` keeps a runtime in the tree without offering it: the catalog skips it, so `runtime list`, apps and the Launcher don't see it; default `true`)
 - `[image]`: `ref`, `digest` (pinned), `arch`
 - `[entry]`: the command per mode, with `{lib}` and `{ipc}` filled in
 - `[env]`, `[limits]` (`memory`, `cpus`, `pids`), `[capabilities]` (`transports`, `granularities`), `[healthcheck]` (`hello_timeout`)
 - `[native]`: `requires` (the program on the host) and `entry.<mode>`, to run without a container; `host_env`, the `[env]` variables left to the host there (beside `HOME`, `USER` and `PATH`), because they name the container's folders (omc's `OPENMODELICALIBRARY`). Each must be a variable of `[env]`; one the native backend scrubs (`JULIA_LOAD_PATH`, `LD_PRELOAD` and the like) stays scrubbed, so it is unset natively, not the host's
 - `[packages]`: how `paperboat package` adds, removes and lists a project's packages; a runtime without it has none. `kind` is the add-on kind it installs for Paperboat packages (`julia-package`; [Packages](packages.md)). `run` (the command, `{script}` filled in) runs `start` + the op's part (`add`, `add_version` when a version is given, `add_url` for a URL, which only a runtime with it accepts, `add_url_rev` for a URL at a commit, `{version}` (a package's `git` source of this kind, which installs only where the runtime has it, pb#260; Julia: `Pkg.add(url=…, rev=…)`), `remove`, `remove_version`) + `list`, with `{name}` and `{version}` filled in as they are. For `add_url` and `add_url_rev` the URL and the commit are checked first: an `https`, `git` or `ssh` URL (or `user@host:path`, or `file:///` and an absolute path for a local repository) of letters, digits and `. _ ~ % + / - : @`, and a commit or tag of letters, digits and `. _ + / -`; anything else (a quote, a backslash, `$`, a parenthesis, a space) is refused before a script is made, so neither can leave the script's string. `list` prints `PKG <name> <version>` lines. `writes_project` makes the project writable for add and remove (Julia's Project.toml). `user_start` gives the runtime a **user scope** (pb#257): what is added goes in once for every folder (a runtime without one can't install its packages: user scope only, 2026-12-06), through a lease that has the runtime's user volume writable as its deps (Julia: `Pkg.activate("paperboat"; shared=true)`, the stacked `@paperboat` environment). The script is then `user_start` + the op's part + `list`, each part's `user_` form (`user_add`, `user_remove`, `user_list`, …) where one is given; a `user_` part without `user_start` is refused. `user_check` switches a user-scope script to a scratch copy: the check before every add for every folder is `user_start` + `user_check` + each add's part + `user_check_end` (the two go together: one opens what the other closes, so one alone is refused), and fails, changing nothing, on a conflict (`CONFLICT <why>` lines are what the CLI says). A part may gather instead of change: Python's `user_check` sets a flag that its `user_add` reads, so the adds are only collected, and its `user_check_end` asks pip to resolve them as a dry run. `make` (`[".jl"]`) names the file endings `paperboat package make` turns into the runtime's kind (paperboat#259); a runtime with it needs `add_path` (or `user_add_path`), which installs such an add-on from a folder: the CLI gives the user-scope lease the folder read-only (`mounts.source`, `PAPERBOAT_SOURCE`) and fills in `{name}` and the package's `{version}`. What the Launcher shows: `registry` (its name), `source`, `shelf` (`{name, note}` to start from), `search` (`julia-general`: the CLI searches General), and `note`, said after each add.
+
+### What a search finds it by
+
+```toml
+description = "Rust code in notes and stations."
+alias = ["rs", "cargo"]
+```
+
+`description` says in one sentence what it is for; `alias` lists other words people use for it, four to eight. `runtime list --json` has both. They are plain text: shown, never run. At most 80 characters of the sentence are shown, and at most 8 words of 24 characters count. Nothing is refused for being longer, or for holding a line break: `package check` warns about it.
 
 > [!note]
 > TODO: every key with its type and default, from `manifest.cpp`.

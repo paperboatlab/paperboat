@@ -132,6 +132,67 @@ TEST_CASE("manifest errors name the key", "[manifest]") {
                     ContainsSubstring("mounts.ipc"));
 }
 
+TEST_CASE("a key a newer Paperboat added is passed over, and noted; one that limits something is refused", "[manifest]") {
+  const Manifest m = parse_manifest("summary = \"Small\"\n" + std::string(kMinimal) + "\n[healthcheck]\nretries = 3\n[[examples]]\nname = \"x\"\nrun = \"y\"\n");
+  CHECK(m.name == "tiny");
+  CHECK(m.unknown == std::vector<std::string>{"examples", "summary", "healthcheck.retries"});
+  CHECK(parse_manifest(kMinimal).unknown.empty());
+
+  for (const char* key : {"permissions", "permisions", "network", "netwrok", "allow-network", "allow_hosts", "allowNetwork", "net-work", "mouts", "mount", "folders",
+                          "sandbox", "signature", "singer", "signr", "SHA256", "lauch", "user", "requires", "paperbaot", "repo"}) {
+    INFO(key);
+    CHECK(decides(key));
+  }
+  for (const char* key : {"alias", "description", "actions", "types", "on", "keywords", "homepage", "screenshots", "colour", "tags", "order", "summary", "examples", "category", ""}) {
+    INFO(key);
+    CHECK_FALSE(decides(key));
+  }
+  const std::string base = "name='x'\nversion='1'\nprotocol='p'\nmodes=['exec']\n";
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\n[mouts]\nonly=['work']\n"), ContainsSubstring("mouts: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[image]\nref='r'\nsignr='us'\n"), ContainsSubstring("image.signr: unknown key"));
+  CHECK_THROWS_WITH(parse_manifest(base + "[native]\nrequires='x'\n[imgae]\nref='r'\n"), ContainsSubstring("imgae: unknown key"));  // else it would run natively
+}
+
+TEST_CASE("a runtime's sentence and other words: plain text, and short", "[manifest]") {
+  const auto with = [](const std::string& keys) { return parse_manifest(keys + std::string(kMinimal)); };
+  const Manifest m = with("description = \"Rust code in notes and stations.\"\nalias = [\"rs\", \"cargo\"]\n");
+  CHECK(m.odd.empty());
+  CHECK(to_json(m)["description"] == "Rust code in notes and stations.");
+  CHECK(to_json(m)["alias"] == nlohmann::json{"rs", "cargo"});
+  CHECK(to_json(with(""))["description"] == "");
+  CHECK(to_json(with(""))["alias"] == nlohmann::json::array());
+
+  // past the limits: cut, or not counted, and never refused. Characters are counted, not bytes
+  const std::string e80 = [] { std::string s; for (int i = 0; i < 80; ++i) s += "é"; return s; }();
+  CHECK(with("description = \"" + e80 + "\"\n").description == e80);
+  const Manifest cut = with("description = \"" + e80 + "é\"\n");
+  CHECK(cut.description == e80.substr(0, 79 * 2) + "…");
+  REQUIRE(cut.odd.size() == 1);
+  CHECK_THAT(cut.odd[0], ContainsSubstring("description: 81 characters, and 80 are shown"));
+  const Manifest many = with("alias = [\"a\", \"" + std::string(24, 'b') + "\", \"" + std::string(25, 'c') + "\", \" \", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"]\n");
+  CHECK(many.alias == std::vector<std::string>{"a", std::string(24, 'b'), "d", "e", "f", "g", "h", "i"});
+  CHECK(many.odd.size() == 3);
+
+  // what isn't text: a line break, a terminal's escape, a mark that turns the direction around
+  for (const char* bad : {"a\\nb", "\\u001b[31mred", "a\\u202Eb", "a\\u200Bb", "\\u0085"}) {
+    INFO(bad);
+    const Manifest odd = with("description = \"" + std::string(bad) + "\"\nalias = [\"" + bad + "\", \"ok\"]\n");
+    CHECK(odd.description.empty());
+    CHECK(odd.alias == std::vector<std::string>{"ok"});
+    CHECK(odd.odd.size() == 2);
+  }
+  CHECK_THROWS_WITH(with("alias = \"rs\"\n"), ContainsSubstring("alias: must be an array of strings"));
+  CHECK_THROWS_WITH(with("description = 3\n"), ContainsSubstring("description: must be a string"));
+
+  for (const char* ours : {"julia", "omc", "python"}) {
+    const Manifest r = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / ours / "runtime.toml");
+    INFO(ours);
+    CHECK_FALSE(r.description.empty());
+    CHECK(r.alias.size() >= 4);
+    CHECK(r.odd.empty());
+  }
+}
+
 TEST_CASE("versions compare numerically and match by prefix", "[manifest]") {
   CHECK(compare_versions("1.11.6", "1.9.3") > 0);
   CHECK(compare_versions("1.11", "1.11.0") < 0);
@@ -195,6 +256,7 @@ TEST_CASE("the shipped runtimes parse and are pinned", "[catalog]") {
     INFO(m.name);
     CHECK(m.pinned());
     CHECK(m.has_mode("exec"));
+    CHECK(m.unknown.empty());  // no key of ours is a typo
     if (m.modes != std::vector<std::string>{"exec"}) CHECK_FALSE(m.native_requires.empty());  // the build image has none
   }
 }
@@ -501,7 +563,6 @@ host_env = ["LIBS"]
   CHECK(has(native, "KEPT=/state/deps/n/k"));
   spec.name = "pb-n";
   CHECK(has(make_oci_backend("podman", "/usr/bin/podman")->command(spec), "LIBS=/work/deps/libs:/work/user/libs"));
-  CHECK_THROWS_WITH(parse_manifest(text + "\n[x]\n").native_host_env.empty(), ContainsSubstring("unknown key"));
   // a name that isn't one of [env]'s is a typo: refused
   std::string typo = text;
   typo.replace(typo.find("host_env = [\"LIBS\"]"), 19, "host_env = [\"LIB\"]");
