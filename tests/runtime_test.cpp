@@ -1174,6 +1174,14 @@ TEST_CASE("julia: a version added for every folder stays while later adds resolv
   CHECK(paperboat({"addon", "remove", "julia-package", "PbNewer"}).ok());
   CHECK(paperboat({"addon", "remove", "julia-package", "PbDep"}).ok());
   CHECK_THAT(manifest(), !ContainsSubstring("PbDep"));
+  // its repository takes the place of the version asked for before
+  REQUIRE(paperboat({"addon", "add", "julia-package", "PbDep@1.0.0"}).ok());
+  r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(manifest(), ContainsSubstring("version = \"1.1.0\""));
+  CHECK(paperboat({"addon", "remove", "julia-package", "PbDep"}).ok());
+  CHECK_THAT(manifest(), !ContainsSubstring("PbDep"));
 }
 
 // pb#257, the user scope: `addon add julia-package` with no --project puts the package in @paperboat, once, and a
