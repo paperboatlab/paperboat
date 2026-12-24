@@ -21,6 +21,7 @@ struct ProcessResult {
   std::string stdout_text;
   std::string stderr_text;
   bool timed_out = false;
+  int signal = 0;  // with forward_signals: the SIGINT or SIGTERM this process got while the child ran, else 0
 
   bool ok() const { return exit_code == 0 && !timed_out; }
 };
@@ -33,13 +34,16 @@ class ProcessRunner {
   // `timeout_signal`, then SIGKILL 10 s later if it is still there (SIGKILL: at once).
   // `input`, if any, is the child's stdin: it waits in a pipe before the child starts, so only a little (a header: a
   // secret that must be in no file and no command line).
+  // `forward_signals`: a SIGINT or SIGTERM to this process ends the child's group, and the result says so (`signal`): what
+  // the caller then does is its own. For a command line only, as run_stream's (#203).
   static ProcessResult run_sync(
       const std::vector<std::string>& args,
       const std::filesystem::path& cwd = {},
       const std::vector<std::pair<std::string, std::string>>& env = {},
       std::chrono::milliseconds timeout = std::chrono::milliseconds(0),
       int timeout_signal = 9 /*SIGKILL*/,
-      const std::string& input = {});
+      const std::string& input = {},
+      bool forward_signals = false);
 
   // Streaming execution: forwards stdout and stderr lines to callback in real-time.
   // Handles process group isolation and ensures children are cleanly reaped on stop.

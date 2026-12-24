@@ -382,7 +382,7 @@ std::string quote_command_arg(const std::string& arg) {
 
 ProcessResult ProcessRunner::run_sync(const std::vector<std::string>& args, const fs::path& cwd, const Env& env,
                                       std::chrono::milliseconds timeout, int /*timeout_signal: a tree ends at once here*/,
-                                      const std::string& input) {
+                                      const std::string& input, bool /*forward_signals*/) {
   ProcessResult result;
   if (args.empty()) return result;
   Child child;

@@ -20,6 +20,7 @@
 #include "paperboat/control.hpp"
 #include "paperboat/manifest.hpp"
 #include "paperboat/module_cache.hpp"
+#include "paperboat/network.hpp"
 #include "paperboat/fetch.hpp"
 #include "paperboat/index.hpp"
 #include "paperboat/package.hpp"
@@ -1220,7 +1221,7 @@ const std::string& github_auth_header() {
         break;
       }
     if (token.empty()) {
-      const auto r = ProcessRunner::run_sync({"gh", "auth", "token"}, {}, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}}, std::chrono::seconds(5));
+      const auto r = network::run({"gh", "auth", "token"}, network::kToken.whole, "gh", network::kToken.say, {{"GH_PROMPT_DISABLED", "1"}, {"GH_NO_UPDATE_NOTIFIER", "1"}});
       if (r.ok()) token = r.stdout_text.substr(0, r.stdout_text.find_first_of("\r\n"));
     }
     return token.empty() ? token : "Authorization: Bearer " + token + "\n";
@@ -1231,16 +1232,17 @@ const std::string& github_auth_header() {
 struct Curl {
   std::vector<std::string> args;
   std::string input;  // its stdin: the token's header, or nothing
+  network::Wait wait;
 };
 
 // curl asking GitHub's API for <api>/repos/<path> (`accept` picks the media type); $PAPERBOAT_GITHUB_API replaces the
 // API, a folder (file://) or a stub server in the tests. GitHub allows 60 anonymous asks an hour per address; a token
 // lifts it, sent only to GitHub's API (https only, redirects too) or the Enterprise one $PAPERBOAT_GITHUB_TOKEN_API names.
-Curl github_curl(const std::string& path, const std::string& accept) {
+Curl github_curl(const std::string& path, const std::string& accept, const network::Wait& wait) {
   const char* env = std::getenv("PAPERBOAT_GITHUB_API");
   const char* allowed = std::getenv("PAPERBOAT_GITHUB_TOKEN_API");
   const std::string github = "https://api.github.com", api = env && *env ? env : github;
-  Curl curl{.args = {"curl", "-sSL", "--max-time", "15", "-H", "Accept: " + accept}, .input = {}};
+  Curl curl{.args = {"-sSL", "-H", "Accept: " + accept}, .input = {}, .wait = wait};
   if (api == github) curl.args.insert(curl.args.end(), {"--proto", "=https", "--proto-redir", "=https"});
   if (api == github || (allowed && *allowed && api == allowed)) curl.input = github_auth_header();
   if (!curl.input.empty()) curl.args.insert(curl.args.end(), {"-H", "@-"});
@@ -1307,7 +1309,7 @@ struct GithubAnswer {
 GithubAnswer github_ask(Curl curl) {
   const std::time_t now = std::time(nullptr);
   curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
-  const auto r = ProcessRunner::run_sync(curl.args, {}, {}, std::chrono::seconds(20), SIGKILL, curl.input);
+  const auto r = network::curl(curl.args, curl.wait, curl.input);
   GithubAnswer a;
   if (!r.ok()) return a;
   a.ran = true;
@@ -1362,7 +1364,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const fs::path all_file = address_marker();
   const std::string api = github_api();
   json all = address_back_off();
-  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't asked for 15 s each
+  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
@@ -1383,7 +1385,8 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     if (backing(*b)) return failed(b->value("limit", false), (*b)["retry"].get<std::time_t>(), false);
   if (down) return failed(false, now + 300, false);
 
-  auto curl = github_curl(path, "application/vnd.github+json");
+  // a poll shows what it has without it, as one with a list kept does
+  auto curl = github_curl(path, "application/vnd.github+json", have || max_age.count() > 0 ? network::with_copy() : network::without_copy());
   if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
@@ -1420,12 +1423,12 @@ Failure github_unanswered(const std::string& what, const json& stale) {
 
 // What of `repos/<path>` github_kept doesn't keep. A failure for GitHub's limit, or for GitHub out of reach, carries
 // `stale`; both are kept for the address, and until then not asked again: the limit never, out of reach only on a `poll`
-// (a command without --refresh).
-std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false) {
+// (a command without --refresh). `have`: the caller has a copy to use when nothing comes.
+std::string github_get(const std::string& path, const std::string& accept = "application/vnd.github+json", bool poll = false, bool have = false) {
   const json all = address_back_off();
   if (const std::time_t retry = all.value("retry", std::time_t{0}); retry > std::time(nullptr) && (poll || all.value("limit", false)))
     throw github_unanswered(path, {{"reason", all.value("limit", false) ? "limit" : "offline"}, {"retry", retry}});
-  const GithubAnswer r = github_ask(github_curl(path, accept));
+  const GithubAnswer r = github_ask(github_curl(path, accept, have ? network::with_copy() : network::without_copy()));
   if (!r.ran || r.again) {
     const bool limit = r.again != 0;
     const std::time_t retry = limit ? r.again : std::time(nullptr) + 300;
@@ -2226,7 +2229,7 @@ void install_release(const std::string& app, const json& rel) {
   } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (!ProcessRunner::run_sync(release_curl({"-o", tgz.string(), it->url}), {}, {}, std::chrono::minutes(10)).ok())
+  if (!network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall).ok())
     throw say("paperboat.msg.download-failed", {{"file", asset}});
   if (update::sha256_file(tgz) != sha) {
     fs::remove(tgz, ec);
@@ -3070,7 +3073,8 @@ int toolkit_list(Args& a) {
 // each: src/<package>/<block>/<block>.cpp, and the types a package's blocks.toml defines), the README as GitHub
 // renders it, and the newest release on the channel. base is Simplicial's engine/toolkit. Cached an hour in
 // <home>/cache/toolkits; GitHub at its limit or out of reach, the last copy (`stale`) or an error.
-json fetch_toolkit(const json& e) {
+json fetch_toolkit(const json& e, bool have) {
+  const auto get = [&](const std::string& path, const std::string& accept = "application/vnd.github+json") { return github_get(path, accept, false, have); };
   const std::string name = e["name"], kind = e["kind"], repo = e["repo"];
   const std::string slug = github_slug(repo), dir = kind == "base" ? "engine/toolkit" : "engine/toolkit/" + name, root = dir + "/src/";
   const std::string readme_path = kind == "base" ? "engine/toolkit/README.md" : "README.md";
@@ -3079,7 +3083,7 @@ json fetch_toolkit(const json& e) {
   const json release = newest_to_install(repo, std::chrono::hours(1), &stale);
   if (!stale.is_null()) throw say(stale["reason"] == "limit" ? "paperboat.msg.github-limit" : "paperboat.msg.github-out-of-reach", {}, 1, {{"stale", stale}});
   std::vector<std::string> blocks;
-  const json tree = json::parse(github_get(slug + "/git/trees/HEAD?recursive=1"));
+  const json tree = json::parse(get(slug + "/git/trees/HEAD?recursive=1"));
   for (const auto& f : tree["tree"]) {
     const std::string p = f.value("path", std::string());
     if (f.value("type", std::string()) != "blob" || !p.starts_with(root)) continue;
@@ -3091,16 +3095,16 @@ json fetch_toolkit(const json& e) {
     }();
     if (part.size() == 3 && part[2] == part[1] + ".cpp") blocks.push_back(part[0] + "/" + part[1]);
     else if (part.size() == 2 && part[1] == "blocks.toml")  // ponytail: the file name signal uses; read toolkit.toml's `definitions` if another package names it otherwise
-      for (const auto& b : entries(toml::parse(github_get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
+      for (const auto& b : entries(toml::parse(get(slug + "/contents/" + p, "application/vnd.github.raw")), "blocks"))
         blocks.push_back(part[0] + "/" + b["type"].value_or(std::string()));
   }
   // a toolkit always has blocks: none (or a cut tree) is a bad read, never kept as the toolkit's details
   if (tree.value("truncated", false) || blocks.empty()) throw say("paperboat.msg.no-blocks", {{"folder", root}, {"repo", slug}});
   std::ranges::sort(blocks);
   std::string version = release.is_null() ? "" : release["version"].get<std::string>();
-  if (kind != "base") version = toml::parse(github_get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
+  if (kind != "base") version = toml::parse(get(slug + "/contents/" + dir + "/toolkit.toml", "application/vnd.github.raw"))["version"].value_or(version);
   const std::string url = "https://github.com/" + slug;
-  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(github_get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", github_get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
+  return {{"name", name}, {"kind", kind}, {"repo", repo}, {"url", url}, {"version", version}, {"licence", json::parse(get(slug + "/license"))["license"].value("spdx_id", "")}, {"release", release.is_null() ? json(nullptr) : json{{"version", release["version"]}, {"url", release["url"]}}}, {"blocks", blocks}, {"readme", get(slug + "/readme" + (kind == "base" ? "/engine/toolkit" : ""), "application/vnd.github.html")}, {"readme_url", url + "/blob/HEAD/" + readme_path}, {"channel", channel()}, {"fetched", std::time(nullptr)}, {"stale", nullptr}};
 }
 
 int toolkit_info(Args& a) {
@@ -3118,7 +3122,7 @@ int toolkit_info(Args& a) {
     }
   const bool fresh = t.is_object() && t.value("channel", "") == channel() && std::time(nullptr) - t.value("fetched", 0L) < 3600;
   if (!fresh || a.has("--refresh")) try {
-      t = fetch_toolkit(entry);
+      t = fetch_toolkit(entry, t.is_object());
       fs::create_directories(cache.parent_path());
       std::ofstream(cache) << t.dump();
     } catch (const std::exception& e) {
@@ -3144,7 +3148,7 @@ int toolkit_info(Args& a) {
 
 // The examples: $PAPERBOAT_EXAMPLES_DIR, a paperboat-examples checkout beside this one (a dev build), else GitHub's
 // copy of the default branch, kept in <home>/cache/examples and asked for again after a day (--refresh: now).
-// GitHub out of reach: the last copy, asked for again the next day.
+// GitHub out of reach: the last copy, said with its time, and asked for again when GitHub's back-off ends.
 void test_hold(const std::string& step);
 fs::path examples_root(bool refresh, bool fetch = true) {
   if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) return d;
@@ -3161,7 +3165,7 @@ fs::path examples_root(bool refresh, bool fetch = true) {
     // that waited takes what the other fetched.
     const FileLock fetching(cache / "examples.lock");
     if (!refresh && current()) return kept;
-    const std::string body = github_get("paperboatlab/paperboat-examples/tarball");
+    const std::string body = github_get("paperboatlab/paperboat-examples/tarball", "application/vnd.github+json", !refresh, fs::is_directory(kept, ec));
     fs::remove_all(fresh, ec);
     fs::create_directories(fresh);
     std::ofstream(tgz, std::ios::binary) << body;
@@ -3172,7 +3176,10 @@ fs::path examples_root(bool refresh, bool fetch = true) {
   } catch (const std::exception& e) {
     if (!fs::is_directory(kept, ec))
       throw say("paperboat.msg.examples-unfetched", {{"error", e.what()}});
-    fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // stale beats waiting on GitHub every time
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - fs::last_write_time(kept, ec));
+    std::cerr << "paperboat: examples: using the copy from " << when_words(std::time(nullptr) - age.count()) << " (" << paperboat::text::one_line(e.what()) << ")\n";
+    const auto* f = dynamic_cast<const Failure*>(&e);
+    if (!f || !f->extra.contains("stale")) fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);  // GitHub answered, with nothing to use: the next day
   }
   return kept;
 }
@@ -4533,12 +4540,13 @@ std::string read_file(const fs::path& f) {
 }
 
 // `file` younger than a day: its text; else what fetch() gives, kept; fetch() failing: the kept text, and `stale` why.
-std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string()>& fetch) {
+// `have`, given to fetch(): a kept text is here.
+std::pair<std::string, json> kept_a_day(const fs::path& file, bool refresh, const std::function<std::string(bool have)>& fetch) {
   std::error_code ec;
   const auto at = fs::last_write_time(file, ec);
   if (!ec && !refresh && fs::file_time_type::clock::now() - at < std::chrono::hours(24)) return {read_file(file), nullptr};
   try {
-    std::string text = fetch();
+    std::string text = fetch(!ec);
     fs::create_directories(file.parent_path());
     std::ofstream(file) << text;
     return {text, nullptr};
@@ -4556,8 +4564,8 @@ fs::path registry_cache() { return paths::home() / "cache" / "registries" / "jul
 
 // {name: {uuid, path}} of General; `stale` why when it is the last copy, else null.
 std::map<std::string, std::pair<std::string, std::string>> general(bool refresh, json& stale) {
-  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh] {
-    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh);
+  const auto [text, old] = kept_a_day(registry_cache() / "Registry.toml", refresh, [refresh](bool have) {
+    std::string t = github_get(kGeneral + "/contents/Registry.toml", kRaw, !refresh, have);
     if (!toml::parse(t)["packages"].is_table()) throw say("paperboat.msg.registry-empty");  // a bad read is never kept
     return t;
   });
@@ -4596,9 +4604,9 @@ int package_search(Args& a) {
   return 0;
 }
 
-json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll) {
+json fetch_julia_package(const std::string& name, const std::string& uuid, const std::string& path, bool poll, bool have) {
   const std::string dir = kGeneral + "/contents/" + path + "/";
-  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll));
+  const toml::table pkg = toml::parse(github_get(dir + "Package.toml", kRaw, poll, have)), vers = toml::parse(github_get(dir + "Versions.toml", kRaw, poll, have));
   std::vector<std::string> versions;
   for (const auto& [v, t] : vers)
     if (!t.as_table() || !(*t.as_table())["yanked"].value_or(false)) versions.emplace_back(v.str());
@@ -4607,7 +4615,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
   json out = {{"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
-      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll));
+      const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll, have));
       if (gh["description"].is_string()) out["description"] = gh["description"];
       out["stars"] = gh.value("stargazers_count", 0);
       if (gh["topics"].is_array()) out["topics"] = gh["topics"];
@@ -5080,9 +5088,10 @@ std::pair<std::string, std::string> git_tag(const std::string& s) {
 }
 
 // The library's fetch (paperboat/fetch.hpp), its errors as the CLI's.
-std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "") {
+std::string fetch_git(const std::string& url, const std::string& tag, const fs::path& dir, const std::string& pin = "", const std::string& only = "",
+                      const network::Wait& wait = network::kInstall) {
   try {
-    return paperboat::fetch_git(url, tag, dir, pin, only);
+    return paperboat::fetch_git(url, tag, dir, pin, only, wait);
   } catch (const FetchError& e) {
     throw Failure(e.what(), e.code);
   }
@@ -5121,7 +5130,7 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
   fs::path part = to;
   part += ".part";
   std::cerr << "downloading " << file << "\n";
-  const auto r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "600", "-o", part.string(), url}), {}, {}, std::chrono::seconds(660));
+  const auto r = network::curl(release_curl({"--retry", "2", "-o", part.string(), url}), network::kInstall);
   if (!r.ok()) {
     fs::remove(part, ec);
     throw say("paperboat.msg.plugin-not-fetched", {{"file", file}, {"url", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
@@ -6728,14 +6737,17 @@ std::chrono::milliseconds index_lock_wait() {  // 10 s; the tests' PAPERBOAT_TES
 }
 
 // A git index cloned again when `force`, missing, or an hour old. When the fetch fails (offline), the copy there is
-// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then.
+// used and said with its time, and the network isn't tried again for 10 minutes (review of pb#282); false then. How long
+// it waits for a server that says nothing is network.hpp's (paperboat#981); with no copy at all, one that said nothing isn't
+// waited for again for a minute, so that the reads of one page wait once. An update asked for always tries.
 // One refresh of an index at a time, across processes (pb#365): the Launcher's Packages page reads twice at once, and
 // two clones into one folder failed the second and could delete the first. Each clones into a folder of its own, and
 // only a fetch that failed marks the index offline, never a lost race.
 // Two locks, never unlinked (a waiter holding the old file's lock would race a new one):
 // - <name>.fetch.lock: fetchers only, held exclusive while cloning into their own folder. Readers never touch it, so no
 //   read waits on a clone (pb#369). A read whose copy is due while another command fetches uses the copy it has; one
-//   with no copy at all, or an update asked for, waits for that fetch and then sees whether it still needs one.
+//   with no copy at all (for as long as it would fetch itself), or an update asked for, waits for that fetch and then sees
+//   whether it still needs one.
 // - <name>.lock: the copy. Every read holds it shared from its check of the copy until it is done reading (`reading`,
 //   held when this returns), so a read never sees the copy half swapped (pb#367). The swap takes it exclusive, for the
 //   remove and the rename only: within 10 s, else the fetch keeps the copy there and says so. It never waits long for a
@@ -6752,7 +6764,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
   index_found().erase(s.name);
   if (!git_index(s.source)) return true;
   const fs::path dir = index_dir(s), stamp = dir / ".paperboat-fetched", failed = dir / ".paperboat-failed", lock = dir.string() + ".lock",
-                 fetch_lock = dir.string() + ".fetch.lock";
+                 fetch_lock = dir.string() + ".fetch.lock", silent = dir.string() + ".silent";  // no copy, and its host said nothing
   std::error_code ec;
   const auto age = [&](const fs::path& f) { return fs::file_time_type::clock::now() - fs::last_write_time(f, ec); };
   const auto text = [](const fs::path& f) {
@@ -6775,10 +6787,12 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
     return false;
   };
   const bool fetched = index_readers()[s.name] > 0 ? keep("in use by this command") : [&] {
-    std::optional<TryLock> tried;
+    std::optional<TimedLock> tried;
     std::optional<FileLock> waited;
-    if (have && !force) {  // a copy to read meanwhile: never wait for another command's fetch
-      tried.emplace(fetch_lock);
+    const network::Wait wait = force ? network::kAsked : have ? network::with_copy()
+                                                              : network::without_copy();
+    if (!force) {  // a copy to read meanwhile: never wait for another command's fetch
+      tried.emplace(fetch_lock, have ? std::chrono::seconds(0) : wait.whole);
       if (tried->fd < 0) return keep("being fetched by another command");
     } else {
       waited.emplace(fetch_lock);
@@ -6795,15 +6809,25 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
       index_found()[s.name] = "offline";
       return false;
     }
+    const auto unreachable = [&](const std::string& why) { return say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1); };
+    if (!force && !have && fs::exists(silent, ec) && age(silent) < std::chrono::minutes(1))
+      throw unreachable("could not fetch " + s.source + ": its host doesn't answer (not tried again until a minute after " + text(silent) + ")");
     const fs::path fresh = dir.string() + ".fetching-" + std::to_string(::getpid());
     try {
-      fetch_git(s.source, "", fresh);
+      fetch_git(s.source, "", fresh, "", "", wait);
+    } catch (const network::Interrupted& i) {
+      fs::remove_all(fresh, ec);
+      if (have && i.unanswered) std::ofstream(failed) << now_utc() << "\n";  // stopped because nothing came: the next command doesn't wait for it either
+      throw;
     } catch (const std::exception& e) {
       fs::remove_all(fresh, ec);  // no copy to fall back on: out of reach, said so (QA N14: index add said "not an index")
       const bool no_git = std::string(e.what()).ends_with(kGitMissing);  // not offline: git isn't here (QA of 0.7.0, P2)
       const std::string why = "could not fetch " + s.source + ": " + (no_git ? kGitMissing : paperboat::text::fetch_words(e.what()));
       if (no_git) git_found_missing() = true;
-      if (!fs::exists(dir, ec)) throw say("paperboat.msg.index-unreachable", {{"index", s.name}, {"error", why}}, 1);
+      if (!fs::exists(dir, ec)) {
+        if (std::string(e.what()).find("no answer in") != std::string::npos) std::ofstream(silent) << now_utc() << "\n";
+        throw unreachable(why);
+      }
       std::ofstream(failed) << now_utc() << "\n";
       std::cerr << "paperboat: index " << s.name << ": " << (no_git ? "git is missing" : "offline") << ": using the cache from " << text(stamp) << " (" << why << ")\n";
       index_found()[s.name] = "offline";
@@ -6818,6 +6842,7 @@ bool refresh_index(const IndexSource& s, bool force, std::shared_ptr<IndexRead>&
         return keep("in use by another command");
       }
       fs::remove_all(dir);
+      fs::remove(silent, ec);
       test_hold("index-swap");
       fs::rename(fresh, dir);
     } catch (...) {
@@ -7165,12 +7190,12 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
   Cleanup file, stage;
   file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack");
-  std::vector<std::string> curl{"curl", "-fsSL", "-o", file.p.string()};
+  std::vector<std::string> curl{"-fsSL", "-o", file.p.string()};
   std::string from = url;
   if (const char* t = std::getenv("PAPERBOAT_TEST_HTTPS"); t && *t && url.starts_with("https://")) from = std::string(t) + "/" + url.substr(8);
   else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
   curl.push_back(from);
-  if (const auto r = ProcessRunner::run_sync(curl, {}, {}, std::chrono::minutes(10)); !r.ok())
+  if (const auto r = network::curl(curl, network::kInstall); !r.ok())
     throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
                                 : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
   if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
@@ -8332,11 +8357,8 @@ int package_remove(Args& a) {
 
 // The highest version tag of a repository (v1.2.3 or 1.2.3), or "". Pre-releases (1.2.0-beta.1) only with `pre`.
 std::string newest_tag(const std::string& url, bool pre) {
-  const auto r = ProcessRunner::run_sync({"git", "-c", "protocol.ext.allow=never", "-c", std::string("protocol.file.allow=") + (url.starts_with("file://") ? "always" : "never"),
-                                          "ls-remote", "--tags", "--refs", "--", url},
-                                         {}, {{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_DIR", "/dev/null"}},  // no settings of the repository of this folder
-                                         std::chrono::minutes(2));
-  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", git_not_run(r) ? kGitMissing : r.stderr_text}});
+  const auto r = remote_tags(url);
+  if (!r.ok()) throw say("paperboat.msg.tags-unread", {{"url", url}, {"error", r.stderr_text}});
   std::string best;
   std::istringstream in(r.stdout_text);
   for (std::string line; std::getline(in, line);) {
@@ -8862,7 +8884,7 @@ int index_add(Args& a) {
     }
     read_index(s);
   } catch (const Failure& e) {  // out of reach (offline): said so, not said to be no index (QA N14)
-    if (git_index(s.source)) fs::remove_all(index_dir(s), ec);
+    if (git_index(s.source)) fs::remove_all(index_dir(s), ec), fs::remove(index_dir(s).string() + ".silent", ec);
     if (e.extra.value("msg", "") == "paperboat.msg.index-unreachable") throw;
     throw say("paperboat.msg.not-an-index", {{"error", e.what()}}, 2);
   } catch (const std::exception& e) {
@@ -8883,7 +8905,7 @@ int index_remove(Args& a) {
   if (it == all.end()) throw say("paperboat.msg.no-index", {{"index", name}}, 2);
   if (it->platform) throw say("paperboat.msg.platform-index", {{"index", name}}, 2);
   std::error_code ec;
-  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec);
+  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec), fs::remove(index_dir(*it).string() + ".silent", ec);
   if (seen_serial(name)) set_serial(name, std::nullopt);
   all.erase(it);
   save_user_indexes(all);
@@ -9691,7 +9713,7 @@ int package_info(Args& a) {
   try {
     p = json::parse(read_file(file));
   } catch (...) {}
-  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh")).dump(); });
+  const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&](bool have) { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh"), have).dump(); });
   p = json::parse(text);
   p["runtime"] = m.name;  // the one asked for: the copy kept is the registry's, for every runtime that searches it
   p["stale"] = old.is_null() ? stale : old;
@@ -9827,7 +9849,7 @@ std::string megabytes(std::int64_t n) {
 
 // curl for a release's file: https only, redirects too, unless $PAPERBOAT_GITHUB_API stands in for GitHub (the tests' file://)
 std::vector<std::string> release_curl(std::initializer_list<std::string> args) {
-  std::vector<std::string> c{"curl", "-fsSL"};
+  std::vector<std::string> c{"-fsSL"};
   if (const char* api = std::getenv("PAPERBOAT_GITHUB_API"); !api || !*api) c.insert(c.end(), {"--proto", "=https", "--proto-redir", "=https"});
   c.insert(c.end(), args);
   return c;
@@ -9840,9 +9862,14 @@ void download(const update::Asset& f, const fs::path& to) {
   std::error_code ec;
   fs::remove(part, ec);
   ProcessResult r;
+  std::optional<network::Interrupted> ended;
   std::atomic<bool> done{false};
   std::jthread t([&] {
-    r = ProcessRunner::run_sync(release_curl({"--retry", "2", "--max-time", "1800", "-o", part.string(), f.url}), {}, {}, std::chrono::seconds(1900));
+    try {
+      r = network::curl(release_curl({"--retry", "2", "-o", part.string(), f.url}), network::kDownload);
+    } catch (const network::Interrupted& i) {
+      ended = i;
+    }
     done = true;
   });
   std::cerr << "downloading " << f.name << (f.size ? ": 0.0 of " + megabytes(f.size) + " MB" : "") << "\n";
@@ -9854,8 +9881,9 @@ void download(const update::Asset& f, const fs::path& to) {
     std::cerr << "downloading " << f.name << ": " << megabytes(got) << " of " << megabytes(f.size) << " MB\n";
   }
   t.join();
-  if (!r.ok()) {
+  if (ended || !r.ok()) {
     fs::remove(part, ec);
+    if (ended) throw *ended;
     throw say("paperboat.msg.download-failed-why", {{"file", f.name}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
   }
   if (f.size) std::cerr << "downloading " << f.name << ": " << megabytes(f.size) << " of " << megabytes(f.size) << " MB\n";
@@ -9896,7 +9924,7 @@ std::map<std::string, std::string> release_sums(const std::vector<update::Asset>
   if (std::ranges::all_of(want, [](const update::Asset& f) { return !update::expected_sha256(f, {}).empty(); })) return {};
   const auto it = std::ranges::find(files, std::string("SHA256SUMS"), &update::Asset::name);
   if (it == files.end()) return {};
-  const auto r = ProcessRunner::run_sync(release_curl({"--max-time", "60", it->url}), {}, {}, std::chrono::seconds(70));
+  const auto r = network::curl(release_curl({it->url}), network::kInstallSums);
   if (!r.ok()) throw say("paperboat.msg.download-failed", {{"file", "the release's SHA256SUMS"}});
   return update::parse_sums(r.stdout_text);
 }
@@ -10962,6 +10990,10 @@ int main(int argc, char** argv) {
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);
+  } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one
+    std::signal(i.signal, SIG_DFL);
+    std::raise(i.signal);
+    return 128 + i.signal;
   } catch (const Failure& f) {
     if (a.json_out) {
       json e = f.extra;

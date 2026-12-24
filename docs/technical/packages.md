@@ -364,9 +364,20 @@ Two lists are read together:
 
 paperboatlab's own index is the platform's one entry: the repository [paperboatlab/paperboat-index](https://github.com/paperboatlab/paperboat-index) (its README has the format and how to publish a version; its CI checks every pull request and signs `main`). A folder is read where it is. A git repository is cloned into `<PAPERBOAT_HOME>/cache/indexes/<name>` and fetched again when the copy is an hour old, or by `index update`. When the fetch fails (offline), the last copy is used and said, with the time it was fetched ("offline: using the cache from …"), and the network isn't tried again for 10 minutes. An `index update` that couldn't fetch exits 1.
 
+How long a command waits for the network is in one place, `paperboat/network.hpp`, for every `git`, `curl` and `gh` it runs (paperboat#981):
+
+| | the first answer, and any silence after it | all of it |
+| --- | --- | --- |
+| a copy is here | 4 seconds | 15 seconds |
+| nothing is here to show | 10 seconds | 30 seconds |
+| `index add`, `index update` | 10 seconds | 10 minutes |
+| an install or an update of a package or an app | | 10 minutes (its tags: 2, an update of Paperboat itself: 30) |
+
+Once a host has said nothing to a command, the next one it asks has 2 seconds, so several silent hosts are one wait. A wait of more than 5 seconds is said ("waiting for github.com, 10 minutes at most"). With no copy, an index whose host said nothing isn't asked again for a minute (`cache/indexes/<name>.silent`), except by `index update`. Ctrl C ends the program that waits and takes its folder away.
+
 Two locks keep fetches and reads apart, so no read waits on a fetch:
 
-- `cache/indexes/<name>.fetch.lock`: one fetch of an index at a time. A fetch holds it while it clones into a folder of its own, so two fetches never clone over each other or call the index offline (pb#365). Reads never take it: a read whose copy is due while another command fetches uses the copy it has ("being fetched by another command: using the copy from …"). Only a read with no copy yet waits for that fetch, and then fetches only if it still needs to; an `index update` waits for it and then fetches again (pb#369).
+- `cache/indexes/<name>.fetch.lock`: one fetch of an index at a time. A fetch holds it while it clones into a folder of its own, so two fetches never clone over each other or call the index offline (pb#365). Reads never take it: a read whose copy is due while another command fetches uses the copy it has ("being fetched by another command: using the copy from …"). Only a read with no copy yet waits for that fetch, for as long as it would fetch itself, and then fetches only if it still needs to; an `index update` waits for it and then fetches again (pb#369).
 - `cache/indexes/<name>.lock`: the copy. A read holds it shared for as long as it uses the copy (an install, for its whole length). A fetch takes it alone only to swap in its new copy (a remove and a rename), so a read never sees a copy half swapped (pb#367). A fetch never waits long for a read: when another command reads the copy for more than 10 seconds, or the same command still does, it keeps the copy there and says so ("in use by another command: using the copy from …"), and an `index update` exits 1.
 
 ### Apps from the index
