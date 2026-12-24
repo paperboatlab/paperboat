@@ -61,6 +61,7 @@ import {noteEvent, onDetails, type Details} from './notes.ts';
 import {HELP, docsAt, f1, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
 import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
+import {FIRST_STEPS, searchItems} from './searchItems.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -250,64 +251,18 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show, asks: false});
   useShortcuts(shot.commands);
 
-  // Ctrl+K: every command of the registry. One with nothing to fill in runs; else the Console gets it.
+  // Ctrl+K: the pages and every command of the registry. One with nothing to fill in runs; else the Console gets it.
   const items: SearchItem[] = useMemo(
-    () => [
-      ...pages.map(p => ({
-        id: `go:${p.id}`,
-        label: `Go to ${p.label}`,
-        alias: [p.label], // its name typed whole: the page first, before the commands that begin with that word
-        group: 'Pages',
-        shortcut: p.keys,
-        icon: p.icon,
-        run: () => setPage(p.id as Page),
-      })),
-      {
-        id: 'go:hubs',
-        label: 'Hubs (connect or manage)',
-        group: 'Pages',
-        icon: 'hub',
-        run: () => setHubManagerOpen(true),
-      },
-      ...state.commands
-        .filter(c => !c.tui)
-        .map(
-          (c): SearchItem => ({
-            id: c.id,
-            label: c.name + (c.args ? ` ${c.args}` : ''),
-            detail: c.desc,
-            description: c.desc, // found by what it does too (memory: `runtime stats`)
-            group: c.group,
-            run: () => {
-              if (/</.test(c.args)) {
-                setLine(c.name + ' ');
-                setPage('console');
-              } else void act(c.name, c.desc);
-            },
-          }),
-        ),
-      {
-        id: 'docs',
-        label: 'Documentation',
-        detail: 'The manual on the site, for this version',
-        group: 'Paperboat',
-        shortcut: 'F1',
-        icon: 'question',
-        run: openDocs,
-      },
-      {id: 'about', label: 'About Paperboat', group: 'Paperboat', icon: 'mark-paperboat', run: openAbout},
-      ...shot.commands.map(
-        (c): SearchItem => ({
-          id: c.id,
-          label: c.label,
-          group: 'Paperboat',
-          shortcut: c.shortcut,
-          icon: c.icon,
-          disabled: c.enabled === false,
-          run: () => c.run(),
-        }),
-      ),
-    ],
+    () =>
+      searchItems(pages, state.commands, shot.commands, {
+        page: id => setPage(id as Page),
+        hubs: () => setHubManagerOpen(true),
+        settings: () => setSettings('general'),
+        docs: openDocs,
+        about: openAbout,
+        run: c => void act(c.name, c.desc),
+        fill: c => (setLine(c.name + ' '), setPage('console')),
+      }),
     [state.commands, pages.length, act, about, shot.commands],
   );
 
@@ -439,12 +394,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {search && (
           <HelpScope id={HELP.search}>
-            <Search
-              items={items}
-              scopes={['All', 'Pages', ...new Set(state.commands.filter(c => !c.tui).map(c => c.group))]}
-              placeholder="Run a command or go to a page"
-              onClose={() => setSearch(false)}
-            />
+            <Search items={items} start={FIRST_STEPS} onClose={() => setSearch(false)} />
           </HelpScope>
         )}
         {aboutOpen && (
