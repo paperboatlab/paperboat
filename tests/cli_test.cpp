@@ -7793,6 +7793,73 @@ TEST_CASE("the lists of hubs and of trusted hubs keep every entry when commands 
   CHECK_FALSE(fs::exists(lock));
 }
 
+TEST_CASE("a lock left by a killed command is taken over by one command at a time", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const fs::path base = kHome / "hub-safe-dead-lock", lock = kHome / "hubs.lock", free = kHome / "hubs.lock.free";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  fs::create_directories(base);
+  const auto make = [&](const std::string& name) { return cli({"hub", "new", name, "--in", (base / name).string()}); };
+  const auto hubs = [] { return json::parse(cli({"hub", "list", "--json"}).stdout_text).size(); };
+  const auto take = [](const fs::path& dir, const std::string& pid) {
+    fs::create_directories(dir);
+    put(dir / "pid", pid);
+  };
+  const std::string self = std::to_string(::getpid());
+  const auto run = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(run.ok());
+  const std::string gone = run.stdout_text;
+
+  // another program is at it, as Malachite is with a lock of the same name: the command leaves the dead lock to it, and the
+  // lock that program has made in its place meanwhile, too
+  take(free, self);
+  take(lock, gone);
+  std::atomic<bool> done = false;
+  ProcessResult waited;
+  std::thread command([&] {
+    waited = make("Waited");
+    done = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  CHECK_FALSE(done.load());
+  CHECK(fs::exists(lock));
+  take(lock, self);
+  fs::remove_all(free, ec);
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  CHECK_FALSE(done.load());
+  CHECK(slurp(lock / "pid") == self);
+  fs::remove_all(lock, ec);
+  command.join();
+  INFO(waited.stderr_text);
+  CHECK(waited.ok());
+  CHECK(hubs() == 1);
+
+  // the one that was killed was at another's
+  take(free, gone);
+  take(lock, gone);
+  CHECK(make("After").ok());
+  CHECK(hubs() == 2);
+
+  // four commands find it at one moment, its owner's pid given again (this process, there for less than a day)
+  const timespec day[2] = {{std::time(nullptr) - 86400, 0}, {std::time(nullptr) - 86400, 0}};
+  for (int round = 0; round < 8; ++round) {
+    take(lock, self);
+    REQUIRE(::utimensat(AT_FDCWD, lock.c_str(), day, 0) == 0);
+    std::vector<ProcessResult> made(4);
+    std::vector<std::thread> threads;
+    for (std::size_t i = 0; i < made.size(); ++i)
+      threads.emplace_back([&, i] { made[i] = make("Furuta " + std::to_string(round) + "-" + std::to_string(i)); });
+    for (auto& t : threads) t.join();
+    for (const auto& r : made) {
+      INFO(r.stderr_text);
+      CHECK(r.ok());
+    }
+    CHECK(hubs() == 2 + 4 * static_cast<std::size_t>(round + 1));
+  }
+  CHECK_FALSE(fs::exists(lock));
+  CHECK_FALSE(fs::exists(free));
+}
+
 TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust and its records", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("move");
