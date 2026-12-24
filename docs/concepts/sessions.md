@@ -1,19 +1,47 @@
 # Sessions
 
-A **session** is an app running on a folder, or a station running. An app's server is a program on your computer; the code it runs is in a runtime, started by `paperboatd`.
+A session is one app at work on one folder. Its window shows you the session; the session itself is a program that runs beside it and holds what you are doing. This page explains what lives in a session and what ends it.
 
-## Why it works this way
+## A window, a session, a runtime
 
-The server keeps running while you work, and the window shows it. Runtimes are kept separate, so a stuck computation can be stopped without closing the app.
+![[diagrams/sessions-1.diagram.svg]]
 
-## What it means in practice
+*The window can come and go. The session keeps the folder, and Julia keeps the variables.*
 
-- **Active sessions** in the Launcher lists them; `paperboat session list` too.
-- Closing an app's last window stops its session, after it asks about unsaved work.
-- Stopping a session ends its server and everything it started.
-- A window you turned into another app keeps the old app running for a while ([Settings](../reference/settings.md#other-apps)).
-- Each app listens on its own port; when it is taken, on a free port between 30500 and 30599.
+When you open Julix on the folder `pendulum`, Paperboat starts a session with a name such as `julix-30473`. The number is its address on your computer. As soon as you run something, the session gets a Julia of its own. Two sessions never share one, so a variable that you set in one folder can't disturb another.
+
+Open the same folder in Julix again, and you get the session that is there, with everything in it. Open a second folder, and you have two.
+
+You can see both halves in a terminal. The first command lists the sessions, the second what computes for them:
+
+```text
+$ paperboat session list
+SESSION      APP    URL                      UP  FOLDER
+julix-30473  julix  http://127.0.0.1:30473/  1m  /home/mei/pendulum
+$ paperboat runtime ps
+INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
+4a15-4    julia@1.11.9  kernel  podman   running  julix:/home/mei/pendulum  56s
+```
+
+*Kernel* is an older word for a language that waits for your code, and some menus use it.
+
+## What ends when
+
+| You | The session | Its Julia and your variables |
+| --- | --- | --- |
+| Close a file | Goes on | Stay |
+| Restart Julia in the app | Goes on | Start afresh, without your variables |
+| Go to another app in the same window | Goes on for ten minutes | Stay as long |
+| Close the last window of the app | Ends | End |
+| Press **Stop** in the Launcher | Ends | End |
+
+Your files are not part of the session. What you saved stays, whatever ends. If something isn't saved, the app asks before it closes.
+
+The ten minutes let you go back and forth between two apps without starting Julia each time. [[reference/settings|Settings]] has a value for them.
+
+A computation that never ends doesn't take the app with it. Julia runs apart from the session, so you can interrupt or restart it while the window goes on working.
 
 ## See also
 
-- [See and stop what runs](../guides/launcher/sessions.md)
+- **Topics:** [[guides/launcher/sessions|See what is running, and stop it]], [[guides/organise/switch-app|Switch to another app]]
+- **Concepts:** [[concepts/runtimes|Runtimes and containers]], [Folders and sessions in Julix](pb:julix/concepts/folder-and-session)

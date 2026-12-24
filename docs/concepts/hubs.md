@@ -1,22 +1,58 @@
 # Hubs
 
-A hub is a folder that the apps share: your notes, scripts, models and flows for one project. What makes it a hub is a `.paperboat` folder inside, with the hub's settings, history and trash. Everything else is plain files, in the folders you like, that any program can open.
+A hub is the folder of one project, shared by all Paperboat apps. It adds a history to an ordinary folder, one trash for all apps, and a way to let other people in.
 
-## Why it works this way
+## What is in it
 
-A project's files then find each other. A note can link a script or a model and show what it gives, every app opens the same folder, and history and trash are kept once for all of them.
+```text
+Furuta Lab/
+├── .paperboat/        what makes the folder a hub
+├── arm-motor.md       a note
+├── ArmMotor.mo        a model
+├── design.jl          a script
+├── speed.psf          a flow
+├── data/
+│   └── step.csv
+└── stations/
+    └── arm-motor.pst
+```
 
-## What it means in practice
+Everything except `.paperboat` is yours: plain files, in the folders you like, that any other program can open. `.paperboat` holds the settings of the hub, its versions and its trash. The apps don't show it, and you never have to look inside.
 
-- Make one hub for each project.
-- Malachite records the history. While it has the hub open it saves a version when you press {kbd}`Ctrl S` or switch to another note, once the files have been still for two minutes, and when it closes the hub. The other apps record no versions: what they changed goes into Malachite's next one.
-- The bar of each app names its hub. Each app keeps its own choice.
-- Hubs come with Malachite. Julix, Articula and Simplicial connect to a hub only when Malachite is installed; without it they work in plain folders. Malachite works in hubs only.
-- Paperboat knows a hub by the `id` in its settings, not by its place, so you can move or rename the folder.
-- The apps hide `.paperboat` from their file trees. Change its settings in the apps, not in the files.
-- Paperboat does not sync a hub. To have it on several computers, keep it in a folder another program syncs.
+## What it gives you
+
+| | An ordinary folder | A hub |
+| --- | --- | --- |
+| Opens in | Julix, Articula and Simplicial | All four apps |
+| Earlier versions | None | Of every file |
+| Trash | One for each app, for 30 days | One for all apps, for as long as you decide |
+| Other people | – | Can join in their browsers |
+| Packages | Yours only | Can bring its own |
+
+Links work across the whole hub. A note finds a script by its name, wherever in the hub it lies, and shows what the script computed.
+
+## Its history
+
+Malachite records the versions. While it has the hub open, it saves one when you press {kbd}`Ctrl S` or go to another note, when the files have been still for two minutes, and when it closes. What you change in Julix, Articula or Simplicial goes into the next of these versions, also when Malachite was closed at the time.
+
+A version is the state of the whole hub at one moment. You can bring back one file from it, a folder, or everything. The versions are kept with Git, which stores only what changed, so a long history takes little space. Git comes with Paperboat on Linux; you don't need to know it.
+
+This is also why the apps speak of hubs only when Malachite is installed. Without it they work in plain folders.
+
+## One project, one hub
+
+Put into a hub what belongs together. If two projects share one, going back in the history of the first takes the second along. If one project is spread over two, its notes can't show its scripts.
+
+Data that you can always make again needn't be in the history. A hub leaves out the folder `out` and temporary files, and you can [[guides/hubs/settings#leave-files-out-of-the-history|leave out more]].
+
+## Where a hub is
+
+A hub is an ordinary folder at a place of your choice, `~/Documents/paperboat` unless you say otherwise. Paperboat recognises it by a mark in its settings, not by its place or name, so you may rename or move it.
+
+Paperboat doesn't copy a hub to your other computers. A cloud folder can do that: when two computers changed the same file, the list of hubs tells you about the *conflict copy*. To work in one hub at the same time, share it instead, and the others open it in their browsers.
 
 ## See also
 
-- [Work with hubs](../guides/hubs/index.md)
-- [hub.toml](../reference/formats.md#hub-toml)
+- **Topics:** [[guides/hubs/create|Make a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/share|Share a hub]]
+- **Examples:** [[tutorials/hub-with-history|Make a hub and go back in its history]]
+- **Reference:** [[reference/formats#hub-toml|The file hub.toml]], [History and sealing in Malachite](pb:malachite/concepts/history-and-sealing)
