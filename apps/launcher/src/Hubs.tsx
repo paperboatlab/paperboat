@@ -307,6 +307,8 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         if (!apps.ok) return;
         const served = ((await apps.json()) as {apps?: {name: string; launchUrl?: string}[]}).apps ?? [];
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
+        // every shared hub serves some app: an empty list is a server that couldn't read its own, and says nothing of this one
+        if (!served.length) return;
         setUnshared(served.some(a => a.name === over.app && a.launchUrl) ? '' : remote.url);
       } catch (err) {
         if (ac.signal.aborted || requestIdRef.current !== myReq || selectedKeyRef.current !== myKey) return;
