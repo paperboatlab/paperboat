@@ -168,6 +168,10 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   const auto r = cli({"run", "pendulum", "--port", "7400"});
   CHECK(r.ok());
   CHECK(r.stdout_text == "demo got: run pendulum --port 7400\n");
+  // --version is the app's in its own command (Malachite's `hub site … --version 1.2`), Paperboat's everywhere else
+  CHECK(cli({"run", "pendulum", "--version", "1.2"}).stdout_text == "demo got: run pendulum --version 1.2\n");
+  for (const std::vector<std::string>& own : std::vector<std::vector<std::string>>{{"--version"}, {"app", "list", "--version"}})
+    CHECK(cli(own).stdout_text.starts_with("paperboat "));
   CHECK_THAT(cli({"help"}).stdout_text, ContainsSubstring("run <station>"));
   CHECK(json::parse(cli({"help", "run", "--json"}).stdout_text)["app"] == "demo");
   fs::remove_all(app);
