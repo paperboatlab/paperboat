@@ -86,7 +86,7 @@ cli   = "demo check {file}"
 | `where` | optional: where it is offered: `menu`, `search`, `card`, `notch`. Everywhere when it is left out |
 | `primary` | optional: `true` on what a double click does. One for each type, over all the apps of an index |
 
-`app check` names everything that is wrong with them. An action this Paperboat can't read is left out of the list, and the app installs and opens all the same: a newer Paperboat may read it.
+`app check` names everything that is wrong with them, and warns about what a search would find badly ([Packages](packages.md)). An action this Paperboat can't read is left out of the list, and the app installs and opens all the same: a newer Paperboat may read it.
 
 ## The app registry: `apps.toml`
 
