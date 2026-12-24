@@ -174,7 +174,6 @@ class ResultsWriter {
   Value manifest_;
   bool caller_kind_version_ = false;
   bool event_signals_ = false, events_begun_ = false;
-  std::vector<Event> events_;  // those written without a signal column, should a later one need it
   std::size_t copy_limit_, copied_ = 0;
   std::unique_ptr<Writer> w_;
   std::map<std::string, std::unique_ptr<TableRows>> tables_;

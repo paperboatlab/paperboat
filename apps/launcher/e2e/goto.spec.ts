@@ -92,7 +92,7 @@ test('paperboat example open from a terminal: a window of the running Launcher, 
     checkout = join(home, 'demo-src'),
     ex = join(home, 'examples/demo/tank');
   for (const d of [data, join(checkout, 'bin'), ex, join(home, 'stub')]) mkdirSync(d, {recursive: true});
-  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nlaunch = "bin/serve"\nport = 47420\n');
+  writeFileSync(join(data, 'apps.toml'), '[[apps]]\nname = "demo"\nlabel = "Demo"\nlaunch = "bin/serve"\nport = 27420\n');
   writeFileSync(join(checkout, 'bin/serve'), '#!/bin/sh\nexec python3 -m http.server "$3" --bind 127.0.0.1 --directory "$1"\n');
   writeFileSync(join(ex, 'example.toml'), 'kind = "demo"\napp = "demo"\nname = "Tank"\ndescription = "d"\n');
   writeFileSync(join(ex, 'index.html'), '<title>tank example</title>');
@@ -113,7 +113,7 @@ test('paperboat example open from a terminal: a window of the running Launcher, 
   const opened = app.waitForEvent('window');
   execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
   const w = await opened;
-  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47420\/\?example=demo\/tank&name=Tank/);
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:27420\/\?example=demo\/tank&name=Tank/);
   await expect(w).toHaveTitle('tank example');
   expect(app.windows()).toHaveLength(2); // the Launcher's and the example's
   expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();
@@ -141,7 +141,7 @@ test("an app's server, started by this Launcher, opens an example through its so
   const opened = app.waitForEvent('window');
   execFileSync(bin, ['example', 'open', 'demo/tank'], {env: cli, timeout: 30_000});
   const w = await opened;
-  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47420\/\?example=demo\/tank&name=Tank/);
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:27420\/\?example=demo\/tank&name=Tank/);
   await expect(w).toHaveTitle('tank example');
   expect(app.windows()).toHaveLength(2);
   expect(await app.evaluate(() => (globalThis as {browsed?: string}).browsed)).toBeUndefined();

@@ -59,7 +59,7 @@ test.beforeAll(async () => {
   writeFileSync(
     join(data, 'apps.toml'),
     ['malachite', 'julix']
-      .map((n, i) => `[[apps]]\nname = "${n}"\nlabel = "${n[0].toUpperCase() + n.slice(1)}"\nlaunch = "bin/serve"\nport = ${47460 + i}\n`)
+      .map((n, i) => `[[apps]]\nname = "${n}"\nlabel = "${n[0].toUpperCase() + n.slice(1)}"\nlaunch = "bin/serve"\nport = ${27460 + i}\n`)
       .join(''),
   );
   for (const [name, other] of [

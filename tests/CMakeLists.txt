@@ -34,7 +34,8 @@ add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
 target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
   tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
-  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>")
+  PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>"
+  PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 add_dependencies(paperboat_pbr_service_tests paperboat paperboatd paperboat-pbr)
 
 # Against a real engine: tagged [podman], skipped (and reported) when podman is missing.

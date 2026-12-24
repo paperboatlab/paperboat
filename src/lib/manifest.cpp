@@ -134,6 +134,13 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
     m.image_signer = str(*image, "signer", source, false);
     m.image_issuer = str(*image, "issuer", source, false, m.image_issuer);
     if (!m.image_signer.empty() && m.image_digest.empty()) fail(source, "image.signer", "a signed image must be pinned (image.digest)");
+    if (const auto* cannot = image->get("cannot")) {
+      const auto* c = cannot->as_table();
+      if (!c) fail(source, "image.cannot", "a table: rootless_docker = \"what to say there\"");
+      for (const auto& [k, v] : *c)
+        if (k.str() != "rootless_docker") fail(source, "image.cannot." + std::string(k.str()), "unknown key (rootless_docker)");
+      m.cannot_rootless_docker = str(*c, "rootless_docker", source, true);
+    }
   }
 
   m.entry = entries(t["entry"].as_table(), source, "entry");

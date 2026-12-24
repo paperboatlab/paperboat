@@ -2,7 +2,7 @@
 // ($PAPERBOAT_BIN, else <repo>/build/paperboat); skipped without one. No daemon.
 
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
@@ -12,7 +12,18 @@ import {cliTransport} from '../src/transport.ts';
 const bin = process.env.PAPERBOAT_BIN || new URL('../../../build/paperboat', import.meta.url).pathname;
 const home = mkdtempSync(join(tmpdir(), 'pb-client-'));
 after(() => rmSync(home, {recursive: true, force: true}));
-const t = cliTransport(bin, {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run')});
+// A list of indexes of the test's own, with none in it: the shipped indexes.toml names the live package index, whose
+// state would be in what the CLI says (pb#798). GitHub's releases nowhere; apps.toml and the rest are the build's.
+const data = join(home, 'data');
+mkdirSync(data);
+writeFileSync(join(data, 'indexes.toml'), '');
+const t = cliTransport(bin, {
+  ...process.env,
+  PAPERBOAT_HOME: home,
+  PAPERBOAT_RUNTIME_DIR: join(home, 'run'),
+  PAPERBOAT_DATA_DIR: data,
+  PAPERBOAT_GITHUB_API: 'file:///nowhere',
+});
 const skip = existsSync(bin) ? false : `no paperboat build at ${bin}`;
 
 test('help, apps and sessions have the shapes the client reads', {skip}, async () => {
@@ -28,6 +39,7 @@ test('help, apps and sessions have the shapes the client reads', {skip}, async (
   assert.equal(m.sessions, 0);
   assert.deepEqual(m.runtimes, ['julia@1.11', 'python@3.12']);
   assert.deepEqual(s.sessions, []);
+  assert.equal(existsSync(join(home, 'cache/indexes')), false, 'the CLI went to an index: the test must read none');
 });
 
 test('a failure carries the CLI message', {skip}, async () => {
@@ -49,7 +61,6 @@ test('text mode: the CLI words, and its reason on failure', {skip}, async () => 
 });
 
 test("text mode: the refusal's id is read off its own line, never shown; the words as they were", async () => {
-  const {writeFileSync} = await import('node:fs');
   const fake = join(home, 'fake-paperboat');
   writeFileSync(
     fake,

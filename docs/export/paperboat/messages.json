@@ -1058,14 +1058,6 @@
       "fix": "Update Paperboat."
     },
     {
-      "id": "paperboat.msg.no-container",
-      "level": "error",
-      "from": "server",
-      "title": "a station's module is built in Paperboat's build image, which needs podman or docker, and neither is here: install podman (podman.io), then try again",
-      "meaning": "The build image runs in a container, and there is no podman or docker.",
-      "fix": "Install podman, then try again."
-    },
-    {
       "id": "paperboat.msg.no-container-why",
       "level": "error",
       "from": "server",
@@ -2711,6 +2703,20 @@
         "was": "the version you had"
       },
       "meaning": "The update failed; the version you had is back.",
+      "fix": "Read why, and try again."
+    },
+    {
+      "id": "paperboat.msg.update-not-fetched",
+      "level": "error",
+      "from": "server",
+      "title": "{package} {version} couldn't be fetched ({error}); {package} {was} is as it was",
+      "params": {
+        "package": "the package",
+        "version": "the new version",
+        "error": "why",
+        "was": "the version you have"
+      },
+      "meaning": "Part of the newer version couldn't be downloaded or didn't match its checksum. Nothing was changed.",
       "fix": "Read why, and try again."
     },
     {

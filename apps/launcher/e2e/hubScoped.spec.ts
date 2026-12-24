@@ -78,7 +78,7 @@ test.beforeAll(async () => {
   // Demo app serving its project arg (so `app open demo <hub> --no-open` records the hub as session.project).
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47430\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "Demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27430\n',
   );
   writeFileSync(
     join(checkout, 'bin/serve'),
@@ -299,12 +299,18 @@ test('sidebar has no Hubs button and top-bar Hub pill is centered in disconnecte
   await expect(pill).toBeVisible();
   await expect(pill).toContainText('connect');
   // Horizontally centered in header.bar:
-  const box = await pill.boundingBox();
-  const barBox = await page.locator('header.bar').boundingBox();
-  expect(box && barBox).toBeTruthy();
-  const pillCenter = box!.x + box!.width / 2;
-  const barCenter = barBox!.x + barBox!.width / 2;
-  expect(Math.abs(pillCenter - barCenter)).toBeLessThan(8);
+  const offCentre = async () => {
+    const box = await pill.boundingBox();
+    const barBox = await page.locator('header.bar').boundingBox();
+    return Math.abs(box!.x + box!.width / 2 - (barBox!.x + barBox!.width / 2));
+  };
+  expect(await offCentre()).toBeLessThan(8);
+  // on a Mac the bar starts after the system's window buttons: the pill is still in the window's middle, the logo past them
+  const own = await page.evaluate(() => document.documentElement.dataset.window);
+  await page.evaluate(() => (document.documentElement.dataset.window = 'darwin'));
+  await expect.poll(offCentre).toBeLessThan(8);
+  expect((await page.locator('header.bar .launcher-logo').boundingBox())!.x).toBeGreaterThanOrEqual(80);
+  await page.evaluate(w => (document.documentElement.dataset.window = w), own!);
   await shot(page, '01-topbar-disconnected');
 });
 

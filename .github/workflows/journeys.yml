@@ -115,6 +115,7 @@ jobs:
             python3 -c "import socket; print('containers resolve github.com:', socket.gethostbyname('github.com'))"
       # the newest releases (or the versions asked for), then the calling run's own files over them
       - env: { VERSIONS: "${{ inputs.versions }}" }
+        shell: bash  # with pipefail: a fetch that fails ends the step here, not in the journeys (paperboat-examples#60)
         run: |
           # shellcheck disable=SC2086 # the versions are words
           journeys/fetch.sh "$JOURNEYS_DIST" $VERSIONS | tee fetched.txt

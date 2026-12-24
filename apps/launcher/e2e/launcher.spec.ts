@@ -5,8 +5,9 @@ import {_electron as electron, expect, test, type ElectronApplication, type Page
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {connect} from 'node:net';
-import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {connect, type AddressInfo} from 'node:net';
+import {createServer, type Server} from 'node:http';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -49,7 +50,7 @@ test.beforeAll(async () => {
   slow('runtime list', 4); // the first thing the Runtimes page asks: the first test looks at the wait
   writeFileSync(
     join(data, 'apps.toml'),
-    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 47410\n',
+    '[[apps]]\nname = "demo"\nlabel = "Demo"\nrepo = "x/demo"\ndescription = "A demo app"\nruntimes = ["demo@1.0"]\nlaunch = "bin/serve"\nport = 27410\n',
   );
   writeFileSync(
     join(checkout, 'bin/serve'),
@@ -244,7 +245,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   const opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
-  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:47410\//);
+  await expect.poll(() => w.url()).toMatch(/^http:\/\/127\.0\.0\.1:27410\//);
   await expect(w).toHaveTitle('demo hub');
   // an app's window: the system's dialogs (window.paperboatShell), never the CLI (window.paperboat)
   expect(
@@ -254,7 +255,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
     ]),
   ).toEqual(['object', 'undefined']);
 
-  const row = page.locator('table.table tr', {hasText: '47410/'});
+  const row = page.locator('table.table tr', {hasText: '27410/'});
   await expect(row).toBeVisible();
   await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
@@ -265,7 +266,7 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await page.setViewportSize(size);
   // its last window closed, the app's server ends
   await w.close();
-  await expect(page.locator('table.table tr', {hasText: '47410/'})).toHaveCount(0, {timeout: 15_000});
+  await expect(page.locator('table.table tr', {hasText: '27410/'})).toHaveCount(0, {timeout: 15_000});
   await expect(page.getByText('Nothing is running.')).toBeVisible();
   await expect(card.locator('.pill')).toHaveCount(0); // installed and at rest: its keys say it
 });
@@ -293,7 +294,7 @@ test('apps: closed and opened again at once, the new window works (pb#99)', asyn
 
 test("the Active sessions row's Open, just after its window closed: a working window too (pb#99)", async () => {
   const card = page.locator('.acard.app-demo'),
-    row = page.locator('table.table tr', {hasText: '47410/'});
+    row = page.locator('table.table tr', {hasText: '27410/'});
   let opened = app.waitForEvent('window');
   await card.getByRole('button', {name: 'Open'}).click();
   const w = await opened;
@@ -324,7 +325,7 @@ test("a hub example's row Open, just after its window closed: waits out the stop
     },
     timeout: 30_000,
   });
-  const row = page.locator('table.table tr', {hasText: '47410/'}),
+  const row = page.locator('table.table tr', {hasText: '27410/'}),
     key = row.getByRole('button', {name: 'Open', exact: true});
   let opened = app.waitForEvent('window');
   await key.press('Enter');
@@ -365,7 +366,7 @@ test('a page leaves only for the browser or mail, never navigates off itself (pb
   await w.evaluate(() => void setTimeout(() => (location.href = 'https://example.org/away')));
   await expect.poll(opened).toContain('https://example.org/away');
   await w.evaluate(() => void setTimeout(() => (location.href = '/?within=1')));
-  await expect.poll(() => w.url()).toBe('http://127.0.0.1:47410/?within=1');
+  await expect.poll(() => w.url()).toBe('http://127.0.0.1:27410/?within=1');
   await w.close();
   await expect(page.getByText('Nothing is running.')).toBeVisible({timeout: 15_000});
 });
@@ -1045,26 +1046,30 @@ test('window keys: the bar is the title bar, its keys act on the window', async 
 test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
   // the app redirects /away to another origin, which counts what reaches it
   let reached = 0;
-  const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere'))).listen(47414, '127.0.0.1');
+  // ports the system gives: a fixed one in its range can be an outgoing connection's, and then nothing can listen on it
+  const serve = async (s: Server) => {
+    s.listen(0, '127.0.0.1');
+    await once(s, 'listening');
+    return `http://127.0.0.1:${(s.address() as AddressInfo).port}/`;
+  };
+  const elsewhere = createServer((_q, r) => void (reached++, r.end('elsewhere')));
+  const other = await serve(elsewhere);
   const appServer = createServer((q, r) =>
-    q.url === '/away' ? r.writeHead(302, {location: 'http://127.0.0.1:47414/'}).end() : r.end('<title>redirector</title>'),
-  ).listen(47413, '127.0.0.1');
+    q.url === '/away' ? r.writeHead(302, {location: other}).end() : r.end('<title>redirector</title>'),
+  );
+  const url = await serve(appServer);
   try {
     const next = app.waitForEvent('window');
-    await page.evaluate(() =>
-      (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(
-        'http://127.0.0.1:47413/',
-        'redirector',
-      ),
+    await page.evaluate(
+      u => (window as unknown as {paperboat: {openWindow: (u: string, t: string) => void}}).paperboat.openWindow(u, 'redirector'),
+      url,
     );
     const w = await next;
     await expect(w).toHaveTitle('redirector');
     await w.evaluate(() => void setTimeout(() => (location.href = '/away'))); // within the app: followed, its redirect isn't
     await w.waitForTimeout(1500);
     expect(reached).toBe(0);
-    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain(
-      'http://127.0.0.1:47413/',
-    );
+    expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().map(x => x.webContents.getURL()))).toContain(url);
     await w.close();
   } finally {
     elsewhere.close();
@@ -1075,8 +1080,8 @@ test("a redirect off an app's origin goes nowhere (pb#180)", async () => {
 // last: it leaves Playwright waiting on a denied navigation, and reloads the Launcher's page
 test("the Launcher's window stays on its page; the bridge answers only that page (pb#180)", async () => {
   const launcherUrl = page.url();
-  await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:47410/')));
-  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:47410/'); // to the browser
+  await page.evaluate(() => void setTimeout(() => (location.href = 'http://127.0.0.1:27410/')));
+  await expect.poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened?.at(-1))).toBe('http://127.0.0.1:27410/'); // to the browser
   expect(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].webContents.getURL())).toBe(launcherUrl);
   // a page elsewhere in its window (loaded by the main process, so no navigation to deny) keeps the preload's bridge
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].loadURL('data:text/html,<title>elsewhere</title>'));

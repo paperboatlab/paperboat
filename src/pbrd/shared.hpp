@@ -24,6 +24,10 @@ struct ApiError : std::runtime_error {
 [[noreturn]] void invalid(const std::string& m, const std::string& part = {});
 
 Response json_answer(const ojson& j, int status = 200);
+double number(const std::string& text, const std::string& what);  // never NaN
+std::vector<std::string> split_columns(const std::string& s);     // at the commas outside brackets
+void only(const ojson& body, std::initializer_list<std::string_view> keys, const std::string& what);
+const ojson& list_of(const ojson& j, const char* key);
 ojson double_json(double x);  // NaN and the infinities as words (api.md 1.3)
 ojson json_body(const Request& r, const Limits& limits);  // a JSON object, within json_bytes
 std::string query(const Request& r, const std::string& key, const std::string& fallback = {});
