@@ -138,9 +138,20 @@ TEST_CASE("package: what it refuses, and says why", "[package]") {
         "addon[1]: toolkit x is listed twice");
 }
 
+TEST_CASE("package: other words for it and for each add-on, plain text and short", "[package]") {
+  const PackageManifest p = parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\nalias = [\"tracking\"]\n" + kGit, "alias = [\"solver\", \"" + std::string(25, 'x') + "\"]\n"));
+  CHECK(p.alias == std::vector<std::string>{"solver"});
+  CHECK(p.addons[0].alias == std::vector<std::string>{"tracking"});
+  REQUIRE(p.odd.size() == 1);
+  CHECK_THAT(p.odd[0], ContainsSubstring("package.alias: 'xxx") && ContainsSubstring("longer than 24 characters"));
+  CHECK(to_json(p)["alias"] == nlohmann::json{"solver"});
+  CHECK(to_json(p)["addons"][0]["alias"] == nlohmann::json{"tracking"});
+  fails(with_addon("kind = \"toolkit\"\nname = \"x\"\nalias = \"tracking\"\n" + kGit), "addon[0].alias: must be a list of strings");
+}
+
 TEST_CASE("package: a key a newer Paperboat added is passed over, and noted", "[package]") {
-  const PackageManifest p = parse_package("summary = \"x\"\n" + with_addon("kind = \"toolkit\"\nname = \"x\"\nalias = [\"y\"]\n" + kGit, "keywords = [\"z\"]\n"));
-  CHECK(p.unknown == std::vector<std::string>{"summary", "package.keywords", "addon[0].alias"});
+  const PackageManifest p = parse_package("summary = \"x\"\n" + with_addon("kind = \"toolkit\"\nname = \"x\"\ncolours = [\"y\"]\n" + kGit, "keywords = [\"z\"]\n"));
+  CHECK(p.unknown == std::vector<std::string>{"summary", "package.keywords", "addon[0].colours"});
   CHECK(p.addons[0].name == "x");
   CHECK(parse_package(with_addon("kind = \"toolkit\"\nname = \"x\"\n" + kGit)).unknown.empty());
 }

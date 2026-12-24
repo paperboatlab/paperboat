@@ -32,6 +32,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
 ```
 
 - **`[package]`**: `name` and `version` are required, and the rest are optional. `version` is strictly a version (`1.2.3`, `1.2.3-beta.1`), because it names folders.
+  - `alias` (from Paperboat 0.15.1): other words people use for it, four to eight: `alias = ["solver", "minimise"]`. `package search` matches them, and `package search` and `package list` give them in `--json`. Plain text, at most 8 words of 24 characters: what is past that doesn't count, and `package check` warns about it. A package that must still install in an older Paperboat leaves it out: up to 0.15.0 the key is refused.
+
 - **`[dependencies]`**: Other packages, each with a range read by the version rule below. A package with no add-ons and only dependencies is a bundle.
 - **`[[addon]]`**: `kind`, `name` and `source` are required.
 
@@ -44,6 +46,8 @@ host     = ">=0.1.0"                  # the range of the declaring app's or runt
   - `optional = true`: the add-on may fail without failing the package.
 
   - `description`: what it is, in one line (at most 500 characters). `package search` matches it, and an index shows it before the package is installed (an example's, pb#296).
+
+  - `alias`: other words for the add-on, as for the package.
 
   - `app`: the app it opens in, for an add-on that is opened in one (an example). It is said before install; installed, an example's own `example.toml` decides.
 
@@ -424,7 +428,7 @@ A `runtime` add-on's `runtime.toml` (from its archive or repository, in its `sub
 
 An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<index>]` runs that release's own client over `tests/data/index-apps` (an app's package, its `<version>/app.toml`, `paperboat = ">=0.6.0"`, and an entry with a `plugin` in `<version>/paperboat-package.toml`) and over paperboat-index, in paperboat's CI and in the index's own. It must list every package and say nothing about the index: its own reader reads every entry it sees, and any warning fails the check, since every user of that release would see it on every command.
 
-`package search <text>` lists the newest version of every package whose name, label, description, add-on names and descriptions, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
+`package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
 
 **Signed indexes.** A signed index has two more files:
 

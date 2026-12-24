@@ -6049,12 +6049,19 @@ std::string module_name(const std::string& package) {
 }
 
 // One installed package as `package list --json` gives it; `package make --dry-run` gives the same row for a name taken.
+fs::path kept_source(const std::string& name, const std::string& version);
+
 json package_row(const State& s, const toml::table& r) {
   const std::string name = r["name"].value_or(std::string());
   int installed = 0, pending = 0;
   for (const auto& x : s.addons)
     if (owned_by(x, name)) ++(x["state"].value_or(std::string("installed")) == "pending" ? pending : installed);
-  return {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
+  PackageManifest said;  // what it says of itself, from the manifest kept with it: known with no index
+  try {
+    said = load_package(kept_source(name, r["version"].value_or(std::string())) / "paperboat-package.toml");
+  } catch (const PackageError&) {  // being replaced, or kept by none
+  }
+  return {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
 
 int package_make(Args& a) {
@@ -8525,7 +8532,7 @@ std::string lower_text(std::string s) {
   return s;
 }
 
-// `package search <text>`: the newest version of every package whose name, label, description or provides has it.
+// `package search <text>`: the newest version of every package whose name, label, description, other words or provides has it.
 int package_index_search(Args& a) {
   const std::string want = lower_text(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
@@ -8537,16 +8544,18 @@ int package_index_search(Args& a) {
       const PackageManifest* m = li.index.newest(n, "");
       if (!m) continue;
       std::string hay = m->name + " " + m->label + " " + m->description;
+      for (const auto& w : m->alias) hay += " " + w;
       for (const auto& x : m->addons) {
         hay += " " + x.name + " " + x.description;  // an example's name and line too (pb#296)
         for (const auto& p : x.provides) hay += " " + p;
+        for (const auto& w : x.alias) hay += " " + w;
       }
       if (lower_text(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
       json addons = json::array();
       for (const auto& x : m->addons)
-        addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"app", x.app}});
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
+        addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"alias", x.alias}, {"app", x.app}});
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"alias", m->alias}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -8984,6 +8993,7 @@ int manifest_check(Args& a, const fs::path& file) {
     problems.emplace_back(e.what());
   }
   unknown(file, p.unknown);
+  for (const auto& w : p.odd) warnings.push_back(file.string() + ": " + w);
   const auto kinds = declared_kinds();
   for (std::size_t i = 0; i < p.addons.size(); ++i) {
     const Addon& x = p.addons[i];
