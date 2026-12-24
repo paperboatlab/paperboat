@@ -12510,7 +12510,7 @@ TEST_CASE("paperboat list: the network is never asked, however old the copies ar
   CHECK(row_of(rows, "package:bench")["installed"] == false);
   CHECK(row_of(rows, "example:optim/beam")["from"] == "paperboat");
   CHECK(row_of(rows, "app:later")["installed"] == false);  // GitHub never asked: whether it has a release isn't known
-  CHECK(fs::last_write_time(copies) == old);
+  CHECK((fs::last_write_time(copies) == old));  // one bool: Catch can't print a file time on macOS
 
   fs::remove_all(kHome / "cache");
   rows = rows_of(data, {path});
