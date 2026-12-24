@@ -468,6 +468,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   if (op == "volumes") return m.volumes();
   if (op == "prune") return m.prune(args.value("dry_run", false));
   if (op == "packages.status") return packages_status();
+  if (op == "list.changed") {
+    broadcast({{"event", op}});
+    return json::object();
+  }
   if (op == "packages.changed" || op == "packages.failed") {
     broadcast(package_event(op, args));
     return json::object();
