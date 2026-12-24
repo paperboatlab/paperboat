@@ -1,0 +1,197 @@
+# Commands for hubs
+
+Make, find, move and share hubs, and go back in their history. A hub is named by its name in quotes, such as `"Furuta Lab"`, by its folder, or by its `id`.
+
+## hub list
+
+Lists the hubs on this computer. `paperboat hubs` does the same.
+
+```sh
+paperboat hub list
+```
+
+```text
+HUB          WHERE                                      STATE
+Furuta Lab   Local · ~/Documents/paperboat/Furuta Lab   on this computer
+```
+
+**STATE** also says when a folder can't be found, and when a cloud folder left conflict copies.
+
+## hub new
+
+Makes a hub.
+
+```sh
+paperboat hub new <name> [--in <folder>]
+```
+
+```text
+$ paperboat hub new "Tank study"
+made Tank study in ~/Documents/paperboat/Tank study · paperboat app open malachite …
+```
+
+With `--in`, that very folder becomes the hub, and the files in it stay.
+
+## hub add
+
+Puts a hub on the list that is on this computer already, for example one that you copied from another.
+
+```sh
+paperboat hub add <folder>
+```
+
+```text
+$ paperboat hub add ~/plain
+paperboat: /home/mei/plain is not a hub · paperboat hub new <name> --in … makes it one
+```
+
+## hub show
+
+Shows what is in a hub.
+
+```sh
+paperboat hub show <hub> [--limit <n>]
+```
+
+```text
+$ paperboat hub show "Furuta Lab"
+Furuta Lab   Local · ~/Documents/paperboat/Furuta Lab
+holds       1 notes · 2 runs · 4 models · 10 files · 1.1 MiB
+made        2026-12-23 by Mei · hub format 3
+trust       yours: its own packages install when it opens
+```
+
+`--limit` says how many of the latest changes to list.
+
+## hub history
+
+Lists the versions of a hub, or of one file or folder in it.
+
+```sh
+paperboat hub history <hub> [<path>]
+```
+
+```text
+$ paperboat hub history "Tank study" levels.md
+VERSION        WHEN               WHO   WHAT
+1736df4f0ff9   2026-12-23 22:42   Mei   Restored from 2026-12-23 22:41
+e2c047d91a7f   2026-12-23 22:42   Mei   Edited
+c67c4acaef68   2026-12-23 22:41   Mei   Added
+```
+
+## hub restore
+
+Brings a hub, a folder or a file back to an earlier version. What you had before stays in the history.
+
+```sh
+paperboat hub restore <hub> <version> [<path>]
+```
+
+```text
+$ paperboat hub restore "Tank study" c67c4acaef68 levels.md
+restored levels.md from c67c4acaef68; the version before is kept
+```
+
+## hub config
+
+Shows the settings of a hub, or changes one.
+
+```sh
+paperboat hub config <hub> [<key> [<value>]]
+```
+
+```text
+$ paperboat hub config "Furuta Lab"
+KEY      VALUE
+author   Mei
+keep     always
+ignore   .paperboat/out/ out/ *.tmp
+$ paperboat hub config "Furuta Lab" keep 1y
+keep   always → 1y
+```
+
+| Key | What it is |
+| --- | --- |
+| `author` | The name written on new notes, runs and versions |
+| `keep` | How long the hub's trash keeps files: `90d`, `1y` or `always` |
+| `ignore` | What gets no versions, as patterns with spaces between them |
+
+## hub rename
+
+Changes the name that the apps show. The folder keeps its name.
+
+```sh
+paperboat hub rename <hub> <name>
+```
+
+```text
+$ paperboat hub rename "Tank study" "Tank course"
+Tank study → Tank course (the folder keeps its name)
+```
+
+## hub move
+
+Moves the folder of a hub. If you moved it yourself, tells Paperboat where it is now.
+
+```sh
+paperboat hub move <hub> <folder>
+```
+
+```text
+$ paperboat hub move "Tank course" ~/teaching
+moved Tank course: /home/mei/courses → /home/mei/teaching
+```
+
+Close the hub in the apps first. The lists of recent folders follow the move.
+
+## hub remove
+
+Takes a hub off the list. Its files stay.
+
+```sh
+paperboat hub remove <hub> [--dry-run] [--yes]
+```
+
+If the hub brought packages that nothing else needs, you are asked whether they should go too. `--yes` answers yes, and `--dry-run` only says which they are.
+
+```text
+$ paperboat hub remove "Tank course"
+Tank course is off the list; its files stay in ~/tank
+```
+
+## hub trust, hub untrust
+
+A hub that came from somebody else asks before it installs packages of its own. `hub trust` lets it do so without asking, and `hub untrust` takes that back. Your own hubs are trusted from the start.
+
+```sh
+paperboat hub trust <hub>
+paperboat hub untrust <hub>
+```
+
+## hub site
+
+Writes a hub as a website, a folder of pages that any web server can show. Malachite brings this command, and its guide has all options: [Export a site](pb:malachite/reference/site-export).
+
+```sh
+paperboat hub site <hub> <folder>
+```
+
+## share
+
+Shares a hub: others open it in their browsers, with one code for all apps.
+
+```sh
+paperboat share <hub folder> [--run-code]
+```
+
+| Option | What it does |
+| --- | --- |
+| `--run-code` | Lets the others run Julia and Modelica on your computer, with your rights. Use it only with people you trust |
+
+It goes on until you press {kbd}`Ctrl C`. [[guides/hubs/share|Share a hub]] shows how others reach it, and what they may do.
+
+## See also
+
+- **Topics:** [[guides/hubs/index|Work with hubs]]
+- **Concepts:** [[concepts/hubs|Hubs]]
+- **Reference:** [[reference/formats#hub-toml|The file hub.toml]], [[reference/commands|All commands]]

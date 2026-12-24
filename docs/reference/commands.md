@@ -4,176 +4,179 @@ help: ["launcher.dialog.search#in-the-launcher"]
 
 # Commands
 
-Every `paperboat` command, by group. In a terminal, run `paperboat <command>`; the Launcher's Console takes the same words without `paperboat`, and {kbd}`Ctrl K` in the Launcher lists them. `paperboat help <command>` shows one in detail. `--json` asks for JSON.
+Every command of `paperboat`, with what it does. A click on one leads to its options and an example with real output.
 
-An installed app can add commands of its own, such as Simplicial's `station` commands; see that app's guide. In the terminal interface, type `/` and the same words.
+```toctree
+[[reference/commands/apps|Apps and sessions]]
+[[reference/commands/examples|Examples]]
+[[reference/commands/packages|Packages, app packages and indexes]]
+[[reference/commands/runtimes|Runtimes and modules]]
+[[reference/commands/hubs|Hubs and sharing]]
+[[reference/commands/results|Results files]]
+[[reference/commands/paperboat|Paperboat itself]]
+```
 
-## Apps
+## How a command is written
+
+```sh
+paperboat <thing> <action> [<name>] [--option]
+```
+
+In this reference, `< >` marks what you fill in and `[ ]` what you can leave out. A bar means *or*, and `…` that you can name several.
+
+| Everywhere | What it does |
+| --- | --- |
+| `--json` | Prints the answer as JSON, for a script |
+| Exit code 0, 1 or 2 | Done; tried and failed; refused before anything was done |
+| {kbd}`Ctrl C` | Stops the command |
+
+The Console of the Launcher takes the same commands without the word `paperboat`, and the terminal interface takes them after a `/`.
+
+## Apps and sessions
 
 | Command | What it does |
 | --- | --- |
-| `app list` | The apps: installed, running and available. Also `apps`. |
-| `app open <app> [<folder>] [--start] [--no-open]` | Start an app if needed and open its window. |
-| `app install <app>[@<version>] \| <app> --from <folder>` | Install an app and the runtimes it uses. |
-| `app update <app>` | Update an app on your channel. |
-| `app uninstall <app> \| --all` | Remove an app; your projects stay. |
-| `app check [<folder>]` | Check an app's folder: its app.toml and its commands. |
-| `app stop <app>` | Stop a running app. |
+| [[reference/commands/apps#app-list\|app list]] | Lists the apps, with their versions |
+| [[reference/commands/apps#app-open\|app open]] | Opens an app on a folder |
+| [[reference/commands/apps#app-install\|app install]] | Installs an app |
+| [[reference/commands/apps#app-update\|app update]] | Installs the newest version of an app |
+| [[reference/commands/apps#app-uninstall\|app uninstall]] | Removes an app |
+| [[reference/commands/apps#app-stop\|app stop]] | Ends every session of an app |
+| [[reference/commands/apps#app-check\|app check]] | Checks an app that you write |
+| [[reference/commands/apps#session-list\|session list]] | Lists what is running |
+| [[reference/commands/apps#session-logs\|session logs]] | Shows what a session writes |
+| [[reference/commands/apps#session-restart\|session restart]] | Starts a session again |
+| [[reference/commands/apps#session-stop\|session stop]] | Ends a session, or all |
 
 ## Examples
 
 | Command | What it does |
 | --- | --- |
-| `example list [--app <app>] [--package <package>] [--index] [--refresh]` | The examples, each with the app it opens in. Also `examples`. |
-| `example search <text> [--app <app>] [--index]` | The examples whose id, name, description, app or package has every word of the text (--index: packages you don't have too). |
-| `example check <example\|folder>… [--list] [--update] [--strict] [--package <package>]` | Run examples headless and compare their results with their golden files (the `[[check]]` tables of `example.toml`). |
-| `example open <example> [--to <folder>] [--no-open]` | Open an example where it is, in its app (--to: where its Copy goes). |
-| `example copy <example> --to <folder> [--open]` | Copy an example into a folder of yours (and open the copy). |
-
-## Sessions
-
-| Command | What it does |
-| --- | --- |
-| `session list` | Apps and stations running now. Also `sessions`. |
-| `session logs <session>` | Follow a session's output. |
-| `session restart <session>` | Restart a session. |
-| `session stop <session>\|--all` | Stop one session, or all of them. |
-
-## Toolkits
-
-| Command | What it does |
-| --- | --- |
-| `toolkit list` | Built-in and optional toolkits. Also `toolkits`. |
-| `toolkit info <toolkit> [--refresh]` | A toolkit's version, licence, blocks and README, from its repository. |
-
-## Runtimes
-
-| Command | What it does |
-| --- | --- |
-| `runtime list` | Runtimes, where they can run, and how many are running. Also `runtimes`. |
-| `runtime pull <runtime>` | Fetch a runtime's pinned image. |
-| `runtime machine init` | Make podman's machine, which runs the containers on a Mac (a 936 MB download). |
-| `runtime ps [--hub <hub folder>]` | Running instances: kernels and stations. |
-| `runtime stats <instance>` | CPU, memory and processes of an instance. |
-| `runtime logs <instance>` | An instance's last 200 lines. |
-| `runtime interrupt <kernel>` | Interrupt a kernel's running cell. |
-| `runtime prune [--dry-run]` | Remove package volumes of deleted projects, and station modules unused for 30 days. |
-| `runtime events` | Follow runtime events as they happen. |
-| `module build <folder> [--to <folder>] [--json]` | Build a C++ station's module, station.wasm, in Paperboat's build image. |
-| `module toolkits <folder> [--json]` | The optional toolkits a C++ station's module links from the build image, and those it lacks. |
+| [[reference/commands/examples#example-list\|example list]] | Lists the examples |
+| [[reference/commands/examples#example-search\|example search]] | Finds examples by words |
+| [[reference/commands/examples#example-open\|example open]] | Opens an example in its app |
+| [[reference/commands/examples#example-copy\|example copy]] | Copies an example into a folder of yours |
+| [[reference/commands/examples#example-check\|example check]] | Runs examples and compares their results |
 
 ## Packages
 
 | Command | What it does |
 | --- | --- |
-| `package list [<runtime>]` | The Paperboat packages installed, or a runtime's packages. |
-| `package add <runtime> <package>[@<version>]\|<git url>[@<tag>\|@<commit>] [--dry-run] [--yes \| --only]` | Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add. |
-| `package remove <package> \| <runtime> <package>` | Remove a Paperboat package and its app packages (or a runtime package: addon remove). |
-| `package search [<text>] \| julia <name> [--refresh]` | Search the Paperboat indexes, every package without a word (or Julia's General registry). |
-| `package info --from <folder> \| julia <package> [--refresh]` | A Paperboat package's app packages, or a package in Julia's General registry. |
-| `package install <name>[@<range>] \| --from <folder>\|<file.pbpkg>\|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]` | Install a Paperboat package: each app package where its kind goes. |
-| `package update [<package>…] [--pre] [--dry-run]` | Update packages to the newer version where each came from. |
-| `package new <name> [--to <folder>]` | Start a Paperboat package: a folder with its manifest. |
-| `package make <name> <file>… [--to <folder> \| --hub <hub folder>] [--license <spdx>] [--dry-run]` | Make a package from your own files: each to the kind that takes it. |
-| `package pack [<folder>] [--to <folder>]` | Check a package and write it as one .pbpkg file to share. |
-| `package check --needs <json> \| <hub folder> \| <package folder>` | What a file or a hub needs: what you have, and the install known to fit. Of a package you make: what is wrong with its manifest. |
-| `package provides <kind> <symbol>` | Which packages provide a block, a module or a library. |
-| `package offer <kind> <name>[@<version>]` | Which packages contain one app package, and what each brings. |
-| `index list` | The indexes packages are found in. Also `indexes`. |
-| `index add <name> <folder>\|<git url> [--key <ssh-ed25519 public key>]` | Add an index: a folder or a git repository of packages. |
-| `index remove <name>` | Remove an index you added. |
-| `index update [<name>]` | Fetch the indexes again. |
-| `package doctor [--fix]` | Check that every app package is where its record says; --fix makes them agree. |
-| `package status [--hub <hub folder>]` | What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds. |
-| `addon kinds` | The app package kinds installed apps and runtimes take, and where each goes. |
-| `addon add <kind> <folder>\|<git url>[@<tag>\|@<commit>]\|<file>\|<name>[@<version>] [--name <name>] [--dry-run] [--yes \| --only]` | Add one app package, with no package: a toolkit, a runtime package, a library. |
-| `addon list [<kind>] [--loose]` | The app packages your packages and you added. Also `addons`. |
-| `addon remove <kind> <name>` | Remove an app package you added. |
+| [[reference/commands/packages#package-list\|package list]] | Lists your packages |
+| [[reference/commands/packages#package-search\|package search]] | Searches the indexes |
+| [[reference/commands/packages#package-info\|package info]] | Shows what is in a package |
+| [[reference/commands/packages#package-install\|package install]] | Installs a package |
+| [[reference/commands/packages#package-update\|package update]] | Updates packages |
+| [[reference/commands/packages#package-remove\|package remove]] | Removes a package |
+| [[reference/commands/packages#package-status\|package status]] | Says how many packages you have |
+| [[reference/commands/packages#package-doctor\|package doctor]] | Checks the installed packages, and repairs them |
+| [[reference/commands/packages#package-check\|package check]] | Says what a hub needs, or what is wrong with a package you make |
+| [[reference/commands/packages#package-make\|package make]] | Makes a package from your files |
+| [[reference/commands/packages#package-new\|package new]] | Starts an empty package |
+| [[reference/commands/packages#package-pack\|package pack]] | Writes a package into one file |
+| [[reference/commands/packages#package-provides\|package provides]] | Says which package has a block, a module or a library |
+| [[reference/commands/packages#package-offer\|package offer]] | Says which packages bring an app package |
+| [[reference/commands/packages#addon-add\|addon add]] | Adds a single app package |
+| [[reference/commands/packages#addon-list\|addon list]] | Lists all app packages |
+| [[reference/commands/packages#addon-remove\|addon remove]] | Removes an app package you added |
+| [[reference/commands/packages#addon-kinds\|addon kinds]] | Lists the kinds of app packages |
+| [[reference/commands/packages#index-list\|index list]] | Lists the indexes |
+| [[reference/commands/packages#index-add\|index add]] | Adds an index |
+| [[reference/commands/packages#index-remove\|index remove]] | Takes an index off the list |
+| [[reference/commands/packages#index-update\|index update]] | Reads the indexes again |
+| [[reference/commands/packages#toolkit-list\|toolkit list]] | Lists Simplicial's toolkits |
+| [[reference/commands/packages#toolkit-info\|toolkit info]] | Describes a toolkit |
+
+## Runtimes and modules
+
+| Command | What it does |
+| --- | --- |
+| [[reference/commands/runtimes#runtime-list\|runtime list]] | Lists the runtimes and what runs them |
+| [[reference/commands/runtimes#runtime-pull\|runtime pull]] | Downloads a runtime |
+| [[reference/commands/runtimes#runtime-machine-init\|runtime machine init]] | Makes Podman's machine on a Mac |
+| [[reference/commands/runtimes#runtime-ps\|runtime ps]] | Lists what is computing |
+| [[reference/commands/runtimes#runtime-stats\|runtime stats]] | Shows processor and memory of an instance |
+| [[reference/commands/runtimes#runtime-interrupt\|runtime interrupt]] | Stops a computation |
+| [[reference/commands/runtimes#runtime-logs\|runtime logs]] | Shows what an instance wrote |
+| [[reference/commands/runtimes#runtime-events\|runtime events]] | Shows what happens to runtimes, live |
+| [[reference/commands/runtimes#runtime-prune\|runtime prune]] | Removes what nothing uses any more |
+| [[reference/commands/runtimes#module-build\|module build]] | Builds the program of a C++ station |
+| [[reference/commands/runtimes#module-toolkits\|module toolkits]] | Lists the toolkits of a station's module |
 
 ## Hubs
 
 | Command | What it does |
 | --- | --- |
-| `hub list` | The hubs this machine knows. Also `hubs`. |
-| `hub show <hub> [--limit <n>]` | Read-only overview of a hub: file category counts, recent modifications, and metadata. |
-| `hub new <name> [--in <folder>]` | Create a new hub folder and register it. |
-| `hub add <folder>` | Register an existing hub folder. |
-| `hub rename <hub> <name>` | Rename a hub (the folder keeps its name). |
-| `hub config <hub> [<key> [<value>]]` | Show or change a hub setting (author, keep, ignore). |
-| `hub move <hub> <folder>` | Move a hub folder, or point a missing hub at its new folder. |
-| `hub history <hub> [<path>]` | Versions saved for a hub or one file in it. |
-| `hub restore <hub> <version> [<path>]` | Restore a hub or file from a saved version. |
-| `hub remove <hub>` | Take a hub off the list; its files stay on disk. |
+| [[reference/commands/hubs#hub-list\|hub list]] | Lists the hubs |
+| [[reference/commands/hubs#hub-new\|hub new]] | Makes a hub |
+| [[reference/commands/hubs#hub-add\|hub add]] | Puts a hub that is here already on the list |
+| [[reference/commands/hubs#hub-show\|hub show]] | Shows what is in a hub |
+| [[reference/commands/hubs#hub-history\|hub history]] | Lists the versions of a hub or a file |
+| [[reference/commands/hubs#hub-restore\|hub restore]] | Brings back a version |
+| [[reference/commands/hubs#hub-config\|hub config]] | Shows or changes the settings of a hub |
+| [[reference/commands/hubs#hub-rename\|hub rename]] | Changes the name of a hub |
+| [[reference/commands/hubs#hub-move\|hub move]] | Moves a hub |
+| [[reference/commands/hubs#hub-remove\|hub remove]] | Takes a hub off the list |
+| [[reference/commands/hubs#hub-trust-hub-untrust\|hub trust, hub untrust]] | Lets a hub install its packages without asking |
+| [[reference/commands/hubs#hub-site\|hub site]] | Writes a hub as a website |
+| [[reference/commands/hubs#share\|share]] | Shares a hub with others |
 
-## Paperboat
-
-| Command | What it does |
-| --- | --- |
-| `pbr inspect <file.pbr>` | What a .pbr file is: its kind, state, source, parts and edit marks. |
-| `pbr check <file.pbr>` | Check a .pbr file against its spec: its paths, every hash, its tables. |
-| `pbr kinds` | The .pbr kinds Paperboat knows, from the kinds registry. |
-| `update [--check \| --install [--yes]]` | Paperboat's newest release on your channel; --install downloads, checks and installs it. |
-| `channel [release\|beta\|dev]` | Show or set the update channel. |
-| `settings [set [<json>]]` | Every app's settings (settings.json); set merges the ones given. |
-| `daemon status\|stop [--if-idle]` | The runtime daemon (paperboatd). |
-| `launcher [--page apps\|stations\|packages\|runtimes\|console] [--runtime <runtime>] [--hubs]` | Open the Launcher, on a page and a runtime, or open the Hub Manager. |
-| `about` | Versions of Paperboat, the daemon, apps and toolkits. |
-| `share <hub folder> [--run-code]` | Serve a shared hub on loopback with one sign-in for its apps. `--run-code`: Guests may run code: Julia and Modelica, any code on this computer, as your user. |
-| `help [<command>]` | Every command, or one in detail. |
-
-## Notes on commands
-
-- Words that no command has are refused with the words that can follow, for example `no command 'package folders'`.
-- `app list` says where each app came from: its index (signed or not), your checkout, a file or folder (unverified), else its repository's address.
-- `app open --start` (what the desktop entry runs) opens the window the app already has, else its Start page; a folder given with it wins.
-- `app update` also installs again, for the new version, the app packages of the app's kinds ([Package behaviour](packages.md#app-updates-and-toolkits)).
-- `example list` lists your packages' examples (`<package>/<example>`) and paperboat-examples'; `--index` adds those of packages you do not have, each with the package to install. `example open` of one of those offers to install it (with `--json` it says the command).
-- `package search` matches names, descriptions and the names and descriptions of app packages.
-- `package add` with `<git url>@<tag>` pins the commit the tag names; `--dry-run` checks and adds nothing.
-- `addon kinds --json` gives each kind's `make`: the file endings `package make` turns into it.
-- `hub list --json` marks a hub that cannot be used with `missing: true`; `notHub: true` or `problem` say why, else its folder is gone.
-- `hub restore` keeps the current version too.
-
-## Commands Simplicial adds
-
-Installed, Simplicial adds these groups.
+## Results files
 
 | Command | What it does |
 | --- | --- |
-| `station list [--source all\|toolkit\|installed\|built-in]` | Station projects you can run |
-| `run <station> [--port <n>] [--no-build] [--clean] [--time <s>] [--var <k>=<v>]` | Build if needed, start, and open in Simplicial |
-| `run <flow.psf> [--results <file.pbr>] [--verbose]` | Run a flow once without a window; `--results` writes its results |
-| `build <station> [--clean]` | Compile a C++ station |
-| `deps install <station>` | Where a Python or Julia station's packages go |
-| `check <station> [--fast]` | Verify a station: manifest, catalog, smoke and golden |
-| `pack <station>` | Write a portable `.pst` |
-| `new <name> --cpp\|--python\|--julia` | Create a station that passes check |
-| `open <file.pst\|file.psf\|folder> [--run]` | Open a station package, project or folder; `--run` runs a flow once |
-| `station uninstall <station>` | Remove an installed station |
-| `toolkit blocks <toolkit> [--kind flow\|station\|board\|analysis]` | The blocks a toolkit adds |
-| `toolkit install <toolkit>[@<version>]\|<git url>\|<folder>` | Build and install a toolkit as a plugin |
-| `toolkit update <toolkit>\|--all` | Update one toolkit or all |
-| `toolkit uninstall <toolkit>` | Remove a toolkit and its blocks |
-| `library list [--json]` | The subsystems packages put on the library shelf |
-| `library install <package> --path <folder>` | Put a folder's `.pss` files on the shelf |
-| `library uninstall <package>` | Take a package's subsystems off the shelf |
+| [[reference/commands/results#pbr-inspect\|pbr inspect]] | Shows what a results file holds |
+| [[reference/commands/results#pbr-check\|pbr check]] | Checks that it is intact |
+| [[reference/commands/results#pbr-find\|pbr find]] | Lists the results files in a folder |
+| [[reference/commands/results#pbr-export\|pbr export]] | Writes signals as CSV or for MATLAB |
+| [[reference/commands/results#pbr-convert\|pbr convert]] | Makes a results file from other data |
+| [[reference/commands/results#pbr-edit\|pbr edit]] | Changes a results file, with a mark |
+| [[reference/commands/results#pbr-kinds\|pbr kinds]] | Lists the kinds of `.pbr` file |
 
-## Terminal interface only
+## Paperboat itself
 
 | Command | What it does |
 | --- | --- |
-| `/clear` | Clear the transcript. |
-| `/packages` | The packages you have, the index, updates, waiting app packages and the Developer tab. |
-| `/quit` | Leave. |
+| [[reference/commands/paperboat#about\|about]] | Shows all versions |
+| [[reference/commands/paperboat#update\|update]] | Looks for a newer Paperboat, and installs it |
+| [[reference/commands/paperboat#channel\|channel]] | Shows or changes the update channel |
+| [[reference/commands/paperboat#settings\|settings]] | Shows or changes the settings of all apps |
+| [[reference/commands/paperboat#launcher\|launcher]] | Opens the Launcher |
+| [[reference/commands/paperboat#daemon\|daemon]] | Shows or stops the background service |
+| [[reference/commands/paperboat#list\|list]] | Lists everything that can be found |
+| [[reference/commands/paperboat#help\|help]] | Lists the commands, or explains one |
+
+## Commands that Simplicial adds
+
+With Simplicial installed, `paperboat` can also run and build stations and flows. [Simplicial's guide](pb:simplicial/reference/commands) has the options.
+
+| Command | What it does |
+| --- | --- |
+| `run` | Runs a station, or a flow without a window |
+| `open` | Opens a flow, a station file or a folder in Simplicial |
+| `new`, `build`, `check`, `pack` | Make, compile, test and pack a station |
+| `station list`, `station uninstall` | List the stations you can run, remove one |
+| `deps install` | Says which packages a station needs |
+| `toolkit install`, `update`, `uninstall`, `blocks` | Manage toolkits one by one, list the blocks of one |
+| `library list`, `install`, `uninstall` | Manage libraries of subsystems |
+
+## In the terminal interface only
+
+| Command | What it does |
+| --- | --- |
+| `/packages` | Opens the full-screen view of your packages |
+| `/clear` | Clears what is above the prompt |
+| `/quit` | Leaves |
+
+[[guides/terminal/terminal-ui|Use the terminal interface]] shows both views.
 
 ## In the Launcher
 
-{kbd}`Ctrl K` in the Launcher finds **Go to** each page, **Hubs (connect or manage)**, **Documentation**, **About Paperboat**, the screenshot commands and every command above that is not terminal only. A command that needs nothing runs at once. One that takes a value, such as `<app>` or `<folder>`, is put on the Console's line for you to finish. The scopes above the list narrow it, and {kbd}`Tab` steps through them.
+{kbd}`Ctrl K` finds these commands by your own words: `memory` leads to `runtime stats`, and `old versions` to `hub history`. A command that needs nothing more runs at once. One that needs a name goes to the line of the Console, where you type the rest.
 
-Each app's {kbd}`Ctrl K` lists the commands of its menus, **Open example: <name>**, and more; see its guide.
+The search also has a row for each page of the Launcher, and for **Hubs (connect or manage)**, **Settings**, **Documentation**, **About Paperboat** and the screenshot commands. {kbd}`Tab` shows only the rows under the heading of the chosen one. Before you type, the list holds what you used lately.
 
 ## See also
 
-- [Use the command line](../guides/terminal/command-line.md)
-- [Shortcuts](shortcuts.md)
-- [Messages of the command line](messages/cli.md)
+- **Topics:** [[guides/terminal/command-line|Use the command line]], [[guides/launcher/console|Run a command in the Console]]
+- **Reference:** [[reference/messages/cli|Messages of the command line]]

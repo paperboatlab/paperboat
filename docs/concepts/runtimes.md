@@ -36,7 +36,7 @@ The limits, for each running runtime:
 ```text
 $ paperboat runtime list
 RUNTIME                MODES                 WHERE   RUNNING
-julia@1.11.9           session,station,exec  podman  1
+julia@1.11.9           session,station,exec  podman  1 running
 omc@1.27.1             session,exec          podman
 python@3.12            session,station,exec  podman
 wasm-build@0.13.0-dev  exec                  podman

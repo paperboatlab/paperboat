@@ -1,0 +1,167 @@
+# Commands for apps and sessions
+
+Install, open, update and remove apps, and look after what is running. A *session* is one app that runs on one folder.
+
+## app list
+
+Lists the apps, with their version and where they came from. `paperboat apps` does the same.
+
+```sh
+paperboat app list
+```
+
+```text
+APP         STATE      VERSION          FROM
+malachite   installed  0.15.5 → 0.15.6  github.com/paperboatlab/malachite
+julix       running    0.10.1           github.com/paperboatlab/julix
+articula    installed  0.10.1           github.com/paperboatlab/articula
+simplicial  installed  0.14.1           github.com/paperboatlab/simplicial
+```
+
+An arrow points to a newer version on your [[concepts/channels|channel]]. **FROM** can also be an index, or a folder on your computer.
+
+## app open
+
+Opens an app on a folder. It starts the app if it isn't running there, and shows its window.
+
+```sh
+paperboat app open <app> [<folder>] [--start] [--no-open]
+```
+
+| Option | What it does |
+| --- | --- |
+| `<folder>` | The folder or hub to work in. Without it, the folder you are in |
+| `--start` | Opens the window that the app has already, or else its Start page |
+| `--no-open` | Starts the app and prints its address, but opens no window |
+
+```text
+$ paperboat app open julix ~/pendulum --no-open
+started julix-30473 on /home/mei/pendulum · http://127.0.0.1:30473/
+```
+
+## app install
+
+Installs an app and downloads the runtimes it needs.
+
+```sh
+paperboat app install <app>[@<version>]
+paperboat app install <app> --from <folder>
+```
+
+| Option | What it does |
+| --- | --- |
+| `@<version>` | Installs this version instead of the newest |
+| `--from <folder>` | Links a folder with the app in it, for example your own copy of its source |
+
+```text
+$ paperboat app install malachite
+pulling julia@1.11…
+pulling python@3.12…
+installed malachite 0.15.4 · paperboat app open malachite
+```
+
+## app update
+
+Installs the newest version of an app on your channel.
+
+```sh
+paperboat app update <app>
+```
+
+For Simplicial, it also builds your toolkits again for the new version. An app that you linked with `--from` is updated in its own folder, with Git.
+
+## app uninstall
+
+Removes an app. Your projects stay.
+
+```sh
+paperboat app uninstall <app> | --all
+```
+
+```text
+$ paperboat app uninstall julix
+removed julix; your projects stay
+```
+
+Packages that came with the app, such as `julixplot` with Julix, go too.
+
+## app stop
+
+Ends every session of an app.
+
+```sh
+paperboat app stop <app>
+```
+
+```text
+$ paperboat app stop julix
+stopped julix
+```
+
+## app check
+
+Checks the folder of an app that you write: its `app.toml` and its commands. [[develop/writing-an-app|Write an app]] describes both.
+
+```sh
+paperboat app check [<folder>]
+```
+
+```text
+$ paperboat app check ~/pendulum
+paperboat: /home/mei/pendulum has no app.toml
+```
+
+## session list
+
+Lists what is running, with its address and its folder. `paperboat sessions` does the same.
+
+```sh
+paperboat session list
+```
+
+```text
+SESSION      APP    URL                      UP   FOLDER
+julix-30473  julix  http://127.0.0.1:30473/  23s  /home/mei/pendulum
+```
+
+## session logs
+
+Shows what a session writes, and goes on showing it until you press {kbd}`Ctrl C`.
+
+```sh
+paperboat session logs <session> [--tail <lines>]
+```
+
+`--tail` says how many of the earlier lines to begin with.
+
+## session restart
+
+Ends a session and starts it again on the same folder.
+
+```sh
+paperboat session restart <session>
+```
+
+```text
+$ paperboat session restart julix-30473
+restarted julix-30473 · http://127.0.0.1:30473/
+```
+
+## session stop
+
+Ends a session, with everything that it started.
+
+```sh
+paperboat session stop <session> | --all
+```
+
+```text
+$ paperboat session stop --all
+stopped julix-30473
+```
+
+## See also
+
+- **Topics:** [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See what is running, and stop it]], [[guides/install/add-an-app|Install an app]]
+- **Concepts:** [[concepts/sessions|Sessions]]
+- **Reference:** [[reference/commands|All commands]]

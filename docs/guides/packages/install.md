@@ -48,7 +48,7 @@ control 0.3.0: the plan (a dry run: nothing is installed)
   toolkit           control           install       → Simplicial toolkits
 ```
 
-`paperboat package install control@0.2` takes a certain version, and `--pre` also takes versions that are still being tested.
+`paperboat package install control@0.3.0` takes a certain version, and `--pre` also takes versions that are still being tested.
 
 ## Install blocks for Simplicial
 

@@ -1,0 +1,371 @@
+# Commands for packages
+
+Find, install, make and repair packages. A *package* brings one or more *app packages*, such as a toolkit for Simplicial or a package for Julia. An *index* is a list of packages.
+
+## package list
+
+Lists the packages you have.
+
+```sh
+paperboat package list [<runtime>]
+```
+
+```text
+PACKAGE     VERSION  APP PACKAGES  FROM
+julixplot   0.2.3    2             index:paperboatlab julixplot@0.2.3
+step-tools  0.1.0    1             /home/mei/made/step-tools
+```
+
+With the name of a runtime, such as `paperboat package list julia`, it lists what that language can use.
+
+## package search
+
+Searches the indexes: names, descriptions, and what is in the packages. Without a word it lists every package.
+
+```sh
+paperboat package search [<text>] [--refresh]
+paperboat package search julia <name>
+```
+
+```text
+$ paperboat package search kalman
+PACKAGE  VERSION  INDEX         DESCRIPTION
+control  0.3.0    paperboatlab  Control blocks: filters, nonlinear and …
+```
+
+The second form searches Julia's own list of packages, the *General* registry.
+
+## package info
+
+Shows what is in a package before you install it.
+
+```sh
+paperboat package info --from <folder>
+paperboat package info julia <name>
+```
+
+```text
+$ paperboat package info --from ~/made/lab-tools
+lab-tools 0.1.0
+licence (none)
+app packages:
+  julia-package     LabTools          julia-package
+  modelica-library  LabTools          modelica-library
+```
+
+The second form describes a package of Julia's General registry.
+
+## package install
+
+Installs a package, with the packages it needs. Each part goes to the app or language it is for.
+
+```sh
+paperboat package install <name>[@<range>] [options]
+paperboat package install --from <folder, .pbpkg file or Git address> [options]
+```
+
+| Option | What it does |
+| --- | --- |
+| `@<range>` | A version, such as `@0.3.0`, or a range, such as `"control@>=0.2.0 <0.4.0"`. Every version in it has three numbers |
+| `--from` | Installs from a folder, a file or a repository. After the address, `@v1.0.0` names a tag |
+| `--dry-run` | Says what would happen, and changes nothing |
+| `--index <index>` | Takes the package from this index, if several have it |
+| `--pre` | Also takes versions that are still being tested |
+| `--replace` | Puts the package's version in the place of a part that you added by hand |
+| `--hub <hub folder>` | Installs a package that this hub brings |
+| `--accept-rewrite` | Installs a version whose contents have changed since you last had it. Ask its author first why |
+
+```text
+$ paperboat package install modelica-standard-library --dry-run
+modelica-standard-library 4.0.0: the plan (a dry run: nothing is installed)
+  modelica-library  Modelica  install       → omc 1.27.1 runtime
+```
+
+## package update
+
+Installs the newer version of the packages you name, or of all.
+
+```sh
+paperboat package update [<package>…] [--pre] [--dry-run]
+```
+
+```text
+$ paperboat package update step-tools
+…
+updated step-tools 0.1.0 → 0.2.0
+```
+
+Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated. Packages that come with an app follow the app.
+
+## package remove
+
+Removes a package, with everything it brought.
+
+```sh
+paperboat package remove <package>
+```
+
+A package that others need is removed only after them.
+
+## package status
+
+Says in one line how many packages you have, and whether something waits for an app.
+
+```sh
+paperboat package status [--hub <hub folder>]
+```
+
+```text
+1 package, 2 loose app packages, 0 waiting · 9 kinds
+```
+
+*Loose* are the app packages that you added one by one, without a package.
+
+## package doctor
+
+Checks that every part of every package is where it should be.
+
+```sh
+paperboat package doctor [--fix]
+```
+
+```text
+$ paperboat package doctor
+Nothing to fix: every app package is where its record says.
+```
+
+`--fix` repairs what it finds. [[guides/packages/repair|Repair packages]] shows it with an example.
+
+## package check
+
+Looks at what somebody needs or has made, in three ways:
+
+| You give | It says |
+| --- | --- |
+| A folder with a package that you make | What is wrong with its `paperboat-package.toml` |
+| The folder of a hub | Which packages the hub needs, and which of them you have |
+| `--needs <json>` | The same for a list. The apps use it when they open a file |
+
+```text
+$ paperboat package check ~/made/lab-tools
+/home/mei/made/lab-tools/paperboat-package.toml: lab-tools is a good paperboat-package.toml
+```
+
+It ends with exit code 1 if there is a problem.
+
+## package make
+
+Makes a package from files of yours. The files are copied.
+
+```sh
+paperboat package make <name> <file>… [--to <folder> | --hub <hub folder>]
+                       [--license <licence>] [--dry-run]
+```
+
+```text
+$ paperboat package make lab-tools ArmMotor.mo design.jl --to ~/made
+made /home/mei/made/lab-tools: julia-package (1 file), modelica-library (1 file)
+```
+
+`--hub` makes it inside a hub, in its folder `packages`. The licence is a short name such as `MIT` or `CC-BY-4.0`.
+
+## package new
+
+Starts an empty package, for those who write its parts by hand.
+
+```sh
+paperboat package new <name> [--to <folder>]
+```
+
+```text
+$ paperboat package new my-blocks --to ~/new
+made /home/mei/new/my-blocks/paperboat-package.toml
+```
+
+## package pack
+
+Checks a package and writes it into one file to send.
+
+```sh
+paperboat package pack [<folder>] [--to <folder>]
+```
+
+```text
+$ paperboat package pack ~/made/lab-tools --to ~/made
+packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
+```
+
+## package provides
+
+Says which package has a certain block, module or library.
+
+```sh
+paperboat package provides <kind> <name>
+```
+
+```text
+$ paperboat package provides toolkit kalman
+control 0.3.0 (paperboatlab): toolkit control provides kalman
+```
+
+## package offer
+
+Says which packages you could install to get a certain app package, and what else each of them brings. One that can't be installed on your computer as it is, for example because CMake is missing, isn't listed.
+
+```sh
+paperboat package offer <kind> <name>[@<version>]
+```
+
+```text
+$ paperboat package offer julia-package JulixOptim
+PACKAGE       VERSION  INDEX         CONTENTS
+optimization  0.2.3    paperboatlab  toolkit optimization, julia-package …
+```
+
+## addon add
+
+Adds a single app package, without a Paperboat package around it: a package from Julia's registry or from PyPI, a Modelica library, a toolkit from a repository.
+
+```sh
+paperboat addon add <kind> <name>[@<version>] [--dry-run] [--yes | --only]
+paperboat addon add <kind> <folder, file or Git address> [--name <name>]
+```
+
+| Option | What it does |
+| --- | --- |
+| `--dry-run` | Checks whether it fits what you have, and adds nothing |
+| `--yes` | If a Paperboat package contains it, installs that package |
+| `--only` | Adds only this one in that case, without asking |
+| `--name <name>` | Gives it another name than its folder or repository has |
+
+```text
+$ paperboat addon add julia-package MatrixEquations
+checking MatrixEquations against your packages (julia)…
+adding MatrixEquations for every folder (julia, network allowed for this step)…
+```
+
+`paperboat package add julia MatrixEquations` is an older way to write the same.
+
+## addon list
+
+Lists every app package, those of your packages and those you added yourself.
+
+```sh
+paperboat addon list [<kind>] [--loose]
+```
+
+```text
+KIND              NAME       OWNER      BY             FROM
+julia-package     JulixPlot  julixplot  runtime julia  https://github.com/…@v0.2.3
+julia-package     JulixBase  loose      runtime julia  https://github.com/…
+modelica-library  Modelica   loose      runtime omc    Modelica@4.1.0
+```
+
+`--loose` lists only those that belong to no package.
+
+## addon remove
+
+Removes an app package that you added yourself.
+
+```sh
+paperboat addon remove <kind> <name>
+```
+
+## addon kinds
+
+Lists the kinds of app packages, and which app or language takes each.
+
+```sh
+paperboat addon kinds
+```
+
+```text
+KIND               BY              WHERE IT GOES        SCOPE
+app                paperboat       Paperboat apps       user
+runtime            paperboat       Paperboat runtimes   user
+example            paperboat       Paperboat examples   user
+julia-package      runtime julia   Julia package        user
+modelica-library   runtime omc     Modelica library     user
+python-package     runtime python  Python package       user
+template           app malachite   Malachite templates  user
+toolkit            app simplicial  Simplicial toolkits  user
+subsystem-library  app simplicial  Subsystems           user
+```
+
+## index list
+
+Lists the indexes that packages are found in.
+
+```sh
+paperboat index list
+```
+
+```text
+INDEX         FROM                                             PACKAGES
+paperboatlab  https://github.com/paperboatlab/paperboat-index  6         the platform's
+lab           /home/mei/lab-index                              1         yours
+```
+
+## index add
+
+Adds an index: a folder or a Git repository with packages.
+
+```sh
+paperboat index add <name> <folder or Git address> [--key <public key>]
+```
+
+```text
+$ paperboat index add lab ~/lab-index
+added index lab
+```
+
+With `--key`, Paperboat accepts only what was signed with that key, an `ssh-ed25519` one.
+
+## index remove
+
+Takes an index off the list. The packages that you installed from it stay.
+
+```sh
+paperboat index remove <name>
+```
+
+## index update
+
+Reads the indexes again now, instead of after an hour.
+
+```sh
+paperboat index update [<name>]
+```
+
+```text
+$ paperboat index update
+index paperboatlab is up to date
+```
+
+## toolkit list
+
+Lists the toolkits, Simplicial's libraries of blocks.
+
+```sh
+paperboat toolkit list
+```
+
+```text
+TOOLKIT       KIND      STATE      DESCRIPTION
+base          base      installed  The eight packages every station can use: …
+control       optional  available  Control blocks: filters, nonlinear and …
+```
+
+## toolkit info
+
+Shows the version, the licence and the blocks of a toolkit, read from its repository.
+
+```sh
+paperboat toolkit info <toolkit> [--refresh]
+```
+
+## See also
+
+- **Topics:** [[guides/packages/index|Add packages]]
+- **Concepts:** [[concepts/packages|Packages and indexes]]
+- **Reference:** [[reference/packages|Packages]], the rules, and [[reference/commands|All commands]]
