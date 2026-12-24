@@ -520,6 +520,12 @@ group = "Hubs"
 
 # ── Paperboat ──
 [[command]]
+id = "paperboat.list"
+name = "list"
+desc = "What a search finds: apps, packages, runtimes and examples, installed or not"
+group = "Paperboat"
+
+[[command]]
 id = "paperboat.update"
 name = "update"
 args = "[--check | --install [--yes]]"

@@ -1615,17 +1615,27 @@ std::vector<json> with_build(const std::string& app, const std::vector<json>& li
   return out.empty() ? list : out;
 }
 
-// Whether no release of this registry app on the user's channel has an archive for this machine, by the release list
-// already kept: no request to GitHub, so false when none is kept or the app has no release (today's words then). An
-// app from an index installs from its package, not from a release.
-bool no_build_here(const toml::table& e) {
+// The release of this registry app that `app install` would take on the user's channel, by the release list already kept
+// (no request to GitHub): null when the channel has none; nullopt when no list is kept, or the app installs from its
+// package in an index, not from a release.
+std::optional<json> kept_newest(const toml::table& e) {
   const std::string app = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
-  if (repo.empty() || (index_app(app) && channel() == "release")) return false;
+  if (repo.empty() || (index_app(app) && channel() == "release")) return std::nullopt;
   const auto kept = kept_releases(repo);
-  if (!kept) return false;
+  if (!kept) return std::nullopt;
   const auto list = with_build(app, *kept);
-  const json rel = release_of(list, channels::newest(channel(), as_releases(list)));
-  return !rel.is_null() && !has_archive(app, rel, host_platform());
+  return release_of(list, channels::newest(channel(), as_releases(list)));
+}
+
+// Whether that release has no archive for this machine: false when it isn't known, or there is none (today's words then).
+bool no_build_here(const toml::table& e) {
+  const auto rel = kept_newest(e);
+  return rel && !rel->is_null() && !has_archive(e["name"].value_or(std::string()), *rel, host_platform());
+}
+// Whether `app install` can put it here, as far as is known: yes when no list is kept.
+bool app_on_offer(const toml::table& e) {
+  const auto rel = kept_newest(e);
+  return !rel || (!rel->is_null() && has_archive(e["name"].value_or(std::string()), *rel, host_platform()));
 }
 
 // An app that isn't installed, said as app open and app update say it: with the install to run, unless the newest release
@@ -3140,7 +3150,7 @@ int toolkit_info(Args& a) {
 // copy of the default branch, kept in <home>/cache/examples and asked for again after a day (--refresh: now).
 // GitHub out of reach: the last copy, asked for again the next day.
 void test_hold(const std::string& step);
-fs::path examples_root(bool refresh) {
+fs::path examples_root(bool refresh, bool fetch = true) {
   if (const char* d = std::getenv("PAPERBOAT_EXAMPLES_DIR"); d && *d) return d;
   std::error_code ec;
   if (const fs::path s = paths::exe_dir().parent_path().parent_path() / "paperboat-examples"; fs::exists(s / "golden.py", ec)) return s;
@@ -3149,7 +3159,7 @@ fs::path examples_root(bool refresh) {
     const auto at = fs::last_write_time(kept, ec);
     return !ec && fs::file_time_type::clock::now() - at < std::chrono::hours(24);
   };
-  if (!refresh && current()) return kept;
+  if (!fetch || (!refresh && current())) return kept;
   try {
     // one fetch at a time, across processes: they share the download and the folder it unpacks into (pb#814). A call
     // that waited takes what the other fetched.
@@ -3211,13 +3221,13 @@ int package_install(Args& a);
 // Every example: the installed packages' and the loose ones' (<home>/examples, pb#296), then paperboat-examples' (until
 // it is retired, P9) whose id no package's has: a group moved into its app's package wins. Each entry has `source`
 // (package, local or examples), `package` and `version` (null but a package's), `root` and `cache`. paperboat-examples
-// out of reach is said, not fatal, when packages have examples.
-std::vector<json> every_example(bool refresh, bool pending) {
+// out of reach is said, not fatal, when packages have examples. Without `fetch`, the copy of it that is here, however old.
+std::vector<json> every_example(bool refresh, bool pending, bool fetch = true) {
   std::vector<json> out = package_examples(pending);
   std::set<std::string> ids;
   for (const auto& x : out) ids.insert(x["id"].get<std::string>());
   try {
-    const fs::path root = examples_root(refresh);
+    const fs::path root = examples_root(refresh, fetch);
     for (auto& x : examples(root, pending))
       if (!ids.contains(x["id"].get<std::string>())) {
         x["source"] = "examples", x["package"] = nullptr, x["version"] = nullptr;
@@ -8957,6 +8967,189 @@ int package_index_search(Args& a) {
   return 0;
 }
 
+// ── the list: what a search can find of the manifests here and in the indexes (docs/technical/packages.md, "The list") ──
+
+// A package of the list: what its manifest says, of the version installed, else of the newest in its index.
+struct ListedPackage {
+  PackageManifest said;
+  json from;  // whose()
+  bool installed = false;
+  std::set<std::string> in_place;  // an installed one's add-ons that are in, as kind:name (one may wait for its app)
+};
+
+// Where an installed package is from, which says what a guest of a shared hub may see of it: "paperboat" for one of
+// Paperboat's own index, "hub" for one of the packages/ of the hub in `hub` (its folder), "yours" for any other.
+json whose(const toml::table& record, const std::vector<IndexSource>& indexes) {
+  if (record["hub"].is_string()) return {{"from", "hub"}, {"hub", record["hub_path"].value_or(std::string())}};
+  const std::string source = record["source"].value_or(std::string());
+  for (const auto& s : indexes)
+    if (source.starts_with("index:" + s.name + " ")) return {{"from", s.platform ? "paperboat" : "yours"}};
+  return {{"from", "yours"}};
+}
+
+// The packages, each name once: what is installed, then of each index what isn't and has a build for this computer.
+// Only the copies of the indexes here are read, however old: the network is never asked.
+std::vector<ListedPackage> listed_packages(const State& s) {
+  std::vector<ListedPackage> out;
+  std::set<std::string> names;
+  std::vector<IndexSource> sources;
+  std::vector<LoadedIndex> indexes;
+  try {
+    sources = index_sources();
+    indexes = load_indexes(false, false);
+  } catch (const Failure& e) {  // your indexes.toml unreadable: said, and what is installed is listed all the same
+    std::cerr << "paperboat: " << e.what() << "\n";
+  }
+  for (const auto& r : s.packages) {
+    ListedPackage p;
+    const std::string name = r["name"].value_or(std::string());
+    try {
+      p.said = load_package(kept_source(name, r["version"].value_or(std::string())) / "paperboat-package.toml");
+    } catch (const PackageError&) {  // being replaced: known by its name
+    }
+    p.said.name = name, p.from = whose(r, sources), p.installed = true;
+    for (const auto& x : s.addons)
+      if (owned_by(x, name) && x["state"].value_or(std::string("installed")) != "pending")
+        p.in_place.insert(x["kind"].value_or(std::string()) + ":" + x["name"].value_or(std::string()));
+    names.insert(name);
+    out.push_back(std::move(p));
+  }
+  for (const auto& li : indexes)
+    for (const auto& e : li.index.entries) {
+      if (names.contains(e.name()) || owner_of(indexes, e.name()) != &li) continue;
+      const PackageManifest* newest = li.index.newest(e.name(), "");
+      if (!newest) continue;
+      names.insert(e.name());
+      ListedPackage p{*newest, {{"from", li.source.platform ? "paperboat" : "yours"}}, false, {}};
+      if (std::erase_if(p.said.addons, [](const Addon& x) { return !x.built_here; }) > 0 && p.said.addons.empty()) continue;
+      out.push_back(std::move(p));
+    }
+  return out;
+}
+
+// `paperboat list`: a row for each thing a search can find of a manifest: an app and what it can do, a package and what
+// it brings, a runtime, an example; installed or not. Each thing once: an app or a runtime stands for the package it
+// comes in, and a package that brings one thing is one row. No app, package or runtime is named here, so one that exists
+// only as a manifest is a row as the others are. What a manifest says is text, and short (sentence(), aliases()).
+//   id           never changes: app:solid, solid.pad (what an app can do), runtime:julia, package:kit, and for a thing of
+//                a package <kind>:<package>/<name> (toolkit:kit/arm, block:kit/kalman, example:kit/hello)
+//   kind         app, action, runtime, package, block, or an add-on's kind as its package says it
+//   on           what has to be picked for it (`face`, `file.mo`), when something has to be
+//   app          the app it is of or opens in; package: the package it comes in
+//   from, hub    whose()
+json list_rows() {
+  json rows = json::array();
+  std::set<std::string> ids;
+  struct Said {
+    std::string label, description;
+    std::vector<std::string> alias;
+  };
+  const auto add = [&](const std::string& id, const std::string& kind, const std::string& name, const Said& said, json more) {
+    std::vector<std::string> odd;
+    const std::string label = sentence(said.label, "", odd), shown = label.empty() ? sentence(name, "", odd) : label;
+    if (shown.empty() || !ids.insert(id).second) return;
+    more.update({{"id", id}, {"kind", kind}, {"label", shown}, {"description", sentence(said.description, "", odd)}, {"alias", aliases(said.alias, "", odd)}});
+    rows.push_back(std::move(more));
+  };
+  const auto with = [](json from, bool here, const std::string& app, const std::string& package) {
+    from["installed"] = here;
+    if (!app.empty()) from["app"] = app;
+    if (!package.empty()) from["package"] = package;
+    return from;
+  };
+  const State s = load_all();
+  const auto packages = listed_packages(s);
+  const auto package_named = [&](const std::string& name) -> const ListedPackage* {
+    const auto it = std::ranges::find_if(packages, [&](const ListedPackage& p) { return p.said.name == name; });
+    return it == packages.end() ? nullptr : &*it;
+  };
+
+  for (const auto& e : app_entries()) {
+    const std::string name = e["name"].value_or(std::string());
+    const json inst = installed(name), origin = app_origin(name, inst);
+    const bool here = !inst.is_null();
+    const std::string package = text_of(origin, "package"), source = text_of(origin, "source");
+    const ListedPackage* in = package_named(package);
+    if (!here && (source == "index" ? !in || std::ranges::none_of(in->said.addons, [&](const Addon& x) { return x.kind == "app" && x.name == name; }) : !app_on_offer(e)))
+      continue;
+    const json from = in ? in->from : json{{"from", source == "release" || source == "apps.toml" ? "paperboat" : "yours"}};
+    add("app:" + name, "app", name, {e["label"].value_or(std::string()), e["description"].value_or(std::string()), strings_of(e.get("alias"))}, with(from, here, "", package));
+    for (const auto& x : app_actions_json(e)) {
+      const auto where = x.value("where", std::vector<std::string>{"search"});
+      if (!x.contains("name") || std::ranges::find(where, "search") == where.end()) continue;
+      json more = with(from, here, name, package);
+      std::vector<std::string> on = x.value("on", std::vector<std::string>{});
+      if (!x.contains("on"))
+        for (const auto& type : x.value("types", std::vector<std::string>{}))
+          if (!type.starts_with("@")) on.push_back("file." + type);
+      if (!on.empty()) more["on"] = on;
+      add(text_of(x, "name"), "action", text_of(x, "id"), {text_of(x, "label"), text_of(x, "description"), x["alias"].get<std::vector<std::string>>()}, std::move(more));
+    }
+  }
+
+  const Catalog catalog = default_catalog();
+  const auto shipped = [](const Manifest& m) {
+    const fs::path bin = paths::exe_dir();
+    return !path_within(m.source, paths::home()) && (path_within(m.source, bin.parent_path() / "share" / "paperboat") || path_within(m.source, bin / "runtimes"));
+  };
+  for (const Manifest& m : catalog.all()) {
+    if (catalog.resolve(m.name) != &m) continue;  // its newest version
+    json from = {{"from", shipped(m) ? "paperboat" : "yours"}};
+    std::string package;
+    if (!shipped(m))
+      for (const auto& p : packages)
+        if (p.in_place.contains("runtime:" + m.name)) from = p.from, package = p.said.name;
+    add("runtime:" + m.name, "runtime", m.name, {m.label, m.description, m.alias}, with(from, true, "", package));
+  }
+
+  // before the packages': one that is here goes before the same one in a package that isn't
+  const std::string examples_copy = (paths::home() / "cache" / "examples").string();
+  for (const auto& x : every_example(false, false, false)) {
+    const std::string id = text_of(x, "id"), package = text_of(x, "package");
+    const ListedPackage* in = package_named(package);
+    const json from = in ? in->from : json{{"from", text_of(x, "root") == examples_copy ? "paperboat" : "yours"}};
+    add("example:" + id, "example", id, {text_of(x, "name"), text_of(x, "description"), {}}, with(from, true, text_of(x, "app"), package));
+  }
+
+  const auto example = example_kinds();
+  for (const auto& p : packages) {
+    const auto& m = p.said;
+    const Addon* only = m.addons.size() == 1 ? &m.addons.front() : nullptr;
+    const auto stands = [&](const Addon& x) { return ids.contains(x.kind + ":" + x.name) || x.kind == "runtime"; };
+    if (std::ranges::none_of(m.addons, stands) && !(only && example.contains(only->kind))) {
+      Said said{m.label, m.description, m.alias};
+      if (only) {
+        if (said.description.empty()) said.description = only->description;
+        said.alias.insert(said.alias.end(), only->alias.begin(), only->alias.end());
+      }
+      add("package:" + m.name, "package", m.name, said, with(p.from, p.installed, "", m.name));
+    }
+    for (const auto& x : m.addons) {
+      const bool is_example = example.contains(x.kind);
+      const std::string own = m.name + "/" + x.name;
+      const bool here = p.in_place.contains(x.kind + ":" + (is_example ? own : x.name));
+      if (is_example && p.installed) continue;  // it says what it is itself, above
+      if (x.kind == "runtime") add("runtime:" + x.name, x.kind, x.name, {only ? m.label : "", x.description.empty() && only ? m.description : x.description, x.alias}, with(p.from, here, "", m.name));
+      else if (is_example || (!only && x.kind != "app")) add(x.kind + ":" + own, x.kind, x.name, {"", x.description, x.alias}, with(p.from, here, x.app, m.name));
+      if (x.kind == "toolkit")
+        for (const auto& block : x.provides) add("block:" + m.name + "/" + block, "block", block, {}, with(p.from, here, "", m.name));
+    }
+  }
+  return rows;
+}
+
+int list_command(Args& a) {
+  const json rows = list_rows();
+  if (a.json_out) return print_json(rows), 0;
+  std::vector<std::vector<std::string>> table;
+  for (const auto& r : rows)
+    table.push_back({r["label"], r["kind"], r["installed"].get<bool>() ? "installed" : r.contains("package") ? "(install " + r["package"].get<std::string>() + ")"
+                                                                                                             : "available",
+                     r["description"]});
+  print_table({"NAME", "KIND", "STATE", "DESCRIPTION"}, table);
+  return 0;
+}
+
 // What a runtime's package that failed by name comes in, from the indexes: "JulixPlot comes in the package julixplot:
 // paperboat package install julixplot" (JulixPlot isn't in General: its package is in paperboat-index). "" for none.
 std::string provided_by(const std::string& kind, const std::string& name) {
@@ -10734,6 +10927,7 @@ const std::map<std::string, Handler>& handlers() {
       {"runtime.interrupt", runtime_interrupt},
       {"runtime.prune", runtime_prune},
       {"runtime.events", runtime_events},
+      {"paperboat.list", list_command},
       {"package.list", [](Args& a) { return a.pos.empty() ? package_list_installed(a) : packages(a, "list"); }},
       {"package.add", [](Args& a) { return package_old_form(a, "add"); }},
       {"package.remove", [](Args& a) { return package_old_form(a, "remove"); }},

@@ -12556,6 +12556,218 @@ fs::path no_apps() {  // a data folder whose apps.toml lists none: every app her
 
 }  // namespace
 
+// ── `paperboat list`: what a search can find of the manifests, here and in the indexes ──
+
+namespace {
+const std::string kCommit = "0123456789abcdef0123456789abcdef01234567";
+std::string git_addon(const std::string& kind, const std::string& name, const std::string& more = "") {
+  return "[[addon]]\nkind = \"" + kind + "\"\nname = \"" + name + "\"\n" + more + "source = { git = \"https://example.org/x.git\", tag = \"v1.0.0\", commit = \"" + kCommit + "\" }\n";
+}
+void list_entry(const fs::path& index, const std::string& name, const std::string& version, const std::string& addons, const std::string& words = "") {
+  put(index / "packages" / name / (version + ".toml"), "paperboat-package = 1\n[package]\nname = \"" + name + "\"\nversion = \"" + version + "\"\n" + words + addons);
+}
+// `platform`: the index that ships with Paperboat, in this data folder's indexes.toml
+fs::path list_data(const fs::path& platform) {
+  const fs::path data = no_apps();
+  put(data / "indexes.toml", "[[index]]\nname = \"" + platform.filename().string() + "\"\nsource = \"" + platform.generic_string() + "\"\n");
+  return data;
+}
+json rows_of(const fs::path& data, std::vector<std::pair<std::string, std::string>> env = {}) {
+  const auto r = cli({"list", "--json"}, data, std::move(env));
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  return json::parse(r.stdout_text);
+}
+std::set<std::string> ids_of(const json& rows) {  // each once; without the runtimes here, which are this build's
+  std::set<std::string> ids, here;
+  for (const auto& x : rows) CHECK((x["kind"] == "runtime" && x["installed"] == true ? here : ids).insert(x["id"]).second);
+  return ids;
+}
+json row_of(const json& rows, const std::string& id) {
+  for (const auto& x : rows)
+    if (x["id"] == id) return x;
+  return nullptr;
+}
+}  // namespace
+
+TEST_CASE("paperboat list: what the indexes have and isn't installed, each thing once, by its own words", "[cli][list]") {
+  fs::remove_all(kHome);
+  const fs::path own = index_folder("own"), mine = index_folder("mine"), data = list_data(own);
+  list_entry(own, "solid", "1.0.0", "[[addon]]\nkind = \"app\"\nname = \"solid\"\nsource = { url = \"https://example.org/solid.tar.gz\", sha256 = \"" + std::string(64, 'a') + "\", platforms = [\"any\"] }\n");
+  put(own / "packages" / "solid" / "1.0.0" / "app.toml",
+      "name = \"solid\"\nlabel = \"Solid\"\ndescription = \"Solids from flat faces.\"\nlaunch = \"bin/serve\"\nport = 27260\nopens = [\"sol\"]\nalias = [\"cad\"]\n"
+      "[[actions]]\nid = \"extrude\"\nlabel = \"Extrude…\"\ndescription = \"Push a flat profile into a solid.\"\nalias = [\"pad\", \"pull\"]\non = [\"face\", \"sketch\"]\n"
+      "[[actions]]\nid = \"check\"\nlabel = \"Check\"\ntypes = [\"sol\", \"@hub\"]\n"
+      "[[actions]]\nid = \"card\"\nlabel = \"Card\"\ntypes = [\"sol\"]\nwhere = [\"card\"]\n");
+  list_entry(own, "kit", "1.0.0", git_addon("toolkit", "old", "provides = [\"gone\"]\n"));
+  list_entry(own, "kit", "1.1.0", git_addon("toolkit", "arm", "provides = [\"kalman\", \"lqr\"]\n") + git_addon("later-kind", "leg", "description = \"Two legs.\"\nalias = [\"walk\"]\n") + git_addon("example", "hello", "description = \"Says hello.\"\napp = \"solid\"\n"));
+  list_entry(own, "filters", "1.0.0", git_addon("toolkit", "bayes", "description = \"The best estimate.\"\nalias = [\"sensor fusion\"]\nprovides = [\"kalman\"]\n"), "label = \"Filters\"\nalias = [\"tracking\"]\n");
+  list_entry(own, "rust-rt", "1.0.0", git_addon("runtime", "rust", "alias = [\"cargo\"]\n"), "label = \"Rust\"\ndescription = \"Rust code in notes.\"\n");
+  list_entry(own, "carts", "1.0.0", git_addon("example", "pole"));
+  list_entry(own, "elsewhere", "1.0.0", "[[addon]]\nkind = \"toolkit\"\nname = \"elsewhere\"\nprovides = [\"far\"]\nsource = { url = \"https://example.org/e.tar.gz\", sha256 = \"" + std::string(64, 'b') + "\", platforms = [\"darwin-arm64\"] }\n");
+  list_entry(mine, "kit", "9.0.0", git_addon("toolkit", "taken-over", "provides = [\"bad\"]\n"));
+  list_entry(mine, "bench", "1.0.0", git_addon("toolkit", "bench"));
+  REQUIRE(cli({"index", "add", "mine", mine.string()}, data).ok());
+
+  const json rows = rows_of(data, {{"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}});
+  // the app and the runtime stand for their packages, a package with one thing is one row; not one with no build for
+  // this computer, nor one that another index's package of the same name stands before
+  CHECK(ids_of(rows) == std::set<std::string>{"app:solid", "solid.extrude", "solid.check", "package:kit", "toolkit:kit/arm", "later-kind:kit/leg", "example:kit/hello", "block:kit/kalman",
+                                              "block:kit/lqr", "package:filters", "block:filters/kalman", "runtime:rust", "example:carts/pole", "package:bench"});
+  for (const auto& x : rows) CHECK(x["installed"] == (x["kind"] == "runtime" && x["id"] != "runtime:rust"));
+  CHECK(row_of(rows, "solid.extrude") == json{{"id", "solid.extrude"}, {"kind", "action"}, {"label", "Extrude…"}, {"description", "Push a flat profile into a solid."}, {"alias", {"pad", "pull"}}, {"on", {"face", "sketch"}}, {"app", "solid"}, {"package", "solid"}, {"from", "paperboat"}, {"installed", false}});
+  CHECK(row_of(rows, "solid.check")["on"] == json::array({"file.sol"}));
+  CHECK(row_of(rows, "app:solid")["alias"] == json::array({"cad"}));
+  const json filters = row_of(rows, "package:filters");
+  CHECK(filters["label"] == "Filters");
+  CHECK(filters["description"] == "The best estimate.");
+  CHECK(filters["alias"] == json::array({"tracking", "sensor fusion"}));
+  CHECK(row_of(rows, "later-kind:kit/leg")["description"] == "Two legs.");
+  CHECK(row_of(rows, "runtime:rust")["description"] == "Rust code in notes.");
+  CHECK(row_of(rows, "example:kit/hello")["app"] == "solid");
+  CHECK(row_of(rows, "block:kit/kalman")["package"] == "kit");
+  CHECK(row_of(rows, "package:kit")["from"] == "paperboat");
+  CHECK(row_of(rows, "package:bench")["from"] == "yours");  // an index you added
+  const auto said = cli({"list"}, data);
+  CHECK(said.ok());
+  CHECK_THAT(said.stdout_text, ContainsSubstring("(install filters)"));
+
+  // the same example is here, among paperboat-examples: that one can be opened
+  put(kHome / "cache" / "examples" / "carts" / "pole" / "example.toml", "kind = \"flow\"\napp = \"simplicial\"\nname = \"Pole\"\n");
+  CHECK(row_of(rows_of(data), "example:carts/pole")["installed"] == true);
+  // your indexes.toml can't be read: said, and only what comes from the indexes is missing
+  put(kHome / "indexes.toml", "[[index\n");
+  const auto broken = cli({"list", "--json"}, data);
+  CHECK(broken.ok());
+  CHECK_THAT(broken.stderr_text, ContainsSubstring("indexes.toml"));
+  CHECK(ids_of(json::parse(broken.stdout_text)) == std::set<std::string>{"example:carts/pole"});
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("paperboat list: what is installed, by its own manifest: in no index, older than its index's, from a hub, waiting", "[cli][list]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");  // an app installed from its release
+  put(kHome / "apps" / "demo" / "app.toml", "name = \"demo\"\nlabel = \"Demo\"\ndescription = \"A demo.\"\nlaunch = \"bin/demo\"\nport = 27262\nhosts = [\"demo-kit\"]\n");
+  const fs::path checkout = kHome / "my-checkout";  // and one linked from a folder
+  put(checkout / "app.toml", "name = \"mine\"\nlabel = \"Mine\"\ndescription = \"My own.\"\nlaunch = \"serve\"\nport = 27263\n");
+  put(checkout / "serve", "#!/bin/sh\n");
+  fs::permissions(checkout / "serve", fs::perms::owner_all);
+  fs::create_directory_symlink(checkout, kHome / "apps" / "mine");
+  put(kHome / "apps" / "mine.toml", "version = \"\"\nfrom = \"" + checkout.string() + "\"\n");
+  const fs::path own = index_folder("own"), data = list_data(own);
+  kit_entry(own, "grip", "1.0.0");
+  keep_kit("grip", "1.0.0");
+  REQUIRE(cli({"package", "install", "grip"}, data).ok());
+  list_entry(own, "grip", "2.0.0", git_addon("toolkit", "newer", "provides = [\"tomorrow\"]\n"), "label = \"Grip 2\"\n");
+  const fs::path lab = package_folder("lab", kKit + kRuntime + kWaits + example_addon("pole") + "[[addon]]\nkind = \"toolkit\"\nname = \"blocks\"\nprovides = [\"sum\"]\nsource = { path = \"kits/kit-a\" }\n",
+                                      "label = \"The lab's\"\nalias = [\"bench\"]\n");
+  example_in(lab, "pole", "Pole on a cart");
+  auto r = cli({"package", "install", "--from", lab.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const fs::path hub = a_hub("hub-list"), rig = hub / "packages" / "rig";
+  put(rig / "paperboat-package.toml", "paperboat-package = 1\n[package]\nname = \"rig\"\nversion = \"1.0.0\"\n[[addon]]\nkind = \"demo-kit\"\nname = \"rig-kit\"\nsource = { path = \"kit\" }\n");
+  put(rig / "kit" / "kit.toml", "name = \"rig-kit\"\n");
+  r = cli({"package", "install", "--from", rig.string(), "--hub", hub.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+
+  const json rows = rows_of(data);
+  CHECK(row_of(rows, "package:grip")["installed"] == true);
+  CHECK(row_of(rows, "package:grip")["label"] == "grip");  // 1.0.0's, not what 2.0.0 would bring
+  CHECK(row_of(rows, "package:grip")["from"] == "paperboat");
+  CHECK(row_of(rows, "block:grip/tomorrow").is_null());
+  // in no index: its rows are there all the same, and it is stood for by the runtime it brings
+  CHECK(row_of(rows, "runtime:tinyrt")["package"] == "lab");
+  CHECK(row_of(rows, "runtime:tinyrt")["from"] == "yours");
+  CHECK(row_of(rows, "runtime:python")["from"] == "paperboat");
+  CHECK(row_of(rows, "demo-kit:lab/kit-a")["installed"] == true);
+  CHECK(row_of(rows, "later-kind:lab/waits")["installed"] == false);  // nothing here takes its kind yet
+  CHECK(row_of(rows, "block:lab/sum")["installed"] == false);
+  const json pole = row_of(rows, "example:lab/pole");
+  CHECK(pole["label"] == "Pole on a cart");
+  CHECK(pole["app"] == "simplicial");
+  CHECK(pole["from"] == "yours");
+  const json from_hub = row_of(rows, "package:rig");
+  CHECK(from_hub["from"] == "hub");
+  CHECK(fs::equivalent(from_hub["hub"].get<std::string>(), hub));
+  CHECK(row_of(rows, "app:demo")["from"] == "paperboat");
+  CHECK(row_of(rows, "app:demo")["installed"] == true);
+  CHECK(row_of(rows, "app:mine")["from"] == "yours");
+  CHECK(rows.dump().find(checkout.string()) == std::string::npos);
+  ids_of(rows);  // each once
+
+  // gone with it; and a package whose kept manifest can't be read is still known by its name
+  REQUIRE(cli({"package", "remove", "lab"}, data).ok());
+  fs::remove(kHome / "packages" / "src" / "rig" / "1.0.0" / "paperboat-package.toml");
+  const json after = rows_of(data);
+  for (const auto& x : after) CHECK(x.value("package", "") != "lab");
+  CHECK(row_of(after, "package:rig")["label"] == "rig");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("paperboat list: the network is never asked, however old the copies are, or with none", "[cli][list]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), remote = index_folder("remote");
+  put(data / "apps.toml", "[[apps]]\nname = \"later\"\nlabel = \"Later\"\nrepo = \"https://github.com/example/later\"\ndescription = \"An app\"\nlaunch = \"bin/later\"\nport = 27261\n");
+  list_entry(remote, "bench", "1.0.0", git_addon("toolkit", "bench"));
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", remote.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "one"});
+  REQUIRE(cli({"index", "add", "remote", "file://" + remote.string()}, data).ok());
+  // both copies far past the age at which other commands fetch again; and what would fetch only says that it was called
+  const fs::path copies = kHome / "cache" / "examples", asked = kHome / "asked", bin = kHome / "stand-ins";
+  put(copies / "optim" / "beam" / "example.toml", "kind = \"flow\"\napp = \"simplicial\"\nname = \"Beam\"\ndescription = \"A beam\"\n");
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(100);
+  fs::last_write_time(copies, old);
+  fs::last_write_time(kHome / "cache" / "indexes" / "remote" / ".paperboat-fetched", old);
+  for (const char* name : {"git", "curl", "gh"}) {
+    put(bin / name, "#!/bin/sh\necho \"" + std::string(name) + " $*\" >> '" + asked.string() + "'\nexit 1\n");
+    fs::permissions(bin / name, fs::perms::owner_all);
+  }
+  const std::pair<std::string, std::string> path{"PATH", bin.string() + ":" + std::getenv("PATH")};
+  json rows = rows_of(data, {path});
+  CHECK(row_of(rows, "package:bench")["installed"] == false);
+  CHECK(row_of(rows, "example:optim/beam")["from"] == "paperboat");
+  CHECK(row_of(rows, "app:later")["installed"] == false);  // GitHub never asked: whether it has a release isn't known
+  CHECK((fs::last_write_time(copies) == old));  // one bool: Catch can't print a file time on macOS
+
+  fs::remove_all(kHome / "cache");
+  rows = rows_of(data, {path});
+  CHECK(row_of(rows, "package:bench").is_null());
+  CHECK(row_of(rows, "example:optim/beam").is_null());
+  CHECK(!row_of(rows, "runtime:python").is_null());
+  CHECK_FALSE(fs::exists(asked));
+
+  // what GitHub said when it was last asked: no release yet, so there is nothing to install
+  put(kHome / "cache" / "releases" / "example_later.json", "[]");
+  CHECK(row_of(rows_of(data, {path}), "app:later").is_null());
+  CHECK_FALSE(fs::exists(asked));
+  cli({"package", "search"}, data, {path});
+  CHECK(fs::exists(asked));  // a command that does ask is seen here
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("paperboat list: what a manifest says is short, plain text", "[cli][list]") {
+  fs::remove_all(kHome);
+  const fs::path own = index_folder("own"), data = list_data(own);
+  std::string crabs;
+  for (int i = 0; i < 81; ++i) crabs += "🦀";
+  list_entry(own, "odd", "1.0.0", git_addon("toolkit", "odd", "provides = [\"ok\", \"<b>bold</b>\", \"two\\nlines\"]\n"),
+             "label = \"Turned\\u202e\"\ndescription = \"" + crabs + "\"\nalias = [\"rs\", \"two\\nlines\", \"" + std::string(25, 'x') + "\", \" \", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\"]\n");
+  const json rows = rows_of(data), odd = row_of(rows, "package:odd");
+  CHECK(odd["label"] == "odd");
+  CHECK(odd["description"] == crabs.substr(0, 79 * std::string("🦀").size()) + "…");
+  CHECK(odd["alias"] == json::array({"rs", "a", "b", "c", "d", "e", "f", "g"}));
+  CHECK(row_of(rows, "block:odd/<b>bold</b>")["label"] == "<b>bold</b>");  // shown as it is written: text, never markup
+  CHECK(row_of(rows, "block:odd/two\nlines").is_null());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("apps through the index: listed before install, installed, updated and uninstalled as their package", "[cli][app][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), lab = index_folder("lab");

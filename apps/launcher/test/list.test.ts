@@ -1,6 +1,6 @@
 // An app, a package and a runtime that exist only as manifests, which no code of ours names: the search finds each by
-// the words and the sentence in it. The real paperboat reads them ($PAPERBOAT_BIN, else <repo>/build/paperboat; skipped
-// without one), and the kit's search looks through the rows made of its lists (@paperboat/client, rows.ts).
+// the words and the sentence in it. The real `paperboat list` reads them ($PAPERBOAT_BIN, else <repo>/build/paperboat;
+// skipped without one), and the kit's search looks through its rows.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, test} from 'node:test';
 import {indexRows, searchRows} from '@paperboatlab/ui';
-import {manifestRows} from '@paperboat/client/browser';
 
 const bin = process.env.PAPERBOAT_BIN || path.join(import.meta.dirname, '../../../build/paperboat');
 const skip = fs.existsSync(bin) ? false : `no paperboat build at ${bin}`;
@@ -25,15 +24,20 @@ const env = {
   PAPERBOAT_GITHUB_API: 'file:///nowhere',
 };
 const paperboat = (...args: string[]) => execFileSync(bin, args, {env, encoding: 'utf8', timeout: 30_000});
-const list = (...args: string[]) => JSON.parse(paperboat(...args, '--json'));
+interface Row {
+  id: string;
+  label: string;
+  description: string;
+  alias: string[];
+  kind: string;
+  on?: string[];
+  installed: boolean;
+}
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), {recursive: true});
   fs.writeFileSync(file, text);
 };
-after(() => {
-  if (!skip) paperboat('daemon', 'stop');
-  fs.rmSync(tmp, {recursive: true, force: true});
-});
+after(() => fs.rmSync(tmp, {recursive: true, force: true}));
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const SOLID = `name = "solid"
@@ -74,12 +78,7 @@ test('an app, a package and a runtime that exist only as manifests are found by 
   );
   paperboat('index', 'add', 'lab', lab);
 
-  const rows = manifestRows({
-    apps: list('app', 'list'),
-    packages: list('package', 'search'),
-    installed: list('package', 'list'),
-    runtimes: list('runtime', 'list').runtimes,
-  });
+  const rows: Row[] = JSON.parse(paperboat('list', '--json'));
   const index = indexRows(rows.map(r => ({...r, name: r.label, group: r.kind, can: true})));
   const first = (typed: string) => searchRows(index, typed)[0]?.row.id;
   for (const [typed, id] of [

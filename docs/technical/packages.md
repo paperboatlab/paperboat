@@ -430,6 +430,18 @@ An older `paperboat` reads such an index: `scripts/old_client_index.sh 0.5.0 [<i
 
 `package search <text>` lists the newest version of every package whose name, label, description, other words (`alias`), add-on names, descriptions and other words, or `provides` has the text; with no text, every package. `--json` gives each its label, licence, publisher, dependencies, add-ons (kind, name, `provides`, `description`, `app`) and whether its index is signed: what the Launcher's Available tab lists. `package provides <kind> <symbol>` lists the packages with an add-on of that kind providing it (the block `kalman`, the module `JulixOptim`), the newest version that does. `package search julia <name>` is still Julia's General registry.
 
+**The list.** `paperboat list --json` is what a search can find of all manifests, as one array: the apps and what they can do (their `[[actions]]` for the search), the packages and what they bring, the runtimes and the examples, installed or not. It reads what is installed and the copies of the indexes and of the examples that are here, however old, and never asks the network; `app list` and `package search` are what fetches an index again. Each thing is there once: an app or a runtime stands for the package it comes in, and a package that brings one thing is one row. What has no build for this computer has no row. Each row is short, plain text (the limits of `alias` and `description` above):
+
+| Field | |
+| --- | --- |
+| `id` | never changes: `app:solid`, `solid.extrude`, `runtime:julia`, `package:kit`; a thing of a package is `<kind>:<package>/<name>` (`toolkit:kit/arm`, `block:kit/kalman`, `example:kit/hello`) |
+| `kind` | `app`, `action`, `runtime`, `package`, `block` (what a toolkit `provides`), or the add-on's kind |
+| `label`, `description`, `alias` | what the manifest says; the name when it has no label |
+| `on` | what has to be picked for it, when something has to be |
+| `installed` | whether it is here; an add-on that waits for its app isn't |
+| `app`, `package` | the app it is of or opens in, and the package that brings it |
+| `from` | `paperboat` (it ships with Paperboat, or comes from Paperboat's own index), `hub` (a hub's own package; `hub` is the hub's folder) or `yours` |
+
 **Signed indexes.** A signed index has two more files:
 
 - `SHA256SUMS`: one `<sha256>  <path>` line for `index.toml` and every entry;

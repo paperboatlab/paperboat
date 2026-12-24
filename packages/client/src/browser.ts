@@ -4,7 +4,6 @@ export * from './error.ts';
 export * from './completion.ts';
 export * from './client.ts';
 export * from './packages.ts';
-export * from './rows.ts';
 export * from './engine.ts';
 export * from './hub.ts';
 export * from './stations.ts';
