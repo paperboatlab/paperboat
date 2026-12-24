@@ -891,6 +891,12 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   await page.keyboard.press('Enter');
   await expect(page.getByRole('textbox', {name: 'Command'})).toHaveValue('app open ');
   await shot('console');
+  // what was chosen comes back, before the first steps
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.locator('.search-group')).toHaveText(['Lately', 'First steps']);
+  await expect(page.locator('.search-row').first()).toContainText('app open');
+  await shot('search-lately');
+  await page.keyboard.press('Escape');
 });
 
 test('console: a command line with completion, the CLI words back', async () => {

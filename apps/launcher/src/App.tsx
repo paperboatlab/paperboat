@@ -394,7 +394,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
         {search && (
           <HelpScope id={HELP.search}>
-            <Search items={items} start={FIRST_STEPS} onClose={() => setSearch(false)} />
+            <Search items={items} app="launcher" start={FIRST_STEPS} onClose={() => setSearch(false)} />
           </HelpScope>
         )}
         {aboutOpen && (
