@@ -126,6 +126,8 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .af .repo span { display: inline-block; max-width: 100%; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; text-decoration: inherit; }
 .af .tag { display: inline-block; height: auto; line-height: 18px; white-space: normal; }  /* a runtime's chip wraps inside its card */
 .af .tag span { display: inline-block; }
+.af .mono { overflow-wrap: anywhere; }
+.af span.mono { word-break: break-all; }  /* a nightly's version is wider than its card: it fills the line, the rest goes under it */
 .af .newer { font-size: var(--size-2xs); color: var(--accent); }
 .af .more { font-size: var(--size-2xs); color: var(--text-muted); }
 .acard.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
