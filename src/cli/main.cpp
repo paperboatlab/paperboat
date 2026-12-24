@@ -4211,14 +4211,15 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
 }
 
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
-void julia_only(const std::string& runtime) {
-  const Manifest m = with_packages(runtime);
+Manifest searched(const std::string& runtime) {
+  Manifest m = with_packages(runtime);
   if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}}, 2);
+  return m;
 }
 
 // Names that hold the query: those that start with it first, then the shorter; the first 50.
 int package_search(Args& a) {
-  julia_only(need_arg(a, "runtime"));
+  const Manifest m = searched(need_arg(a, "runtime"));
   const std::string q = a.arg(1), needle = lower(q);
   if (needle.empty()) throw say("paperboat.msg.search-what", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   json stale;
@@ -4228,7 +4229,7 @@ int package_search(Args& a) {
   std::ranges::sort(hits);
   json results = json::array();
   for (std::size_t i = 0; i < hits.size() && i < 50; ++i) results.push_back({{"name", std::get<2>(hits[i])}, {"uuid", std::get<3>(hits[i])}});
-  const json out = {{"runtime", "julia"}, {"registry", "General"}, {"query", q}, {"total", hits.size()}, {"results", results}, {"stale", stale}};
+  const json out = {{"runtime", m.name}, {"registry", "General"}, {"query", q}, {"total", hits.size()}, {"results", results}, {"stale", stale}};
   if (a.json_out) return print_json(out), 0;
   if (!stale.is_null()) std::cout << "(the last copy of General: " << stale_words(stale) << ")\n";
   for (const auto& r : results) std::cout << r["name"].get<std::string>() << "\n";
@@ -4245,7 +4246,7 @@ json fetch_julia_package(const std::string& name, const std::string& uuid, const
   std::ranges::sort(versions, [](const std::string& x, const std::string& y) { return compare_versions(x, y) > 0; });
   const std::string repo = pkg["repo"].value_or(std::string());
   std::string url = repo.ends_with(".git") ? repo.substr(0, repo.size() - 4) : repo;
-  json out = {{"runtime", "julia"}, {"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
+  json out = {{"name", name}, {"uuid", uuid}, {"repo", repo}, {"url", url}, {"latest", versions.empty() ? "" : versions[0]}, {"versions", std::vector(versions.begin(), versions.begin() + static_cast<long>(std::min<std::size_t>(versions.size(), 10)))}, {"version_count", versions.size()}, {"description", ""}, {"stars", nullptr}, {"topics", json::array()}, {"fetched", std::time(nullptr)}};
   if (repo.find("github.com/") != std::string::npos) try {
       const json gh = json::parse(github_get(github_slug(url), "application/vnd.github+json", poll));
       if (gh["description"].is_string()) out["description"] = gh["description"];
@@ -8936,7 +8937,7 @@ int package_check(Args& a) {
 
 int package_info(Args& a) {
   if (a.has("--from")) return package_manifest_info(a);  // a Paperboat package; else Julia's General, until pb#254
-  julia_only(need_arg(a, "runtime"));
+  const Manifest m = searched(need_arg(a, "runtime"));
   const std::string want = a.arg(1);
   if (want.empty()) throw say("paperboat.msg.which", {{"what", "package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   json stale;
@@ -8952,6 +8953,7 @@ int package_info(Args& a) {
   } catch (...) {}
   const auto [text, old] = kept_a_day(file, a.has("--refresh") || p.contains("github_error"), [&] { return fetch_julia_package(name, e.first, e.second, !a.has("--refresh")).dump(); });
   p = json::parse(text);
+  p["runtime"] = m.name;  // the one asked for: the copy kept is the registry's, for every runtime that searches it
   p["stale"] = old.is_null() ? stale : old;
   if (a.json_out) return print_json(p), 0;
   std::cout << name << " " << p["latest"].get<std::string>() << (p["stars"].is_number() ? " · " + std::to_string(p["stars"].get<long>()) + " stars" : "")
@@ -8964,7 +8966,7 @@ int package_info(Args& a) {
     for (const auto& t : p["topics"]) std::cout << " " << t.get<std::string>();
     std::cout << "\n";
   }
-  std::cout << "\nadd it: paperboat addon add julia-package " << name << "\n";
+  if (!m.packages->kind.empty()) std::cout << "\nadd it: paperboat addon add " << m.packages->kind << " " << name << "\n";
   return 0;
 }
 
