@@ -125,13 +125,12 @@ async function start(
     : undefined;
   const a = {...(await make('a')), julix, packages, stations, station: await backend()},
     b = await make('b');
-  const probe = http.createServer().listen(0, host);
-  await once(probe, 'listening');
-  const port = (probe.address() as AddressInfo).port;
-  probe.close();
-  await once(probe, 'close');
+  // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
+  const held = http.createServer().listen(0, host);
+  await once(held, 'listening');
+  const {port} = held.address() as AddressInfo;
   const origin = 'http://' + host + ':' + port;
-  const server = gateway([a, b], origin, lifetime).listen(port, host);
+  const server = gateway([a, b], origin, lifetime).listen(held);
   await once(server, 'listening');
   t.after(() => {
     server.closeAllConnections();
