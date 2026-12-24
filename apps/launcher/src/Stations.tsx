@@ -1,8 +1,8 @@
 // Stations: built-in and example/package stations, plus either machine-user stations (`none`)
 // or file-wise custom `.pst` stations inside the active hub (`local` and `remote`).
 
-import {useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
+import {Fragment, useCallback, useEffect, useRef, useState} from 'react';
+import {AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
@@ -17,11 +17,11 @@ import {localMinute} from './when.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 
-const USER_GROUPS: [StationKind, string][] = [
-  ['builtin', 'Built-in'],
-  ['custom-pst', 'Installed'],
-  ['example', 'Examples'],
-  ['package', 'Packages'],
+const USER_GROUPS: [StationKind[], string][] = [
+  [['builtin'], 'Built-in'],
+  [['custom-pst'], 'Installed'],
+  [['example'], 'Examples'],
+  [['package'], 'Packages'],
 ];
 
 const HUB_GROUPS: [StationKind[], string][] = [
@@ -81,7 +81,8 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
   const run = (line: string, title: string) => act(line, title).then(j => (load(), j));
   const session = (x: ScopedStation) => sessions.find(s => s.project === x.path);
   const serving = (x: ScopedStation) => jobs.some(j => j.state === 'running' && j.line === `run ${x.name}`);
-  const st = list?.find(x => (x.relPath ?? x.name) === pick || x.name === pick) ?? list?.[0];
+  const rowKey = (x: ScopedStation) => x.relPath ?? `${x.kind}:${x.name}`;
+  const st = list?.find(x => rowKey(x) === pick) ?? list?.[0];
 
   async function pack(x: ScopedStation) {
     const folder = await bridge().pickFolder(`Where to write ${x.name}.pst`);
@@ -149,7 +150,6 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`);
   }
 
-  const rowKey = (x: ScopedStation) => x.relPath ?? `${x.kind}:${x.name}`;
   const isCustomHubPst = (x: ScopedStation) => hubActive && x.kind === 'custom-pst';
   const kindOf = (x: ScopedStation) =>
     x.kind === 'builtin'
@@ -164,36 +164,11 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
             ? '' // a hub's own: its group says so
             : 'Installed';
 
-  const renderRow = (x: ScopedStation) => (
-    <div
-      key={rowKey(x)}
-      className="item-row"
-      role="option"
-      aria-selected={x === st}
-      tabIndex={0}
-      onClick={() => setPick(x.relPath ?? x.name)}
-      onKeyDown={e => e.key === 'Enter' && setPick(x.relPath ?? x.name)}
-    >
-      <span className="item-mark">{stationLanguage(x.language).mark}</span>
-      <span className="item-row-name">
-        <b>{x.name}</b>
-        <small>{x.relPath ?? x.description}</small>
-      </span>
-      {session(x) || serving(x) ? (
-        <span className="app-simplicial">
-          <Pill state="live" label="live" />
-        </span>
-      ) : (
-        <span />
-      )}
-    </div>
-  );
-
   return (
     <div className="main">
       <section className="panel" aria-label="Stations">
         <div className="scroll">
-          <div className="item-list" role="listbox" aria-label="Stations">
+          <div className="item-list">
             {error && (
               <p className="empty-note">
                 <Failure error={error} />
@@ -204,29 +179,34 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                 {simplicialApp ? 'No stations yet.' : 'No stations yet. Install Simplicial to get its stations.'}
               </p>
             )}
-            {hubActive
-              ? HUB_GROUPS.map(([kinds, label]) => {
-                  const rows = list?.filter(x => kinds.includes(x.kind)) ?? [];
-                  return (
-                    rows.length > 0 && (
-                      <div key={label} role="group" aria-label={label}>
-                        <div className="item-group">{label}</div>
-                        {rows.map(renderRow)}
-                      </div>
-                    )
-                  );
-                })
-              : USER_GROUPS.map(([kind, label]) => {
-                  const rows = list?.filter(x => x.kind === kind) ?? [];
-                  return (
-                    rows.length > 0 && (
-                      <div key={kind} role="group" aria-label={label}>
-                        <div className="item-group">{label}</div>
-                        {rows.map(renderRow)}
-                      </div>
-                    )
-                  );
-                })}
+            {(hubActive ? HUB_GROUPS : USER_GROUPS).map(([kinds, label]) => {
+              const rows = list?.filter(x => kinds.includes(x.kind)) ?? [];
+              return (
+                rows.length > 0 && (
+                  <Fragment key={label}>
+                    <div className="item-group">{label}</div>
+                    <ItemList
+                      label={label}
+                      flush
+                      single
+                      chosen={st && rows.includes(st) ? [rowKey(st)] : []}
+                      onChoose={(_, id) => setPick(id)}
+                      items={rows.map(x => ({
+                        id: rowKey(x),
+                        mark: <>{stationLanguage(x.language).mark}</>, // a node: of a text the list shows two letters, and c++ has three
+                        name: x.name,
+                        sub: x.relPath ?? x.description,
+                        end: (session(x) || serving(x)) && (
+                          <span className="app-simplicial">
+                            <Pill state="live" label="live" />
+                          </span>
+                        ),
+                      }))}
+                    />
+                  </Fragment>
+                )
+              );
+            })}
           </div>
         </div>
       </section>

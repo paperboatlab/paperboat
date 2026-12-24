@@ -54,6 +54,8 @@ html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space
 .bay { display: flex; flex-direction: column; } .bay > .panel { flex: 1; }
 .main { display: grid; grid-template-columns: 312px 1fr; min-height: 0; }
 .main > .panel:first-child { background: none; border-color: transparent; border-radius: 0; }  /* the list is the frame */
+.main > .panel:first-child .item-list { --item-pad: var(--space-2); }  /* Runtimes and Stations: a page's own list, its rows roomier than a dialog's */
+.main > .panel:first-child .pb-items-end:has(> .pill) { align-self: flex-start; }  /* "1 running" stands beside the name, not between its two lines */
 .main > .panel:first-child .backends { border-color: transparent; }
 
 /* panels */
@@ -94,7 +96,7 @@ table.held td:nth-child(7), table.held td:nth-child(7) .tag { white-space: norma
 .screen.tall { max-height: 60vh; min-height: 200px; }
 .screen .d { color: var(--text-on-screen-muted); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--gutter); }  /* one column where two would cut their values */
-.item-row-name small.runs-as { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
+.item-row-name small:has(> .runs-as) { white-space: normal; }  /* "uses this computer's Python 3.15" is read whole, on two lines */
 .runs-as > span { white-space: nowrap; }  /* "· can't run here" goes to the next line whole */
 td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a long path wraps, never widens the table */
 .facts2 { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 7px var(--space-3); padding: var(--space-3) var(--space-4); font-size: var(--size-2xs); margin: 0; }
