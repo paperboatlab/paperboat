@@ -1652,6 +1652,7 @@ struct OldDaemon {
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
            "    elif op == 'ps': res = [lease] if busy else []\n"
+           "    elif op == 'prune': res = {'removed': [{'path': '/v', 'project': '/p'}], 'dry_run': True}\n"
            "    elif op == 'shutdown' and busy and r.get('args', {}).get('if_idle'):\n"
            "      f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'a runtime runs'}) + '\\n'); f.flush(); continue\n"
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
@@ -1927,6 +1928,49 @@ TEST_CASE("runtime prune: cached modules unused for 30 days too", "[cli]") {
   CHECK_FALSE(fs::exists(old));
   CHECK(fs::exists(used));
   CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
+// #373: a volume a shared one replaced read "(<project> is gone)" with the project there, a venv whose volume was gone
+// "( is gone)", and a temp file "a module no run used for 30 days"
+TEST_CASE("runtime prune says why each thing goes", "[cli]") {
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_BACKENDS", "native"}};
+  const fs::path state = kHome / "state", here = kHome / "here", gone_project = kHome / "gone-project";
+  const fs::path gone = state / "deps" / "python-3" / "a1", replaced = state / "deps" / "julia-1" / "b2";
+  const fs::path venv = state / "deps-linux" / "python-3" / "c3";
+  for (const auto& d : {here, gone, replaced, venv, state / "deps" / "julia-1" / "shared"}) fs::create_directories(d);
+  std::ofstream(gone / "project.txt") << gone_project.string() << "\n";
+  std::ofstream(replaced / "project.txt") << here.string() << "\n";
+  const fs::path cache = kHome / "cache" / "modules" / "48.0.11" / "x86_64-0123456789abcdef";
+  fs::create_directories(cache);
+  const fs::path old = cache / (std::string(64, 'a') + ".cwasm"), temp = cache / ".b.cwasm.tmp-1";
+  std::ofstream(old) << "old", std::ofstream(temp) << "half";
+  fs::last_write_time(old, fs::file_time_type::clock::now() - std::chrono::hours(24 * 31));
+  fs::last_write_time(temp, fs::file_time_type::clock::now() - std::chrono::hours(25));
+
+  const auto dry = cli({"runtime", "prune", "--dry-run", "--json"}, {}, env);
+  INFO(dry.stdout_text << dry.stderr_text);
+  REQUIRE(dry.ok());
+  auto j = json::parse(dry.stdout_text);
+  std::map<std::string, std::string> why;
+  for (const char* list : {"removed", "modules"})
+    for (const auto& x : j[list]) why[x.value("path", "")] = x.value("reason", "");
+  CHECK(why == std::map<std::string, std::string>{{gone.string(), "gone"},
+                                                  {replaced.string(), "replaced by the shared volume"},
+                                                  {venv.string(), "its volume is gone"},
+                                                  {old.string(), "unused for 30 days"},
+                                                  {temp.string(), "a temp file left by a run that stopped"}});
+
+  const auto r = cli({"runtime", "prune"}, {}, env);
+  REQUIRE(r.ok());
+  for (const auto& line : {gone.string() + " (" + gone_project.string() + " is gone)", replaced.string() + " (replaced by the shared volume)",
+                           venv.string() + " (its volume is gone)", old.string() + " (a module no run used for 30 days)",
+                           temp.string() + " (a temp file left by a run that stopped)"})
+    CHECK_THAT(r.stdout_text, ContainsSubstring("removed " + line + "\n"));
+  CHECK(cli({"daemon", "stop"}).ok());
+
+  OldDaemon before(true);  // one that still runs after an upgrade, and says no reason
+  CHECK(cli({"runtime", "prune", "--dry-run"}).stdout_text == "would remove /v (/p is gone)\n");
   fs::remove_all(kHome);
 }
 
