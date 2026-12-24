@@ -6040,12 +6040,22 @@ int package_new(Args& a) {
 // kind whose installer says it takes files ending so (`make` in its addons.toml, or the platform's kinds.toml). Files of
 // one kind become one add-on, a folder named after the kind; a runtime manifest is an add-on of its own. The files are
 // copied, never moved, into <folder>/<name>/ with a manifest at 0.1.0.
+
+// The text of a hub's hub.toml, as the hub verbs read it (hub.hpp hub_text): refused where there is none, or it can't be read.
+std::string hub_toml_text(const fs::path& root, const std::string& folder) {
+  try {
+    if (const auto text = paperboat::hub::hub_text(root)) return *text;
+  } catch (const paperboat::hub::HubError& e) {
+    throw say("paperboat.msg.hub-unreadable", {{"file", hub_toml_path(root).string()}, {"error", e.reason}}, 2);
+  }
+  throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+}
+
 HubInfo read_hub(const std::string& folder) {
   const fs::path root = fs::weakly_canonical(fs::absolute(folder)), file = hub_toml_path(root);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", folder}}, 2);
+  const std::string text = hub_toml_text(root, folder);
   try {
-    const toml::table t = toml::parse_file(file.string());
+    const toml::table t = toml::parse(text, file.string());
     HubInfo h{root, t["id"].value_or(std::string()), t["name"].value_or(std::string())};
     if (h.id.empty()) throw say("paperboat.msg.hub-no-id", {{"file", file.string()}}, 2);
     if (!valid_hub_id_chars(h.id)) throw say("paperboat.msg.hub-bad-id", {{"id", h.id}, {"file", file.string()}}, 2);
@@ -8932,11 +8942,10 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
 // lives in the hub, wanted at exactly the version its manifest there says.
 json hub_needs(const fs::path& hub, std::map<std::string, std::string>& paths_of) {
   const fs::path file = hub_toml_path(hub);
-  std::error_code ec;
-  if (!fs::is_regular_file(file, ec)) throw say("paperboat.msg.not-a-hub", {{"folder", hub.string()}}, 2);
+  const std::string text = hub_toml_text(hub, hub.string());
   toml::table t;
   try {
-    t = toml::parse_file(file.string());
+    t = toml::parse(text, file.string());
   } catch (const std::exception& e) {
     throw say("paperboat.msg.hub-unreadable", {{"file", file.string()}, {"error", e.what()}}, 2);
   }
