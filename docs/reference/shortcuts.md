@@ -67,6 +67,8 @@ Malachite, Simplicial and the Launcher have pages, and {kbd}`Alt 1`, {kbd}`Alt 2
 
 The numbers of the pages follow the rail. Without **Stations**, the pages below it move up by one.
 
+In the lists of stations, runtimes and hubs, {kbd}`↑` and {kbd}`↓` choose the row above or below, and {kbd}`Home` and {kbd}`End` the first and the last. {kbd}`→` goes to the key in a row, such as **Download**, and {kbd}`←` comes back.
+
 ## See also
 
 - **Reference:** [[reference/interface|Interface]], [[reference/settings|Settings]]

@@ -56,7 +56,7 @@ sudo bash setup.sh
 
 ```text
 $ paperboat about
-paperboat 0.13.1 (release)
+paperboat 0.15.1 (release)
 paperboatd not running (it starts when needed)
 apps: none installed
 toolkits: none installed

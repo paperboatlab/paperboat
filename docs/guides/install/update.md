@@ -17,8 +17,8 @@ The packages that belong to the app are updated with it. Your projects stay as t
 
 ## Update Paperboat
 
-1. Press the version button. A notification says *Paperboat 0.14.0 is out*.
-2. Press **Update to 0.14.0** on it. The notification follows the download and checks each file against the checksum of the release.
+1. Press the version button. A notification names the version that is out.
+2. Press **Update to …** on it. The notification follows the download and checks each file against the checksum of the release.
 3. Give your password when the system asks. Paperboat is installed for the whole computer, so the system's installer needs it.
 4. Press **Restart** when the notification says that the new version is installed.
 

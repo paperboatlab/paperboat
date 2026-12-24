@@ -15,9 +15,9 @@ sha256sum -c SHA256SUMS --ignore-missing
 Each file that is there and whole gets a line:
 
 ```text
-paperboat-cli_0.13.1-1_amd64.deb: OK
-paperboat-devel_0.13.1-1_amd64.deb: OK
-paperboat-launcher_0.13.1-1_amd64.deb: OK
+paperboat-cli_0.15.1-1_amd64.deb: OK
+paperboat-devel_0.15.1-1_amd64.deb: OK
+paperboat-launcher_0.15.1-1_amd64.deb: OK
 ```
 
 On a Mac the command is `shasum -a 256 -c SHA256SUMS --ignore-missing`. A line that ends in `FAILED` means that the file isn't the one of the release. Download it again.
@@ -40,9 +40,9 @@ The following 1 attestation matched the policy criteria
 
 - Attestation #1
   - Build repo:..... paperboatlab/paperboat
-  - Build workflow:. .github/workflows/package.yml@refs/tags/v0.13.1
+  - Build workflow:. .github/workflows/package.yml@refs/tags/v0.15.1
   - Signer repo:.... paperboatlab/paperboat
-  - Signer workflow: .github/workflows/package.yml@refs/tags/v0.13.1
+  - Signer workflow: .github/workflows/package.yml@refs/tags/v0.15.1
 ```
 
 The command fails for a file that was built anywhere else, even by another workflow of Paperboat.
