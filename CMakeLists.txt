@@ -207,6 +207,9 @@ add_custom_target(paperboat_commit
 add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
+if(APPLE)  # a file's name with its accents composed (hub.cpp)
+  target_link_libraries(paperboat PRIVATE "-framework CoreFoundation")
+endif()
 
 # A build tree finds the shipped manifests beside its binaries (catalog_dirs: <exe>/runtimes).
 add_custom_target(paperboat_runtimes ALL
