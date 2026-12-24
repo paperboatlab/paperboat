@@ -7404,6 +7404,7 @@ TEST_CASE("hub move: the list, the trust and the packages' record follow all tog
   put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + was + "\"\n");
   const std::string record_before = slurp(record), list_before = slurp(kHome / "hubs.toml");
   const json trust_before = trusted_hubs();
+  const std::string trust_file_before = slurp(kHome / "trusted-hubs.json");
   const auto untouched = [&](const fs::path& at) {
     CHECK(slurp(at / "notes" / "a.md") == "a\n");
     CHECK_FALSE(fs::exists(to));
@@ -7423,6 +7424,73 @@ TEST_CASE("hub move: the list, the trust and the packages' record follow all tog
     CHECK_THAT(busy.stderr_text, ContainsSubstring("a package command is running"));
     untouched(h.dir);
   }
+
+  // so does the first package command of all, before there is a record: the hub it installs for doesn't move under it
+  {
+    fs::rename(record, record.string() + ".aside");
+    const int lock = ::open((kHome / "packages" / "write.lock").c_str(), O_RDWR | O_CREAT, 0644);
+    REQUIRE(lock >= 0);
+    REQUIRE(::flock(lock, LOCK_EX | LOCK_NB) == 0);
+    const auto busy = cli({"hub", "move", h.id, to.string()});
+    ::close(lock);
+    fs::rename(record.string() + ".aside", record);
+    CHECK(busy.exit_code == 1);
+    CHECK_THAT(busy.stderr_text, ContainsSubstring("a package command is running"));
+    untouched(h.dir);
+  }
+
+  // and a package command waits for a move, which it names: this one stands still at the list of hubs, held here
+  {
+    const fs::path list_lock = kHome / "hubs.lock";
+    fs::create_directory(list_lock);
+    put(list_lock / "pid", std::to_string(::getpid()));
+    ProcessResult moved, refused;
+    std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}); });
+    for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    refused = cli({"package", "remove", "p"});
+    fs::remove_all(list_lock);
+    move.join();
+    INFO(moved.stderr_text << refused.stderr_text);
+    CHECK(moved.ok());
+    CHECK(refused.exit_code == 2);
+    CHECK_THAT(refused.stderr_text, ContainsSubstring("paperboat hub move Furuta Lab is running"));
+    CHECK(slurp(kHome / "packages" / "write.lock").empty());
+    REQUIRE(cli({"hub", "move", h.id, was}).ok());
+    CHECK(slurp(kHome / "hubs.toml") == list_before);
+    put(record, record_before);
+    put(kHome / "trusted-hubs.json", trust_file_before);
+  }
+
+  // the list fails last, when the trust and the record say the new folder already (a folder is in its place, so the hub is
+  // named by its own): they say the old one again
+  {
+    fs::rename(kHome / "hubs.toml", kHome / "hubs.aside");
+    fs::create_directory(kHome / "hubs.toml");
+    for (const bool other_disk : {false, true}) {
+      INFO("another disk: " << other_disk);
+      std::vector<std::pair<std::string, std::string>> env;
+      if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+      const auto failed = cli({"hub", "move", was, to.string()}, {}, env);
+      CHECK(failed.exit_code == 1);
+      CHECK_THAT(failed.stderr_text, ContainsSubstring("it stays where it was"));
+      CHECK(slurp(h.dir / "notes" / "a.md") == "a\n");
+      CHECK_FALSE(fs::exists(to));
+      CHECK(trusted_hubs()[0]["path"] == was);
+      CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == was);
+    }
+    fs::remove(kHome / "hubs.toml");
+    fs::rename(kHome / "hubs.aside", kHome / "hubs.toml");
+    put(record, record_before);
+    put(kHome / "trusted-hubs.json", trust_file_before);
+  }
+
+  // a name the list can't hold is refused before anything is copied
+  const auto bytes = cli({"hub", "move", h.id, h.base.string() + "/l\xe9"
+                                                                 "b"},
+                         {}, {{"PAPERBOAT_TEST_EXDEV", "1"}});
+  CHECK(bytes.exit_code == 2);
+  CHECK_THAT(bytes.stderr_text, ContainsSubstring("isn't UTF-8 text") && !ContainsSubstring("couldn't be moved"));
+  untouched(h.dir);
 
   // a record that can't be written once the folder has moved (read-only; root writes it anyway): the folder goes back, or
   // the copy made on another disk goes, and the original is there
@@ -7645,6 +7713,84 @@ TEST_CASE("hub history where there is no Git: no versions, and nothing is made o
   CHECK(history.ok());
   CHECK_THAT(history.stdout_text, ContainsSubstring("has no versions yet"));
   CHECK_FALSE(fs::exists(kHome / "hubs" / h.id));
+}
+
+TEST_CASE("a hub is moved or restored by one command at a time", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("onlyone");
+  put(h.dir / "a.md", "one\n");
+  const std::string v1 = save_version(h, "One");
+  put(h.dir / "a.md", "two\n");
+  const fs::path to = h.base / "moved";
+  // the note of a restore that works, held as the restore holds it
+  const fs::path note = kHome / "hubs" / h.id / "restore-1.json";
+  put(note, "{}");
+  const int works = ::open(note.c_str(), O_RDWR | O_CLOEXEC);
+  REQUIRE(works >= 0);
+  REQUIRE(::flock(works, LOCK_EX | LOCK_NB) == 0);
+  for (const std::vector<std::string>& second : {std::vector<std::string>{"hub", "move", h.id, to.string()}, {"hub", "restore", h.id, v1}}) {
+    const auto refused = cli(second);
+    CHECK(refused.exit_code == 1);
+    CHECK_THAT(refused.stderr_text, ContainsSubstring("Furuta Lab is being restored by process 1"));
+  }
+  CHECK_FALSE(fs::exists(to));
+  CHECK(slurp(h.dir / "a.md") == "two\n");
+  CHECK(notes_of(h) == std::vector<std::string>{"restore-1.json"});
+  ::close(works);
+  REQUIRE(cli({"hub", "restore", h.id, v1}).ok());
+  REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
+  CHECK(slurp(to / "a.md") == "one\n");
+  CHECK(notes_of(h).empty());
+}
+
+// the folder has moved, the list can't be written and the folder can't go back: what is said to type works, spaces and all
+TEST_CASE("hub move: the command that points to a hub which couldn't go back works as it is printed", "[cli][hub-cli][hub-safe]") {
+  if (::geteuid() == 0) SKIP("root writes a read-only folder");
+  const HubSlate slate;
+  const HubFx h = make_hub("noback");
+  const fs::path to = h.base / "a new place" / "lab", shut = h.base / "shut", list_lock = kHome / "hubs.lock";
+  fs::create_directory(shut);
+  REQUIRE(cli({"hub", "move", h.id, (shut / "lab").string()}).ok());
+  // the move stands still at the list of hubs, held here, while its old place and the list are made read-only
+  fs::create_directory(list_lock);
+  put(list_lock / "pid", std::to_string(::getpid()));
+  ProcessResult moved;
+  std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}); });
+  for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  fs::permissions(shut, fs::perms::owner_read | fs::perms::owner_exec);
+  fs::permissions(kHome / "hubs.toml", fs::perms::owner_read);
+  fs::remove_all(list_lock);
+  move.join();
+  fs::permissions(shut, fs::perms::owner_all);
+  fs::permissions(kHome / "hubs.toml", fs::perms::owner_read | fs::perms::owner_write);
+  INFO(moved.stderr_text);
+  CHECK(moved.exit_code == 1);
+  std::smatch m;
+  const std::string said = moved.stderr_text;
+  REQUIRE(std::regex_search(said, m, std::regex("· paperboat (hub move .*) points to it")));
+  REQUIRE(cli_sh(R"(eval "\"\$1\" $2")", {m[1].str()}).ok());
+  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
+}
+
+TEST_CASE("hub move across disks: what is saved in the original after the copy was checked is not removed with it", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("lateedit");
+  put(h.dir / "notes" / "a.md", "a\n");
+  const fs::path to = h.base / "moved", list_lock = kHome / "hubs.lock";
+  // the move stands still at the list of hubs, held here: the copy is checked and in place
+  fs::create_directory(list_lock);
+  put(list_lock / "pid", std::to_string(::getpid()));
+  ProcessResult moved;
+  std::thread move([&] { moved = cli({"hub", "move", h.id, to.string()}, {}, {{"PAPERBOAT_TEST_EXDEV", "1"}}); });
+  for (int i = 0; i < 1000 && !fs::exists(to); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  put(h.dir / "notes" / "new.md", "new\n");
+  fs::remove_all(list_lock);
+  move.join();
+  INFO(moved.stderr_text);
+  CHECK(moved.ok());
+  CHECK_THAT(moved.stderr_text, ContainsSubstring("changed while it was copied") && ContainsSubstring("so it stays"));
+  CHECK(slurp(h.dir / "notes" / "new.md") == "new\n");
+  CHECK(slurp(to / "notes" / "a.md") == "a\n");
 }
 
 TEST_CASE("hub files are written whole or not at all: a write that fails leaves the old file as it was", "[cli][hub-cli][hub-safe]") {
