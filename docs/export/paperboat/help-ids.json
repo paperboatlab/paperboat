@@ -334,11 +334,6 @@
       "title": "can't lock {file}: {error}"
     },
     {
-      "id": "paperboat.msg.update-running",
-      "kind": "message",
-      "title": "an update of {package} is running; try again when it is done"
-    },
-    {
       "id": "paperboat.msg.command-running",
       "kind": "message",
       "title": "{who} is running; try again when it is done"

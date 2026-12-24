@@ -1600,7 +1600,7 @@ std::map<std::string, int>& package_locks() {
   static std::map<std::string, int> held;
   return held;
 }
-Failure update_running(const std::string& name) { return say("paperboat.msg.update-running", {{"package", name}}, 2); }
+Failure command_running();
 struct PackageLock {
   std::string name;
   int fd = -1;
@@ -1613,7 +1613,7 @@ struct PackageLock {
     }
     TryLock t(update_lock(n));
     if (t.fd < 0) {
-      if (must) throw update_running(n);
+      if (must) throw command_running();
       return;
     }
     std::swap(fd, t.fd);
@@ -1642,6 +1642,16 @@ int& writes_held() {
   static int n = 0;
   return n;
 }
+// The refusal while another command changes packages, in that command's own words: whoever holds a package's update lock
+// holds the write lock as well.
+Failure command_running() {
+  std::string who;  // empty for the moment between its taking and its writing
+  if (writes_held() == 0) {  // else the words there are this command's own
+    std::ifstream in(write_lock_file());
+    std::getline(in, who);
+  }
+  return say("paperboat.msg.command-running", {{"who", who.empty() ? "another package command" : who}}, 2);
+}
 // What a command is, as its holder says it: `paperboat` and the words as typed (--json aside).
 std::string command_words(const Args& a) {
   std::string w = "paperboat";
@@ -1660,10 +1670,7 @@ struct WriteLock {
     TryLock t(write_lock_file());
     if (t.fd < 0) {
       if (!must) return;
-      std::ifstream in(write_lock_file());
-      std::string who;
-      std::getline(in, who);  // empty for the moment between its taking and its writing
-      throw say("paperboat.msg.command-running", {{"who", who.empty() ? "another package command" : who}}, 2);
+      throw command_running();
     }
     if (::ftruncate(t.fd, 0) == 0) {
       const std::string line = what + "\n";
@@ -7933,6 +7940,25 @@ std::string newest_tag(const std::string& url, bool pre) {
   return best;
 }
 
+// The updates another command is in the middle of, by their journals. While one installs, its package is in no record.
+struct RunningUpdate {
+  std::string name, from, to, source;
+};
+std::vector<RunningUpdate> running_updates() {
+  std::vector<RunningUpdate> out;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(packages_root() / "updating", ec)) {
+    if (e.path().extension() != ".toml" || PackageLock(e.path().stem().string(), false).held) continue;  // none has it: cut short
+    try {
+      const toml::table j = toml::parse_file(e.path().string());
+      const auto get = [&](const char* k) { return j[k].value_or(std::string()); };
+      out.push_back({get("name"), get("from"), get("to"), get("source")});
+    } catch (const std::exception&) {  // it finished meanwhile
+    }
+  }
+  return out;
+}
+
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
 // the old one back). `fix` false only reports them, as `package doctor` does.
 json heal_updates(Args& a, bool fix) {
@@ -8058,9 +8084,12 @@ int package_update(Args& a) {
   std::vector<std::string> names = a.pos;
   {
     const State first = load_all();
-    if (names.empty())  // every package, but those that come with an app: they update with it
+    if (names.empty()) {  // every package, but those that come with an app: they update with it
       for (const auto& r : first.packages)
         if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
+      for (const auto& u : running_updates())  // one being updated may be in no record: a dry run says so below
+        if (std::ranges::find(names, u.name) == names.end()) names.push_back(u.name);
+    }
     for (const auto& r : first.packages)
       if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
         throw say("paperboat.msg.updates-with-app", {{"package", r["name"].value_or(std::string())}, {"app", app_label(app)}}, 2);
@@ -8229,11 +8258,19 @@ int package_list_installed(Args& a) {
   const State s = load_all();
   json out = json::array();
   for (const auto& r : s.packages) out.push_back(package_row(s, r));
+  for (const auto& u : running_updates()) {
+    auto row = std::find_if(out.begin(), out.end(), [&](const json& r) { return r["name"] == u.name; });
+    if (row == out.end()) {  // taken out, and the new version isn't in yet
+      out.push_back(package_row(s, toml::table{{"name", u.name}, {"version", u.from}, {"source", u.source}}));
+      row = out.end() - 1;
+    }
+    (*row)["updating"] = u.to;
+  }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
-    rows.push_back({r["name"], r["version"], std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
+    rows.push_back({r["name"], r["version"].get<std::string>() + (r.contains("updating") ? " → " + r["updating"].get<std::string>() + ", updating now" : ""), std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
                     r["hub"].is_string() ? "from hub " + r["hub"].get<std::string>() : r["source"].get<std::string>()});
   print_table({"PACKAGE", "VERSION", "APP PACKAGES", "FROM"}, rows);
   return 0;
