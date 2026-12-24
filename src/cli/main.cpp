@@ -2633,7 +2633,10 @@ json base_toolkit() {
 int toolkit_list(Args& a) {
   // base, then the indexes' toolkit packages (pb#256): the plugins Simplicial's `toolkit install` puts in
   // <home>/toolkits/<name>. Simplicial reads this JSON, and takes only entries with their commits.
-  const bool simplicial = !installed("simplicial").is_null();
+  std::string host;  // the app they go into: the one whose entry hosts the kind
+  for (const auto& e : app_entries())
+    if (const auto kinds = app_hosts(e); std::ranges::find(kinds, "toolkit") != kinds.end()) host = e["name"].value_or(std::string());
+  const bool hosted = !host.empty() && !installed(host).is_null();
   bool none_read = false;
   json listed = index_toolkits(true, &none_read);
   listed.erase("base");
@@ -2646,13 +2649,13 @@ int toolkit_list(Args& a) {
   for (const auto& [name, t] : listed.items()) out.push_back(t);
   for (auto& t : out) {
     std::error_code ec;
-    t["installed"] = simplicial && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
+    t["installed"] = hosted && (t["kind"] == "base" || fs::is_directory(paths::home() / "toolkits" / t["name"].get<std::string>(), ec));
   }
   if (a.json_out) return print_json(out), 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& x : out) rows.push_back({x["name"], x["kind"], x["installed"].get<bool>() ? "installed" : "available", x["description"]});
   print_table({"TOOLKIT", "KIND", "STATE", "DESCRIPTION"}, rows);
-  if (!simplicial) std::cout << "\nToolkits install into Simplicial, which isn't installed yet.\n";
+  if (!hosted && !host.empty()) std::cout << "\nToolkits install into " << app_label(host) << ", which isn't installed yet.\n";
   return 0;
 }
 
@@ -2774,7 +2777,7 @@ fs::path examples_root(bool refresh) {
 // beside this one), else "". Asks nothing of GitHub: `app open` runs on every morph. A copy is the user's: none.
 std::string example_at(const fs::path& folder) { return paperboat::hub::example_at(folder); }
 
-// Every example, <group>/<example>/example.toml, by id (that path). A hub opens in Malachite. A pending one (not
+// Every example, <group>/<example>/example.toml, by id (that path). A pending one (not
 // ready yet: `pending` says why) only when asked for.
 std::vector<json> examples(const fs::path& root, bool pending) {
   std::vector<json> out;
@@ -2788,7 +2791,7 @@ std::vector<json> examples(const fs::path& root, bool pending) {
         if (!pending && t.contains("pending")) continue;
         const std::string kind = t["kind"].value_or(std::string());
         out.push_back({{"id", g.path().filename().string() + "/" + x.path().filename().string()},
-                       {"app", kind == "hub" ? "malachite" : t["app"].value_or(std::string())},
+                       {"app", t["app"].value_or(std::string())},
                        {"kind", kind},
                        {"name", t["name"].value_or(std::string())},
                        {"description", t["description"].value_or(std::string())},
@@ -9416,7 +9419,7 @@ int package_status(Args& a) {
       if (k.kind == kind) return json{{"by", k.by}, {"label", k.label}};
     return json(nullptr);
   };
-  // an example's app is its example.toml's (a hub's: malachite), read from its folder <home>/examples/<id> (QA of P8, B5)
+  // an example's app is its example.toml's, read from its folder <home>/examples/<id> (QA of P8, B5)
   const auto example_kind = example_kinds();
   const auto addon = [&](const toml::table& r) {
     json j = addon_json(r);
@@ -9425,7 +9428,7 @@ int package_status(Args& a) {
       j["app"] = "";
       try {
         const toml::table t = toml::parse_file((paths::home() / "examples" / j["name"].get<std::string>() / "example.toml").string());
-        j["app"] = t["kind"].value_or(std::string()) == "hub" ? "malachite" : t["app"].value_or(std::string());
+        j["app"] = t["app"].value_or(std::string());
       } catch (const std::exception&) {  // not there (pending, or gone: doctor says so): no app
       }
     }
