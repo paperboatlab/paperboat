@@ -9,6 +9,7 @@
 // POSIX only for now.
 
 #include "../lib/posix.hpp"
+#include "../lib/text_util.hpp"
 
 #ifdef __APPLE__
 #include <libproc.h>
@@ -67,20 +68,19 @@ void log(const std::string& line) { std::cerr << "paperboatd: " << line << std::
 void run_cleaner(int in) {
   for (int s : {SIGINT, SIGTERM, SIGHUP}) std::signal(s, SIG_IGN);  // a terminal's Ctrl-C must not take it too
   std::map<std::string, std::vector<std::string>> live;  // instance -> its remove command
-  std::string buf;
+  std::string buf, line;
   char chunk[4096];
   for (;;) {
     const ssize_t r = ::read(in, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
+    while (text::take_line(buf, line)) {
       try {
-        const json msg = json::parse(buf.substr(0, nl));
+        const json msg = json::parse(line);
         if (msg["op"] == "+") live[msg["name"]] = msg["cmd"].get<std::vector<std::string>>();
         else live.erase(msg["name"].get<std::string>());
       } catch (...) {
       }
-      buf.erase(0, nl + 1);
     }
   }
   for (const auto& [name, cmd] : live) {
@@ -258,7 +258,7 @@ void watch_pbr(const std::atomic<bool>& stopping) {
       ::kill(pid, SIGTERM);
     }
     // up once its socket is there; told how many connections it has open from then on
-    std::string buf;
+    std::string buf, line;
     char chunk[256];
     int status = 0;
     bool reaped = false;
@@ -275,9 +275,7 @@ void watch_pbr(const std::atomic<bool>& stopping) {
       if (n <= 0) break;
       if (!g_pbr.up && fs::exists(g_pbr.socket)) g_pbr.up = true;
       buf.append(chunk, static_cast<std::size_t>(n));
-      for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-        const std::string line = buf.substr(0, nl);
-        buf.erase(0, nl + 1);
+      while (text::take_line(buf, line)) {
         if (line.starts_with("clients ")) {
           g_pbr.clients = std::atoi(line.c_str() + 8);
           g_last_activity = now_s();
@@ -493,15 +491,13 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
 constexpr std::size_t kLongestLine = std::size_t{1} << 20;
 
 void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daemon_id) {
-  std::string buf;
+  std::string buf, line;
   char chunk[16384];
   for (;;) {
     const ssize_t r = ::read(c->fd, chunk, sizeof chunk);
     if (r <= 0) break;
     buf.append(chunk, static_cast<std::size_t>(r));
-    for (auto nl = buf.find('\n'); nl != std::string::npos; nl = buf.find('\n')) {
-      const std::string line = buf.substr(0, nl);
-      buf.erase(0, nl + 1);
+    while (text::take_line(buf, line)) {
       g_last_activity = now_s();
       json req;
       try {

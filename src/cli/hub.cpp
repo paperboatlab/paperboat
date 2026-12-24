@@ -1,5 +1,6 @@
 #include "hub.hpp"
 
+#include "../lib/text_util.hpp"
 #include "hub_history.hpp"
 
 #include "paperboat/paths.hpp"
@@ -33,15 +34,15 @@
 #include <sys/file.h>
 #include <sys/time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <copyfile.h>
+#elif defined(__linux__)
+#include <sys/xattr.h>
+#endif
 
 namespace paperboat::hub {
 
 namespace {
-
-std::string to_lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
-}
 
 std::string env_str(const char* key) {
   const char* v = std::getenv(key);
@@ -499,10 +500,11 @@ void update_hub_key(const fs::path& root, const std::string& key, const std::str
     if (!cfg) throw HubError(file.string() + " is not a hub", 2);
     text = normalised(text, *cfg);
     if (!parses(text, &why)) throw HubError("hub.toml isn't valid TOML (" + why + "): fix it, then change its settings", 2);
+    why.clear();
   }
   text = spliced(text, key, toml_quote(value));
   const bool ok = parses(text, &why) && toml::parse(text, file.string())[key].value<std::string>() == std::optional<std::string>(value);
-  if (!ok) throw HubError("hub.toml has " + key + " laid out in a way this can't change safely (" + why + "): edit it by hand", 2);
+  if (!ok) throw HubError("hub.toml has " + key + " laid out in a way this can't change safely" + (why.empty() ? "" : " (" + why + ")") + ": edit it by hand", 2);
   write_whole(file, text);
 }
 
@@ -1028,7 +1030,33 @@ timespec atime_of(const struct stat& st) {
 
 [[noreturn]] void copy_failed(const fs::path& what, int e) { throw HubError(what.filename().string() + " couldn't be copied: " + plain_errno(e), 1); }
 
-// One regular file copied whole: every write checked, its mode and its dates the original's, synced.
+// The extended attributes (macOS: Finder's tags and comments; Linux: the `user.` ones, the others are the system's) of what is open
+// as `in`, given to `out`. A disk that keeps none, or takes one less, still holds the files: it stops no move.
+void copy_attributes(int in, int out) {
+#if defined(__APPLE__)
+  (void)::fcopyfile(in, out, nullptr, COPYFILE_XATTR);
+#elif defined(__linux__)
+  const ssize_t size = ::flistxattr(in, nullptr, 0);
+  if (size <= 0) return;
+  std::string names(static_cast<std::size_t>(size), '\0');
+  const ssize_t got = ::flistxattr(in, names.data(), names.size());
+  names.resize(got > 0 ? static_cast<std::size_t>(got) : 0);
+  for (std::size_t at = 0; at < names.size();) {
+    const std::string name = names.c_str() + at;
+    at += name.size() + 1;
+    if (!name.starts_with("user.")) continue;
+    const ssize_t length = ::fgetxattr(in, name.c_str(), nullptr, 0);
+    if (length < 0) continue;
+    std::string value(static_cast<std::size_t>(length), '\0');
+    if (::fgetxattr(in, name.c_str(), value.data(), value.size()) == length) (void)::fsetxattr(out, name.c_str(), value.data(), value.size(), 0);
+  }
+#else
+  (void)in, (void)out;
+#endif
+}
+
+// One regular file copied whole: every write checked, its mode, its dates and its extended attributes the original's, synced. The
+// empty parts of a sparse file take no room in the copy either.
 void copy_regular(const fs::path& from, const fs::path& to, const struct stat& st) {
   const int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (in < 0) copy_failed(from, errno);
@@ -1040,6 +1068,8 @@ void copy_regular(const fs::path& from, const fs::path& to, const struct stat& s
   }
   int err = 0;
   std::vector<char> buf(1 << 20);
+  const bool sparse = static_cast<long long>(st.st_blocks) * 512 < static_cast<long long>(st.st_size);
+  const std::size_t step = sparse ? std::size_t{64} << 10 : buf.size();  // what is skipped, if it is all zeros, or written at once
   for (;;) {
     const ssize_t n = ::read(in, buf.data(), buf.size());
     if (n < 0) {
@@ -1049,7 +1079,16 @@ void copy_regular(const fs::path& from, const fs::path& to, const struct stat& s
     }
     if (n == 0) break;
     for (std::size_t at = 0; at < static_cast<std::size_t>(n);) {
-      const ssize_t w = ::write(out, buf.data() + at, static_cast<std::size_t>(n) - at);
+      const std::size_t part = std::min(step, static_cast<std::size_t>(n) - at);
+      if (sparse && std::all_of(buf.data() + at, buf.data() + at + part, [](char c) { return c == '\0'; })) {
+        if (::lseek(out, static_cast<off_t>(part), SEEK_CUR) < 0) {
+          err = errno;
+          break;
+        }
+        at += part;
+        continue;
+      }
+      const ssize_t w = ::write(out, buf.data() + at, part);
       if (w < 0 && errno == EINTR) continue;
       if (w <= 0) {
         err = w < 0 ? errno : EIO;
@@ -1059,6 +1098,11 @@ void copy_regular(const fs::path& from, const fs::path& to, const struct stat& s
     }
     if (err) break;
   }
+  if (!err && sparse) {  // it may end in a skipped part
+    const off_t end = ::lseek(out, 0, SEEK_CUR);
+    if (end < 0 || ::ftruncate(out, end) != 0) err = errno;
+  }
+  if (!err) copy_attributes(in, out);
   const timespec times[2] = {atime_of(st), mtime_of(st)};
   if (!err && ::fchmod(out, st.st_mode & 07777) != 0) err = errno;
   if (!err && ::futimens(out, times) != 0) err = errno;
@@ -1068,8 +1112,8 @@ void copy_regular(const fs::path& from, const fs::path& to, const struct stat& s
   if (err) copy_failed(to, err);
 }
 
-// The tree at `from` made at `to` (which isn't there yet): files with their contents, modes and dates, folders the same, links as
-// links. What it can't copy (a socket, a device) stops it, in words.
+// The tree at `from` made at `to` (which isn't there yet): files with their contents, modes, dates and extended attributes, folders
+// the same, links as links. What it can't copy (a socket, a device) stops it, in words.
 void copy_tree(const fs::path& from, const fs::path& to) {
   struct stat st{};
   if (::lstat(from.c_str(), &st) != 0) copy_failed(from, errno);
@@ -1078,6 +1122,10 @@ void copy_tree(const fs::path& from, const fs::path& to) {
     std::error_code ec;
     for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) copy_tree(it->path(), to / it->path().filename());
     if (ec) copy_failed(from, ec.value());
+    const int in = ::open(from.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW), out = ::open(to.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (in >= 0 && out >= 0) copy_attributes(in, out);
+    if (in >= 0) ::close(in);
+    if (out >= 0) ::close(out);
     const timespec times[2] = {atime_of(st), mtime_of(st)};
     if (::chmod(to.c_str(), st.st_mode & 07777) != 0) copy_failed(to, errno);
     if (::utimensat(AT_FDCWD, to.c_str(), times, 0) != 0) copy_failed(to, errno);
@@ -1413,7 +1461,7 @@ bool settle_restore(const json& n) {
 }  // namespace
 
 std::string classify_category(const std::string& posix_rel) {
-  const std::string lower = to_lower(posix_rel);
+  const std::string lower = text::lower(posix_rel);
   // 1. runs: root or nested `runs/` folder, OR `.pbr` (runs wins over .md/media inside runs/)
   if (lower.starts_with("runs/") || lower.find("/runs/") != std::string::npos || lower.ends_with(".pbr")) return "runs";
   // 2. notes: .md
@@ -1437,7 +1485,7 @@ bool is_ignored(const std::string& patterns, const std::string& posix_rel, bool 
 std::string place_of(const std::string& path) {
   std::string s = path;
   std::replace(s.begin(), s.end(), '\\', '/');
-  const std::string l = to_lower(s);
+  const std::string l = text::lower(s);
   if (l.find("/library/mobile documents/com~apple~clouddocs") != std::string::npos || l.find("/icloud drive") != std::string::npos ||
       l.find("/iclouddrive") != std::string::npos)
     return "icloud";

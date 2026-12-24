@@ -2,6 +2,7 @@
 // apart from user mapping (podman --userns=keep-id, docker --user) and GPU syntax.
 
 #include "paperboat/backend.hpp"
+#include "text_util.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -29,12 +30,7 @@ constexpr auto kQuick = std::chrono::seconds(20);
 constexpr const char* kFolderCheck =
     "while [ \"$1\" != -- ]; do [ -e \"$1\" ] || [ -L \"$1\" ] || exit 86; shift; done; shift; : > /tmp/.paperboat-checked; exec \"$@\"";
 
-std::string trim(std::string s) {
-  while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
-  std::size_t i = 0;
-  while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-  return s.substr(i);
-}
+using text::trim;
 
 std::string last_line(const std::string& text) {
   const std::string t = trim(text);

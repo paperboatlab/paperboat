@@ -32,6 +32,7 @@
 #include "hub.hpp"
 #include "update.hpp"
 #include "pbr.hpp"
+#include "../lib/text_util.hpp"
 
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
@@ -71,6 +72,8 @@ const char* paperboat_commit();
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 using namespace paperboat;
+using paperboat::text::last_lines;
+using paperboat::text::lower;
 
 extern const char* const kCommandsToml;  // commands.toml, generated into the build
 
@@ -909,16 +912,6 @@ std::string need_name(Args& a, const char* what) {
   return n;
 }
 
-// The last n lines of a file.
-std::string tail(const fs::path& file, std::size_t n) {
-  std::ifstream in(file);
-  std::vector<std::string> lines;
-  for (std::string l; std::getline(in, l);) lines.push_back(std::move(l));
-  std::string out;
-  for (std::size_t i = lines.size() > n ? lines.size() - n : 0; i < lines.size(); ++i) out += lines[i] + "\n";
-  return out;
-}
-
 // owner/name of a GitHub URL (or owner/name itself).
 std::string github_slug(std::string repo) {
   for (const std::string p : {"https://github.com/", "http://github.com/"})
@@ -1521,12 +1514,12 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   if (pid < 0) throw say("paperboat.msg.could-not-start", {{"program", exe.string()}});
   for (int i = 0; i < 300 && !listening(p); ++i) {
     int st = 0;
-    if (::waitpid(pid, &st, WNOHANG) == pid) throw say("paperboat.msg.app-ended-starting", {{"app", app}, {"log", tail(log, 20)}});
+    if (::waitpid(pid, &st, WNOHANG) == pid) throw say("paperboat.msg.app-ended-starting", {{"app", app}, {"log", last_lines(log, 20)}});
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
   if (!listening(p)) {
     ProcessRunner::kill_pgid(pid);
-    throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", tail(log, 20)}});
+    throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", last_lines(log, 20)}});
   }
   const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
@@ -1901,6 +1894,14 @@ std::vector<update::Asset> release_files(const json& rel) {
 std::vector<std::string> release_curl(std::initializer_list<std::string> args);
 std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
 
+// A downloaded .tar.gz unpacked into `into` without its one top folder, and removed; `file` is what a person calls it.
+void unpack(const fs::path& tgz, const fs::path& into, const std::string& file) {
+  const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", into.string(), "--strip-components=1"});
+  std::error_code ec;
+  fs::remove(tgz, ec);
+  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", file}, {"error", paperboat::text::one_line(x.stderr_text)}});
+}
+
 // Unpack a release's archive for this machine (host_platform()), `<app>-<version>-<os>-<cpu>.tar.gz` (one top folder), over
 // <home>/apps/<app>, once its SHA-256 matches the release's (as `paperboat update` checks its packages). The plain
 // `<app>-<version>.tar.gz` of the releases before per-platform names is Linux x86_64's only (pb#415): a release with no
@@ -1934,9 +1935,7 @@ void install_release(const std::string& app, const json& rel) {
     fs::remove_all(fresh, ec);
     throw say("paperboat.msg.sha-mismatch", {{"asset", asset}});
   }
-  const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
-  fs::remove(tgz, ec);
-  if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", asset}, {"error", paperboat::text::one_line(x.stderr_text)}});
+  unpack(tgz, fresh, asset);
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::rename(fresh, app_dir(app));
 }
@@ -2635,7 +2634,7 @@ int session_logs(Args& a) {
   const fs::path log = sessions_dir() / (id + ".log");
   if (!fs::exists(log)) throw say("paperboat.msg.no-session", {{"session", id}}, 2);
   const std::string n = a.get("--tail", "200");
-  if (a.json_out) return print_json({{"id", id}, {"text", tail(log, std::stoul(n))}}), 0;
+  if (a.json_out) return print_json({{"id", id}, {"text", last_lines(log, std::stoul(n))}}), 0;
   ::execlp("tail", "tail", "-n", n.c_str(), "-F", log.c_str(), static_cast<char*>(nullptr));
   throw say("paperboat.msg.program-not-started", {{"program", "tail"}, {"error", std::strerror(errno)}});
 }
@@ -2810,9 +2809,7 @@ fs::path examples_root(bool refresh) {
     fs::remove_all(fresh, ec);
     fs::create_directories(fresh);
     std::ofstream(tgz, std::ios::binary) << body;
-    const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", fresh.string(), "--strip-components=1"});
-    fs::remove(tgz, ec);
-    if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", "the examples"}, {"error", paperboat::text::one_line(x.stderr_text)}});
+    unpack(tgz, fresh, "the examples");
     test_hold("examples-unpacked");
     fs::remove_all(kept, ec);
     fs::rename(fresh, kept);
@@ -2854,11 +2851,6 @@ std::vector<json> examples(const fs::path& root, bool pending) {
     }
   std::ranges::sort(out, {}, [](const json& x) { return x["id"].get<std::string>(); });
   return out;
-}
-
-std::string lower(std::string s) {
-  std::ranges::transform(s, s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
 }
 
 void set_writable(const fs::path& dir, bool writable);
@@ -4283,7 +4275,8 @@ struct KindHandler {
   std::string via;             // the platform's own (kinds.toml): app or runtime
   fs::path cli;                // an app's kind: the program its install, remove and list run
   std::vector<std::string> install, remove, list;
-  std::vector<std::string> make;  // the file name endings `package make` turns into this kind's add-ons (".kit")
+  std::vector<std::string> make;    // the file name endings `package make` turns into this kind's add-ons (".kit")
+  std::vector<std::string> builds;  // an app's kind: what its install builds an add-on with on this computer when that brings no plugin ("cmake", "c++")
 };
 
 std::vector<std::string> argv_of(const toml::table& h, const char* key) {
@@ -4326,6 +4319,7 @@ std::vector<KindHandler> declared_kinds(std::vector<std::pair<std::string, std::
       if (!k.via.empty() && (!platform || (k.via != "app" && k.via != "runtime" && k.via != "example")))
         throw std::runtime_error("via is the platform's own: app, runtime or example");
       k.cli = cli, k.install = argv_of(h, "install"), k.remove = argv_of(h, "remove"), k.list = argv_of(h, "list"), k.make = argv_of(h, "make");
+      k.builds = argv_of(h, "builds");
       file.push_back(std::move(k));
     }
     for (auto& h : file) add(std::move(h));
@@ -4394,6 +4388,45 @@ std::string example_id(const std::string& package, const std::string& name) { re
 std::string flat_name(std::string name) {
   std::ranges::replace(name, '/', '-');
   return name;
+}
+
+// What an app's install may build an add-on with (its kind's `builds`): the programs of which any will do, and the packages
+// that bring them. A name this Paperboat doesn't know asks for nothing here, as one in an app's `needs`.
+struct BuildTool {
+  std::string_view name, label;
+  std::vector<std::string> programs;
+  std::string_view dnf, apt, mac;
+};
+// What building with `builds` needs ("CMake and a C++ compiler"), what of it isn't on PATH ("CMake isn't here"), and the command
+// that installs that ("" where there is none to say).
+struct BuildNeeds {
+  std::string all, missing, install;
+};
+BuildNeeds build_needs(const std::vector<std::string>& builds) {
+  const char* cxx = std::getenv("CXX");
+  const std::string named = cxx ? cxx : "";  // the compiler asked for, with its flags: that one, and no other
+  const BuildTool tools[] = {
+      {"cmake", "CMake", {"cmake"}, "cmake", "cmake", "brew install cmake"},
+      {"c++", "a C++ compiler", named.empty() ? std::vector<std::string>{"c++", "g++", "clang++"} : std::vector<std::string>{named.substr(0, named.find(' '))}, "gcc-c++", "g++", "xcode-select --install"},
+  };
+  BuildNeeds out;
+  std::string dnf, apt, mac;
+  for (const auto& t : tools) {
+    if (std::ranges::find(builds, t.name) == builds.end()) continue;
+    out.all += (out.all.empty() ? "" : " and ") + std::string(t.label);
+    if (std::ranges::any_of(t.programs, [](const std::string& p) { return !which(p).empty(); })) continue;
+    out.missing += (out.missing.empty() ? "" : " and ") + std::string(t.label);
+    dnf += " " + std::string(t.dnf), apt += " " + std::string(t.apt), mac += (mac.empty() ? "" : " && ") + std::string(t.mac);
+  }
+  if (out.missing.empty()) return out;
+  out.missing += out.missing.find(" and ") == std::string::npos ? " isn't here" : " aren't here";
+#ifdef __APPLE__
+  out.install = mac;
+#else
+  if (!which("dnf").empty()) out.install = "sudo dnf install" + dnf;
+  else if (!which("apt-get").empty()) out.install = "sudo apt install" + apt;
+#endif
+  return out;
 }
 
 PackageManifest package_from(const std::string& from) {
@@ -4501,6 +4534,14 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
         state = "conflict", why = p.name + " has " + a.name + " " + wants + ", and you have " + have + ", which is newer: it stays; " +
                                   (again.empty() ? "paperboat package install " + p.name : again) + " --replace puts " + wants + " in its place";
     }
+    // an app that builds an add-on here says so before anything is fetched, and what of it this computer lacks (pb#444)
+    if (const bool goes_in = state == "install" || state == "replace"; goes_in && a.plugin.url.empty())
+      if (const BuildNeeds needs = build_needs(by[0]->builds); !needs.all.empty()) {
+        why += ", built on this computer with " + needs.all;
+        if (!needs.missing.empty()) why += "; " + needs.missing;
+        if (!needs.missing.empty() && !a.optional)
+          problems.push_back(a.kind + " " + a.name + " is built on this computer, and " + needs.missing + (needs.install.empty() ? "" : ": " + needs.install));
+      }
     if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
@@ -8504,14 +8545,9 @@ int index_update(Args& a) {
   return all_fetched ? 0 : 1;  // an update asked for that couldn't fetch says so in its exit code
 }
 
-std::string lower_text(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
-
 // `package search <text>`: the newest version of every package whose name, label, description or provides has it.
 int package_index_search(Args& a) {
-  const std::string want = lower_text(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
+  const std::string want = lower(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
   const auto indexes = load_indexes();
   for (const auto& li : indexes) {
@@ -8525,7 +8561,7 @@ int package_index_search(Args& a) {
         hay += " " + x.name + " " + x.description;  // an example's name and line too (pb#296)
         for (const auto& p : x.provides) hay += " " + p;
       }
-      if (lower_text(hay).find(want) == std::string::npos) continue;
+      if (lower(hay).find(want) == std::string::npos) continue;
       const LoadedIndex* owner = owner_of(indexes, n);
       json addons = json::array();
       for (const auto& x : m->addons)
@@ -10051,7 +10087,7 @@ std::optional<int> component_package_offer(Args& a) {
     std::cout << question << " " << std::flush;
     std::string answer;
     if (!std::getline(std::cin, answer)) throw say("paperboat.msg.component-offer-input-ended", {{"kind", component->kind}, {"name", component->name}}, 2);
-    answer = lower_text(answer);
+    answer = lower(answer);
     if (answer == "n" || answer == "no") throw say("paperboat.msg.component-offer-declined", {{"kind", component->kind}, {"name", component->name}}, 1);
     if (!answer.empty() && answer != "y" && answer != "yes") throw say("paperboat.msg.component-offer-bad-choice", {{"answer", answer}}, 2);
     take = true;

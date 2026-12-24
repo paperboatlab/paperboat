@@ -41,6 +41,7 @@
 #include <sys/ioctl.h>
 #include <poll.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
 #include <stdlib.h>
@@ -7817,6 +7818,25 @@ TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust 
   else std::ofstream(packages_record) << record_before;
 }
 
+// An extended attribute of a file or folder: false where the disk keeps none.
+bool note(const fs::path& f, const std::string& text) {
+#ifdef __APPLE__
+  return ::setxattr(f.c_str(), "user.paperboat.test", text.data(), text.size(), 0, 0) == 0;
+#else
+  return ::setxattr(f.c_str(), "user.paperboat.test", text.data(), text.size(), 0) == 0;
+#endif
+}
+std::string note_of(const fs::path& f) {
+  std::string text(256, '\0');
+#ifdef __APPLE__
+  const ssize_t n = ::getxattr(f.c_str(), "user.paperboat.test", text.data(), text.size(), 0, 0);
+#else
+  const ssize_t n = ::getxattr(f.c_str(), "user.paperboat.test", text.data(), text.size());
+#endif
+  text.resize(n > 0 ? static_cast<std::size_t>(n) : 0);
+  return text;
+}
+
 TEST_CASE("hub move across disks: copied with dates and modes, checked, then the original goes; a copy that fails leaves it all as it was", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("exdev");
@@ -7836,6 +7856,18 @@ TEST_CASE("hub move across disks: copied with dates and modes, checked, then the
   };
   const timespec long_ago[2] = {{1577836800, 0}, {1577836800, 0}};  // 2020-01-01
   REQUIRE(::utimensat(AT_FDCWD, (h.dir / "notes" / "old.md").c_str(), long_ago, 0) == 0);
+  // a file that is mostly empty takes no room on the new disk, and what a person or a program noted on a file or folder goes with it
+  put(h.dir / "run.dat", "starts");
+  fs::resize_file(h.dir / "run.dat", 32 << 20);
+  std::fstream(h.dir / "run.dat", std::ios::binary | std::ios::in | std::ios::out).seekp(10 << 20) << "in the middle";
+  const auto room = [](const fs::path& f) {
+    struct stat st{};
+    REQUIRE(::stat(f.c_str(), &st) == 0);
+    return static_cast<long long>(st.st_blocks) * 512;
+  };
+  const std::string contents = slurp(h.dir / "run.dat");
+  const bool sparse = room(h.dir / "run.dat") < (4 << 20);  // a disk without sparse files, or without attributes, can't make this case
+  const bool noted = note(h.dir / "private.md", "pump rig") && note(h.dir / "empty", "to sort");
   REQUIRE(::utimensat(AT_FDCWD, (h.dir / "empty").c_str(), long_ago, 0) == 0);
 
   // a copy that can't be made: a file nobody may read (a user that reads anything, root, can't make this case)
@@ -7868,6 +7900,12 @@ TEST_CASE("hub move across disks: copied with dates and modes, checked, then the
   CHECK(mode_of(target / "private.md") == 0600);
   CHECK(mode_of(target / "bin" / "run.sh") == 0755);
   CHECK(mode_of(target / "empty") == 0750);
+  CHECK(slurp(target / "run.dat") == contents);
+  if (sparse) CHECK(room(target / "run.dat") < (4 << 20));
+  if (noted) {
+    CHECK(note_of(target / "private.md") == "pump rig");
+    CHECK(note_of(target / "empty") == "to sort");
+  }
   CHECK(fs::is_symlink(target / "link.md"));
   CHECK(fs::read_symlink(target / "link.md") == "notes/old.md");
   CHECK(fs::is_regular_file(target / ".paperboat" / "hub.toml"));
@@ -8451,6 +8489,11 @@ TEST_CASE("hub new keeps for ever and leaves out what apps export, as a hub made
   std::ofstream(bare / ".paperboat" / "hub.toml") << "id = \"hbare\"\nname = \"Bare\"\nkeep = \"1 year\"\nignore = \"\"\n";
   CHECK(json::parse(cli({"hub", "config", "hbare", "--json"}).stdout_text)["keep"] == "always");
   CHECK(json::parse(cli({"hub", "config", "hbare", "--json"}).stdout_text)["ignore"] == "");  // an ignore that is there, empty, is empty
+  // a layout a change can't be written into safely: said without an empty "()" (pb#752)
+  std::ofstream(bare / ".paperboat" / "hub.toml") << "id = \"hbare\"\nname = \"Bare\"\nabout = \"\"\"\nkeep = \"90d\"\n\"\"\"\nkeep = \"1y\"\n";
+  const auto odd = cli({"hub", "config", "hbare", "keep", "always"});
+  CHECK(odd.exit_code == 2);
+  CHECK_THAT(odd.stderr_text, ContainsSubstring("hub.toml has keep laid out in a way this can't change safely: edit it by hand"));
   // out/ is out of the overview of a hub made here
   put(h.dir / "out" / "export.csv", "x\n");
   put(h.dir / "note.md", "x\n");
@@ -9286,6 +9329,53 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
   CHECK(json::parse(r.stdout_text)[0]["version"] == "1.0.0");
   REQUIRE(cli({"package", "remove", "rk1"}).ok());
   CHECK(addons().empty());
+  remove_app("demo");
+}
+
+// pb#444: the dry run of a toolkit that was built here said nothing of it, and the install failed partway for want of CMake
+TEST_CASE("package install --dry-run: an app that builds an add-on here says what that takes, and what of it isn't here (pb#444)", "[cli][package-install]") {
+  const fs::path log = handler_app("demo-kit"), addons = kHome / "apps" / "demo" / "addons.toml";
+  const fs::path dir = package_folder("built", kKit), bin = kHome / "build-tools";
+  fs::remove_all(bin);
+  fs::create_directories(bin);
+  const auto program = [&](const char* name) {
+    std::ofstream(bin / name) << "#!/bin/sh\n";
+    fs::permissions(bin / name, fs::perms::owner_all);
+  };
+  const auto plan = [&](const std::string& cxx = "") {
+    const auto r = cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, {{"PATH", bin.string()}, {"CXX", cxx}});
+    INFO(r.stderr_text);
+    return json::parse(r.stdout_text);
+  };
+  const auto why = [](const json& j) { return j["addons"][0]["why"].get<std::string>(); };
+
+  CHECK(why(plan()) == "→ Demo kits");  // its app says nothing of a build
+  std::ofstream(addons, std::ios::app) << "builds = [\"cmake\", \"c++\", \"a-later-tool\"]\n";
+  json j = plan();
+  CHECK(why(j) == "→ Demo kits, built on this computer with CMake and a C++ compiler; CMake and a C++ compiler aren't here");
+  CHECK(j["ok"] == false);
+  REQUIRE(j["problems"].size() == 1);
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring("demo-kit kit-a is built on this computer, and CMake and a C++ compiler aren't here"));
+  program("clang++");
+  CHECK_THAT(plan()["problems"][0].get<std::string>(), ContainsSubstring("CMake isn't here"));
+  program("cmake");
+  j = plan();
+  CHECK(why(j) == "→ Demo kits, built on this computer with CMake and a C++ compiler");
+  CHECK(j["ok"] == true);
+  CHECK_THAT(plan("no-such-cxx -O2")["problems"][0].get<std::string>(), ContainsSubstring("a C++ compiler isn't here"));  // $CXX is the one it would run
+
+  // the install itself stops there too, before the app is asked for anything
+  fs::remove(bin / "cmake");
+  const auto r = cli({"package", "install", "--from", dir.string()}, {}, {{"PATH", bin.string()}});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("CMake isn't here"));
+  CHECK_FALSE(fs::exists(log));
+
+  // one that brings its plugin builds nothing
+  const fs::path ready = package_folder("ready", kKit + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
+  const auto brought = cli({"package", "install", "--from", ready.string(), "--dry-run", "--json"}, {}, {{"PATH", bin.string()}});
+  CHECK(json::parse(brought.stdout_text)["addons"][0]["why"] == "→ Demo kits");
+  CHECK(brought.exit_code == 0);
   remove_app("demo");
 }
 
