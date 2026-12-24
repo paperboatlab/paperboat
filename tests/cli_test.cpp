@@ -969,6 +969,10 @@ TEST_CASE("app check and package check name a key Paperboat doesn't know, and an
   CHECK(r.ok());
   CHECK_THAT(said_by(r), !ContainsSubstring("unknown"));
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  // its words, past the limits: a warning, and never a reason to refuse it
+  write("", "alias = [\"" + std::string(25, 'x') + "\"]\n");
+  CHECK(problems({"package", "check", pkg.string()}).empty());
+  CHECK_THAT(cli({"package", "check", pkg.string()}, data).stdout_text, ContainsSubstring("warning: " + runtime + ": alias: 'xxxxx"));
   REQUIRE(cli({"package", "remove", "later-kit"}, data).ok());
 
   // what limits something is refused, by the check and by the install

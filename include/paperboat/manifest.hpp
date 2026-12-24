@@ -32,6 +32,13 @@ struct ManifestError : std::runtime_error {
 // (src/lib/manifest.cpp), or its package says which Paperboat it needs (`paperboat = ">=…"`).
 bool decides(std::string_view key);
 
+// What a search finds something by, as its manifest says it: a sentence and other words for it. Plain text, shown and
+// never run, and short: a word past these limits, or with a control character in it, doesn't count, and a sentence is
+// cut. Nothing is refused for it; `odd` gets what a check says of it ("alias: …").
+inline constexpr std::size_t kSentenceLength = 80, kAliases = 8, kAliasLength = 24;  // in characters
+std::string sentence(const std::string& said, const std::string& key, std::vector<std::string>& odd);
+std::vector<std::string> aliases(const std::vector<std::string>& said, const std::string& key, std::vector<std::string>& odd);
+
 struct Limits {
   std::string memory;  // "4g"; "" = backend default
   double cpus = 0;     // 0 = no limit
@@ -64,6 +71,8 @@ struct Packages {
 struct Manifest {
   std::string name, version, protocol;
   std::string label;    // its language as people write it ("OpenModelica" for omc), for a client to show; the name when it gives none
+  std::string description;         // what it is for, in a sentence (sentence())
+  std::vector<std::string> alias;  // other words for it, for a search ("jl")
   bool enabled = true;  // false: the catalog skips it (a runtime kept in the tree, not offered)
   std::vector<std::string> modes;  // station | session | exec (exec: the caller supplies the command)
 
@@ -132,6 +141,7 @@ struct Manifest {
   std::vector<std::string> cancel_keep;
   fs::path source;  // the file it was read from
   std::vector<std::string> unknown;  // the keys passed over (decides())
+  std::vector<std::string> odd;      // what doesn't count of its sentence and words, and why
 
   std::string id() const { return name + "@" + version; }
   // What a container backend runs: ref@digest when pinned, else the ref (refused unless allowed).

@@ -8958,7 +8958,7 @@ json check_hub_own(const json& need, const std::string& folder, const State& s) 
 // published. Every key Paperboat doesn't know is named, those an install passes over too, and so are the manifests of
 // the apps and runtimes the package's own folder holds.
 int manifest_check(Args& a, const fs::path& file) {
-  std::vector<std::string> problems;
+  std::vector<std::string> problems, warnings;
   const auto unknown = [&](const fs::path& f, const std::vector<std::string>& keys) {
     for (const auto& k : keys) problems.push_back(f.string() + ": " + k + ": unknown (a typo, or a newer format?)");
   };
@@ -8966,13 +8966,17 @@ int manifest_check(Args& a, const fs::path& file) {
     try {
       const Manifest m = load_manifest(f);
       unknown(f, m.unknown);
+      for (const auto& w : m.odd) warnings.push_back(f.string() + ": " + w);
       return m.name;
     } catch (const ManifestError& e) {
       problems.emplace_back(e.what());
       return "";
     }
   };
-  if (file.filename().string().ends_with("runtime.toml")) return say_checked(a, file, runtime(file), problems, {});
+  if (file.filename().string().ends_with("runtime.toml")) {
+    const std::string name = runtime(file);
+    return say_checked(a, file, name, problems, warnings);
+  }
   PackageManifest p;
   try {
     p = load_package(file);
@@ -9000,7 +9004,7 @@ int manifest_check(Args& a, const fs::path& file) {
       problems.push_back((at / "app.toml").string() + ": " + std::string(e.description()));
     }
   }
-  return say_checked(a, file, p.name, problems, {});
+  return say_checked(a, file, p.name, problems, warnings);
 }
 
 int package_check(Args& a) {
