@@ -8,6 +8,7 @@ import {listPackages, runningStations, type PackageStation, type StationMetadata
 import {StationStartError, type StationLifecycle} from './station-lifecycle.ts';
 import type {Julix} from './julix.ts';
 import type {Articula} from './articula.ts';
+import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -634,7 +635,9 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     try {
       const hub = route(req);
       if (!hub) return deny(res);
-      hub.handle(req, res, new URL(req.url!, origin)).catch(() => deny(res, 400));
+      hub
+        .handle(req, res, new URL(req.url!, origin))
+        .catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : deny(res, 400)));
     } catch {
       deny(res, 400);
     }

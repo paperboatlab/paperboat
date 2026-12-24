@@ -55,6 +55,7 @@ const backendServers: http.Server[] = [];
 let remoteUrl = '';
 const shareCode = 'abcde-fghij-klmno-pqrst-uvwxy';
 let remoteAuthLocked = false;
+let listUnread = false; // the server can't say what a guest may be told
 let remoteHubRoot = '';
 
 test.beforeAll(async () => {
@@ -160,21 +161,20 @@ test.beforeAll(async () => {
           scrubRoots: [remoteHubRoot, home],
           runCli: async argv => {
             const key = argv.join(' ');
-            if (key === 'list') {
+            if (key === `list --guest ${remoteHubRoot}`) {
+              if (listUnread) throw Error('timed out');
               const row = (id: string, more: object) => ({
                 id,
                 kind: id.split(':')[0],
                 label: id,
                 installed: true,
-                from: 'paperboat',
                 ...more,
               });
               return [
                 row('app:malachite', {}),
                 row('app:simplicial', {}),
                 row('runtime:julia', {}),
-                row('package:srvpkg', {package: 'srvpkg', from: 'hub', hub: remoteHubRoot}),
-                row('package:hosts-own', {package: 'hosts-own', from: 'yours'}),
+                row('package:srvpkg', {package: 'srvpkg'}),
               ];
             }
             if (key === 'app list') {
@@ -735,6 +735,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Shared Lab');
   await conn.getByRole('textbox', {name: 'Developer code (optional)'}).fill(shareCode);
   await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');
+  listUnread = true; // at first the server can't read what it has
   await conn.getByRole('button', {name: 'Connect'}).click();
   await expect(conn).toHaveCount(0);
 
@@ -771,6 +772,13 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await page.getByRole('region', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
   await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
   await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
+
+  // The server couldn't read what it has: the Packages page says that, not that there are none. The next look asks again.
+  await page.keyboard.press('Alt+3');
+  await expect(page.getByRole('region', {name: 'Packages'})).toContainText('The server could not read what it has');
+  await expect(page.getByRole('region', {name: 'Packages'})).not.toContainText('No packages yet');
+  listUnread = false;
+  await page.keyboard.press('Alt+2');
 
   // Packages page shows remote `srvpkg` read-only.
   await page.keyboard.press('Alt+3');

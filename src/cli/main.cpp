@@ -176,7 +176,7 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
-const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init"};
+const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init", "--guest"};
 
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
@@ -9075,9 +9075,17 @@ std::vector<ListedPackage> listed_packages(const State& s) {
 //   on           what has to be picked for it (`face`, `file.mo`), when something has to be
 //   app          the app it is of or opens in; package: the package it comes in
 //   from, hub    whose()
-json list_rows() {
+// `guest`: only what somebody may be told who works in the shared hub in that folder ("" for a share of no hub), and this
+// is the one place that decides it: what ships with Paperboat or is in Paperboat's own index, and the hub's own packages.
+// The rest is the host's, and these rows don't say so: they have no `from` and no `hub`.
+json list_rows(const std::optional<fs::path>& guest = std::nullopt) {
   json rows = json::array();
   std::set<std::string> ids;
+  const auto told = [&](const json& from) {
+    std::error_code ec;
+    const std::string whose = text_of(from, "from");
+    return !guest || whose == "paperboat" || (whose == "hub" && fs::equivalent(text_of(from, "hub"), *guest, ec));
+  };
   struct Said {
     std::string label, description;
     std::vector<std::string> alias;
@@ -9085,7 +9093,8 @@ json list_rows() {
   const auto add = [&](const std::string& id, const std::string& kind, const std::string& name, const Said& said, json more) {
     std::vector<std::string> odd;
     const std::string label = sentence(said.label, "", odd), shown = label.empty() ? sentence(name, "", odd) : label;
-    if (shown.empty() || !ids.insert(id).second) return;
+    if (shown.empty() || !ids.insert(id).second || !told(more)) return;
+    if (guest) more.erase("from"), more.erase("hub");
     more.update({{"id", id}, {"kind", kind}, {"label", shown}, {"description", sentence(said.description, "", odd)}, {"alias", aliases(said.alias, "", odd)}});
     rows.push_back(std::move(more));
   };
@@ -9149,9 +9158,18 @@ json list_rows() {
     add("example:" + id, "example", id, {text_of(x, "name"), text_of(x, "description"), {}}, with(from, true, text_of(x, "app"), package));
   }
 
+  // An add-on of the host's own can have the name of one in Paperboat's index. An app says a name alone, so a guest told of
+  // the package that isn't here would know of the add-on that is.
+  std::set<std::string> hosts;
+  if (guest)
+    for (const auto& x : s.addons)
+      if (std::ranges::none_of(packages, [&](const ListedPackage& p) { return p.installed && told(p.from) && owned_by(x, p.said.name); }))
+        hosts.insert(x["kind"].value_or(std::string()) + ":" + x["name"].value_or(std::string()));
+
   const auto example = example_kinds();
   for (const auto& p : packages) {
     const auto& m = p.said;
+    if (!p.installed && std::ranges::any_of(m.addons, [&](const Addon& x) { return hosts.contains(x.kind + ":" + x.name); })) continue;
     const Addon* only = m.addons.size() == 1 ? &m.addons.front() : nullptr;
     const auto stands = [&](const Addon& x) { return ids.contains(x.kind + ":" + x.name) || x.kind == "runtime"; };
     if (std::ranges::none_of(m.addons, stands) && !(only && example.contains(only->kind))) {
@@ -9180,7 +9198,10 @@ json list_rows() {
 }
 
 int list_command(Args& a) {
-  const json rows = list_rows();
+  std::optional<fs::path> guest;
+  if (a.has("--guest")) guest = a.get("--guest");
+  if (std::error_code ec; guest && !guest->empty() && !fs::is_directory(*guest, ec)) throw say("paperboat.msg.no-folder", {{"path", guest->string()}}, 2);
+  const json rows = list_rows(guest);
   if (a.json_out) return print_json(rows), 0;
   std::vector<std::vector<std::string>> table;
   for (const auto& r : rows)
