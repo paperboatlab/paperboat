@@ -62,6 +62,7 @@ any folder that is, holds or sits inside your home's own (`~/.local/share/paperb
 `JOURNEYS_REUSE=1` (writing a journey) skips setup and teardown: the last run's paperboatd, stations and podman's
 pause process stay until the next full run ends them.
 
-Each journey leaves a screenshot in `shots/` and in the HTML report (`report/`). The only network is the release
+Each journey leaves a screenshot in `shots/` and in the HTML report (`report/`); one that fails also leaves what each
+window's bell says, in the report and the log. The only network is the release
 downloads, the runtimes' images (pinned by digest in each `runtime.toml`) and, on a first run, the Julia packages
 the JulixPlot example's Manifest pins; the package folders are kept between local runs (`JOURNEYS_DEPS`); CI runs cold, as a release does.
