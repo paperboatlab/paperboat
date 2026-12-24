@@ -58,11 +58,10 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
     return (s.address() as AddressInfo).port;
   };
   const code = 'k'.repeat(25);
-  const probe = http.createServer().listen(0, host);
-  await once(probe, 'listening');
-  const port = (probe.address() as AddressInfo).port;
-  probe.close();
-  await once(probe, 'close');
+  // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
+  const held = http.createServer().listen(0, host);
+  await once(held, 'listening');
+  const {port} = held.address() as AddressInfo;
   const origin = `http://${host}:${port}`;
   const server = gateway(
     [
@@ -127,7 +126,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
       },
     ],
     origin,
-  ).listen(port, host);
+  ).listen(held);
   await once(server, 'listening');
   t.after(() => {
     server.closeAllConnections();
