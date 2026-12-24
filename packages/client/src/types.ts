@@ -43,7 +43,7 @@ export interface App {
   /** GitHub didn't answer, so `available` is the kept copy: its hourly limit is used up, or it is out of reach; asked again at `retry` (Unix time). */
   stale?: {reason: 'limit' | 'offline'; retry: number} | null;
   /** Other words for it, for a search, and what it can do with a file or with what is picked in it: its app.toml's. A
-   *  Paperboat before 0.15.1 gives neither. */
+   *  Paperboat before 0.16.0 gives neither. */
   alias?: string[];
   actions?: AppAction[];
   /** The packages that come with it, as its app.toml pins them (`{julixplot: "0.2.0"}`). */
