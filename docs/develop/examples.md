@@ -1,63 +1,207 @@
-# Examples and their checks
+# Write an example
 
-An example is a folder with an `example.toml`. Every app opens it read-only, in place, and its Copy makes the user's own. Examples come from installed packages (the `example` add-on kind, [Packages](packages.md)) and, until it is retired, from paperboat-examples. `paperboat example check` runs an example headless and compares its results with the golden files checked in beside it, within tolerances. It is paperboat-examples' harness (`golden.py`), moved into paperboat with the format, so a package's CI tests its own examples.
+An example shows what a package can do, ready to run. It is a folder with a file `example.toml`. The apps list it in their search, open it read-only, and copy it for whoever wants to change it. A check inside runs it without a window and tells you when a later change breaks it.
 
-## `example.toml`
+This page gives an example to the toolkit of [[develop/toolkits|Write a toolkit]]. A shaft turns, its encoder counts, and the block Encoder makes an angle of the counts.
 
-```toml
-kind = "simplicial"            # what it is: a flow, a station, a notebook, a model, a hub
-app = "simplicial"             # the app it opens in (a hub opens in Malachite)
-name = "09 Modular Synth"      # its display name ("Open example: <name>")
-description = "Vector wires [6]: a six-voice synth"   # one line, plain text
-pending = "ex#44: not ported"  # optional: listed as pending, never run
-
-[[check]]                      # one or more; a hub has one per app it uses
-name = "starter"               # shown when there are several
-dir = "."                      # optional: the folder the commands run in, from the example
-requires = ["cmake"]           # optional: programs on PATH, else the check is skipped
-build = [["cmake", "-S", ".", "-B", "build"]]  # optional: commands run first, in order
-run = ["build/station", "--run"]               # the headless run; must exit 0
-timeout = 600                  # optional, seconds, for each command
-output = "simplicial"          # how to read the results (below)
-file = "build/Model_res.csv"   # csv, json, toml: the file the run writes, from dir
-vars = ["time", "x"]           # csv, json, toml: which results; default all
-golden = "golden.json"         # the golden file, from the example
-pending = "malachite#N: …"     # optional: this check waits on the app; listed, never run
-atol = 1e-9                    # optional: a number matches within atol, or rtol of the larger
-rtol = 0.0
-tol = { x = 1e-3 }             # optional: an atol per result
-```
-
-`kind`, `app`, `name` and `description` are required, on a pending example too: `example list` reads them. `dir`, `file` and `golden` are paths inside the example: relative, with no `..` part, not from `~`, and no `\`. One that isn't fails its check, so neither a run nor `--update` reaches outside the example.
-
-Commands are argument lists, run without a shell. In any word, `{dir}` is the check's folder and `{example}` the example's (absolute: to mount one in a container). `{repo}` is the folder its group is in (a paperboat-examples checkout, for its `tools/`). Any other `{<app>}` is that app's folder: `$<APP>_DIR` (`{simplicial}`: `$SIMPLICIAL_DIR`), else the installed app's. When neither is there, the check is skipped. So is one whose word names a path in that folder that isn't there (`{simplicial}/engine`: a checkout has it, an installed release doesn't), saying so and to set `$<APP>_DIR` to a checkout, rather than building against a folder that isn't there. A folder that is there but that a `cmake` command can't take, neither a CMake project (`CMakeLists.txt`) nor a package's config (`<Name>Config.cmake`), is skipped the same way: a Simplicial release's `engine/` holds only `toolkit/`.
-
-| `output` | Results | Golden file |
-| --- | --- | --- |
-| `simplicial` | The protocol messages a station prints with `--run` (JSON lines ending in `run.finished`): the status, each signal's last number, the log lines | `expected.json`, the file `simplicial check` reads: `{"status", "signals": {node: value \| [value, tolerance]}, "logs": [a substring of a line]}`. `--update` rewrites the values and keeps each tolerance and the logs |
-| `csv` | The named columns of a CSV with a header row (OpenModelica's `<Model>_res.csv`), each a list of numbers | JSON, one result per line |
-| `json`, `toml` | The named entries of a JSON or TOML file the run writes, or of what it prints when there is no `file` (a `--json` command) | JSON, one result per line |
-| `exit` | Nothing: the check passes when every command exits 0 | none |
-
-A golden file is never edited by hand: run `--update`, read the diff, and commit it with the change that moved it.
-
-## `paperboat example check`
+## The folder
 
 ```text
-paperboat example check <folder>                  # an example, or every example under a folder
-paperboat example check <package>/<example>       # an installed one, by its id
-paperboat example check --package <package>       # every example of an installed package (an app's CI)
-paperboat example check <folder> --update         # rewrite its golden files from a run
-paperboat example check <folder> --list           # what there is
-paperboat example check <folder> --strict         # a skip fails too: CI, where the tools are installed
+labblocks/
+  paperboat-package.toml
+  engine/toolkit/labblocks/
+  examples/01-shaft-angle/
+    example.toml
+    station.toml
+    descriptor.toml
+    station.py
+    expected.json
 ```
 
-Each check prints `ok`, `FAIL`, `skip` (a program in `requires`, or an app a command names, is missing here) or `pending`. Only `FAIL` fails the run (exit 1). `--json` gives every check's `{example, status, problems}` and the `counts`. Under a folder, `legacy/`, `build/` and `node_modules/` are left out.
+`example.toml` says what the example is and how it is checked:
 
-A folder named by its path is run in place, as a checkout is, and `--update` writes there. An installed or cached example, named by its id or by `--package`, is read-only: its checks run in a scratch copy (a new folder of its own in the temporary folder, made with `mkdtemp`) that is removed afterwards, and `--update` is refused (update the golden files in the package's own source, then release it).
+```toml
+kind        = "simplicial"
+app         = "simplicial"
+name        = "01 Shaft angle"
+description = "The counts of an encoder become the angle of its shaft"
 
-How each kind runs headless (a station's own `--run`, Julia scripts with `julia`, Modelica models with `omc` through a shim, a hub's notes with Malachite's index) is in paperboat-examples' `docs/golden.md`, while its groups are not yet in their apps' packages.
+[[check]]
+run    = ["{simplicial}/bin/simplicial", "host", ".", "--run"]
+output = "simplicial"
+golden = "expected.json"
+```
+
+The rest of the folder belongs to the app:
+
+| App | What the folder holds |
+| --- | --- |
+| Simplicial | A [station](stations.md) and, in its `descriptor.toml`, the flow it opens with |
+| Julix | Scripts, such as `main.jl`, and the project files that name their packages |
+| Articula | A model, `.mo` |
+| Malachite | A hub |
+
+Here, `paperboat new shaft-angle --python` made the station. Its one block is the shaft, with an encoder that counts 4096 steps in a turn:
+
+```python
+class Shaft:
+    def __init__(self, speed=0.25):
+        self.speed = speed  # turns per second
+
+    def step(self, ctx, inputs):
+        return {"counts": math.floor(4096 * self.speed * ctx["t"])}
+```
+
+In the flow, Shaft leads to Encoder, and Encoder to a Graph and to a Display with the id `angle`. A run lasts 5 seconds. The shaft makes 1.25 turns in that time, so the Display must end at 7.854 rad.
+
+## Check it
+
+A check compares a run with a file of known values, the *golden file*. For Simplicial, start it by hand: name the signals that count, and how far each may be off. The value can be anything for now:
+
+```json
+{ "status": "done", "signals": { "angle": [0, 0.001] } }
+```
+
+`--update` runs the example and fills in the values. From then on, `check` compares with them:
+
+```text
+$ paperboat example check examples/01-shaft-angle --update
+ok      /home/mei/labblocks/examples/01-shaft-angle (golden updated)
+1 ok
+$ cat examples/01-shaft-angle/expected.json
+{
+  "status": "done",
+  "signals": {
+    "angle": [7.853982, 0.001]
+  }
+}
+$ paperboat example check examples/01-shaft-angle
+ok      /home/mei/labblocks/examples/01-shaft-angle
+1 ok
+```
+
+If somebody later changes the speed of the shaft to 0.3, the check says what is different, and ends with 1:
+
+```text
+$ paperboat example check examples/01-shaft-angle
+FAIL    /home/mei/labblocks/examples/01-shaft-angle
+        angle = 9.42478, expected 7.85398 ± 0.001
+1 FAIL
+```
+
+When the new value is right, run `--update` again, read what changed in the golden file, and commit it together with the change that caused it.
+
+## Put it into the package
+
+An example is a part of the package like any other:
+
+```toml
+[[addon]]
+kind   = "example"
+name   = "01-shaft-angle"
+source = { path = "examples/01-shaft-angle" }
+```
+
+Raise the version and update the package. The example is in Simplicial's search now, and in the list:
+
+```text
+$ paperboat package update labblocks
+…
+updated labblocks 0.1.1 → 0.1.2
+$ paperboat example search encoder
+EXAMPLE                   APP         NAME            DESCRIPTION
+labblocks/01-shaft-angle  simplicial  01 Shaft angle  The counts of an encoder become …
+$ paperboat example check --package labblocks
+ok      labblocks/01-shaft-angle
+1 ok
+```
+
+An installed example can't be changed. Its check runs in a copy that is removed afterwards, and `--update` works only in your own folder.
+
+If an [index](package-index.md) lists the package, the search also finds the example for people who don't have the package, and offers to install it.
+
+## Check a script
+
+An example for Julix has a script that writes its results into a file, and the check reads that file. Julix itself can't run without a window, so the computer that checks needs a `julia`. This is the check of the example that comes with JulixPlot:
+
+```toml
+[[check]]
+requires = ["julia"]
+build    = [["julia", "--project=.", "-e", "import Pkg; Pkg.instantiate()"]]
+timeout  = 1800
+run      = ["julia", "--project=.", "main.jl"]
+output   = "toml"
+file     = "out/results.toml"
+golden   = "golden.json"
+atol     = 1e-8
+```
+
+For such a check, the first `--update` writes the whole golden file.
+
+## Every key of `example.toml`
+
+| Key | What it says |
+| --- | --- |
+| `kind` | What it is: `simplicial`, `julix`, `modelica`, `malachite` or `hub` |
+| `app` | The app that opens it. A hub opens in Malachite |
+| `name` | The name that people see. A number in front gives the order |
+| `description` | What it shows, in one line |
+| `pending` | Optional: why it isn't ready. It is then left out of the lists and never run |
+
+The first four are always needed. Each `[[check]]` has:
+
+| Key | What it says |
+| --- | --- |
+| `run` | The command that runs the example. It must end with 0 |
+| `output` | How its results are read: the next table |
+| `golden` | The file with the known values |
+| `file` | The file that the run writes |
+| `vars` | Which results count. Without it, all |
+| `atol`, `rtol` | How far a number may be off, absolute or as a part of the larger one |
+| `tol` | Another absolute tolerance for single results: `tol = { x = 1e-3 }` |
+| `build` | Commands to run before, one after the other |
+| `requires` | Programs that must be there. Without them, the check is skipped |
+| `dir` | The folder in which the commands run. Without it, the example's |
+| `timeout` | Seconds for each command. Without it, 600 |
+| `name` | What the check is called, if there are several |
+| `pending` | Why this check can't run yet |
+
+| `output` | What is compared |
+| --- | --- |
+| `simplicial` | What a run of Simplicial prints: its status, the last value of each signal, its log |
+| `csv` | Columns of a CSV file with a header, such as OpenModelica writes |
+| `json`, `toml` | Entries of a file, or of what the command prints if there is no `file` |
+| `exit` | Nothing. The check passes when every command ends with 0 |
+
+- **Tolerances of Simplicial's signals** stand in the golden file, as above. `atol` and `rtol` are for the other three.
+- **`logs`** in a golden file for Simplicial lists pieces of text that the log must contain.
+- **Paths** in `dir`, `file` and `golden` lead to something inside the example. Others are refused.
+
+### Words in a command
+
+A command is a list of words and runs without a shell. A name in braces is filled in:
+
+| Word | What it stands for |
+| --- | --- |
+| `{simplicial}`, `{julix}`, … | The folder of the installed app, or of a checkout that `$SIMPLICIAL_DIR` names |
+| `{example}`, `{dir}` | The folder of the example, and the one the check runs in |
+| `{repo}` | The folder that holds the group of examples |
+
+If the app isn't there, or has no such file, the check is skipped and says why.
+
+## Check many at once
+
+```sh
+paperboat example check examples                 # every example in a folder
+paperboat example check julix/01-numerics        # an installed one, by its name in the list
+paperboat example check --package labblocks      # all of a package
+```
+
+Each check prints `ok`, `FAIL`, `skip` or `pending`, and only `FAIL` makes the command end with 1. With `--strict` a skipped check fails too, which is right for a server where all the tools are installed. `--json` prints the result of every check for a program, and `--list` only what there is.
 
 ## See also
 
-- [Develop](index.md)
+- **Topics:** [[guides/packages/examples|Open an example]]
+- **Examples:** [[tutorials/index|Tutorials and examples]]
+- **Reference:** [[reference/commands/examples|Commands for examples]], [[develop/packages|The package file]]
+- **For developers:** [[develop/toolkits|Write a toolkit]], [[develop/stations|Write a station]]

@@ -58,6 +58,60 @@ A runtime is a language in a container, with a small library that speaks this pr
 
 [The specification](https://github.com/paperboatlab/paperboat/blob/main/docs/runtime.md) describes the frames, and [Configuration files](config.md#a-runtime-runtime-toml) the `runtime.toml`.
 
+### Run code from a program
+
+This script, `ask.py`, gets a Julia session, sends two pieces of code and prints what comes back. It uses nothing but Python's standard library:
+
+```python
+import json, os, socket, struct, time
+
+# Ask the service for a Julia session in this folder
+control = socket.socket(socket.AF_UNIX)
+control.connect(os.environ["XDG_RUNTIME_DIR"] + "/paperboat/control.sock")
+lines = control.makefile("rw")
+args = {"runtime": "julia", "mode": "session", "project": os.getcwd()}
+print(json.dumps({"id": 1, "op": "acquire", "args": args}), file=lines, flush=True)
+lease = json.loads(lines.readline())["result"]
+
+# Connect to the session. Its first frame says hello
+session = socket.socket(socket.AF_UNIX)
+while session.connect_ex(lease["ipc"] + "/runtime.sock"):
+    time.sleep(0.2)
+
+def receive():
+    size, = struct.unpack("<I", session.recv(4, socket.MSG_WAITALL))
+    return json.loads(session.recv(size, socket.MSG_WAITALL))
+
+receive()
+
+# Send code, and read frames until its answer is there
+def run(code):
+    frame = json.dumps({"id": 1, "op": "eval", "args": {"code": code}}).encode()
+    session.sendall(struct.pack("<I", len(frame)) + frame)
+    while "ok" not in (answer := receive()):
+        pass
+    return answer["result"]["data"]["text/plain"]
+
+print(run("using LinearAlgebra; A = [0 1; -20 -9]; eigvals(A)"))
+print(run("det(A)"))
+```
+
+```text
+$ paperboat runtime ps
+Nothing is running.
+$ python3 ask.py
+2-element Vector{Float64}:
+ -4.999999999999999
+ -4.000000000000001
+20.0
+```
+
+- `paperboatd` runs only while something uses it. The first command starts it. If its socket is somewhere else, as on a Mac, `paperboat daemon status` says where.
+- The second piece of code knows `A` from the first, because both run in the same session.
+- The session belongs to the connection `control`. When the script ends, Paperboat stops it.
+- While code runs, more frames arrive: what it prints (`stream`), its figures (`display`) and messages (`log`). The script skips them.
+- If the code fails, `ok` is `false`, and `error` has the message and where it happened.
+
 ## An app server
 
 An app is a program that `paperboat` starts with a folder and a port, and that serves its page there. [[develop/writing-an-app|Write an app]] says what it must do, and [the contract](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md) everything it may ask for.
