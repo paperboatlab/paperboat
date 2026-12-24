@@ -142,8 +142,11 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .console-prompt input, .console-prompt .ghost { position: absolute; inset: 0; padding: 0 10px; font: inherit; line-height: 30px; white-space: pre; }
 .console-prompt input { z-index: 1; }
 .console-prompt .ghost { color: var(--text-muted); pointer-events: none; overflow: hidden; } .console-prompt .ghost span { visibility: hidden; }
-.complete { position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); min-width: 420px; margin: 0; list-style: none; }
-.complete b { font: 500 var(--size-xs) var(--font-mono); }
+.complete {
+  --room: calc(100% - 30px - var(--space-3)); position: absolute; left: 30px; bottom: calc(100% - var(--space-1)); margin: 0; list-style: none;
+  min-width: min(420px, var(--room)); max-width: var(--room); max-height: calc(50vh / var(--page-zoom, 1)); overflow: hidden auto;
+}
+.complete b { flex: none; font: 500 var(--size-xs) var(--font-mono); }
 .complete .menu-item[aria-selected="true"] { background: var(--surface-sunken); }
 
 /* Hubs (paperboat#16): the versions */
