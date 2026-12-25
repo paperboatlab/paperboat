@@ -14,9 +14,11 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <limits>
 #include <random>
 #include <set>
+#include <utility>
 
 #include <sys/stat.h>
 
@@ -39,6 +41,7 @@ struct Writes::Write {
   std::unique_ptr<pbr::ResultsWriter> w;  // none once it is finished, dropped or left
   std::map<std::string, Table> tables;
   Time fed;  // guarded by Writes::mutex_
+  std::string lease;     // whose socket it came through, if a lease's
   std::size_t keep = 0;  // a kept run: how many runs its app keeps; 0 for a file in a folder
 };
 
@@ -150,6 +153,41 @@ void merge_manifest(Value& into, Value from) {
   merge(into, from);
 }
 
+// The tables or the signals a finish gives again (`list`), in the order they are to have and with their last keys: every
+// one that was declared, each still what it was (`fixed`), as its rows are written, and those that got no rows
+// (`empty`), of a run that stopped before them.
+void redeclare(Value& section, const ojson& given, const std::string& list, const std::vector<std::string>& fixed,
+               const std::function<bool(const Value&)>& empty) {
+  if (!given.is_array()) invalid("manifest.results." + list + " is a list");
+  Value& declared = section.get_or_add(list, Value::array());
+  Value now = Value::array();
+  std::map<std::string, const Value*> before;
+  for (const auto& v : declared.items()) before[v.string_or("id")] = &v;
+  std::set<std::string> seen;
+  std::size_t again = 0;
+  for (const auto& entry : given) {
+    const std::string id = entry.is_object() ? text_of(entry, "id") : std::string();
+    const auto was = before.find(id);
+    if (id.empty() || !seen.insert(id).second) invalid("a " + list + " has no id, or is there twice: " + id);
+    Value v = from_json(entry);
+    if (v.contains("start_date")) make_time(v, "start_date");
+    if (was == before.end()) {
+      if (v.contains("part") || v.contains("rows") || !empty(v)) invalid(list + " " + id + " was not declared before its rows");
+      now.push_back(std::move(v));
+      continue;
+    }
+    ++again;
+    for (const auto& key : fixed) {
+      const Value *had = was->second->find(key), *has = v.find(key);
+      if (has && !(had && *had == *has)) invalid(list + " " + id + ": its " + key + " was declared");
+      if (had && !has) v.set(key, *had);
+    }
+    now.push_back(std::move(v));
+  }
+  if (again != declared.size()) invalid("manifest.results." + list + " is every " + list + " that was declared, or not given");
+  declared = std::move(now);
+}
+
 std::optional<std::string> cell_of(const ojson& row, const char* key) {
   if (!row.contains(key) || row[key].is_null()) return std::nullopt;
   if (!row[key].is_string()) invalid(std::string(key) + " is text or null");
@@ -230,43 +268,36 @@ class Text : public pbr::Stream {
   std::size_t at_ = 0;
 };
 
-using RowsOfData = std::vector<std::vector<pbr::Datum>>;
+// Each row of a batch in turn, with its number from 1. A batch is gone through twice, as all of its rows are written or
+// none: held as values, it would be many times its bytes.
+using EachRow = std::function<void(std::uint64_t, const std::vector<pbr::Datum>&)>;
 
 // CSV rows with no header, a cell per column in the table's order.
-RowsOfData csv_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
-                    const Limits& limits) {
+void csv_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
+              const Limits& limits, const EachRow& each) {
   std::string text = pbr::format_row(pbr::Row(ids.begin(), ids.end())) + body;
   if (text.back() != '\n') text += '\n';
   pbr::Rows rows("rows", std::make_unique<Text>(std::move(text)), limits.row_bytes);
-  RowsOfData out;
   pbr::Row row;
-  while (rows.next(row)) {
-    std::vector<pbr::Datum> values;
-    values.reserve(ids.size());
+  std::vector<pbr::Datum> values(ids.size());
+  for (std::uint64_t n = 1; rows.next(row); ++n) {
     for (std::size_t i = 0; i < ids.size(); ++i) {
       try {
-        values.push_back(pbr::decode(row[i], types[i]));
+        values[i] = pbr::decode(row[i], types[i]);
       } catch (const pbr::Error& e) {
-        invalid("row " + std::to_string(out.size() + 1) + ", column " + ids[i] + ": " + e.what());
+        invalid("row " + std::to_string(n) + ", column " + ids[i] + ": " + e.what());
       }
     }
-    out.push_back(std::move(values));
+    each(n, values);
   }
-  return out;
 }
 
 // Columns frames (api.md 1.3), one after another: every column of the table in each.
-RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& ids,
-                      const std::vector<std::string>& types) {
-  RowsOfData out;
-  std::size_t at = 0;
-  auto take = [&](std::size_t n) {
-    if (n > body.size() - at) invalid("a columns frame is cut short");
-    const auto* p = reinterpret_cast<const unsigned char*>(body.data()) + at;
-    at += n;
-    return p;
-  };
-  while (at < body.size()) {
+void frame_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
+                const EachRow& each) {
+  std::uint64_t number = 0;
+  std::vector<pbr::Datum> row(ids.size());
+  for (std::size_t at = 0; at < body.size();) {
     const auto end = body.find('\n', at);
     if (end == std::string::npos) invalid("a columns frame starts with a line of JSON");
     ojson head;
@@ -280,15 +311,15 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
         !head["columns"].is_array())
       invalid("a columns frame's line is { columns, rows }");
     const std::uint64_t n = head["rows"].get<std::uint64_t>();
-    // the line is checked whole, and the bytes it promises counted, before a row is made: a few bytes must not ask for
-    // the memory of a table's worth of rows
+    // the line is checked whole, and the bytes it promises counted, before a row is made
     struct Column {
       std::size_t i, width;
       bool missing_some;
+      std::size_t values = 0, mask = 0;  // where they start in the body
     };
     std::vector<Column> columns;
     std::set<std::size_t> seen;
-    std::size_t each = 0, masks = 0;  // bytes a row, and columns with a mask
+    std::size_t row_bytes = 0, masks = 0;  // bytes a row, and columns with a mask
     for (const auto& c : head["columns"]) {
       if (!c.is_object()) invalid("a column of a frame is { id, type }");
       const std::string id = text_of(c, "id"), type = text_of(c, "type");
@@ -299,31 +330,36 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
       if (type != types[i]) invalid("column " + id + " is " + types[i] + ", not " + type);
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
       columns.push_back({i, type == "bool" ? std::size_t{1} : std::size_t{8}, c.contains("missing") && c["missing"] == true});
-      each += columns.back().width;
+      row_bytes += columns.back().width;
       masks += columns.back().missing_some ? 1 : 0;
     }
     if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
     const std::size_t left = body.size() - at;
-    if (n > left / each || n * each + masks * ((n + 7) / 8) > left) invalid("a columns frame is cut short");
+    if (n > left / row_bytes || n * row_bytes + masks * ((n + 7) / 8) > left) invalid("a columns frame is cut short");
 
-    const std::size_t first = out.size(), rows = static_cast<std::size_t>(n);
-    out.resize(first + rows, std::vector<pbr::Datum>(ids.size()));
-    for (const auto& [i, width, missing_some] : columns) {
-      const std::string& type = types[i];
-      const auto* values = take(rows * width);
-      const auto* mask = missing_some ? take((rows + 7) / 8) : nullptr;
-      for (std::size_t r = 0; r < rows; ++r) {
-        if (mask && (mask[r / 8] >> (r % 8) & 1u)) continue;
+    const auto rows = static_cast<std::size_t>(n);
+    for (Column& c : columns) {
+      c.values = std::exchange(at, at + rows * c.width);
+      if (c.missing_some) c.mask = std::exchange(at, at + (rows + 7) / 8);
+    }
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(body[i]); };
+    for (std::size_t r = 0; r < rows; ++r) {
+      for (const Column& c : columns) {
+        pbr::Datum& d = row[c.i];
+        if (c.missing_some && (byte(c.mask + r / 8) >> (r % 8) & 1u)) {
+          d = {};
+          continue;
+        }
         std::uint64_t bits = 0;
-        for (std::size_t k = 0; k < width; ++k) bits |= std::uint64_t{values[r * width + k]} << (8 * k);
-        pbr::Datum& d = out[first + r][i];
+        for (std::size_t k = 0; k < c.width; ++k) bits |= std::uint64_t{byte(c.values + r * c.width + k)} << (8 * k);
+        const std::string& type = types[c.i];
         if (type == "bool") d = bits != 0;
         else if (type == "i64") d = std::bit_cast<std::int64_t>(bits);
         else d = std::bit_cast<double>(bits);
       }
+      each(++number, row);
     }
   }
-  return out;
 }
 
 // ---- parts ----
@@ -400,11 +436,14 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
 
   auto write = std::make_shared<Write>();
   write->root = root.dir;
+  write->lease = root.lease;
   write->path = path;
   write->keep = keep;
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
+  if (!root.lease.empty() && std::count_if(writes_.begin(), writes_.end(), [&](const auto& w) { return w.second->lease == root.lease; }) >= kOfALease)
+    throw ApiError(413, "limit", "a session writes " + std::to_string(kOfALease) + " files at once: finish one first");
   for (const auto& [id, other] : writes_)
     if (other->folder == write->folder) throw ApiError(409, "conflict", path + " is being written");
   if (there(write->folder))
@@ -449,8 +488,8 @@ void Writes::release(const Root& root, const std::string& path) {
 std::shared_ptr<Writes::Write> Writes::find(const std::string& id, const Root& root) {
   std::lock_guard lock(mutex_);
   const auto it = writes_.find(id);
-  // a write is its root's: another folder's caller does not reach it
-  if (it == writes_.end() || it->second->root != root.dir) missing("no write " + id);
+  // a write is its root's, and its lease's: another folder's caller does not reach it
+  if (it == writes_.end() || it->second->root != root.dir || it->second->lease != root.lease) missing("no write " + id);
   it->second->fed = AwakeClock::now();
   return it->second;
 }
@@ -470,12 +509,28 @@ std::size_t Writes::unfinished() const {
   return writes_.size();
 }
 
+void Writes::leave(const std::string& lease) {
+  std::vector<std::shared_ptr<Write>> left;
+  {
+    std::lock_guard lock(mutex_);
+    std::erase_if(writes_, [&](const auto& w) {
+      if (w.second->lease != lease) return false;
+      left.push_back(w.second);
+      return true;
+    });
+  }
+  for (const auto& write : left) {  // one being fed is let go when that request ends
+    const std::lock_guard busy(write->mutex);
+    write->w.reset();  // its folder stays
+  }
+}
+
 void Writes::expire(Time now) {
   std::lock_guard lock(mutex_);
   for (auto it = writes_.begin(); it != writes_.end();) {
     const std::shared_ptr<Write> write = it->second;  // outlives the lock on its mutex
     const std::unique_lock busy(write->mutex, std::try_to_lock);
-    if (busy && now - write->fed >= kIdle) {
+    if (busy && write->lease.empty() && now - write->fed >= kIdle) {  // a lease's lasts until its lease ends
       write->w.reset();  // its folder stays
       it = writes_.erase(it);
     } else {
@@ -587,6 +642,19 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
       if (t.ids.size() > limits.entries) throw ApiError(413, "limit", "table " + table + " has too many columns");
       signals.push_back(std::move(s));
     }
+    if (body.contains("columns")) {  // the order they have in the table, when it is not the signals'
+      const ojson& order = body["columns"];
+      Write::Table asked;
+      for (const auto& c : order.is_array() ? order : ojson::array())
+        if (const auto at = std::find(t.ids.begin(), t.ids.end(), c.is_string() ? c.get<std::string>() : std::string()); at != t.ids.end()) {
+          asked.ids.push_back(*at);
+          asked.types.push_back(t.types[static_cast<std::size_t>(at - t.ids.begin())]);
+        }
+      const std::set<std::string> once(asked.ids.begin(), asked.ids.end());
+      if (!order.is_array() || order.size() != t.ids.size() || once.size() != t.ids.size() || asked.ids[0] != "t")
+        invalid("columns are t, then each column of the signals once");
+      t = std::move(asked);
+    }
     Value declared = from_json(given);
     declared.set("kind", kind);
     section.find("table")->push_back(std::move(declared));
@@ -605,14 +673,16 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     Write::Table& t = it->second;
     const auto header = r.headers.find("content-type");
     const std::string type = header == r.headers.end() ? std::string() : header->second;
-    RowsOfData rows;
-    if (type.starts_with("text/csv")) rows = csv_rows(r.body, t.ids, t.types, limits);
-    else if (type.starts_with("application/vnd.paperboat.columns")) rows = frame_rows(r.body, t.ids, t.types);
-    else invalid("rows are text/csv or application/vnd.paperboat.columns");
+    const auto rows = [&](const EachRow& each) {
+      if (type.starts_with("text/csv")) csv_rows(r.body, t.ids, t.types, limits, each);
+      else if (type.starts_with("application/vnd.paperboat.columns")) frame_rows(r.body, t.ids, t.types, each);
+      else invalid("rows are text/csv or application/vnd.paperboat.columns");
+    };
     // all of them or none
-    for (std::size_t i = 0; i < rows.size(); ++i)
-      if (std::holds_alternative<std::monostate>(rows[i][0])) invalid("row " + std::to_string(i + 1) + ": t is missing");
-    for (const auto& row : rows) t.rows->append(row);
+    rows([](std::uint64_t n, const auto& row) {
+      if (std::holds_alternative<std::monostate>(row[0])) invalid("row " + std::to_string(n) + ": t is missing");
+    });
+    rows([&](std::uint64_t, const auto& row) { t.rows->append(row); });
     t.rows->flush();
     return json_answer({{"table", table}, {"rows", t.rows->rows()}});
   }
@@ -661,8 +731,26 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   }
 
   if (what == "finish") {
-    const ojson body = json_body(r, limits);
-    if (body.contains("manifest")) merge_manifest(w.manifest(), given_manifest(body["manifest"]));
+    ojson body = json_body(r, limits);
+    if (body.contains("manifest")) {
+      ojson& given = body["manifest"];
+      if (given.is_object() && given.contains("results") && given["results"].is_object()) {
+        ojson& results = given["results"];
+        Value& section = *w.manifest().find("results");
+        if (results.contains("table"))
+          redeclare(section, results["table"], "table", {"kind", "part"}, [](const Value&) { return true; });
+        if (results.contains("signal"))
+          redeclare(section, results["signal"], "signal", {"table", "type", "shape"}, [&](const Value& s) {
+            const auto t = write->tables.find(s.string_or("table"));
+            const std::string id = s.string_or("id");
+            return t == write->tables.end() || std::none_of(t->second.ids.begin(), t->second.ids.end(), [&](const std::string& column) {
+                     return column == id || column.starts_with(id + "[");
+                   });
+          });
+        results.erase("table"), results.erase("signal");
+      }
+      merge_manifest(w.manifest(), given_manifest(given));
+    }
     pbr::make_doubles(w.manifest());
     try {
       w.close();

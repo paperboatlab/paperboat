@@ -74,6 +74,7 @@ add_library(paperboat_runtime STATIC
   src/lib/exec_relay.cpp
   src/lib/backend_native.cpp
   src/lib/sandbox.cpp
+  src/lib/lease_socket.cpp
   src/lib/manager.cpp
   src/lib/control.cpp
   src/lib/runtime_client.cpp

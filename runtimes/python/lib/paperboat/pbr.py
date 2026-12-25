@@ -14,6 +14,8 @@ A reader refuses what the container's rules refuse (Refused, its `reason` one of
 path, link, method, version) and flags the rest: a part not listed, a hash that doesn't match, what a newer minor
 added (`unknown`). The kinds this library knows (results, paperboat.results) are read as their kind; any other opens
 as a container only. The standard library only.
+
+In a session ($PAPERBOAT_PBR) a file of the project is read through the pbr service (_service.py): the same values.
 """
 
 import builtins
@@ -21,6 +23,7 @@ import copy
 import datetime
 import hashlib
 import io
+import json
 import math
 import os
 import platform
@@ -118,16 +121,20 @@ def parse_bool(text):
     raise PbrError(f'not a bool (0 or 1): {text!r}')
 
 
+_OFFSET_TIME = re.compile(r'\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d(\.\d+)?([Zz]|[+-]\d\d:\d\d)')
+
+
 def format_time(value):
-    """A date and time as RFC 3339 with Z (container.md 3.3); text is taken as it is."""
+    """A date and time, or its RFC 3339 text, as a writer spells it (container.md 2.7): in UTC with Z, whole seconds
+    without a fraction, else milliseconds as three digits. One without an offset has no Z; any other text is as it is."""
     if isinstance(value, str):
-        return value
+        if not _OFFSET_TIME.fullmatch(value):
+            return value
+        value = datetime.datetime.fromisoformat(value.upper().replace('Z', '+00:00'))
     if value.tzinfo is not None:
         value = value.astimezone(datetime.timezone.utc)
-    s = value.strftime('%Y-%m-%dT%H:%M:%S')
-    if value.microsecond:
-        s += ('.%06d' % value.microsecond).rstrip('0')
-    return s + ('Z' if value.tzinfo is not None else '')
+    ms = value.microsecond // 1000
+    return value.strftime('%Y-%m-%dT%H:%M:%S') + (f'.{ms:03}' if ms else '') + ('Z' if value.tzinfo is not None else '')
 
 
 # ---- the CSV dialect (container.md 3.1, 3.4) ----
@@ -608,7 +615,9 @@ class Container:
         self._zip, self._entries = None, {}
         self.form = 'folder' if os.path.isdir(self.source) else 'zip'
         try:
-            if self.form == 'folder':
+            if self._open_session():
+                pass
+            elif self.form == 'folder':
                 self._open_folder()
             else:
                 self._open_zip()
@@ -616,6 +625,25 @@ class Container:
         except BaseException:
             self.close()
             raise
+
+    def _open_session(self):
+        """Through the session's socket to the pbr service, when it reaches the file. What the service refuses the
+        library then refuses itself, with its own reason."""
+        from . import _service  # noqa: PLC0415: it imports this module
+
+        self._session = _service.file(self.source, last_link=True)
+        if not self._session:
+            return False
+        try:
+            self._was = os.stat(self.source)
+            with self._session.of_file('GET', 'manifest', {'as': 'toml'}) as f:
+                self._text = f.read()
+            with self._session.of_file('GET', 'parts') as f:
+                self._entries = {MANIFEST: None} | {p['path']: p for p in json.load(f)['parts']}
+        except (OSError, PbrError):
+            self._session = None
+            return False
+        return True
 
     def _open_folder(self):
         names = []
@@ -660,6 +688,16 @@ class Container:
     def _raw(self, name):
         """A binary stream of an entry's bytes as they are."""
         e = self._entries[name]
+        if self._session:
+            if name == MANIFEST:
+                return io.BytesIO(self._text)
+            stream = self._session.of_file('GET', 'part', {'part': name})
+            now = os.stat(self.source)  # the service opens the file again for each part
+            if self.form == 'zip' and (now.st_ino, now.st_size, now.st_mtime_ns) != \
+                    (self._was.st_ino, self._was.st_size, self._was.st_mtime_ns):
+                stream.close()
+                raise PbrError(f'{self.source} has changed since it was opened: open it again')
+            return stream
         return self._zip.open(e) if self._zip else builtins.open(e, 'rb')
 
     def _read_manifest(self):

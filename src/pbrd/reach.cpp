@@ -1,6 +1,8 @@
 // Where the pbr service goes (docs/pbr/api.md 6).
 #include "reach.hpp"
 
+#include "doors.hpp"
+
 #include <paperboat/paths.hpp>
 
 #include <cstdlib>
@@ -64,6 +66,16 @@ Reach reach_of(const fs::path& socket) {
   for (const char* p : {"/usr", "/etc", "/lib", "/lib64", "/proc", "/sys", "/dev"}) add(r.read, p);
   add(r.read, paths::exe_dir().parent_path());
   add(r.read, from_env("PAPERBOAT_DATA_DIR"));
+  return r;
+}
+
+Reach reach_of(const Opening& lease) {
+  Reach r;
+  for (std::size_t i = 0; i < lease.held.size() && i < lease.door.folders.size(); ++i)
+    // the open folder itself, whatever its name leads to by now
+    (lease.door.folders[i].root.write ? r.write : r.read).push_back("/proc/self/fd/" + std::to_string(lease.held[i]));
+  if (!lease.door.downloads.empty()) r.write.push_back(lease.door.downloads);
+  r.read.emplace_back("/dev/urandom");
   return r;
 }
 

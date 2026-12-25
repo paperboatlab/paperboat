@@ -23,6 +23,7 @@ class Writes {
  public:
   using Time = AwakeClock::time_point;
   static constexpr std::chrono::minutes kIdle{10};
+  static constexpr std::ptrdiff_t kOfALease = 64;  // unfinished ones at once: each holds files open
 
   explicit Writes(Bell& bell);
   ~Writes();  // what is unfinished is left stopped
@@ -38,6 +39,7 @@ class Writes {
   void release(const Root& root, const std::string& path);
   std::size_t unfinished() const;
   void expire(Time now);
+  void leave(const std::string& lease);
 
  private:
   struct Write;

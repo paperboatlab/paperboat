@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <map>
 #include <mutex>
 #include <random>
 #include <set>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include <dirent.h>
@@ -360,6 +362,13 @@ int move_new(int from, const char* name, int onto, const char* to) {
   return ::renameat(from, name, onto, to) == 0 ? 1 : -1;
 }
 
+// Of this program and no other, one it was forked from too, and new each time: digits and -.
+std::string own_words() {
+  static std::atomic<unsigned> serial{0};
+  static const unsigned seed = std::random_device{}();
+  return std::to_string(::getpid()) + "-" + std::to_string(seed) + "-" + std::to_string(serial++);
+}
+
 }  // namespace
 
 void Beneath::make_parents() const {
@@ -410,9 +419,7 @@ bool Beneath::put(std::string_view bytes, const Put& how) const {
   // another user's file, or a read-only one: the folder alone would let the last step through
   if (there && ::faccessat(folder.get(), name, W_OK, 0) != 0) failed("cannot write", at_);
 
-  static std::atomic<unsigned> serial{0};
-  static const unsigned seed = std::random_device{}();
-  const std::string made = ".saving-" + std::to_string(seed) + "-" + std::to_string(serial++);
+  const std::string made = ".saving-" + own_words();
   Handle out(::openat(folder.get(), made.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666));
   if (!out) failed("cannot write", at_.parent_path());
   struct Left {  // it goes, unless it is the file by then
@@ -437,13 +444,16 @@ bool Beneath::put(std::string_view bytes, const Put& how) const {
   // a file system with no sync says so, and there is nothing to wait for
   if (::fsync(out.get()) != 0 && errno != EINVAL && errno != ENOTSUP) failed("cannot write", at_);
   if (!out.close()) failed("cannot write", at_);
+  std::unique_ptr<const Hold> held(how.hold ? new Hold(folder.get(), names_.back(), at_) : nullptr);
   if (how.still && !how.still()) return false;
+  if (held && !held->stands()) return false;
   const int moved = how.only_new                                                      ? move_new(folder.get(), made.c_str(), folder.get(), name)
                     : ::renameat(folder.get(), made.c_str(), folder.get(), name) == 0 ? 1
                                                                                       : -1;
   if (moved < 0) failed("cannot write", at_);
   if (moved == 0) return false;
   left.name = nullptr;
+  held.reset();
   // the last step, on the disk too; the file is in place whatever this says
   if (const Handle listed(::openat(folder.get(), ".", kList)); listed) ::fsync(listed.get());
   return true;
@@ -477,6 +487,152 @@ void Beneath::mode_of(const Beneath& was) const {
   struct stat st{};
   if (!old || !now || ::fstat(old.get(), &st) != 0) return;
   [[maybe_unused]] const int done = ::fchmod(now.get(), st.st_mode & 07777);  // what cannot be kept is no reason to fail
+}
+
+// ---- one writer at a time (files.hpp has the agreement) ----
+
+namespace {
+
+constexpr std::string_view kMark = ".writing";
+constexpr std::size_t kWords = 100;  // more than any hold says
+
+std::string mark_of(const std::string& name) {
+  std::size_t cut = name.size() > 200 ? name.size() - 200 : 0;
+  while (cut != 0 && (static_cast<unsigned char>(name[cut]) & 0xC0U) == 0x80U) ++cut;  // within a letter
+  return "." + name.substr(cut) + std::string(kMark);
+}
+
+bool are_words(const std::string& said) {  // a crash can leave none
+  return said.size() < kWords && said.find_first_not_of("0123456789abcdef-") == std::string::npos;
+}
+
+// What the file `mark` says; nothing where it is gone, or is no file one may read.
+std::optional<std::string> said_in(int folder, const char* mark) {
+  const int fd = ::openat(folder, mark, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return std::nullopt;
+  char some[kWords];
+  struct stat st{};
+  ssize_t n = -1;
+  if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+    do n = ::read(fd, some, sizeof some);
+    while (n < 0 && errno == EINTR);
+  }
+  ::close(fd);
+  if (n < 0) return std::nullopt;
+  return std::string(some, static_cast<std::size_t>(n));
+}
+
+// The holds of this program, by their words: whose thread's each is, the file it has, and how often it is held.
+struct Held {
+  std::thread::id by;
+  dev_t disk;
+  ino_t folder;
+  std::string mark;
+  int times = 1;
+};
+struct Holds {
+  std::mutex mutex;
+  std::map<std::string, Held> all;
+};
+Holds& holds() {
+  static Holds h;
+  return h;
+}
+
+}  // namespace
+
+Hold::Hold(const Beneath& file) {
+  const Beneath::Handle folder = file.parent();
+  if (!folder && errno != ENOENT && errno != ENOTDIR) failed("cannot open", file.at_.parent_path());
+  if (!folder) return;  // so no file either: what is about to be done says so
+  if (type_at(folder.get(), file.names_.back().c_str()) == S_IFLNK) file.refuse(file.names_.size() - 1);
+  take(folder.get(), file.names_.back(), file.at_);
+}
+
+Hold::Hold(int folder, const std::string& name, const fs::path& at) { take(folder, name, at); }
+
+void Hold::take(int folder, const std::string& name, const fs::path& at) {
+  if (name.ends_with(".pbr")) return;
+  const std::string mark = mark_of(name);
+  auto in = std::make_unique<const Beneath::Handle>(::fcntl(folder, F_DUPFD_CLOEXEC, 0));
+  struct stat where{};
+  if (!*in || ::fstat(in->get(), &where) != 0) failed("cannot open", at.parent_path());
+  // This thread's own, once more: the one it has for this file, or (a Mac's disk has another name for it) with these words.
+  // One that was taken away since is still its own: it stands no more.
+  const auto own = [&](const std::optional<std::string>& is) {
+    Holds& h = holds();
+    const std::lock_guard lock(h.mutex);
+    for (auto& [said, held] : h.all) {
+      if (held.by != std::this_thread::get_id()) continue;
+      if (said != is && (held.disk != where.st_dev || held.folder != where.st_ino || held.mark != mark)) continue;
+      ++held.times;
+      said_ = said;
+      mark_ = held.mark;
+      return true;
+    }
+    return false;
+  };
+  if (own(std::nullopt)) return void(folder_ = std::move(in));
+
+  const std::string mine = own_words();
+  std::optional<std::string> theirs;
+  for (auto since = std::chrono::steady_clock::now();; std::this_thread::sleep_for(std::chrono::milliseconds(1))) {
+    const int fd = ::openat(in->get(), mark.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+    if (fd >= 0) {
+      const ssize_t n = ::write(fd, mine.data(), mine.size());
+      int why = n == static_cast<ssize_t>(mine.size()) ? 0 : n < 0 ? errno
+                                                                   : ENOSPC;
+      if (::close(fd) != 0 && why == 0) why = errno;
+      if (why == 0) break;
+      ::unlinkat(in->get(), mark.c_str(), 0);
+      errno = why;
+      failed("cannot write", at);
+    }
+    if (errno != EEXIST) failed("cannot write", at.parent_path());
+    const mode_t type = type_at(in->get(), mark.c_str());
+    std::optional<std::string> is = said_in(in->get(), mark.c_str());
+    if (is && own(is)) return void(folder_ = std::move(in));
+    if ((type != 0 && type != S_IFREG) || (is && !are_words(*is))) {  // not a hold's, and not ours to take away
+      errno = EEXIST;
+      failed("cannot write", at.parent_path() / fs::path(mark));
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (type == 0 || is != theirs) {
+      theirs = std::move(is);
+      since = now;
+    } else if (now - since > kLeft && ::unlinkat(in->get(), mark.c_str(), 0) != 0 && errno != ENOENT) {
+      failed("cannot write", at.parent_path());
+    }
+  }
+  Holds& h = holds();
+  const std::lock_guard lock(h.mutex);
+  h.all[mine] = {.by = std::this_thread::get_id(), .disk = where.st_dev, .folder = where.st_ino, .mark = mark};
+  mark_ = mark;
+  said_ = mine;
+  folder_ = std::move(in);
+}
+
+Hold::~Hold() {
+  if (!folder_) return;
+  {
+    Holds& h = holds();
+    const std::lock_guard lock(h.mutex);
+    const auto it = h.all.find(said_);
+    if (it == h.all.end() || --it->second.times > 0) return;
+    h.all.erase(it);
+  }
+  if (stands()) ::unlinkat(folder_->get(), mark_.c_str(), 0);  // not one that somebody else made since
+}
+
+bool Hold::stands() const { return !folder_ || said_in(folder_->get(), mark_.c_str()) == said_; }
+
+bool Hold::is(const Beneath& file) {
+  const std::string& name = file.names_.back();
+  if (!name.starts_with('.') || !name.ends_with(kMark) || name.size() == kMark.size()) return false;
+  const Beneath::Handle folder = file.parent();
+  const mode_t type = folder ? type_at(folder.get(), name.c_str()) : 0;
+  if (type != 0 && type != S_IFREG) return false;
+  return are_words((folder ? said_in(folder.get(), name.c_str()) : std::nullopt).value_or(""));
 }
 
 }  // namespace paperboat::files
