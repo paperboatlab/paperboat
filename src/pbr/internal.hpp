@@ -69,6 +69,20 @@ bool holds_key(std::string_view text);  // a private key or a token: a source th
 
 // A value as a cell of its type; nullopt for missing (results.cpp).
 Cell to_cell(const Datum& d, const std::string& type);
+// A value as its type holds it: a whole number for an f64, an i64 of its digits; Error for one that is not of the type.
+Datum typed(Datum d, const std::string& type);
+
+// ---- what the two writers of a run share (results.cpp) ----
+
+void begin_results(Value& manifest);  // `created`, `origin` and [results] with its lists, where the caller gave none
+Value& table_entry(Value& manifest, const std::string& id);  // its [[results.table]], added when there is none
+Value& source_entry(Value& manifest, const std::string& path, const std::string& role);  // its [[source]], the same
+// The type of each of a table's columns, t first. A column with no signal gets one, its type its values' in `columns`.
+std::vector<std::string> column_types(Value& manifest, const std::string& table_id, const std::vector<std::string>& ids,
+                                      const std::vector<Column>* columns);
+std::vector<std::string> column_ids(const std::string& table_id, const std::vector<Column>& columns);
+void append_columns(RunWriter::TableRows& rows, const std::vector<Column>& columns);
+std::pair<Cell, std::string> spelt_value(const Parameter& p);  // its value's text and its type
 
 // `change` with everything it leaves empty filled in.
 Change filled(Change change);

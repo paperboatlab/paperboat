@@ -150,13 +150,23 @@ void merge(Value& into, const Value& from) {
 void merge_manifest(Value& into, Value from) {
   Value* sources = into.find("source");
   if (const Value* given = from.find("source"); given && given->is_array() && sources && sources->is_array()) {
+    Value now = Value::array();  // those given, in their order, then the others
+    std::vector<Value>& had = sources->items();
     for (const auto& s : given->items()) {
-      const std::string path = s.is_table() ? s.string_or("path") : std::string();
-      auto it = std::find_if(sources->items().begin(), sources->items().end(),
-                             [&](const Value& x) { return x.is_table() && x.string_or("path") == path; });
-      if (it != sources->items().end() && s.is_table()) merge(*it, s);
-      else sources->push_back(s);
+      const auto it = std::find_if(had.begin(), had.end(), [&](const Value& x) {  // a file read twice, changed between, is two
+        return x.is_table() && s.is_table() && x.string_or("path") == s.string_or("path") &&
+               (!x.contains("sha256") || !s.contains("sha256") || x.string_or("sha256") == s.string_or("sha256"));
+      });
+      if (it == had.end()) {
+        now.push_back(s);
+        continue;
+      }
+      merge(*it, s);
+      now.push_back(std::move(*it));
+      had.erase(it);
     }
+    for (auto& left : had) now.push_back(std::move(left));
+    *sources = std::move(now);
     from.erase("source");
   }
   merge(into, from);
@@ -612,6 +622,7 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     return json_answer({{"part", part}});
   }
   if (r.method != "POST") missing("no route " + r.method + " " + r.route);
+  if (what.empty()) return json_answer({{"path", write->path}});  // its writer is still there
 
   if (what == "append") {
     const std::string part = given_part(r);
@@ -621,8 +632,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   }
 
   if (what == "source") {
-    // a kept run's sources are not in the spool: their bytes come with the request, by their own path
-    const bool sent = root.kept();
+    // by its own path with its bytes, or one of the root by its path there; a kept run's are not in the spool
+    const bool sent = root.kept() || r.query.contains("path");
     const std::string from = required(r, sent ? "path" : "from");
     if (sent) {
       if (const std::string copied = query(r, "copied"); !copied.empty() && !copied.starts_with("sources/"))

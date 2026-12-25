@@ -102,6 +102,39 @@ class Results {
   std::vector<std::pair<std::string, std::string>> types(std::string_view table_id) const;
 };
 
+// What writes a run as it goes: ResultsWriter in this program, or ServiceWriter (service_writer.hpp) through the pbr
+// service. The calls are the same and so are the file's bytes, so an app holds the one it has as a RunWriter.
+class RunWriter {
+ public:
+  // A table being written row by row: append(row), a value per column in order; flush() to see it on disk.
+  class TableRows {
+   public:
+    virtual ~TableRows() = default;
+    virtual void append(const std::vector<Datum>& row) = 0;
+    virtual void flush() = 0;
+    virtual std::int64_t rows() const = 0;
+  };
+
+  virtual ~RunWriter() = default;
+  virtual Value& manifest() = 0;
+  virtual TableRows& open_table(const std::string& table_id, const std::vector<std::string>& ids) = 0;  // t first
+  virtual void table(const std::string& table_id, const std::vector<Column>& columns) = 0;  // a whole table, t first
+  // A source that made the run (container.md 4.1): its hash and size in its [[source]] (added with `role` when the
+  // manifest has none for `path`); plain text is copied in, up to the writer's limit, to `copied` (by default
+  // sources/<path>, a package's file under the package's path less .pst).
+  virtual void source(const std::string& path, std::string_view data, const std::string& copied = {},
+                      const std::string& role = {}) = 0;
+  // Any other part, whole: an app's own under extensions/<app>/ (container.md 5.2).
+  virtual void add(const std::string& path, std::string_view data, const std::string& type,
+                   const std::string& role = {}) = 0;
+  virtual void append(const std::string& path, std::string_view data) = 0;  // bytes at the end of a text part, begun if need be
+  virtual void events(const std::vector<Event>& rows) = 0;                  // more may follow
+  virtual void parameters(const std::vector<Parameter>& rows) = 0;  // a value that isn't text is spelt as its type; more may follow
+  virtual void log(const std::vector<LogLine>& rows) = 0;           // more may follow
+  virtual void close(Form form = Form::zip) = 0;
+  virtual void abort() = 0;
+};
+
 // Writes a results file. `manifest` is what the caller gives: the container's keys and [results] with its tables and
 // signals, without what the writer adds (each table's `part` and `rows`, a copied source's `sha256`, `bytes` and
 // `copied`, the [[part]] list). `created` defaults to now and `origin` to a script in C++.
@@ -111,16 +144,15 @@ class Results {
 // What looks like a key, token or password is left out of the log, the parameters and the solver's settings, each
 // replaced with [removed] and counted in a last line of the log; a source that holds a private key or a token is not
 // copied (container.md 5.6). The log keeps its first 10 000 lines and its last 1 000 (4.5).
-class ResultsWriter {
+class ResultsWriter : public RunWriter {
  public:
   ResultsWriter(const std::filesystem::path& target, Value manifest = {}, std::size_t copy_limit = kCopyLimit);
 
-  // A table being written row by row: append(row), a value per column in order; flush() to see it on disk.
-  class TableRows {
+  class TableRows : public RunWriter::TableRows {
    public:
-    void append(const std::vector<Datum>& row);
-    void flush() { out_->flush(); }
-    std::int64_t rows() const { return rows_; }
+    void append(const std::vector<Datum>& row) override;
+    void flush() override { out_->flush(); }
+    std::int64_t rows() const override { return rows_; }
 
    private:
     friend class ResultsWriter;
@@ -130,32 +162,24 @@ class ResultsWriter {
     std::int64_t rows_ = 0;
   };
 
-  Value& manifest() { return manifest_; }
-  TableRows& open_table(const std::string& table_id, const std::vector<std::string>& ids);  // t first
-  void table(const std::string& table_id, const std::vector<Column>& columns);              // a whole table, t first
-  // A source that made the run (container.md 4.1): its hash and size in its [[source]] (added with `role` when the
-  // manifest has none for `path`); plain text is copied in, up to the writer's limit, to `copied` (by default
-  // sources/<path>, a package's file under the package's path less .pst).
+  Value& manifest() override { return manifest_; }
+  TableRows& open_table(const std::string& table_id, const std::vector<std::string>& ids) override;
+  void table(const std::string& table_id, const std::vector<Column>& columns) override;
   void source(const std::string& path, std::string_view data, const std::string& copied = {},
-              const std::string& role = {});
-  // The same of a file on this disk, which is not read whole when it is too big to copy in.
+              const std::string& role = {}) override;
+  // source() of a file on this disk, which is not read whole when it is too big to copy in.
   void source_file(const std::string& path, const std::filesystem::path& file, const std::string& role = {});
-  // Any other part, whole: an app's own under extensions/<app>/ (container.md 5.2).
-  void add(const std::string& path, std::string_view data, const std::string& type, const std::string& role = {});
-  void append(const std::string& path, std::string_view data);  // bytes at the end of a text part, begun if need be
-  void events(const std::vector<Event>& rows);                  // more may follow
-  void parameters(const std::vector<Parameter>& rows);  // a value that isn't text is spelt as its type; more may follow
-  void log(const std::vector<LogLine>& rows);           // more may follow
-  void close(Form form = Form::zip);
-  void abort();
+  void add(const std::string& path, std::string_view data, const std::string& type, const std::string& role = {}) override;
+  void append(const std::string& path, std::string_view data) override;
+  void events(const std::vector<Event>& rows) override;
+  void parameters(const std::vector<Parameter>& rows) override;
+  void log(const std::vector<LogLine>& rows) override;
+  void close(Form form = Form::zip) override;
+  void abort() override;
 
  private:
-  Value& table_entry(const std::string& id);
-  std::vector<std::string> column_types(const std::string& table_id, const std::vector<std::string>& ids,
-                                        const std::vector<Column>* columns);
   void set_version();
   Value manifest_to_write();  // manifest_, the solver's settings less their secrets
-  Value& source_entry(const std::string& path, const std::string& role);  // its [[source]], added when there is none
   std::ofstream& log_out();   // log.csv, begun
   void log_line(const std::string& wall, const std::string& line);
   void cut_log();  // log.csv as its first lines, what was left out and its last lines

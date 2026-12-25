@@ -45,7 +45,7 @@ runtime's library then works alone, with the runtime's own rights. A socket that
 | Caller | Path to the service | Root it may use |
 | --- | --- | --- |
 | A page (any app, any computer) | the app server's `/__paperboat/pbr/…`, relayed to `pbr.sock` by `pbrRelay` (Node, the kit) or `paperboat::pbr::Relay` (C++) | the folder or hub the server has open, read-only when it is an example; never another |
-| An app server (Simplicial's engine, Articula's server) | `pbr.sock` with `paperboat::pbr::Client` | the roots it registers, and its own run spool |
+| An app server (Simplicial's engine, Articula's server) | `pbr.sock` with `paperboat::pbr::Client`, a run with `paperboat::pbr::ServiceWriter`, which has the library's writer's calls | the roots it registers, and its own run spool |
 | A Julia or Python session (container or native) | `PAPERBOAT_PBR`, the lease's socket | the lease's project with the lease's rights (`readonly`, `writable_project`, `readonly_paths`), and its `work` folder |
 | The CLI, `paperboat pbr …` | `pbr.sock` when paperboatd runs; else the library alone | the current folder |
 | A browser on another computer | the server install's front (HTTPS, sign-in) → the app server's relay → `pbr.sock` | as a page |
@@ -153,11 +153,11 @@ Views, the title, the solver and the run come with `manifest`.
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
-| `POST write/{id}/source?path=&copied=&role=` | the same for a kept run, whose sources are not in the spool: the body is the source's bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
+| `POST write/{id}/source?path=&copied=&role=` | the same of a source that is not in the root, as a kept run's never is: the body is its bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
-| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
+| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), and `POST write/{id}` alone, which changes nothing: a writer whose run makes nothing through a long step sends it in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
 
 A write and its id belong to the root it was started in.
 
@@ -169,8 +169,9 @@ A write and its id belong to the root it was started in.
 - `source` answers `{ path, sha256, bytes, copied }`, `results/table` `{ table, columns }` (the columns `rows`
   takes, in order) and `results/rows` `{ table, rows }`, the rows written so far. A batch of rows is written whole or
   not at all; a columns frame holds every column of its table.
-- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path`, and
-  everything else is replaced. Its `results.table` and `results.signal`, when given, are every one that was declared,
+- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path` (not one
+  with another `sha256`: a file read twice and changed between is two sources), in the order given, and everything else
+  is replaced. Its `results.table` and `results.signal`, when given, are every one that was declared,
   in the order the file is to have them and with their last keys (a unit, a name), and may name more that got no
   rows; a table's `kind` and a signal's `table`, `type` and `shape` stay as they were declared (422 `invalid`).
 
