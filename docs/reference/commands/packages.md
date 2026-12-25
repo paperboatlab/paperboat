@@ -82,7 +82,9 @@ modelica-standard-library 4.0.0: the plan (a dry run: nothing is installed)
   modelica-library  Modelica  install       → omc 1.27.1 runtime
 ```
 
-A package that can't be installed on your computer changes nothing. The message says what is missing, and for a missing program the command that installs it.
+What the package needs and you don't have comes from the indexes, and is installed first. This holds with `--from` as well, but not with `--hub`: there the message names the command that installs it.
+
+A package that can't be installed on your computer changes nothing. The message says what is missing, and for a missing program the command that installs it. If the install is cut short, the next command that changes packages takes out what was in.
 
 ## package update
 
@@ -98,7 +100,7 @@ $ paperboat package update step-tools
 updated step-tools 0.1.0 → 0.2.0
 ```
 
-Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated. Packages that come with an app follow the app.
+Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated: the message has the two commands that put a newer file in its place. Packages that come with an app follow the app.
 
 `--dry-run` says what would change, and changes nothing. `--pre` also takes versions that are still being tested.
 
@@ -110,7 +112,7 @@ Removes a package, with everything it brought.
 paperboat package remove <package>
 ```
 
-A package that others need is removed only after them.
+A package that others need is removed only after them. If it lives in a hub, its folder and its line in the hub stay.
 
 ## package status
 
@@ -141,7 +143,7 @@ $ paperboat package doctor
 Nothing to fix: every app package is where its record says.
 ```
 
-`--fix` repairs what it finds. [[guides/packages/repair|Repair packages]] shows it with an example.
+`--fix` puts back what is gone and takes out what an install left that was cut short. [[guides/packages/repair|Repair packages]] shows it with an example.
 
 ## package check
 
@@ -165,7 +167,8 @@ It ends with exit code 1 if there is a problem. A line that begins with *warning
 Makes a package from files of yours. The files are copied.
 
 ```sh
-paperboat package make <name> <file>… [--to <folder> | --hub <hub folder>]
+paperboat package make <name> <file>… [--needs <package>[@<range>],…]
+                       [--to <folder> | --hub <hub folder>]
                        [--license <licence>] [--dry-run]
 ```
 
@@ -175,6 +178,14 @@ made /home/mei/made/lab-tools: julia-package (1 file), modelica-library (1 file)
 ```
 
 The package gets a folder of its own, made in the folder that `--to` names or else in the one you are in. `--hub` makes it inside a hub, in its folder `packages`. The licence is a short name such as `MIT` or `CC-BY-4.0`. `--dry-run` says what each file becomes, and writes nothing.
+
+`--needs` names the packages that yours needs, with a comma between several. They are installed together with yours. Without a range, it takes the version that you have, or else the newest in the indexes:
+
+```text
+$ paperboat package make lab-mixers mixer.pss --needs optimization --to ~/made
+made /home/mei/made/lab-mixers: subsystem-library (1 file)
+  needs package optimization ^0.3.0
+```
 
 ## package new
 
@@ -204,7 +215,7 @@ $ paperboat package pack ~/made/lab-tools --to ~/made
 packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 ```
 
-Both folders are the one you are in, unless you name them.
+Both folders are the one you are in, unless you name them. Files that a program is still writing aren't packed.
 
 ## package provides
 
@@ -285,6 +296,14 @@ Removes an app package that you added yourself.
 
 ```sh
 paperboat addon remove <kind> <name>
+```
+
+If an app or a package brings the same one, that takes the place of yours. Here somebody had added an older version of what comes with Julix:
+
+```text
+$ paperboat addon remove julia-package JulixBase
+…
+JulixBase: the one you added is gone, the one that comes with Julix (0.4.1) is in its place
 ```
 
 ## addon kinds

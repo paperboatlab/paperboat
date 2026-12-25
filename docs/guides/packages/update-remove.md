@@ -12,12 +12,12 @@ Paperboat looks for newer versions in the indexes and shows them on the **Packag
 ```text
 $ paperboat package update
 modelica-standard-library 4.0.0 is the newest
-lab-tools 0.1.0: a .pbpkg doesn't update · install the new file (…)
+lab-tools 0.1.0: a .pbpkg doesn't update · for a new file: paperboat package …
 ```
 
 ## Remove
 
-Open **Installed**, choose the package and press **Remove**. In a terminal it is `paperboat package remove lab-tools`. Everything that the package brought goes with it. Your own files stay, also those that used it.
+Open **Installed**, choose the package and press **Remove**. In a terminal it is `paperboat package remove lab-tools`. Everything that the package brought goes with it. Your own files stay, also those that used it. If the package lives in a hub, its folder there stays too.
 
 A package with the tag *with* and the name of an app belongs to that app. It has no **Remove** and no **Update**, because the app brings the version it was tested with.
 

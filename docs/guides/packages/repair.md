@@ -1,6 +1,6 @@
 # Repair packages
 
-Paperboat writes down every package it installs. If something is deleted by hand, or an install is cut off, the notes and the truth drift apart: a block is missing in Simplicial, or `using` can't find a package that is listed as installed. **Doctor** compares the two and puts them right.
+Paperboat writes down every package it installs. If something is deleted by hand or taken out in its app, the notes and the truth drift apart: a block is missing in Simplicial, or `using` can't find a package that is listed as installed. **Doctor** compares the two and puts them right.
 
 > [!note] Picture: paperboat-repair-doctor
 > **Shows:** the Developer tab with something to repair.
@@ -29,6 +29,20 @@ Nothing to fix: every app package is where its record says.
 ```
 
 Doctor installs what is missing and corrects its notes. It never deletes a part. Where that would be needed, it tells you to remove the package and to install it again.
+
+## After an install that was cut short
+
+If the computer goes off or you close the terminal while a package is installed, nothing stays half installed. The next command that changes packages first takes out what was in, and says so. Then install the package again.
+
+```text
+$ paperboat package list
+paperboat: an install of optimization 0.3.0 was cut short: the next command that changes …
+PACKAGE    VERSION  APP PACKAGES  FROM
+…
+$ paperboat package doctor --fix
+…
+an install of optimization 0.3.0 was cut short: what it had put in is taken out again
+```
 
 ## Read the rest of the tab
 

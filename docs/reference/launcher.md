@@ -59,7 +59,7 @@ A card for each app, and below them the sessions that run.
 
 An app that you linked from your own checkout is updated with Git, so its card has no **Update**.
 
-**Active sessions** has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three round keys restart it, show its logs and stop it. **Stop all** ends every session.
+**Active sessions** has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three round keys restart it, show its logs and stop it. **Stop all** ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
 
 Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See and stop what runs]].
 
@@ -97,7 +97,7 @@ The programs that Simplicial's diagrams run in, in groups at the left. Without a
 | **Check** | Reads its files, runs it and compares the end with `expected.json` |
 | **Build** | Compiles a C++ station with the CMake of this computer. Rarely needed |
 | **Pack…** | Writes the station into one `.pst` file |
-| **Run** | Starts it by itself, at the address under **Location** |
+| **Run**, **Stop** | Starts it by itself, at the address under **Location**, and ends it again |
 | **Open in Simplicial** | Opens it with its diagram |
 | **Reveal folder** | Shows its files in your file manager |
 | **Rename…**, **Move to trash…** | For a `.pst` in the hub |
@@ -211,7 +211,7 @@ Asks for a name. The hub goes into `~/Documents/paperboat`.
 
 ## Connect to remote hub
 
-Takes the address of a hub that somebody shares, and then what that hub asks for: its developer code and your name. Each remote hub has a sign-in of its own, which your other hubs don't see.
+Takes the address of a hub that somebody shares, and then what that hub asks for: its developer code, which is hidden as you type it, and your name. Each remote hub has a sign-in of its own, which your other hubs don't see.
 
 Task: [[guides/hubs/connect-remote|Connect to a remote hub]].
 
@@ -236,6 +236,7 @@ A line that takes every `paperboat` command, without the word `paperboat`. What 
 | {kbd}`Tab` | Completes the command, or the name of an app, a session or a runtime |
 | {kbd}`↑` {kbd}`↓` | Go through earlier commands |
 | {kbd}`Enter`, or **Run** | Runs it |
+| {kbd}`Ctrl C` | Ends the station or flow that you started here with `run`. If text is selected, it copies that |
 | {kbd}`Esc` | Empties the line |
 
 In a remote hub, only commands that read something run.

@@ -48,7 +48,19 @@ $ paperboat package pack ~/made/lab-tools --to ~/made
 packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 ```
 
-`--dry-run` says what each file becomes and writes nothing. `--hub <hub folder>` makes the package in a hub.
+`--dry-run` says what each file becomes and writes nothing. `--hub <hub folder>` makes the package in a hub. [[reference/commands/packages#package-make|package make]] has the other options.
+
+## Say what it needs
+
+A subsystem may use blocks of a toolkit that the others don't have. If you make the package in Simplicial, it finds out which toolkits your subsystems use, and writes that into the package. Whoever installs it gets those toolkits too.
+
+In a terminal you name the packages yourself, with a comma between several:
+
+```text
+$ paperboat package make lab-mixers mixer.pss --needs optimization --to ~/made
+made /home/mei/made/lab-mixers: subsystem-library (1 file)
+  needs package optimization ^0.3.0
+```
 
 ## Tips
 
@@ -61,6 +73,7 @@ packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 | --- | --- |
 | A file is grey | No installed app takes files of this kind. Data such as `.csv` can't be a part on its own |
 | *… isn't a package name* | Only `a` to `z`, `0` to `9` and hyphens are allowed, at most 64 of them |
+| *… needs toolkit …, which is in no package: who installs … has to add it* | You added this toolkit by itself. Tell the others where it is, or [[develop/toolkits\|put it into a package]] |
 | The dialog says that the name is taken | You have a package of that name from elsewhere. You can go on, but only one of the two can be installed |
 
 ## See also

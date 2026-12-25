@@ -30,7 +30,7 @@ $ paperboat hub new "Tank study"
 made Tank study in ~/Documents/paperboat/Tank study · paperboat app open malachite …
 ```
 
-With `--in`, that folder itself becomes the hub, and the files in it stay.
+With `--in`, that folder itself becomes the hub, and the files in it stay. Your home folder can't be a hub, and neither can a whole disk.
 
 ## hub add
 
@@ -95,6 +95,8 @@ paperboat hub restore <hub> <version> [<path>]
 $ paperboat hub restore "Tank study" c67c4acaef68 levels.md
 restored levels.md from c67c4acaef68; the version before is kept
 ```
+
+A sealed note stays as it is, and the answer names it.
 
 ## hub config
 
@@ -213,7 +215,7 @@ paperboat share <hub folder> [--run-code]
 | --- | --- |
 | `--run-code` | Lets the others run Julia and Modelica on your computer, with your rights. Use it only with people you trust |
 
-It goes on until you press {kbd}`Ctrl C`. [[guides/hubs/share|Share a hub]] shows how others reach it, and what they may do.
+It goes on until you press {kbd}`Ctrl C`. A hub can be shared only once at a time. [[guides/hubs/share|Share a hub]] shows how others reach it, and what they may do.
 
 ## See also
 

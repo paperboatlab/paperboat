@@ -16,9 +16,24 @@ The files are copied, and the version is 0.1.0. Everything is checked first, so 
 - no installed app or runtime takes a file, or two kinds take it,
 - two files for one kind have the same name,
 - you name a folder instead of its files,
+- `--needs` names a package that you don't have and that no index has,
 - the folder of the package is there already.
 
 `--dry-run --json` writes nothing and lists each file with the kind that takes it, or `null`. For that you may name a folder: it stands for all files in and below it, except hidden ones. The dialog **Make a package…** works with this answer.
+
+### What your files need
+
+`--needs` fills the table `[dependencies]`, so that whoever installs the package gets those packages too:
+
+```text
+$ paperboat package make lab-mixers mixer.pss --needs optimization --to ~/made
+made /home/mei/made/lab-mixers: subsystem-library (1 file)
+  needs package optimization ^0.3.0
+```
+
+It takes names with commas between them, each with a range if you want one: `--needs "control, optimization@^0.2.0"`. Without a range it is `^` and the version that you have, or else the newest in the indexes.
+
+An app that reads from a file what it needs gives the JSON list of [[develop/package-versions#what-a-file-needs-package-check|package check]] instead, as Simplicial does for subsystems. Paperboat finds the package that brings each part. A part that is in no package doesn't stop it: the answer says so, and so does a comment in the package file. With `--json` they are in `dependencies` and `unpackaged`. For a guest of a shared hub, the app adds `--guest <hub folder>`. Then the answer names only packages that the guest may know of.
 
 ### What a Julia file becomes
 
@@ -30,7 +45,7 @@ A Julia package whose name is that of your package with capitals: `lab-tools` gi
 
 ### What a Modelica file becomes
 
-A library with the same kind of name. A single model is wrapped in a `package.mo`, and several stand beside each other in it, in the order of their names. A file that is already `package LabTools` is taken as it is.
+A library with the same kind of name. A single model is wrapped in a `package.mo`, and several stand beside each other in it, in the order of their names. A line `within …;` at the top of a file, which says where the model lived before, is left out. A file that is already `package LabTools` is taken as it is.
 
 ### A folder that is a package already
 
@@ -79,7 +94,7 @@ $ paperboat package pack ~/made/lab-tools --to ~/made
 packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 ```
 
-A `.pbpkg` file is the folder as a compressed archive, without `.git` and other `.pbpkg` files. Before it is written, the package file must be readable, every `path` must be there, and no link may lead out of the folder. Pack a version once. A change is a new version.
+A `.pbpkg` file is the folder as a compressed archive, without `.git`, other `.pbpkg` files and files that a program is still writing. Before it is written, the package file must be readable, every `path` must be there, and no link may lead out of the folder. Pack a version once. A change is a new version.
 
 Whoever installs the file is protected from what a broken or hostile one could do. It is refused if it holds
 
@@ -100,6 +115,8 @@ paperboat package install --from ~/hubs/pump-study/packages/pump-tools --hub ~/h
 ```
 
 The first line writes the package to `packages/pump-tools` in the hub and adds it to `[packages]` in `.paperboat/hub.toml`. The second installs it for you, like any other package, and remembers the hub.
+
+If somebody deleted the package's folder, the first line makes it again. It refuses if anything in the folder differs from what it would write, so that nothing of yours is lost. `package remove` takes out what is installed and changes nothing in the hub.
 
 - **It stays installed** when the hub closes. `package list` says which hub it is from.
 - **Updates come with the hub.** When a colleague's change arrives in the folder, `package check <hub>` says that a newer version is there, and `package update` installs it.

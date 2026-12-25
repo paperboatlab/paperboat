@@ -19,7 +19,7 @@ c67c4acaef68   2026-12-23 22:41   Mei   Added
 
 ## Bring a version back
 
-Press **Restore…** on the version you want, then **Restore**. Only the file or folder you typed goes back. With an empty field it is the whole hub: every file of that version is as it was again, and deleted ones return. Files you made later stay where they are.
+Press **Restore…** on the version you want, then **Restore**. Only the file or folder you typed goes back. With an empty field it is the whole hub: every file of that version is as it was again, and deleted ones return. Files you made later stay where they are, and a note that is [sealed](pb:malachite/guides/organise/seal-a-note) stays as it is.
 
 Nothing is lost by this. What you had before the restore stays in the history as a version of its own, so you can go forward again. The newest row has no **Restore…**, because it is what you have now.
 

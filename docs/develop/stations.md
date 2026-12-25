@@ -43,6 +43,8 @@ The folder has these files:
 
 [Station files](pb:simplicial/reference/station-files) has every key.
 
+A Julia station can be split into several files: `include("model.jl")` in `station.jl` reads the file beside it. A path that leads out of the station's folder is refused. If the code stops with an error, `paperboat run` prints the file and the line in it, such as `model.jl:2`.
+
 ## The module of a C++ station
 
 The code of a C++ station is compiled to WebAssembly, into one file `station.wasm`. It is the same file for Linux and the Mac, and it computes the same numbers on each, to the last digit. Whoever gets the station needs no compiler. `check`, `run` and `pack` build the module when it is missing or older than the code. By itself, it is built like this:
