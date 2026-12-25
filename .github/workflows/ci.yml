@@ -311,7 +311,7 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
-  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
+  # macos.md's quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
   # runners are few: no macOS job runs on a pull request, in the merge queue or on a push to main
   docs-macos:
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
