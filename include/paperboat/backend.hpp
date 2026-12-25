@@ -179,8 +179,10 @@ class Backend {
 bool vm_host();
 // engine = "podman" or "docker"; exe = its path ("" = found on PATH); relay: the exec transport (LaunchSpec::relayed);
 // machines: podman's machines are managed (Backend::machine), as on a Mac or Windows, where podman runs in one.
+// start_time: how long the engine's `run` is waited for.
 std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "", bool relay = false,
-                                          bool machines = vm_host());
+                                          bool machines = vm_host(),
+                                          std::chrono::seconds start_time = std::chrono::seconds(120));
 // Whether paperboatd's OCI engines use the exec transport: PAPERBOAT_RUNTIME_TRANSPORT ("exec" or "mount") when it is
 // set, else on a Mac, whose engines run in a VM that a socket in a shared folder doesn't cross ("macos": this_system()).
 bool exec_transport(const std::string& system);

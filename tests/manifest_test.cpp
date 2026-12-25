@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <regex>
+#include <sstream>
 #include <tuple>
 
 #include <unistd.h>
@@ -935,6 +937,41 @@ TEST_CASE("oci: docker removes a lease's container (its rm has no -t)", "[manife
   // podman's rm takes -t, as before
   const auto podman = make_oci_backend("podman", "/usr/bin/podman")->remove_command(i);
   CHECK(podman == std::vector<std::string>{"/usr/bin/podman", "rm", "-f", "-t", "1", "pb-left"});
+  fs::remove_all(dir);
+}
+
+TEST_CASE("oci: an engine whose run hangs is said in short, and the log has the command", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-run-hangs-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path podman = dir / "podman";
+  // a stand-in podman: its run says nothing and does not end
+  std::ofstream(podman) << "#!/bin/sh\nif [ \"$1\" = run ]; then exec sleep 30; fi\nexit 0\n";
+  fs::permissions(podman, fs::perms::owner_all);
+  const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml");
+  LaunchSpec spec;
+  spec.manifest = &m;
+  spec.mode = "exec";
+  spec.command = {"julia", "-e", "println(1 + 1)"};
+  spec.name = "pb-hangs";
+  spec.project = dir / "a hub";
+  const auto b = make_oci_backend("podman", podman.string(), false, false, std::chrono::seconds(1));
+  std::string said;
+  std::ostringstream log;
+  auto* const was = std::cerr.rdbuf(log.rdbuf());
+  try {
+    b->start(spec);
+  } catch (const std::exception& e) {
+    said = e.what();
+  }
+  std::cerr.rdbuf(was);
+  CHECK(said == "podman could not start " + m.id() + ": it didn't answer in 1 second. paperboatd's log has the command.");
+  CHECK(said.find(dir.string()) == std::string::npos);
+  const std::string line = log.str();
+  INFO(line);
+  CHECK(line.starts_with("paperboatd: podman could not start " + m.id() + ": it didn't answer in 1 second to: " +
+                         podman.string() + " run -d --init --name pb-hangs "));
+  CHECK_THAT(line, ContainsSubstring("'" + spec.project.string() + ":"));  // quoted: it has a space
+  CHECK(line.ends_with(" julia -e 'println(1 + 1)'\n"));
   fs::remove_all(dir);
 }
 #endif
