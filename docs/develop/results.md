@@ -86,7 +86,7 @@ results.save("runs/arm.pbr", {"main": columns}, manifest)
 - Copies of sources may have 8 MiB together. What is larger, or not plain text, is listed only.
 
 > [!warning] Keep passwords out
-> The Python library writes the log and the parameters as you give them. Don't put a password or a key there, or into a script that you list under `sources`.
+> What looks like a key, a token or a password is removed from the log and the parameters, and a script that holds a key is listed, not copied. The log then says how many were removed. No rule knows every secret, so keep them out yourself.
 
 ## Write while it runs
 
@@ -114,6 +114,10 @@ title: Motor at 1 V, as it runs
 
 The next run refuses to start while that folder is there, so that nothing is overwritten. Keep it under another name or delete it.
 
+`writer.log`, `writer.events` and `writer.parameters` take the same rows as the arguments of `save`, as often as you call them. Of a very long log, the first 10 000 and the last 1 000 lines are kept.
+
+In a session of Paperboat, such as a Python cell in Malachite, the file is written by Paperboat's own service. `paperboat pbr find` then lists the run as *writing*, and as *complete* after `close`.
+
 ## Read a file
 
 ```python
@@ -131,6 +135,7 @@ rad/s 501 50.0 23.57
 | `r["w"].t`, `.value`, `.unit` | A signal: times, values, unit |
 | `r.columns("main")` | A table as a dictionary of lists |
 | `r.title`, `r.parameters`, `r.events`, `r.log`, `r.sources` | What else was saved |
+| `r.edits`, `r.edited` | The marks that later changes left, and whether one of them changed the data |
 | `r.check()` | Whether each part is as it was written: `ok`, `wrong` or `unchecked` |
 | `r.to_pandas("main")` | A DataFrame, if pandas is installed |
 
@@ -141,8 +146,19 @@ rad/s 501 50.0 23.57
 `rewrite` gives a file another title, description or view, and leaves everything else as it was, also parts that this library doesn't know:
 
 ```python
-results.rewrite("runs/step.pbr", "runs/step.pbr", description="One volt from standstill.")
+results.rewrite("runs/step.pbr", "runs/step.pbr", description="One volt from standstill.",
+                note="for the report")
+for e in results.load("runs/step.pbr").edits:
+    print(e["at"], e["app"], e["summary"], e.get("note"))
 ```
+
+```text
+2026-12-25 08:08:06+00:00 script Changed description for the report
+```
+
+The change leaves a mark in the file. It says what was changed, when, by which app and by whom, and keeps what was there before. `note` is for your own words, and `app` names your program instead of `script`. An empty text removes the title or the description. If nothing changes, nothing is written.
+
+`paperboat pbr edit runs/step.pbr --undo` takes the last change back.
 
 ## Read and write in C++
 
@@ -172,7 +188,7 @@ target_link_libraries(read PRIVATE paperboat::pbr)
 501 rows, 23.5669 rad/s after 50 s
 ```
 
-`ResultsWriter` writes in C++ as it does in Python. It also takes what looks like a key, a token or a password out of the log and the parameters.
+`ResultsWriter` writes in C++ as it does in Python.
 
 ## Files of another kind
 
