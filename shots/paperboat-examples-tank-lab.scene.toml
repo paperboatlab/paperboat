@@ -9,19 +9,32 @@ folder = "sets/ex/tank-lab"
 wait = { text = "projects" }
 
 [[step]]
-click = { text = "projects", nth = 1 }
+press = "Control+k"
 
 [[step]]
 sleep = 1
 
 [[step]]
-click = { text = "tank-level", nth = 1 }
+type = "tank-level"
 
 [[step]]
-sleep = 1
+sleep = 2
 
 [[step]]
-click = { text = "tank-level.md", nth = 1 }
+press = "Enter"
 
 [[step]]
 sleep = 15
+
+[[step]]
+click = { text = "step-response-5cm", nth = 1 }
+
+[[step]]
+sleep = 10
+
+# the photo of the rig and the run cell below it
+[[step]]
+eval = "{ const all = [...document.querySelectorAll('img, figure, figcaption, p, div')]; const img = all.find(e => e.tagName === 'IMG' && /rig/i.test(e.alt + e.src)) || all.reverse().find(e => e.textContent.includes('The rig on bench')); img.scrollIntoView({block: 'start'}) }"
+
+[[step]]
+sleep = 3
