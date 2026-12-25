@@ -69,6 +69,16 @@ const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_str
 // more than its one folder (pb#776). This leaves them out; GNU tar doesn't read it.
 [[maybe_unused]] const int kPlainArchives = ::setenv("COPYFILE_DISABLE", "1", 1);
 
+// The data folder a test's command line reads, `data` or an empty one, always with an index list of its own: the shipped
+// indexes.toml is paperboatlab's on GitHub, never read by a test. The other data files not in it are the build's.
+// Every start of the CLI names it, a script's too.
+std::string data_dir(const fs::path& data = {}) {
+  const fs::path dir = data.empty() ? kHome / "no-indexes" : data;
+  fs::create_directories(dir);  // each time: tests remove kHome
+  if (!fs::exists(dir / "indexes.toml")) std::ofstream(dir / "indexes.toml") << "";
+  return dir.string();
+}
+
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
                   const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
@@ -77,14 +87,7 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
                          // example's id is looked up there too); a test that wants a GitHub names its own
                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // never a running Launcher's (a test's own, given first, wins)
                          {"PAPERBOAT_TOOL_DIRS", ""}});  // PATH as the test gives it, on macOS too: no /opt/homebrew/bin after it
-  // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
-  // other data files aren't in this folder, so they're the build's)
-  const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
-  fs::create_directories(no_indexes);
-  if (!fs::exists(no_indexes / "indexes.toml")) std::ofstream(no_indexes / "indexes.toml") << "";
-  // a test's own data folder without an indexes.toml has none either (app list reads the indexes since P9)
-  if (!data.empty() && fs::is_directory(data) && !fs::exists(data / "indexes.toml")) std::ofstream(data / "indexes.toml") << "";
-  env.emplace_back("PAPERBOAT_DATA_DIR", (data.empty() ? no_indexes : data).string());
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir(data));
   // longer than the 30 s app open waits for an app's port: a server that never listens is said by the CLI, with its log
   auto r = ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(45));
   if (r.timed_out) {  // its test sees no output at all: which call it was goes to stderr
@@ -546,7 +549,7 @@ TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writ
 // `script` in sh with the CLI's environment ($1 the CLI, then `args`): for stdin and limits cli() can't give
 ProcessResult cli_sh(const std::string& script, std::vector<std::string> args = {}) {
   args.insert(args.begin(), {"sh", "-c", script, "sh", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
-  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
+  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data_dir()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
 }
 
 TEST_CASE("settings: nothing written over a file it can't read, nor a cut file on a failed write; a patch on stdin", "[cli]") {
@@ -1488,7 +1491,7 @@ TEST_CASE("a command killed while it asks GitHub leaves no token in any file (pb
   wait_for_file(port);
   const std::string api = "http://127.0.0.1:" + slurp(port);
   const int command = ProcessRunner::run_detached({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "app", "list"}, {},
-                                                  {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data.string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", api}, {"PAPERBOAT_GITHUB_TOKEN_API", api}, {"GITHUB_TOKEN", "t0ken"}});
+                                                  {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data_dir(data)}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", api}, {"PAPERBOAT_GITHUB_TOKEN_API", api}, {"GITHUB_TOKEN", "t0ken"}});
   wait_for_file(asked);
   CHECK(slurp(asked) == "Bearer t0ken");  // the token still goes to GitHub
   ProcessRunner::kill_pid(command, SIGINT);
@@ -7275,7 +7278,7 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
     ::setenv("PAPERBOAT_LAUNCHER_SOCKET", "", 1);
     ::setenv("PAPERBOAT_GITHUB_API", "file:///nowhere", 1);
     ::setenv("PAPERBOAT_TOOL_DIRS", "", 1);
-    ::setenv("PAPERBOAT_DATA_DIR", data.c_str(), 1);
+    ::setenv("PAPERBOAT_DATA_DIR", data_dir(data).c_str(), 1);
     for (const auto& [key, value] : web()) ::setenv(key.c_str(), value.c_str(), 1);
     std::vector<char*> argv;
     for (auto& arg : args) argv.push_back(arg.data());
@@ -13335,7 +13338,7 @@ struct Beside {
     args.insert(args.begin(), {"/bin/sh", "-c", "echo $$ > \"$0.t\" && mv \"$0.t\" \"$0\"; e=$1; shift; exec \"$@\" 2> \"$e\"", pid_file.string(), err.string(),
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
     // first, so the test's own wins: sh keeps the last of two
-    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data.string()}});
+    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data_dir(data)}});
     result = std::async(std::launch::async, [args, env] { return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(45)); });
   }
   void signal(int sig) {
@@ -13896,6 +13899,7 @@ namespace {
 ProcessResult check_index(const fs::path& idx, std::vector<std::pair<std::string, std::string>> env = {}) {
   const auto w = web();
   env.insert(env.end(), w.begin(), w.end());
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir());
   return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
                                   std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
                                  {}, env, std::chrono::seconds(60));
@@ -13961,7 +13965,7 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
                                     "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
                                     "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
                                     "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
-                                   {}, {}, std::chrono::seconds(60));
+                                   {}, {{"PAPERBOAT_DATA_DIR", data_dir()}}, std::chrono::seconds(60));
   };
   auto r = make();
   INFO(out_of(r));
@@ -14906,10 +14910,11 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   git({"commit", "-q", "-m", "one"});
   std::ofstream(entry, std::ios::app) << "# changed\n";
   git({"commit", "-q", "-am", "two"});
-  const auto w = web();
+  auto env = web();
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir());
   r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "--base", "HEAD~1"},
-                              {}, {w.begin(), w.end()}, std::chrono::seconds(60));
+                              {}, env, std::chrono::seconds(60));
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml is published"));
   wipe_home();
