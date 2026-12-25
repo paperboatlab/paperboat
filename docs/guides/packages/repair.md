@@ -52,7 +52,7 @@ an install of optimization 0.3.0 was cut short: what it had put in is taken out 
 
 | Problem | Cause and fix |
 | --- | --- |
-| A toolkit is still on the list after **Repair** | Its blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]] |
+| A toolkit is still on the list after **Repair** | Its blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]]. A toolkit that needed neither when you installed it, such as `optimization`, comes back if you remove its package and install it again |
 | Doctor finds nothing, but a package doesn't load | A session that was open before keeps its old state. Restart it in the app |
 
 ## See also

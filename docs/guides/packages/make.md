@@ -52,7 +52,7 @@ packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 
 ## Say what it needs
 
-A subsystem may use blocks of a toolkit that the others don't have. If you make the package in Simplicial, it finds out which toolkits your subsystems use, and writes that into the package. Whoever installs it gets those toolkits too.
+A subsystem may use blocks of a toolkit that the others don't have, and a model a library. If you make the package in Simplicial or Articula, the app finds out which ones your files use, and writes that into the package. Whoever installs it gets them too.
 
 In a terminal you name the packages yourself, with a comma between several:
 
@@ -73,7 +73,7 @@ made /home/mei/made/lab-mixers: subsystem-library (1 file)
 | --- | --- |
 | A file is grey | No installed app takes files of this kind. Data such as `.csv` can't be a part on its own |
 | *… isn't a package name* | Only `a` to `z`, `0` to `9` and hyphens are allowed, at most 64 of them |
-| *… needs toolkit …, which is in no package: who installs … has to add it* | You added this toolkit by itself. Tell the others where it is, or [[develop/toolkits\|put it into a package]] |
+| *… needs …, which is in no package: who installs … has to add it* | You added this toolkit or library by itself. Tell the others where it is, or [[develop/packages\|put it into a package]] |
 | The dialog says that the name is taken | You have a package of that name from elsewhere. You can go on, but only one of the two can be installed |
 
 ## See also

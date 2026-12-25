@@ -37,7 +37,7 @@ Every part has a checksum too, so a damaged file is noticed when it is read. A c
 
 ## Which app opens it
 
-The one that wrote it. In another app, a click shows what the file is, with a key that leads there. Scripts read it with `load_results` in Julia and `paperboat.results` in Python.
+The one that wrote it. In another app, a click shows what the file is, with a key that leads there. Malachite draws its plots too: a click shows them in a tab, and `![[runs/speed.pbr]]` puts one [into a note](pb:malachite/guides/see-results/show-results-in-a-note). Scripts read it with `load_results` in Julia and `paperboat.results` in Python.
 
 ## See also
 

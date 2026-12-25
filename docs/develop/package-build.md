@@ -33,7 +33,7 @@ made /home/mei/made/lab-mixers: subsystem-library (1 file)
 
 It takes names with commas between them, each with a range if you want one: `--needs "control, optimization@^0.2.0"`. Without a range it is `^` and the version that you have, or else the newest in the indexes.
 
-An app that reads from a file what it needs gives the JSON list of [[develop/package-versions#what-a-file-needs-package-check|package check]] instead, as Simplicial does for subsystems. Paperboat finds the package that brings each part. A part that is in no package doesn't stop it: the answer says so, and so does a comment in the package file. With `--json` they are in `dependencies` and `unpackaged`. For a guest of a shared hub, the app adds `--guest <hub folder>`. Then the answer names only packages that the guest may know of.
+An app that reads from a file what it needs gives the JSON list of [[develop/package-versions#what-a-file-needs-package-check|package check]] instead, as Simplicial does for subsystems and Articula for models. Paperboat finds the package that brings each part. A part that is in no package doesn't stop it: the answer says so, and so does a comment in the package file. With `--json` they are in `dependencies` and `unpackaged`. For a guest of a shared hub, the app adds `--guest <hub folder>`. Then the answer names only packages that the guest may know of.
 
 ### What a Julia file becomes
 
