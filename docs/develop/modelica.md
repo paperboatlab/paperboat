@@ -49,6 +49,7 @@ paperboat-package = 1
 name        = "servo-parts"
 version     = "0.1.0"
 description = "Motors and gears of the lab's servo drives."
+alias       = ["motor", "gearbox", "actuator", "drive"]
 license     = "MIT"
 
 [[addon]]
@@ -58,7 +59,7 @@ source   = { path = "ServoParts" }
 provides = ["ServoParts.ArmMotor"]
 ```
 
-The `name` of the add-on is the name of the library in `package.mo`: letters, digits and `_`, with no digit at the start. `provides` lists the models that a search should find.
+The `name` of the add-on is the name of the library in `package.mo`: letters, digits and `_`, with no digit at the start. `provides` lists the models that a search should find, and `alias` other words that people type for the package.
 
 ## Install and use it
 

@@ -147,11 +147,11 @@ Looks at what somebody needs or has made, in three ways:
 | `--needs <json>` | The same for a list. The apps use it when they open a file |
 
 ```text
-$ paperboat package check ~/made/lab-tools
-/home/mei/made/lab-tools/paperboat-package.toml: lab-tools is a good paperboat-package.toml
+$ paperboat package check ~/servo-parts
+/home/mei/servo-parts/paperboat-package.toml: servo-parts is a good paperboat-package.toml
 ```
 
-It ends with exit code 1 if there is a problem.
+It ends with exit code 1 if there is a problem. A line that begins with *warning:* names something that makes the package hard to find, such as a missing description. The package is good all the same.
 
 ## package make
 

@@ -15,7 +15,14 @@ This guide is a folder of notes in the repository, `docs/`, and every app has on
    the check: 0 errors, 85 warnings
    ```
 
-4. Open `out/index.html` in a browser and read your page.
+4. Start a small web server for it, then open `http://localhost:8000` in a browser and read your page. {kbd}`Ctrl C` ends the server:
+
+   ```sh
+   python3 -m http.server --directory out 8000
+   ```
+
+   A double click on `out/index.html` shows the pages too, but plainer and without the search.
+
 5. Send a pull request against `main`.
 
 The warnings are about links to other guides, whose addresses only the website knows. An error names the page and what it found there:
@@ -23,7 +30,7 @@ The warnings are about links to other guides, whose addresses only the website k
 ```text
 error: reference/commands/hubs.md: guides/hubs/shared: a link to no file of the hub
 error: reference/commands/hubs.md: reference/formats.md#hub-tomll: reference/formats.md has no …
-error: guides/hubs/index.md:36: [[guides/hubs/shared]]: no such note
+error: guides/hubs/index.md:43: [[guides/hubs/shared]]: no such note
 ```
 
 ## What to write how
