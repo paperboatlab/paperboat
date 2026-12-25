@@ -1344,7 +1344,14 @@ TEST_CASE("julia: a killed add leaves every folder's packages as they were; one 
   CHECK(copies() == 0);
 
   const std::string whole = files();
-  const auto half = [&] { std::ofstream(env / "Project.toml", std::ios::app) << "PbSlow = \"" << slow_uuid << "\"\n"; };
+  const auto half = [&] {
+    std::stringstream ss;
+    ss << std::ifstream(env / "Project.toml").rdbuf();
+    std::string text = ss.str();
+    const auto deps = text.find("[deps]\n");
+    REQUIRE(deps != std::string::npos);
+    std::ofstream(env / "Project.toml") << text.insert(deps + 7, "PbSlow = \"" + slow_uuid + "\"\n");
+  };
   half();
   r = paperboat({"package", "doctor"});
   INFO(r.stdout_text << r.stderr_text);
