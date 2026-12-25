@@ -649,6 +649,11 @@
       "title": "the share service doesn't answer on {socket}"
     },
     {
+      "id": "paperboat.msg.share-lost",
+      "kind": "message",
+      "title": "the share service stopped answering on {socket}"
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"

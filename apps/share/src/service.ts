@@ -1,8 +1,8 @@
 // `paperboat share --serve`: every hub of shared/hubs.json (shared.ts) on one loopback listener, and the command's socket
 // (control.ts). The user's systemd runs it (paperboat-share.service), or a terminal does. One that `paperboat share` starts
 // in its own terminal (`--terminal`) serves what it is asked to and leaves the list alone. It ends when it is told to stop
-// the last hub it shares, and with a fault when an app's server ends: the system starts it again. What it writes to its log
-// never has a code in it.
+// the last hub it shares, after a minute with nothing to serve (its port is free again, however a share was given up), and
+// with a fault when an app's server ends: the system starts it again. What it writes to its log never has a code in it.
 import {once} from 'node:events';
 import {realpathSync} from 'node:fs';
 import http from 'node:http';
@@ -53,6 +53,10 @@ export async function serve(terminal = false) {
   let port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
   let origin = '';
   let ending = false;
+  // with no hub it waits this long for a share before it ends; the tests wait less
+  const idleMs = Number(process.env.PAPERBOAT_SHARE_IDLE_MS ?? 60_000);
+  let idle: NodeJS.Timeout | undefined;
+  let shares = 0;
 
   // one change at a time
   let last: Promise<unknown> = Promise.resolve();
@@ -77,6 +81,12 @@ export async function serve(terminal = false) {
   let gate: ReturnType<typeof gateway> | undefined;
   const front = http.createServer((req, res) => void gate!.emit('request', req, res));
   front.on('upgrade', (req, socket, head) => void gate!.emit('upgrade', req, socket, head));
+
+  /** Starts the wait again: a request, or a share that is over. */
+  function rest() {
+    clearTimeout(idle);
+    if (!hubs.size && !shares && !ending) idle = setTimeout(() => void shutdown(0), idleMs);
+  }
 
   /** Ends everything; a status other than 0 has the system start the service again. */
   async function shutdown(status: number) {
@@ -157,55 +167,69 @@ export async function serve(terminal = false) {
     await running.share?.close();
   }
 
+  const share = (folder: string, open: Open, path?: string) =>
+    serial(async () => {
+      // the apps started from now on look where the caller does; the ones that run are left alone
+      if (path) process.env.PATH = path;
+      const root = realpathSync(folder);
+      const {id, name} = await peekHub(root);
+      if (!hubId.test(id))
+        throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
+      const known = hubs.get(id);
+      const elsewhere = known && known.entry.folder !== root ? known : undefined;
+      if (elsewhere) {
+        const {folder} = elsewhere.entry;
+        if (await holds(folder, id))
+          throw Error(
+            elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
+          );
+        await drop(elsewhere); // its folder was moved: this one takes its place
+      }
+      const running = (!elsewhere && known) || {entry: {id, folder: root, open, address: origin}, name};
+      if (!running.served) {
+        clearTimeout(running.retry);
+        hubs.set(id, running);
+        try {
+          await start(running);
+        } catch (error) {
+          // one that was in the list stays and is tried again; a new one leaves nothing behind
+          if (known) {
+            save();
+            later(running);
+          } else hubs.delete(id);
+          throw error;
+        }
+      }
+      running.entry.open = open;
+      save();
+      return {id, name, address: running.entry.address, code: running.code, codeFile: running.codeFile};
+    });
+
   const control = await listenControl(runtimeDir(), {
-    status: () => ({
-      version: 1,
-      paperboat: process.env.PAPERBOAT_SHARE_VERSION ?? '',
-      service: runs,
-      hubs: [...hubs.values()].map(({entry, name, served, error}) => ({
-        ...entry,
-        name,
-        running: !!served,
-        ...(error ? {error} : {}),
-      })),
-    }),
-    share: (folder: string, open: Open, path?: string) =>
-      serial(async () => {
-        // the apps started from now on look where the caller does; the ones that run are left alone
-        if (path) process.env.PATH = path;
-        const root = realpathSync(folder);
-        const {id, name} = await peekHub(root);
-        if (!hubId.test(id))
-          throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
-        const known = hubs.get(id);
-        const elsewhere = known && known.entry.folder !== root ? known : undefined;
-        if (elsewhere) {
-          const {folder} = elsewhere.entry;
-          if (await holds(folder, id))
-            throw Error(
-              elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
-            );
-          await drop(elsewhere); // its folder was moved: this one takes its place
-        }
-        const running = (!elsewhere && known) || {entry: {id, folder: root, open, address: origin}, name};
-        if (!running.served) {
-          clearTimeout(running.retry);
-          hubs.set(id, running);
-          try {
-            await start(running);
-          } catch (error) {
-            // one that was in the list stays and is tried again; a new one leaves nothing behind
-            if (known) {
-              save();
-              later(running);
-            } else hubs.delete(id);
-            throw error;
-          }
-        }
-        running.entry.open = open;
-        save();
-        return {id, name, address: running.entry.address, code: running.code, codeFile: running.codeFile};
-      }),
+    status: () => {
+      rest();
+      return {
+        version: 1,
+        paperboat: process.env.PAPERBOAT_SHARE_VERSION ?? '',
+        service: runs,
+        hubs: [...hubs.values()].map(({entry, name, served, error}) => ({
+          ...entry,
+          name,
+          running: !!served,
+          ...(error ? {error} : {}),
+        })),
+      };
+    },
+    share: async (folder: string, open: Open, path?: string) => {
+      shares++;
+      clearTimeout(idle);
+      try {
+        return await share(folder, open, path);
+      } finally {
+        shares--;
+        rest();
+      }
+    },
     stop: (id?: string) =>
       serial(async () => {
         const picked = [...hubs.values()].filter(running => id === undefined || running.entry.id === id);
@@ -245,6 +269,7 @@ export async function serve(terminal = false) {
     }
     for (const running of hubs.values()) await attempt(running);
     if (hubs.size) save(); // the address they are served at now
+    rest();
   }).catch(error => {
     console.error('paperboat share:', (error as Error).message);
     return shutdown(1);

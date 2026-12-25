@@ -1487,8 +1487,19 @@
       "params": {
         "socket": "its socket"
       },
-      "meaning": "The service is on and doesn't answer. Nothing was changed.",
-      "fix": "journalctl --user -u paperboat-share says what happened; systemctl --user restart paperboat-share starts it again."
+      "meaning": "The service is on and doesn't answer, so nothing was changed.",
+      "fix": "journalctl --user -u paperboat-share says why; systemctl --user restart paperboat-share starts it again."
+    },
+    {
+      "id": "paperboat.msg.share-lost",
+      "level": "error",
+      "from": "server",
+      "title": "the share service stopped answering on {socket}",
+      "params": {
+        "socket": "its socket"
+      },
+      "meaning": "It gave no answer to the request, so what it did of it isn't known.",
+      "fix": "Run the command again. The log says what happened: journalctl --user -u paperboat-share, or the terminal the service runs in."
     },
     {
       "id": "paperboat.msg.share-not-shared",
