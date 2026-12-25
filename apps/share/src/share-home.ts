@@ -23,8 +23,7 @@ export function removeShareHome(shareHome: string) {
     kept = readdirSync(spools);
   } catch {} // no app has kept a run yet
   for (const spool of kept)
-    if (spool.endsWith('-' + basename(shareHome).toLowerCase()))
-      rmSync(join(spools, spool), {recursive: true, force: true});
+    if (spool.endsWith('-' + basename(shareHome).toLowerCase())) rmSync(join(spools, spool), {recursive: true, force: true});
   rmSync(shareHome, {recursive: true, force: true});
 }
 
