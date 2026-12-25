@@ -490,6 +490,56 @@ test('stations and runtimes from the keyboard alone: one Tab stop a list, the ar
   await page.keyboard.press('Alt+1');
 });
 
+// before the demo app is uninstalled below: its Stations page goes with it
+test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl C ends it in the Console", async () => {
+  const stations = page.locator('.bay');
+  const toStation = async () => {
+    await page.keyboard.press('Alt+2');
+    await page.locator('.item-row', {hasText: '02-cart-pole'}).click(); // the page opens on its first station
+  };
+  await toStation();
+  await stations.getByRole('button', {name: 'Run', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  const row = page.getByRole('row', {name: /run 02-cart-pole/});
+  await expect(row.getByRole('button', {name: 'Stop'})).toBeVisible();
+  await expect(row.getByRole('button', {name: 'Open'})).toHaveCount(0);
+  await expect(row.getByRole('button', {name: 'Restart'})).toHaveCount(0);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+    await page.waitForTimeout(600); // the theme's transition, for the pictures
+    await shot(`run-session-${theme}`);
+    await toStation();
+    await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
+    await shot(`run-stop-${theme}`);
+    await page.keyboard.press('Alt+1');
+  }
+  await toStation();
+  await stations.getByRole('button', {name: 'Stop', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Run', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  await expect(row).toHaveCount(0);
+
+  await page.keyboard.press('Alt+5');
+  const input = page.getByRole('textbox', {name: 'Command'});
+  await input.fill('run 02-cart-pole');
+  await input.press('Enter');
+  // the newest entry of this command: Stop above ran it too, and ending it adds a `session stop` entry below
+  const entry = page
+    .locator('.transcript .entry')
+    .filter({has: page.locator('.cmd', {hasText: '› run 02-cart-pole'})})
+    .last();
+  await expect(entry.locator('.d')).toBeVisible(); // the line that says it goes on, by the spinner
+  // Ctrl C ends what is recorded: wait until the run has written its session
+  const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data};
+  await expect.poll(() => execFileSync(bin, ['session', 'list', '--json'], {env}).toString()).toContain('02-cart-pole');
+  await input.press('Control+c');
+  await expect(entry.locator('.d')).toHaveCount(0);
+  await expect(entry.locator('.bad')).toHaveCount(0);
+  await expect(entry).toContainText('stations got: run 02-cart-pole');
+  await page.keyboard.press('Alt+1');
+});
+
 test('a failure says why: no release to install', async () => {
   await page.locator('.acard.app-demo').getByRole('button', {name: 'More'}).click();
   await page.keyboard.press('Escape');
@@ -1030,42 +1080,6 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   await expect(page.locator('.search-row').first()).toContainText('app open');
   await shot('search-lately');
   await page.keyboard.press('Escape');
-});
-
-test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl C ends it in the Console", async () => {
-  await page.keyboard.press('Alt+2');
-  await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
-  const stations = page.locator('.bay');
-  await stations.getByRole('button', {name: 'Run', exact: true}).click();
-  await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
-  await page.keyboard.press('Alt+1');
-  const row = page.getByRole('row', {name: /run 02-cart-pole/});
-  await expect(row.getByRole('button', {name: 'Stop'})).toBeVisible();
-  await expect(row.getByRole('button', {name: 'Open'})).toHaveCount(0);
-  await expect(row.getByRole('button', {name: 'Restart'})).toHaveCount(0);
-  for (const theme of ['dark', 'light']) {
-    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
-    await page.waitForTimeout(600); // the theme's transition, for the pictures
-    await shot(`run-session-${theme}`);
-    await page.keyboard.press('Alt+2');
-    await shot(`run-stop-${theme}`);
-    await page.keyboard.press('Alt+1');
-  }
-  await page.keyboard.press('Alt+2');
-  await stations.getByRole('button', {name: 'Stop', exact: true}).click();
-  await expect(stations.getByRole('button', {name: 'Run', exact: true})).toBeVisible();
-  await page.keyboard.press('Alt+1');
-  await expect(row).toHaveCount(0);
-
-  await page.keyboard.press('Alt+5');
-  const input = page.getByRole('textbox', {name: 'Command'});
-  await input.fill('run 02-cart-pole');
-  await input.press('Enter');
-  const entry = page.locator('.transcript .entry').last();
-  await expect(entry.getByText('working…')).toBeVisible();
-  await input.press('Control+c');
-  await expect(entry).toContainText('stations got: run 02-cart-pole');
-  await expect(entry.getByText('working…')).toHaveCount(0);
 });
 
 test('console: a command line with completion, the CLI words back', async () => {
