@@ -48,8 +48,10 @@ export async function peekHub(root: string): Promise<{id: string; name: string; 
 }
 
 export type How = {
-  /** Guests may run code: `--run-code`. */
+  /** Somebody may be given the right to run code: `--run-code`, and the service. Nobody in a read-only example. */
   runCode: boolean;
+  /** Who comes in with the developer code has that right: `--run-code`. */
+  codeRuns: boolean;
   /** The operator's private station bindings (station.ts). */
   stations?: string;
   /** False: Julix is left out, the host still sets a setting that is gone. */
@@ -130,9 +132,9 @@ export class HubShare {
           throw Error('Expected a current private token-protected station');
       }
     }
-    const {runCode} = how;
     const example = exampleAbove(root);
-    if (runCode && example) throw Error('A read-only example runs no code for guests.');
+    if (how.codeRuns && example) throw Error('A read-only example runs no code for guests.');
+    const runCode = how.runCode && !example;
     // An app that doesn't know each person's right has what it is started with for everybody: the right to run only while
     // everybody in People may run.
     const execute = runCode && people.everyGuestMayRun();
@@ -260,7 +262,7 @@ export class HubShare {
       author: hub.author,
       people,
       runCode,
-      codeRuns: runCode,
+      codeRuns: how.codeRuns,
       older,
       locked: moved,
       readCode: () => (moved() ? null : readCode(root)),
