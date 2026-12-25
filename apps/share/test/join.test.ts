@@ -504,6 +504,29 @@ test('somebody taken out loses what they have open and is told so; leaving ends 
   assert.equal(cookieOf(left), 'pb_a=');
 });
 
+test('People says where somebody is, and no path that nobody else may read', async t => {
+  const {a, ask, comeIn, hostOf, invite, people} = await shared(t);
+  const mika = await hostOf(a);
+  const ada = await comeIn((await invite(mika)).code, 'Ada');
+  const window = (of: string, path: string) =>
+    ask('/h/a/auth/workspace', {
+      body: String(new URLSearchParams({window: `00000000-0000-0000-0000-00000000000${of}`, app: 'malachite', path})),
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+      cookie: ada,
+    });
+  for (const [of, path] of [
+    ['1', 'notes/pendulum.md'],
+    ['2', '.paperboat/hub.toml'],
+    ['3', '../outside.md'],
+    ['4', ''],
+  ])
+    assert.equal((await window(of, path)).status, 200);
+  assert.deepEqual((await people(mika)).people[1].here, [
+    {app: 'malachite', file: 'notes/pendulum.md'},
+    {app: 'malachite', file: null},
+  ]);
+});
+
 test('who came with the developer code is a person, leaves by signing out, and runs code only under --run-code', async t => {
   const {a, ask, people, signIn} = await shared(t, {runCode: true});
   const ada = await signIn('Ada');
