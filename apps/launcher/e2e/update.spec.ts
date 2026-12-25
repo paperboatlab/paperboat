@@ -372,7 +372,7 @@ test('"When none run" with a hub in use: the restart comes once the last app win
   await button().click(); // GitHub still doesn't answer: the restart that waits is offered
   await page.locator('.toast', {hasText: 'Paperboat 99.0.1 is installed'}).getByRole('button', {name: 'Restart'}).click();
   const ask = page.getByRole('dialog', {name: 'Restart for Paperboat 99.0.1'});
-  await expect(ask.locator('li')).toContainText(['the demo window']);
+  await expect(ask.locator('li')).toHaveText(['the demo window']); // no folder, none named
   await ask.getByRole('button', {name: 'When none run'}).click();
   await page.waitForTimeout(3000); // the checks' own reads of the lists are over
   window_.kill();
