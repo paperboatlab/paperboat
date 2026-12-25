@@ -32,7 +32,7 @@ The Launcher that is open is still the old version until it restarts. If somethi
 > **Alt:** A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.
 > **Caption:** The dialog lists what the restart ends, so you can save first.
 
-**When none run** restarts by itself after the last app and the last runtime have ended. **Cancel** changes nothing: go on working, and press the version button when you are ready. The word *restart* stays on it until then.
+**When none run** restarts by itself once no app, no runtime and no station runs any more. **Cancel** changes nothing: go on working, and press the version button when you are ready. The word *restart* stays on it until then.
 
 ## Be asked when something is new
 
