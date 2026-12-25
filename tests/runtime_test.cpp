@@ -304,8 +304,9 @@ TEST_CASE("session mode", "[runtime]") {
     if (jl) {  // what each match is: its kind and a line about it
       const auto about = [&](const std::string& code, const std::string& name) {
         const json r = rt.request("complete", {{"code", code}, {"pos", code.size()}});
-        const auto at = std::ranges::find(r["matches"], json(name)) - r["matches"].begin();
-        REQUIRE(at < static_cast<std::ptrdiff_t>(r["matches"].size()));
+        const auto found = std::ranges::find(r["matches"], json(name));
+        REQUIRE(found != r["matches"].end());
+        const auto at = static_cast<std::size_t>(found - r["matches"].begin());
         return std::pair<std::string, std::string>(r["kinds"].at(at), r["details"].at(at));
       };
       CHECK(about("answer_v", "answer_value") == std::pair<std::string, std::string>("variable", "Int64"));
