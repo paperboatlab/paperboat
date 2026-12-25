@@ -10672,6 +10672,88 @@ TEST_CASE("the runtime package add command reports the same package lookup for a
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}, {}, kNative).ok());
 }
 
+// The control package without CMake: `package offer` said that no package has the toolkit, and the install put in what
+// the package needs before it found that the package itself can't be built.
+TEST_CASE("a package that can't be built on this computer is offered with what is missing, and an install of it changes nothing", "[cli][index][package-offer]") {
+  const fs::path log = direct_component_app();
+  const fs::path addons = kHome / "apps" / "demo" / "addons.toml";
+  std::string kinds = slurp(addons);
+  const auto at = kinds.find("kind = \"demo-kit\"");
+  std::ofstream(addons) << kinds << "builds = [\"c++\"]\n" << kinds.replace(at, 17, "kind = \"demo-plain\"");
+  const fs::path data = kHome / "offer-builds-data", index = index_folder("offers-builds");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-builds\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-base", "0.2.0", url_addon("demo-plain", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  const auto with = [](const std::string& cxx) {
+    auto env = web();
+    env.emplace_back("CXX", cxx);
+    return env;
+  };
+  const auto none = with("no-such-cxx"), here = with("sh");
+  const std::string missing = "demo-kit kit-a is built on this computer, and a C++ compiler isn't here";
+
+  // offered, with what is missing; the person's words say it too
+  const auto offers = [&](const auto& env) { return json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}, data, env).stdout_text)["offers"]; };
+  json got = offers(none);
+  REQUIRE(got.size() == 1);
+  CHECK(got[0]["package"] == "demo-suite");
+  REQUIRE(got[0]["problems"].size() == 1);
+  CHECK_THAT(got[0]["problems"][0].get<std::string>(), ContainsSubstring(missing));
+  auto r = cli({"package", "offer", "demo-kit", "kit-a"}, data, none);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demo-suite 1.0.0, which can't be installed on this computer yet"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring(missing));
+  got = offers(here);
+  REQUIRE(got.size() == 1);
+  CHECK(got[0]["problems"].empty());
+
+  // the list says it on the row, but not to a guest, who installs nothing here
+  const auto row = [&](std::vector<std::string> args, const auto& env) {
+    const json rows = json::parse(cli(args, data, env).stdout_text);
+    const auto it = std::ranges::find_if(rows, [](const json& x) { return x["id"] == "package:demo-suite"; });
+    REQUIRE(it != rows.end());
+    return *it;
+  };
+  CHECK_THAT(row({"list", "--json"}, none).value("why", ""), ContainsSubstring(missing));
+  CHECK_FALSE(row({"list", "--json"}, here).contains("why"));
+  CHECK_FALSE(row({"list", "--guest", "", "--json"}, none).contains("why"));
+
+  // the install refuses as the dry run does, before anything goes in: not even what the package needs
+  const std::string calls = slurp(log);
+  r = cli({"package", "install", "demo-suite", "--dry-run", "--json"}, data, none);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring(missing));
+  r = cli({"package", "install", "demo-suite"}, data, none);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite 1.0.0 can't be installed; nothing was changed"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring(missing));
+  CHECK(packages_installed().empty());
+  CHECK(slurp(log) == calls);
+
+  // the part on its own: the package is said, and not asked about or taken
+  r = cli({"kit", "install", "kit-a", "--yes"}, data, none);
+  CHECK_THAT(r.stderr_text, ContainsSubstring(missing));
+  CHECK(packages_installed().empty());
+  CHECK(slurp(log) == calls + "kit install kit-a\n");
+
+  // what a package needs can't go in: said with its name, and nothing changes either
+  package_index_entry(index, "demo-top", "1.0.0", url_addon("demo-plain", "kit-b", "kit-suite.tar.gz", sha, "kit-b") + "[dependencies]\ndemo-suite = \"^1.0.0\"\n");
+  r = cli({"package", "install", "demo-top"}, data, none);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-suite 1.0.0: " + missing));
+  CHECK(packages_installed().empty());
+
+  // the compiler is here: it goes in, with what it needs
+  r = cli({"package", "install", "demo-suite"}, data, here);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(packages_installed().size() == 2);
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
+  REQUIRE(cli({"package", "remove", "demo-base"}).ok());
+  remove_app("demo");
+}
+
 TEST_CASE("every package that holds the part is installed on a yes; without one only what was asked by name", "[cli][index][package-offer]") {
   const fs::path log = direct_component_app();
   const fs::path data = kHome / "offer-many-data", index = index_folder("offers-many");

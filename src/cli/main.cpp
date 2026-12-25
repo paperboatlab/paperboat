@@ -4879,10 +4879,16 @@ bool same_addon(const toml::table& r, const std::string& kind, const std::string
 std::vector<std::string> owners_of(const toml::table& r);
 std::string shell_word(const std::string& w);
 
+// What a plan is made against: the kinds taken here and the record. Read once for many plans in a row.
+struct Here {
+  std::vector<KindHandler> kinds = declared_kinds();
+  std::vector<toml::table> rows = load_state();
+};
+
 // `again`: the command that tries this package again, said after a conflict's way out.
-json package_plan(const PackageManifest& p, const std::string& again = "", bool replace = false) {
-  const auto kinds = declared_kinds();
-  const auto rows = load_state();
+json package_plan(const PackageManifest& p, const std::string& again = "", bool replace = false, const Here& here = {}) {
+  const auto& kinds = here.kinds;
+  const auto& rows = here.rows;
   json addons = json::array(), problems = json::array(), deps = json::array();
   if (!fits(PAPERBOAT_VERSION, p.paperboat)) problems.push_back(p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION);
   for (const Addon& a : p.addons) {
@@ -8093,8 +8099,36 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
   order.push_back(*found);
 }
 
+// What keeps these packages (plan_from_index's order, the one asked for last) from going in here, in the words of a dry
+// run; none: nothing does. An app among them brings kinds, and may be what the next one needs: from there on each is
+// planned at its turn.
+std::vector<std::string> stopped_by(const std::vector<FoundPackage>& order, const std::string& again = "", bool replace = false, const Here& here = {}) {
+  std::vector<std::string> out;
+  for (const auto& f : order) {
+    const json plan = package_plan(f.manifest, again, replace, here);
+    for (const auto& problem : plan["problems"])
+      out.push_back((&f == &order.back() ? "" : f.manifest.name + " " + f.manifest.version + ": ") + problem.get<std::string>());
+    if (std::ranges::any_of(f.manifest.addons, [](const Addon& x) { return x.kind == "app"; })) break;
+  }
+  return out;
+}
+
+// The same of one package of the indexes that isn't installed, at this version, with every package it brings.
+std::vector<std::string> stopped_here(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& version, const State& s,
+                                      const Here& here = {}) {
+  std::vector<FoundPackage> order;
+  std::vector<std::string> chain;
+  try {
+    plan_from_index(indexes, name, version, version.find('-') != std::string::npos, s, order, chain);
+  } catch (const Failure& e) {  // what it needs isn't to be had, or doesn't fit
+    return {e.what()};
+  }
+  return stopped_by(order, "", false, here);
+}
+
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
-// then each installed in that order; if one fails, every package this command installed is removed again.
+// then each installed in that order; if one fails, every package this command installed is removed again. Nothing goes in
+// while a dry run of one of them says that it can't.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
   const auto [name, range] = spec(spec_text);
   const State s = load_all();
@@ -8116,6 +8150,12 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     if (const std::string was = seen_hash(f.index, f.manifest.name, f.manifest.version);
         !was.empty() && was != update::sha256_file(f.entry) && !a.has("--accept-rewrite"))
       throw say("paperboat.msg.index-rewrote", {{"index", f.index}, {"package", f.manifest.name}, {"version", f.manifest.version}}, 2);
+  if (!a.has("--dry-run"))
+    if (const auto stops = stopped_by(order, "paperboat package install " + name, a.has("--replace")); !stops.empty()) {
+      std::string why;
+      for (const auto& stop : stops) why += "\n  " + stop;
+      throw say("paperboat.msg.package-cant-install", {{"package", name}, {"version", order.back().manifest.version}, {"why", why}});
+    }
   std::vector<std::string> done;
   const bool dry = a.has("--dry-run");
   const bool dry_json = dry && a.json_out;  // each dependency's plan goes in the JSON, under its row (#387)
@@ -9059,7 +9099,7 @@ int package_index_search(Args& a) {
 // A package of the list: what its manifest says, of the version installed, else of the newest in its index.
 struct ListedPackage {
   PackageManifest said;
-  json from;  // whose()
+  json from;  // whose(), and `why` of one that isn't installed and can't be on this computer yet
   bool installed = false;
   std::set<std::string> in_place;  // an installed one's add-ons that are in, as kind:name (one may wait for its app)
 };
@@ -9075,8 +9115,9 @@ json whose(const toml::table& record, const std::vector<IndexSource>& indexes) {
 }
 
 // The packages, each name once: what is installed, then of each index what isn't and has a build for this computer.
-// Only the copies of the indexes here are read, however old: the network is never asked.
-std::vector<ListedPackage> listed_packages(const State& s) {
+// Only the copies of the indexes here are read, however old: the network is never asked. `plans`: each that isn't
+// installed says what keeps it from going in here.
+std::vector<ListedPackage> listed_packages(const State& s, bool plans) {
   std::vector<ListedPackage> out;
   std::set<std::string> names;
   std::vector<IndexSource> sources;
@@ -9101,6 +9142,7 @@ std::vector<ListedPackage> listed_packages(const State& s) {
     names.insert(name);
     out.push_back(std::move(p));
   }
+  const std::optional<Here> plan_against = plans ? std::optional<Here>(Here{}) : std::nullopt;
   for (const auto& li : indexes)
     for (const auto& e : li.index.entries) {
       if (names.contains(e.name()) || owner_of(indexes, e.name()) != &li) continue;
@@ -9108,6 +9150,8 @@ std::vector<ListedPackage> listed_packages(const State& s) {
       if (!newest) continue;
       names.insert(e.name());
       ListedPackage p{*newest, {{"from", li.source.platform ? "paperboat" : "yours"}}, false, {}};
+      if (plan_against)
+        if (const auto stops = stopped_here(indexes, newest->name, newest->version, s, *plan_against); !stops.empty()) p.from["why"] = stops.front();
       if (std::erase_if(p.said.addons, [](const Addon& x) { return !x.built_here; }) > 0 && p.said.addons.empty()) continue;
       out.push_back(std::move(p));
     }
@@ -9124,6 +9168,7 @@ std::vector<ListedPackage> listed_packages(const State& s) {
 //   on           what has to be picked for it (`face`, `file.mo`), when something has to be
 //   app          the app it is of or opens in; package: the package it comes in
 //   from, hub    whose()
+//   why          one that isn't installed and can't be on this computer yet: what is missing, as a dry run says it
 // `guest`: only what somebody may be told who works in the shared hub in that folder ("" for a share of no hub), and this
 // is the one place that decides it: what ships with Paperboat or is in Paperboat's own index, and the hub's own packages.
 // The rest is the host's, and these rows don't say so: they have no `from` and no `hub`.
@@ -9154,7 +9199,7 @@ json list_rows(const std::optional<fs::path>& guest = std::nullopt) {
     return from;
   };
   const State s = load_all();
-  const auto packages = listed_packages(s);
+  const auto packages = listed_packages(s, !guest);  // a guest installs nothing here
   const auto package_named = [&](const std::string& name) -> const ListedPackage* {
     const auto it = std::ranges::find_if(packages, [&](const ListedPackage& p) { return p.said.name == name; });
     return it == packages.end() ? nullptr : &*it;
@@ -9316,6 +9361,7 @@ struct DirectComponent {
 struct PackageOffer {
   std::string index;
   PackageManifest manifest;
+  std::vector<std::string> problems;  // what keeps it from going in here, as a dry run says it
 };
 
 // Names only: folders, files and repositories keep their existing direct path. A component name may carry the same
@@ -9410,11 +9456,12 @@ json offer_json(const PackageOffer& offer) {
   json contents = json::array();
   for (const auto& addon : offer.manifest.addons)
     contents.push_back({{"kind", addon.kind}, {"name", addon.name}, {"description", addon.description}, {"app", addon.app}});
-  return {{"package", offer.manifest.name}, {"version", offer.manifest.version}, {"index", offer.index}, {"label", offer.manifest.label}, {"description", offer.manifest.description}, {"contents", contents}, {"dependencies", offer.manifest.dependencies}};
+  return {{"package", offer.manifest.name}, {"version", offer.manifest.version}, {"index", offer.index}, {"label", offer.manifest.label}, {"description", offer.manifest.description}, {"contents", contents}, {"dependencies", offer.manifest.dependencies}, {"problems", offer.problems}};
 }
 
 std::vector<PackageOffer> component_offers(const DirectComponent& component, const State& state) {
   const auto indexes = load_indexes();  // the existing checked, trusted indexes; package names keep their first owner
+  const Here here;
   std::map<std::string, PackageOffer> newest;
   for (const auto& li : indexes)
     for (const auto& entry : li.index.entries) {
@@ -9426,15 +9473,19 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
           !fits(addon_version(*addon, entry.manifest), component.range) || entry.manifest.paid())
         continue;
       if (std::ranges::any_of(state.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == entry.name(); })) continue;
-      const json plan = package_plan(entry.manifest);
+      const json plan = package_plan(entry.manifest, "", false, here);
       // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
       static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
       // the plan's addons are the manifest's, in its order
       const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
-      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
-      auto have = newest.find(entry.name());
-      if (have == newest.end() || compare_versions(entry.version(), have->second.manifest.version) > 0)
-        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest});
+      if (!puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
+      // the newest that can go in; while none can, the newest, which says what it lacks
+      const auto stops = stopped_here(indexes, entry.name(), entry.version(), state, here);
+      const auto have = newest.find(entry.name());
+      if (have == newest.end() || (stops.empty() != have->second.problems.empty()
+                                       ? stops.empty()
+                                       : compare_versions(entry.version(), have->second.manifest.version) > 0))
+        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest, stops});
     }
   std::vector<PackageOffer> out;
   for (auto& [_, offer] : newest) out.push_back(std::move(offer));
@@ -9449,6 +9500,13 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
 // you have (no command steps back) or one whose plan is refused (another version pinned); `why` says which.
 json offers_json(const std::vector<PackageOffer>& offers);
 std::string package_contents(const PackageOffer& offer);
+
+// An offer that can't go in on this computer, and why.
+std::string offer_stopped(const DirectComponent& component, const PackageOffer& offer) {
+  std::string why;
+  for (const auto& problem : offer.problems) why += "\n  " + problem;
+  return said::words("paperboat.msg.component-offer-stopped", {{"kind", component.kind}, {"name", component.name}, {"package", offer.manifest.name}, {"version", offer.manifest.version}, {"why", why}});
+}
 
 int package_offer(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
@@ -9472,6 +9530,8 @@ int package_offer(Args& a) {
   std::vector<std::vector<std::string>> rows;
   for (const auto& offer : candidates) rows.push_back({offer.manifest.name, offer.manifest.version, offer.index, package_contents(offer)});
   print_table({"PACKAGE", "VERSION", "INDEX", "CONTENTS"}, rows);
+  for (const auto& offer : candidates)
+    if (!offer.problems.empty()) std::cout << offer_stopped(component, offer) << "\n";
   return 0;
 }
 
@@ -9552,6 +9612,8 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       why = best->first + " " + at + " is installed" + (waits ? ": its " + kind + " waits for an app that takes " + kind : " already");
     } else if (r && compare_versions(at, best->second) > 0) {
       why = best->first + " " + at + " is installed, newer than the " + best->second + " that has it: no step back is offered";
+    } else if (!r) {
+      if (const auto stops = stopped_here(indexes, best->first, best->second, s); !stops.empty()) why = stops.front();
     } else if (const json plan = package_plan(*best_m); !plan["ok"].get<bool>()) {
       why = plan["problems"][0].get<std::string>();
     }
@@ -10947,7 +11009,11 @@ std::optional<int> component_package_offer(Args& a) {
   const State state = load_all();
   if (const auto owners = installed_component_owners(*component, state); !owners.empty()) return already(owners);
 
-  const std::vector<PackageOffer> offers = component_offers(*component, state);
+  std::vector<PackageOffer> offers = component_offers(*component, state);
+  std::erase_if(offers, [&](const PackageOffer& offer) {  // one that can't go in here is said, never asked about or taken
+    if (!offer.problems.empty() && !only) std::cerr << "paperboat: " << offer_stopped(*component, offer) << "\n";
+    return !offer.problems.empty();
+  });
   if (offers.empty()) return std::nullopt;
   const json offered = offers_json(offers);
 
