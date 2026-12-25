@@ -263,7 +263,7 @@ int inspect(Client& c, const std::string& path, const std::string& shown, bool j
     return 0;
   }
   std::cout << shown << ": " << text(head["label"]) << " (" << text(head["kind"]) << " " << text(head["kind_version"])
-            << ", container " << text(head["version"]) << "), " << text(head["state"]) << ", " << text(head["form"]) << ", "
+            << ", container " << text(head["version"]) << "), " << (head.contains("state") ? text(head["state"]) + ", " : "") << text(head["form"]) << ", "
             << head["bytes"].get<std::uint64_t>() << " bytes\n";
   if (head.contains("title")) std::cout << "title: " << text(head["title"]) << "\n";
   std::string made = text(head["created"]);
@@ -387,7 +387,7 @@ int find(Client& c, const std::string& dir, const Options& opt, const std::strin
   }
   std::vector<std::vector<std::string>> rows;
   for (const auto& f : r["files"])
-    rows.push_back({shown + text(f["path"]), text(f["state"]) + (f["edited"].get<bool>() ? ", edited" : ""),
+    rows.push_back({shown + text(f["path"]), text(f.value("state", ojson())) + (f["edited"].get<bool>() ? ", edited" : ""),
                     text(f["created"]), text(f["origin"].value("app", ojson())), text(f.value("title", ojson("")))});
   table({"FILE", "STATE", "CREATED", "APP", "TITLE"}, rows);
   return 0;
