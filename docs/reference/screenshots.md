@@ -2,12 +2,9 @@
 
 The windows, tools and files of **Screenshot and annotate…**, which every app and the Launcher have. [[guides/organise/screenshot|Take a screenshot]] goes through the steps.
 
-> [!note] Picture: paperboat-screenshots-marks
-> **Shows:** one picture with every kind of mark.
-> **State:** the Julix window with the example 02 Notebook run; on it a number, a letter, an arrow, a box, a text, a focus, a redaction and a pen stroke, spread so that none covers another; saved, so that the result shows and not the annotate window.
-> **Crop:** 16:10, the result.
-> **Alt:** A picture of Julix with a number, a letter, an arrow, a box, a text, a dimmed surrounding, a blacked-out line and a pen stroke.
-> **Caption:** Every kind of mark in one picture.
+![A picture of Julix with a number, a letter, an arrow, a box, a text, a dimmed surrounding, a blacked-out line and a pen stroke.](../shots/paperboat-screenshots-marks-light.webp)
+
+*Every kind of mark in one picture.*
 
 ## The commands
 
