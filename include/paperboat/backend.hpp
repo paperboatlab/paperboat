@@ -134,6 +134,9 @@ class Backend {
   virtual std::string logs(const std::string& name, int tail = 200) = 0;
   // Deliver a signal to the runtime process (SIGINT interrupts a session's running cell).
   virtual bool signal(const std::string& name, int sig) = 0;
+  // What blocks until the instance ends, so that an exec runtime's end is seen at once and not only by the next list().
+  // Run on a thread of its own, which may outlive the backend: it holds all it needs. {} when there is none.
+  virtual std::function<void()> waiter(const std::string& /*instance*/) { return {}; }
   // The command a cleaner runs to remove an instance after the daemon is gone.
   virtual std::vector<std::string> remove_command(const Instance& i) const = 0;
   // The exec transport: whether a session's or a station's socket is reached through `exec` (LaunchSpec::relayed).
@@ -179,8 +182,10 @@ class Backend {
 bool vm_host();
 // engine = "podman" or "docker"; exe = its path ("" = found on PATH); relay: the exec transport (LaunchSpec::relayed);
 // machines: podman's machines are managed (Backend::machine), as on a Mac or Windows, where podman runs in one.
+// start_time: how long the engine's `run` is waited for.
 std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe = "", bool relay = false,
-                                          bool machines = vm_host());
+                                          bool machines = vm_host(),
+                                          std::chrono::seconds start_time = std::chrono::seconds(120));
 // Whether paperboatd's OCI engines use the exec transport: PAPERBOAT_RUNTIME_TRANSPORT ("exec" or "mount") when it is
 // set, else on a Mac, whose engines run in a VM that a socket in a shared folder doesn't cross ("macos": this_system()).
 bool exec_transport(const std::string& system);

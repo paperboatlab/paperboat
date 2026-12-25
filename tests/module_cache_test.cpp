@@ -186,6 +186,29 @@ TEST_CASE("module cache: a hit marks the module used; prune removes what wasn't 
   fs::remove_all(root);
 }
 
+TEST_CASE("module cache: a store keeps the 20 used last of each Wasmtime version, and drops what wasn't used for 30 days",
+          "[module_cache]") {
+  const fs::path root = temp_dir();
+  const auto of = [](const std::string& wasmtime, int i) {
+    return mc::Key{wasmtime, kKey.cpu, std::string(62, '0') + std::to_string(10 + i)};
+  };
+  for (int i = 0; i < 20; ++i) age(mc::store(root, of("48.0.11", i), "m"), std::chrono::hours(i + 1));
+  age(mc::store(root, of("47.0.0", 0), "m"), 100h);
+  CHECK(files_in(root) == 21);
+  const fs::path newest = mc::store(root, of("48.0.11", 20), "m");
+  CHECK(files_in(root) == 21);  // 20 of the one version, and the other's
+  CHECK(fs::exists(newest));
+  CHECK_FALSE(fs::exists(mc::file(root, of("48.0.11", 19))));  // used longest ago
+  CHECK(fs::exists(mc::file(root, of("48.0.11", 18))));
+  CHECK(fs::exists(mc::file(root, of("47.0.0", 0))));
+  age(mc::file(root, of("48.0.11", 0)), 24h * 31);
+  age(mc::file(root, of("47.0.0", 0)), 24h * 31);
+  mc::store(root, of("48.0.11", 21), "m");
+  CHECK_FALSE(fs::exists(mc::file(root, of("48.0.11", 0))));
+  CHECK_FALSE(fs::exists(mc::file(root, of("47.0.0", 0))));
+  fs::remove_all(root);
+}
+
 namespace {
 std::string read(const fs::path& p) {
   std::ifstream in(p, std::ios::binary);
