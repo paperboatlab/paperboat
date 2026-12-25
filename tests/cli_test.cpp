@@ -6300,6 +6300,46 @@ TEST_CASE("a Modelica library left where this computer's OpenModelica or the con
   CHECK(run("podman", {"daemon", "stop"}).ok());
 }
 
+// With something unchecked, doctor can't say that every package is where its record says.
+TEST_CASE("doctor: a runtime that couldn't be asked is said, and nothing to fix isn't", "[cli][package-install]") {
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+  const fs::path manifest = kHome / "src" / "asks.runtime.toml";
+  fs::create_directories(manifest.parent_path());
+  std::ofstream(manifest) << "name = \"askrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                             "[native]\nrequires = \"sh\"\n[packages]\nkind = \"ask-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                             "start = 'L=\"$PAPERBOAT_DEPS/asks\"; mkdir -p \"$L\"; '\n"
+                             "user_start = 'L=\"$PAPERBOAT_DEPS/asks\"; mkdir -p \"$L\"; '\n"
+                             "user_change = 'true; '\nuser_change_end = 'true; '\n"
+                             "add = 'touch \"$L/{name}\"; '\nremove = 'rm -f \"$L/{name}\"; '\n"
+                             "list = 'if [ -e \"$L/.broken\" ]; then echo \"its index is broken\"; exit 1; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, kNative);
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const auto unsaid = [&] {
+    const auto r = run({"package", "doctor"});
+    CHECK_THAT(r.stdout_text, ContainsSubstring("askrt's packages weren't checked"));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
+  };
+  REQUIRE(run({"addon", "add", "runtime", manifest.string()}).ok());
+  REQUIRE(run({"addon", "add", "ask-lib", "Thing"}).ok());
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("Nothing to fix"));
+  fs::path asks;
+  for (const auto& x : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+    if (x.path().filename() == "Thing") asks = x.path().parent_path();
+  REQUIRE_FALSE(asks.empty());
+  std::ofstream(asks / ".broken") << "";
+  unsaid();  // asked for what a record names
+  fs::remove(asks / ".broken");
+  REQUIRE(run({"addon", "remove", "ask-lib", "Thing"}).ok());
+  std::ofstream(asks / ".broken") << "";
+  unsaid();  // asked for what a change left half in
+  CHECK(run({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
 TEST_CASE("addon add: an app's install that fails takes out what it wrote, never what was there (pb#444)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");

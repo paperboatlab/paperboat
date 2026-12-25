@@ -6536,7 +6536,7 @@ std::vector<std::string> indexes_needing_newer();  // below, with the indexes
 // What a change that was killed left half in among a runtime's packages, for every folder (an older Paperboat's: since
 // 0.17.0 a change is made on a copy where the runtime has user_change). Asked of the runtimes that have packages of
 // yours here and can start at once: nothing is pulled and no machine started for it. {runtime, name}; `fix` takes them out.
-std::vector<std::pair<std::string, std::string>> half_changes(const Args& a, bool fix) {
+std::vector<std::pair<std::string, std::string>> half_changes(const Args& a, bool fix, std::map<std::string, std::string>& unasked) {
   std::vector<std::pair<std::string, std::string>> out;
   const Catalog catalog = default_catalog();
   std::set<std::string> volumes;  // <runtime>-<its version> → its packages for every folder
@@ -6556,7 +6556,7 @@ std::vector<std::pair<std::string, std::string>> half_changes(const Args& a, boo
       if (fix && !half.empty()) packages_quietly(quiet, "mend", {m.name});
       for (const auto& n : half) out.emplace_back(m.label, n);
     } catch (const std::exception& e) {
-      std::cerr << "paperboat: " << m.label << " couldn't be asked for its packages: " << e.what() << "\n";
+      unasked.try_emplace(m.label, e.what());
     }
   }
   return out;
@@ -6598,7 +6598,8 @@ int package_doctor(Args& a) {
   if (!fix)
     for (const auto& n : installs_cut_short())
       problem(said::words("paperboat.msg.install-cut-short", {{"package", n.name}, {"version", n.version}}), "paperboat package doctor --fix takes it back now");
-  for (const auto& [runtime, name] : half_changes(a, fix)) {
+  std::map<std::string, std::string> unasked;  // the runtimes that couldn't be asked, with why
+  for (const auto& [runtime, name] : half_changes(a, fix, unasked)) {
     const said::Values v = {{"runtime", runtime}, {"package", name}};
     if (fix) fixed.push_back(said::words("paperboat.msg.half-package-out", v));
     else problem(said::words("paperboat.msg.half-package", v), "paperboat package doctor --fix takes it out; then add it again if you want it");
@@ -6757,7 +6758,6 @@ int package_doctor(Args& a) {
   }
 
   // A runtime's package deleted by hand, whether a package brought it or you added it: --fix puts it back
-  std::map<std::string, std::string> unasked;
   std::map<std::string, std::pair<std::string, json>> listed_before;  // a runtime's part waiting to go in again: its runtime's list
   for (const auto& l : lost_packages(a, "", unasked)) {
     const std::string kind = l.record["kind"].value_or(std::string()), name = l.record["name"].value_or(std::string());
@@ -6966,7 +6966,8 @@ int package_doctor(Args& a) {
   for (const auto& h : from_hubs)
     if (!h["gone"].get<bool>() && !h.contains("problem"))  // a gone one, or one that can't be read, is a problem, said above
       std::cout << h["name"].get<std::string>() << " " << h["version"].get<std::string>() << " came from hub " << h["hub"].get<std::string>() << "\n";
-  if (problems.empty() && fixed.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
+  // not said of what wasn't looked at
+  if (problems.empty() && fixed.empty() && unasked.empty()) std::cout << "Nothing to fix: every app package is where its record says.\n";
   return code;
 }
 
