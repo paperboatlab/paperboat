@@ -121,7 +121,7 @@ What you have installed and what you can get. The tabs (1) decide what the list 
 
 ![The Packages page with its tabs, the list and the page of a package.](../shots/paperboat-launcher-packages-light.webp)
 
-*Two packages are installed: one from the index, and one that came with Julix.*
+*Three packages are installed: one from the index, and two that came with Julix.*
 
 | Tab | What it lists |
 | --- | --- |
