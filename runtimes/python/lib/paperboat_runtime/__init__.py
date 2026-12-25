@@ -541,20 +541,33 @@ def _serve_connection(sock: socket.socket, mode: str, session: Session | None, s
 
 
 def _add_package_volume() -> None:
-    """Put the packages on sys.path, so session and station code imports what was added: the folder's own
-    venv ($PAPERBOAT_DEPS/venv) first, so it wins in its folder, then the user's ($PAPERBOAT_USER_VENV, pb#158),
-    which every folder has. Only a venv made for this interpreter's version counts: another version's wheels
-    would not load."""
+    """Put the packages on sys.path, so session and station code imports what was added: the lease's own
+    venv ($PAPERBOAT_DEPS/venv) first, so it wins in its folder, then, in a read-only lease, the folder's behind it
+    ($PAPERBOAT_FOLDER_VENV), then the user's ($PAPERBOAT_USER_VENV, pb#158), which every folder has. One made while
+    the session runs takes its place in that order. Only a venv made for this interpreter's version counts: another
+    version's wheels would not load."""
     ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
     deps = os.environ.get("PAPERBOAT_DEPS")
-    for venv in (os.path.join(deps, "venv") if deps else "", os.environ.get("PAPERBOAT_USER_VENV", "")):
+    found = []
+    for venv in (os.path.join(deps, "venv") if deps else "", os.environ.get("PAPERBOAT_FOLDER_VENV", ""), os.environ.get("PAPERBOAT_USER_VENV", "")):
         if not venv:
             continue
         for sp in (os.path.join(venv, "lib", ver, "site-packages"), os.path.join(venv, "Lib", "site-packages")):  # or the Windows layout
             if os.path.isdir(sp):
-                if os.path.realpath(sp) not in map(os.path.realpath, sys.path):
-                    site.addsitedir(sp)  # also runs its .pth files (editable installs, namespace packages)
+                found.append(sp)
                 break
+    for i, sp in enumerate(found):
+        on_path = [os.path.realpath(p) for p in sys.path]
+        if os.path.realpath(sp) in on_path:
+            continue
+        after = {os.path.realpath(p) for p in found[i + 1:]}
+        at = next((n for n, p in enumerate(on_path) if p in after), None)
+        end = len(sys.path)
+        site.addsitedir(sp)  # also runs its .pth files (editable installs, namespace packages)
+        if at is not None:  # before what comes after it, with all its .pth files added
+            added = sys.path[end:]
+            del sys.path[end:]
+            sys.path[at:at] = added
 
 
 def serve(path: str, mode: str) -> None:
