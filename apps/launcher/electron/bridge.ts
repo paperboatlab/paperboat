@@ -108,8 +108,8 @@ export interface Goto {
 export interface Shell {
   /** A file the user picks (`types`: extensions without the dot, e.g. ["psf", "pst"]), or null. */
   pickFile(types?: string[], title?: string): Promise<string | null>;
-  /** A folder the user picks, or null. */
-  pickFolder(title?: string): Promise<string | null>;
+  /** A folder the user picks, or null. `from`: the folder the dialog opens in, while it is there. */
+  pickFolder(title?: string, from?: string): Promise<string | null>;
   /** Where to save (`name`: the suggested file name), or null. */
   pickSave(name?: string, types?: string[], title?: string): Promise<string | null>;
   /** Show a file or folder in the system's file manager. */
