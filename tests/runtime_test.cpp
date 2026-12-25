@@ -301,6 +301,20 @@ TEST_CASE("session mode", "[runtime]") {
     const json c = rt.request("complete", {{"code", "answer_v"}, {"pos", 8}});
     CHECK(std::ranges::find(c["matches"], json("answer_value")) != c["matches"].end());
     CHECK(c["start"] == 0);
+    if (jl) {  // what each match is: its kind and a line about it
+      const auto about = [&](const std::string& code, const std::string& name) {
+        const json r = rt.request("complete", {{"code", code}, {"pos", code.size()}});
+        const auto at = std::ranges::find(r["matches"], json(name)) - r["matches"].begin();
+        REQUIRE(at < static_cast<std::ptrdiff_t>(r["matches"].size()));
+        return std::pair<std::string, std::string>(r["kinds"].at(at), r["details"].at(at));
+      };
+      CHECK(about("answer_v", "answer_value") == std::pair<std::string, std::string>("variable", "Int64"));
+      CHECK(about("sin", "sin") == std::pair<std::string, std::string>("function", "Compute sine of x, where x is in radians."));
+      CHECK(about("Int6", "Int64") == std::pair<std::string, std::string>("type", "64-bit signed integer type."));
+      CHECK(about("sq", "sqrt").second == "Return √x.");  // its docstring's math as text
+      CHECK(about("Bas", "Base").first == "module");
+      CHECK(about("whil", "while").first == "keyword");
+    }
     // a name that isn't ASCII, the cursor right after a two-byte character: offsets are bytes
     rt.request("eval", {{"code", jl ? "αβ_value = 1;" : "αβ_value = 1"}});
     const json u = rt.request("complete", {{"code", "x = αβ"}, {"pos", 8}});
