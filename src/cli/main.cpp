@@ -2697,6 +2697,23 @@ void repair_app(Args& a, const std::string& app, const std::string& package);
 std::vector<toml::table> load_state();
 void save_state(const std::vector<toml::table>& rows);
 
+// The add-ons an app builds (a toolkit) that a package took over from you: what runs is built from what you added until the
+// package builds its own, so whatever installs the package again (`package update`, an app's pin moving it, a new version of
+// the app) puts its own in their place. Set around that one install, never around the restore of a failed one.
+struct TakeOver {
+  std::string package;
+  std::set<std::string> addons;  // "<kind>/<name>"
+  bool has(const std::string& p, const std::string& kind, const std::string& name) const { return p == package && addons.contains(kind + "/" + name); }
+};
+inline TakeOver g_take_over;
+struct TakingOver {
+  explicit TakingOver(TakeOver t) { g_take_over = std::move(t); }
+  ~TakingOver() { g_take_over = {}; }
+  TakingOver(const TakingOver&) = delete;
+  TakingOver& operator=(const TakingOver&) = delete;
+};
+TakeOver taken_over(const std::string& package);
+
 // stdout to stderr while handlers and `addon add` speak, so a command's own output (and --json) stays whole.
 struct StdoutToStderr {
   std::streambuf* old = std::cout.rdbuf(std::cerr.rdbuf());
@@ -4980,7 +4997,8 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
                                " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
     else state = "install", why = "→ " + by[0]->goes();
-    if (state == "install") {
+    if (state == "install" && g_take_over.has(p.name, a.kind, a.name)) why += ", in place of the one you added";
+    else if (state == "install") {
       for (const auto& r : rows)
         if (same_addon(r, a.kind, a.name)) {
           const std::string owner = r["owner"].value_or(std::string("loose"));
@@ -5972,7 +5990,7 @@ int addon_add(Args& a) {
   const std::time_t now = std::time(nullptr);
   std::strftime(added, sizeof added, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
   row.insert("added", std::string(added));
-  if (!owners.empty()) set_owners(row, owners), row.insert("yours", true);
+  if (!owners.empty()) set_owners(row, owners), row.insert("yours", true), row.insert("over", true);  // over: it runs until you remove it
   // a package's until its install ends, never yours, even if it is cut short here
   if (const std::string package = a.get("for-package", ""); !package.empty()) row.insert("pending_owner", package);
   test_die("install-added");
@@ -6224,6 +6242,7 @@ std::string reinstall_hosted(Args& a, const StaleHosted& s) {
     if (rec == pkgs.end()) return "its package " + s.owner + " isn't installed";
     const toml::table was = *rec;
     const std::string version = was["version"].value_or(std::string());
+    const TakingOver taking(taken_over(s.owner));
     {
       StdoutToStderr quiet;
       remove_package(a, s.owner, false);
@@ -8223,6 +8242,7 @@ int package_install(Args& a) {
   std::vector<Done> installed, adopted, shared;
   std::vector<Done> replaced;  // yours, at the version you had (`source`): put back if the install fails
   std::vector<toml::table> replaced_apps;  // your app's record, when its copy gives way: put back as it was if the install fails
+  std::vector<toml::table> taken;  // your record of one the package builds its own over (g_take_over): yours is built again if the install fails
   json pending = json::array(), skipped = json::array();
   // an app whose copy gives way to the package's: never while it runs, as `app update` refuses it, and before any download
   for (std::size_t i = 0; i < p.addons.size(); ++i)
@@ -8291,6 +8311,9 @@ int package_install(Args& a) {
               else replaced_apps.push_back(r);  // an app: its copy is put aside, and put_back_apps brings it back
               if (g_note) g_note->replaced.push_back(r);
             }
+        if (g_take_over.has(p.name, x.kind, x.name))
+          for (const auto& r : load_state())
+            if (same_addon(r, x.kind, x.name)) taken.push_back(r);
         if (g_note && !runtime_kind) {  // a runtime's kind says what it had itself (addon_add)
           std::string unread;
           const auto have = installed_by(the_handler(declared_kinds(), x.kind), unread);
@@ -8305,6 +8328,7 @@ int package_install(Args& a) {
       std::string undone;
       bool whole = true;  // else the note stays: what is left goes with the next command that changes packages
       for (auto it = installed.rbegin(); it != installed.rend(); ++it) {  // the ones before it, last first
+        if (std::ranges::any_of(taken, [&](const toml::table& r) { return same_addon(r, it->kind, it->name); })) continue;  // yours goes over it
         Args sub = a;
         sub.pos = {it->kind, it->name};
         sub.json_out = false;
@@ -8326,6 +8350,24 @@ int package_install(Args& a) {
         } catch (const std::exception& x) {
           undone += " your " + r.kind + " " + r.name + " " + r.source + " (could not be put back: " + x.what() + ");", whole = false;
         }
+      }
+      for (const auto& r : taken) {  // yours again, built from where you added it: the app's install may have taken it out
+        const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+        Args sub = a;
+        sub.pos = {kind, r["source"].value_or(std::string())};
+        sub.opt = {{"--name", name}};
+        sub.json_out = false;
+        std::string why;
+        try {
+          if (const int code = addon_add(sub); code != 0) why = "exit " + std::to_string(code);
+        } catch (const std::exception& x) {
+          why = x.what();
+        }
+        auto rows = load_state();  // else no record: the version put back installs its own
+        std::erase_if(rows, [&](const toml::table& t) { return same_addon(t, kind, name); });
+        if (why.empty()) rows.push_back(r);
+        save_state(rows);
+        undone += " your " + kind + " " + name + (why.empty() ? " put back;" : " (could not be put back: " + why + ");");
       }
       undone += put_back_apps(a, swaps);
       if (!replaced_apps.empty()) {
@@ -8365,6 +8407,9 @@ int package_install(Args& a) {
   for (const auto& d : installed) own(d, true);
   for (const auto& d : adopted) own(d, false);
   for (const auto& d : shared) own(d, false);
+  for (const auto& r : taken)  // built from the package now, and still one you had: it stays when the package goes
+    for (auto& row : s.addons)
+      if (same_addon(row, r["kind"].value_or(std::string()), r["name"].value_or(std::string()))) row.insert_or_assign("yours", true);
   for (const auto& x : pending) {
     // another package waits for it too: one waiting record, both on it
     if (auto it = std::ranges::find_if(s.addons, [&](const toml::table& r) { return same_addon(r, x["kind"].get<std::string>(), x["name"].get<std::string>()); });
@@ -8441,6 +8486,7 @@ int remove_package(Args& a, const std::string& name, bool check_dependents) {
       if ((*rec)["yours"].value_or(false)) {  // you added it before the package did: it stays, yours again
         set_owners(*rec, {});
         rec->erase("yours");
+        if (check_dependents) rec->erase("over");  // the package goes for good, not to be installed again
         save_all(now);
         continue;
       }
@@ -9017,6 +9063,7 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   };
   journal("removing");
   in_update = true;
+  const TakingOver taking(taken_over(name));
   remove_package(a, name, false);
   journal("installing");
   try {
@@ -9025,6 +9072,7 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   } catch (const std::exception& e) {
     std::string why = e.what();
     while (!why.empty() && std::isspace(static_cast<unsigned char>(why.back()))) why.pop_back();
+    g_take_over = {};
     try {
       restore_package(a, name, was, source, commit);
       State now = load_all();  // back as it was: the app's, or yours, as before
@@ -9326,6 +9374,20 @@ std::vector<RunningUpdate> running_updates() {
   return out;
 }
 
+// What `package` took over from you that an app builds (TakeOver), but what you added again over the package's.
+TakeOver taken_over(const std::string& package) {
+  TakeOver out{package, {}};
+  const auto kinds = declared_kinds();
+  for (const auto& r : load_state()) {
+    if (!r["yours"].value_or(false) || r["over"].value_or(false) || owners_of(r) != std::vector<std::string>{package}) continue;
+    const std::string kind = r["kind"].value_or(std::string());
+    if (std::ranges::count_if(kinds, [&](const KindHandler& k) { return k.kind == kind; }) != 1) continue;
+    if (const KindHandler& h = the_handler(kinds, kind); h.via.empty() && h.runtime.empty() && !h.cli.empty())
+      out.addons.insert(kind + "/" + r["name"].value_or(std::string()));
+  }
+  return out;
+}
+
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
 // the old one back). `fix` false only reports them, as `package doctor` does.
 json heal_updates(Args& a, bool fix) {
@@ -9423,7 +9485,7 @@ void fetch_ahead(const PackageManifest& next, const json& plan, const std::strin
     const Addon& x = next.addons[i];
     const json& step = plan["addons"][i];
     const std::string state = step["state"].get<std::string>();
-    const bool kept = std::ranges::any_of(rows, [&](const toml::table& r) {
+    const bool kept = !g_take_over.has(next.name, x.kind, x.name) && std::ranges::any_of(rows, [&](const toml::table& r) {
       return same_addon(r, x.kind, x.name) && (!owned_by(r, name) || owners_of(r).size() > 1 || r["yours"].value_or(false));
     });
     if (state != "replace" && (kept || (state != "install" && state != "share" && state != "adopt"))) continue;
@@ -9534,6 +9596,7 @@ int package_update(Args& a) {
       if (const auto* d = r["dependencies"].as_table(); d && d->contains(name))
         if (const std::string range = (*d)[name].value_or(std::string()); !fits(next->version, range))
           throw say("paperboat.msg.update-doesnt-fit", {{"needer", r["name"].value_or(std::string())}, {"package", name}, {"range", range}, {"next", next->version}, {"version", version}}, 2);
+    const TakingOver taking(taken_over(name));
     const json plan = package_plan(*next, "paperboat package update " + name);
     if (a.has("--dry-run")) {
       done.push_back({{"name", name}, {"from", version}, {"to", next->version}, {"plan", plan}});
@@ -9593,6 +9656,7 @@ int package_update(Args& a) {
       StdoutToStderr quiet;
       package_install(sub);
     } catch (const std::exception& e) {
+      g_take_over = {};  // the version you had comes back with yours as it was
       try {
         restore_package(a, name, version, source, commit);
       } catch (const std::exception& b) {

@@ -4608,6 +4608,58 @@ TEST_CASE("package install: an add-on that fails rolls back the ones before it",
   remove_app("demo");
 }
 
+// A toolkit you added by hand that a package then took over was never built again: `package update` said it had updated,
+// and what you had added stayed
+TEST_CASE("package update builds its own over an app's add-on it took over from you", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit"), broken = kHome / "break-once";
+  {  // an install that fails once, when asked to
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    const auto at = script.find('\n', script.find("echo ")) + 1;
+    std::ofstream(bin) << script.substr(0, at) << "[ \"$2\" = install ] && [ -e '" << broken.string() << "' ] && rm '" << broken.string() << "' && exit 3\n"
+                       << script.substr(at);
+  }
+  const fs::path mine = kHome / "mine" / "kit-a";
+  fs::create_directories(mine);
+  std::ofstream(mine / "kit.toml") << "name = \"kit-a\"\n";
+  REQUIRE(cli({"addon", "add", "demo-kit", mine.string()}).ok());
+  const fs::path dir = package_folder("taker", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("kit-a")["owner"] == "taker");
+  const auto release = [&](const std::string& version) {
+    std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"taker\"\nversion = \"" << version << "\"\n"
+                                                  << kKit;
+  };
+  const std::string its = "kit install kit-a --path " + (dir / "kits" / "kit-a").string(), yours = "kit install kit-a --path " + mine.string();
+  release("1.1.0");
+  const auto dry = json::parse(cli({"package", "update", "taker", "--dry-run", "--json"}).stdout_text);
+  CHECK(dry[0]["plan"]["addons"][0]["state"] == "install");
+
+  // the package's can't be built: yours is built again, and the version you had is back
+  std::ofstream(broken) << "";
+  fs::remove(log);
+  auto r = cli({"package", "update", "taker"});
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("your demo-kit kit-a put back"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("updated taker"));
+  CHECK_THAT(slurp(log), ContainsSubstring(its));
+  CHECK_THAT(slurp(log), ContainsSubstring(yours));
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(record("kit-a")["owner"] == "taker");
+
+  fs::remove(log);
+  r = cli({"package", "update", "taker"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated taker 1.0.0 → 1.1.0\n  demo-kit kit-a (the package's, in place of the one you added)"));
+  CHECK_THAT(slurp(log), ContainsSubstring(its));
+  CHECK_THAT(slurp(log), !ContainsSubstring(yours));
+  REQUIRE(cli({"package", "remove", "taker"}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");  // one you had: it stays when the package goes
+  remove_app("demo");
+}
+
 TEST_CASE("package install: a loose add-on it lists is adopted, not installed again", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("adopter", kKit);
