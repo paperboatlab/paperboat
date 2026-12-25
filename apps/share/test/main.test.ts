@@ -428,6 +428,31 @@ test('the apps on this computer find the share while it runs, and a hub is share
   assert.equal(existsSync(found!.socket), false);
 });
 
+test('of two shares of a hub started at once, one starts and the other says why not', async t => {
+  const apps = installed('new', {});
+  const env: NodeJS.ProcessEnv = {...process.env, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, PAPERBOAT_SHARE_PORT: '0'};
+  delete env.PAPERBOAT_BIN;
+  const both = [0, 1].map(() => spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root], {env}));
+  const ended = both.map(child => once(child, 'close'));
+  t.after(async () => {
+    for (const child of both) child.kill();
+    await Promise.all(ended);
+    apps.remove();
+  });
+  const said = await Promise.all(
+    both.map(
+      (child, i) =>
+        new Promise<string>(done => {
+          let text = '';
+          for (const stream of [child.stdout, child.stderr])
+            stream.on('data', d => (text += d).includes('Developer code') && done('started'));
+          void ended[i].then(() => done(text));
+        }),
+    ),
+  );
+  assert.deepEqual(said.sort(), ['paperboat share: This hub is shared already. Stop that share first.\n', 'started']);
+});
+
 test('a hub is shared also where the socket cannot be made', async t => {
   const s = await share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'});
   assert.match(s.err, /^Your own windows don't join the live editing: /);
