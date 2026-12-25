@@ -19,7 +19,8 @@ pretend() {
     mkdir -p "$d/$r"; echo '[]' > "$d/$r/releases"
   done
   for a in "$@"; do
-    printf '[{"tag_name":"v%s","html_url":"https://example.org/v%s","assets":[]}]\n' "${a#*=}" "${a#*=}" > "$d/${a%=*}/releases"
+    n=${a%=*} v=${a#*=}
+    printf '[{"tag_name":"v%s","html_url":"https://github.com/paperboatlab/%s/releases/tag/v%s","assets":[{"name":"%s-%s.tar.gz","browser_download_url":"file:///nothing","size":1}]}]\n' "$v" "$n" "$v" "$n" "$v" > "$d/$n/releases"
   done
 }
 
@@ -79,3 +80,9 @@ remote_hub() {
   nohup node "$SHOTS_DIR/hub-server.mjs" "$PAPERBOAT_HOME" >/dev/null 2>&1 &
 }
 hub_server_stop() { pkill -f "hub-server.mjs $PAPERBOAT_HOME" || true; }
+
+# The folder of "Getting started" in the home, with its one script
+pendulum() {
+  rm -rf "$HOME/pendulum"; mkdir -p "$HOME/pendulum"
+  cp "$SHOTS_DIR"/pendulum/* "$HOME/pendulum/"
+}

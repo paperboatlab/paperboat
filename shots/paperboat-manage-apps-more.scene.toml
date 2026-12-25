@@ -1,0 +1,19 @@
+# paperboat-manage-apps-more: take it with shots/take.sh paperboat-manage-apps-more
+version = 1
+app = "paperboat"
+name = "paperboat-manage-apps-more"
+
+[shots.crop]
+on = [{ css = ".app-julix" }, { css = "[role=menu]" }]
+pad = 12
+
+[open]
+launch = "launcher"
+folder = "sets/julix-open/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { label = "More", in = { css = ".app-julix" } }
+
+[[step]]
+sleep = 1
