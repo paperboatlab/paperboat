@@ -2,14 +2,11 @@
 version = 1
 app = "simplicial"
 name = "paperboat-controller-in-julix-variable"
+# a low window: the flow sits higher, with little empty canvas over it
+size = [1280, 720]
 
 [shots]
 query = "?open={folder}/speed.psf"
-
-# the flow from the Sum to the right, with the Variables card
-[shots.crop]
-on = [{ label = "Sum" }, { label = "From Julix" }, { text = "kt" }, { text = "Variable" }]
-pad = 18
 
 [open]
 launch = "simplicial"
