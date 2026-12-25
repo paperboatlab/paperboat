@@ -233,7 +233,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
   const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, true);
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
-  const {socket, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir, live: {malachite: ['md']}, ...door});
+  const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
+  open({live: {malachite: ['md']}, ...door});
   t.after(close);
   assert.equal((await findShare(dir, dir))?.hub, 'a');
   type Answer = {status?: number; text: string};
