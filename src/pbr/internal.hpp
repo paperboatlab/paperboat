@@ -21,6 +21,9 @@ std::string now_utc();        // the time as a manifest holds it, to the second 
 std::string spelt_time(std::string_view s);
 void make_doubles(Value& manifest);  // the results kind's numbers as doubles, however a caller gave them (results.cpp)
 
+// `s` for a URL or a header: every byte but a letter, a digit, - . _ and ~ as %XX (client.cpp).
+std::string percent(std::string_view s);
+
 // ---- the edit marks a writer leaves (container.md 2.8, 5.7; edit.cpp) ----
 
 // ---- a container written again (writer.cpp) ----

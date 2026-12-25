@@ -55,7 +55,7 @@ configure_file(kinds.cpp.in "${CMAKE_CURRENT_BINARY_DIR}/kinds_registry.cpp" @ON
 
 # Its headers, include/paperboat/pbr/, copied to the build so a project that builds it sees them and no other of
 # paperboat's.
-foreach(header pbr.hpp results.hpp convert.hpp)
+foreach(header pbr.hpp results.hpp convert.hpp client.hpp relay.hpp)
   configure_file("${_pbr_root}/include/paperboat/pbr/${header}" "${CMAKE_CURRENT_BINARY_DIR}/include/paperboat/pbr/${header}"
     COPYONLY)
 endforeach()
@@ -64,6 +64,7 @@ if(NOT DEFINED PAPERBOAT_LIB_TYPE)
   set(PAPERBOAT_LIB_TYPE STATIC)
 endif()
 add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
+  client.cpp
   container.cpp
   convert.cpp
   dsres.cpp
@@ -72,6 +73,7 @@ add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
   manifest.cpp
   numbers.cpp
   ops.cpp
+  relay.cpp
   results.cpp
   secrets.cpp
   sha256.cpp
