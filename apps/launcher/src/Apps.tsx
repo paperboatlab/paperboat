@@ -22,6 +22,7 @@ import type {Act, Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {bridge} from './bridge.ts';
 import {HELP, jobFailed, toast} from './docs.ts';
+import {jobStep, type Step} from './jobStep.ts';
 import {appIcon} from './Packages.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {noteRows} from './releasePage.ts';
@@ -158,7 +159,12 @@ export function Apps({
     const p: PackageStatusItem | undefined = packages?.packages.find(x => x.name === a.package);
     return packageMore(a, p?.addons ?? index.find(x => x.name === a.package && x.index === a.index)?.addons, p?.source);
   };
-  const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
+  // what a card's pill says while a command works on its app: the step, and the CLI's whole line under the pointer
+  const working = (app: string) => {
+    const job = jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
+    const line = job?.output.findLast(l => l.trim());
+    return job && {...jobStep(job.line, line), title: line};
+  };
 
   async function again(s: Session) {
     if (scope.kind === 'remote') {
@@ -197,7 +203,7 @@ export function Apps({
                   picked={want?.app === a.name}
                   onPackage={onPackage}
                   session={sessions.find(s => s.app === a.name && !s.run)}
-                  job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
+                  job={working(a.name)}
                   onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)}
                   onFrom={() => void from(a)}
                   onOpen={() => void openApp(a, {client, scope, localHubMissing, show})}
@@ -377,7 +383,7 @@ function AppCard({
   runtimes?: Runtime[];
   order?: string[];
   session?: Session;
-  job?: string;
+  job?: Step & {title?: string};
   picked?: boolean;
   onPackage: (name: string) => void;
   onInstall: () => void;
@@ -421,7 +427,7 @@ function AppCard({
         <AppMark app={a.name} icon={appIcon(a)} size={56} idle={!session} label={a.label} />
         {/* an installed app at rest says nothing: its keys do */}
         {job ? (
-          <Pill state="working" label={job} />
+          <Pill state="working" {...job} />
         ) : session ? (
           <Pill state="live" label="running" />
         ) : (
