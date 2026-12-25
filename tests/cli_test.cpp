@@ -12882,8 +12882,14 @@ std::map<std::string, std::string> all_installed() {
 struct HalfWay {
   fs::path data;
   std::vector<std::pair<std::string, std::string>> env = web();
-  explicit HalfWay(bool versioned) {
+  static void clear() {  // a package's examples are read-only
+    std::error_code ec;
+    for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
+      if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
     fs::remove_all(kHome);
+  }
+  explicit HalfWay(bool versioned) {
+    clear();
     data = no_apps();
     env.insert(env.end(), kNative.begin(), kNative.end());
     handler_app("demo-kit");
@@ -12922,7 +12928,7 @@ struct HalfWay {
   }
   ~HalfWay() {
     cli({"daemon", "stop"});
-    fs::remove_all(kHome);
+    clear();
   }
   ProcessResult run(std::vector<std::string> args, const std::string& die = "") const {
     auto e = env;
