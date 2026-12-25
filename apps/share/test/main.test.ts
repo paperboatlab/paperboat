@@ -12,6 +12,8 @@ import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {fileURLToPath} from 'node:url';
 
+import {findShare} from '@paperboatlab/collab/share';
+
 const listen = (status: number) =>
   `const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 require('node:http').createServer((q, r) => r.writeHead(${status}).end()).listen(port, '127.0.0.1');`;
@@ -49,7 +51,7 @@ type More = {articula?: number; example?: boolean};
 // 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
 type Julix = 'leaves' | 'new' | 'old';
 function installed(julix: Julix, more: More) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'share-main-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'share-')));
   const remove = () => rmSync(dir, {recursive: true, force: true});
   const home = join(dir, 'home'),
     root = join(dir, 'hub'),
@@ -99,7 +101,7 @@ export async function mountShared(root: string, grant: unknown) {
 `,
   );
   const said = (file: string) => (existsSync(join(seen, file)) ? readFileSync(join(seen, file), 'utf8') : undefined);
-  return {home, root, said, remove};
+  return {home, root, run: join(dir, 'run'), said, remove};
 }
 
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
@@ -113,7 +115,13 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
   const clean = {...process.env};
   for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_BIN']) delete clean[name];
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, ...args], {
-    env: {...clean, ...(typeof env === 'function' ? await env() : env), PAPERBOAT_HOME: apps.home, PAPERBOAT_SHARE_PORT: String(port)},
+    env: {
+      ...clean,
+      PAPERBOAT_RUNTIME_DIR: apps.run,
+      ...(typeof env === 'function' ? await env() : env),
+      PAPERBOAT_HOME: apps.home,
+      PAPERBOAT_SHARE_PORT: String(port),
+    },
   });
   const ended = once(child, 'exit');
   t.after(async () => {
@@ -137,7 +145,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     return (await ended)[0] as number | null;
   };
   const given = {grant: apps.said('grant'), cells: apps.said('cells'), engine: apps.said('engine')};
-  return {out, err, ...given, home: apps.home, origin, root: apps.root, said: apps.said, stop};
+  return {out, err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop};
 }
 
 /** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
@@ -401,4 +409,27 @@ test('a read-only example is not shared in Articula', async t => {
   assert.equal(s.said('articula'), undefined);
   const cookie = await signIn(s.origin, 'Ada');
   assert.equal((await fetch(s.origin + '/h/h_test/articula/', {headers: {cookie}})).status, 404);
+});
+
+test('the apps on this computer find the share while it runs, and a hub is shared once', async t => {
+  const s = await share(t, [], {}, 'leaves', {articula: 401});
+  const live = {malachite: ['md'], simplicial: ['psf'], articula: ['mo'], julix: ['*']};
+  const found = await findShare(s.run, s.root);
+  assert.deepEqual({...found, socket: ''}, {version: 1, hub: 'h_test', root: s.root, live, socket: ''});
+  const again = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), s.root], {
+    env: {...process.env, PAPERBOAT_HOME: s.home, PAPERBOAT_RUNTIME_DIR: s.run, PAPERBOAT_SHARE_PORT: '1'},
+  });
+  let said = '';
+  again.stderr.on('data', d => (said += d));
+  assert.equal((await once(again, 'close'))[0], 1);
+  assert.equal(said, 'paperboat share: This hub is shared already. Stop that share first.\n');
+  assert.equal(await s.stop(), 0);
+  assert.equal(await findShare(s.run, s.root), undefined);
+  assert.equal(existsSync(found!.socket), false);
+});
+
+test('a hub is shared also where the socket cannot be made', async t => {
+  const s = await share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'});
+  assert.match(s.err, /^Your own windows don't join the live editing: /);
+  await signIn(s.origin, 'Ada');
 });
