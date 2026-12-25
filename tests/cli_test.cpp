@@ -435,8 +435,8 @@ TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]
   CHECK(share.of("paperboat/shared/hubs.json") == before);
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
-#endif
 
+// Linux's: a Mac has no /run/user
 TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   const ShareStandIn share;
   share.flag("no-systemd");
@@ -449,6 +449,7 @@ TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   REQUIRE(r.exit_code == 0);
   CHECK(share.of("socket") == (mine / "paperboat" / "share.sock").string());
 }
+#endif
 
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
   const ShareStandIn share;
