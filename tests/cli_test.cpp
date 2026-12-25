@@ -5836,8 +5836,13 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   fs::create_directories(dir / "runs" / ".live.pbr.writing" / "parts");
   std::ofstream(dir / "runs" / ".live.pbr.writing" / "parts" / "1") << "half";
   std::ofstream(dir / ".odd [1]*.csv.writing") << "half";
+  std::ofstream(dir / "runs" / ".live.pbr.zipping") << "half";
+  fs::create_directories(dir / "runs" / ".live.pbr.rewriting-0123abcd");
+  std::ofstream(dir / "runs" / ".live.pbr.rewriting-0123abcd" / "part") << "half";
+  std::ofstream(dir / "runs" / ".live.pbr.rewriting-0123abcd.zipping") << "half";
   fs::create_directories(dir / ".notes");
-  for (const char* mine : {"runs/mine.writing", ".notes/mine.writing", ".writing", "runs/live.pbr"}) std::ofstream(dir / mine) << "whole";
+  for (const char* mine : {"runs/mine.writing", ".notes/mine.writing", ".writing", "runs/live.pbr", "runs/mine.zipping", ".zipping", ".notes/.how.rewriting-notes"})
+    std::ofstream(dir / mine) << "whole";
   auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -5849,7 +5854,8 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   CHECK_THAT(list.stdout_text, !ContainsSubstring("._"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring(".live.pbr"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring("odd"));
-  for (const char* mine : {"./runs/mine.writing\n", "./.notes/mine.writing\n", "./.writing\n", "./runs/live.pbr\n"}) CHECK_THAT(list.stdout_text, ContainsSubstring(mine));
+  for (const char* mine : {"./runs/mine.writing\n", "./.notes/mine.writing\n", "./.writing\n", "./runs/live.pbr\n", "./runs/mine.zipping\n", "./.zipping\n", "./.notes/.how.rewriting-notes\n"})
+    CHECK_THAT(list.stdout_text, ContainsSubstring(mine));
   // every header: owner and group 0 and no names, so a package says nothing of who packed it
   const std::string who =
       "import sys, tarfile\n"
