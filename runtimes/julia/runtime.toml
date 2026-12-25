@@ -141,15 +141,39 @@ add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{n
 end; '''
 remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
 list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println("PKG ", p.name, " ", something(p.version, "")); p.is_tracking_path && println("FROM ", p.name, " folder ", p.source); p.is_tracking_repo && println("FROM ", p.name, " git ", something(p.git_source, "")); end'''
-# for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps
-user_start     = '''import Pkg; Pkg.activate("paperboat"; shared=true, io=devnull); '''
-# the RFC's check (§7): the adds first on a scratch copy of @paperboat, where Pkg resolves them with what it has; a
-# conflict fails there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched. The copy sits beside
-# @paperboat (environments/jl_…, made if it isn't there yet, removed when Julia exits), so a made package's relative path resolves (paperboat#402).
-# A check killed before Julia's exit leaves its copy: the next one removes every jl_… there first. A check (and an add's
-# --dry-run) holds the packages write lock, so none of them is another's live copy (paperboat#410)
-user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; let s = dirname(Base.active_project()), e = mkpath(dirname(s)); for x in readdir(e); startswith(x, "jl_") && length(x) == 9 && rm(joinpath(e, x); force=true, recursive=true); end; t = mktempdir(e); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end; Pkg.activate(t; io=devnull); end; '''
+# for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps.
+# pb_half: the packages that are in its Project.toml only, half in: Pkg writes that file, then the Manifest. Said first,
+# as HALF lines.
+# pb_copy: a scratch copy of @paperboat without those, made active. It sits beside @paperboat (environments/jl_…, made if
+# it isn't there yet, removed when Julia exits), so a made package's relative path resolves (paperboat#402). One killed
+# before Julia's exit leaves its copy: the next removes every jl_… there first. Whoever makes one holds the packages
+# write lock, so none of them is another's live copy (paperboat#410)
+user_start     = '''import Pkg, TOML; Pkg.activate("paperboat"; shared=true, io=devnull); 
+function pb_half(d); p, m = joinpath(d, "Project.toml"), joinpath(d, "Manifest.toml"); isfile(p) || return String[]
+  have = isfile(m) ? TOML.parsefile(m) : Dict{String,Any}(); have = get(have, "deps", have)
+  sort!([n for n in keys(get(TOML.parsefile(p), "deps", Dict{String,Any}())) if !haskey(have, n)]); end
+function pb_copy(); s = dirname(Base.active_project()); e = mkpath(dirname(s))
+  for x in readdir(e); startswith(x, "jl_") && length(x) == 9 && rm(joinpath(e, x); force=true, recursive=true); end
+  t = mktempdir(e); for f in ("Project.toml", "Manifest.toml"); isfile(joinpath(s, f)) && cp(joinpath(s, f), joinpath(t, f)); end
+  half = pb_half(t)
+  if !isempty(half)
+    p = TOML.parsefile(joinpath(t, "Project.toml")); foreach(n -> foreach(k -> haskey(p, k) && delete!(p[k], n), ("deps", "compat")), half)
+    open(io -> TOML.print(io, p; sorted=true), joinpath(t, "Project.toml"), "w")
+  end
+  Pkg.activate(t; io=devnull); s; end
+foreach(n -> println("HALF ", n), pb_half(dirname(Base.active_project()))); '''
+# the RFC's check (§7): the adds first on such a copy, where Pkg resolves them with what @paperboat has; a conflict fails
+# there (Pkg's "Unsatisfiable requirements …") and @paperboat is never touched
+user_check     = '''try; ENV["JULIA_PKG_PRECOMPILE_AUTO"] = "0"; pb_copy(); '''
 user_check_end = '''catch e; for l in split(sprint(showerror, e), '\n'); println("CONFLICT ", l); end; exit(3); end'''
+# a change too is made on such a copy, and swapped in once Pkg is done with it, precompiling included: whenever it is
+# killed, @paperboat is the one before it or the one after. Two files, each renamed over the old one: with something
+# added the Manifest goes first, with something only taken out the Project.toml, so that in between every package in
+# the Project.toml is in the Manifest
+user_change     = '''pb_env = pb_copy(); '''
+user_change_end = '''let t = dirname(Base.active_project()), s = mkpath(pb_env), names = d -> isfile(joinpath(d, "Project.toml")) ? keys(get(TOML.parsefile(joinpath(d, "Project.toml")), "deps", Dict{String,Any}())) : String[]
+  for f in (issubset(names(t), names(s)) ? ("Project.toml", "Manifest.toml") : ("Manifest.toml", "Project.toml")); isfile(joinpath(t, f)) && Base.Filesystem.rename(joinpath(t, f), joinpath(s, f)); end
+end; Pkg.activate("paperboat"; shared=true, io=devnull); '''
 
 [native]
 requires = "julia"

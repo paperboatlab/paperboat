@@ -59,7 +59,8 @@ struct Packages {
   // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), add_url_rev (a URL at a
   // commit, {version}: a package's git source, pb#260), remove, remove_version.
   // The user scope (pb#257): user_start, and user_<part> for any part it does differently. user_check: what switches a
-  // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7)
+  // user-scope script to a scratch copy, where the adds run first (the RFC's check, §7). user_change and user_change_end:
+  // around each add and remove for the user, so that one killed half way changes nothing (Julia: on a copy, swapped in)
   std::map<std::string, std::string> scripts;
   // the file name endings `paperboat package make` turns into this kind's add-ons ([".jl"], paperboat#259); a runtime
   // that takes files installs them too: add_path, from a user-scope lease's read-only source folder ($PAPERBOAT_SOURCE)
@@ -154,7 +155,8 @@ struct Manifest {
 // What `paperboat package <op>` (add, remove, list) runs for `name` (a URL when `url`; a folder's files when `path`,
 // add_path with {name} and {version}: the lease's source folder, paperboat#259) and the policy it needs:
 // the network for an add only, the project writable for add and remove where writes_project. `user`: in the user scope
-// (pb#257), user_start then each part's user_ form where there is one; no project is written.
+// (pb#257), user_start then each part's user_ form where there is one, a change between user_change and user_change_end;
+// no project is written. "mend": those two alone, which takes out what a killed change of an older Paperboat left half in.
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
                                                                     const std::string& version, bool url, bool user = false,
                                                                     bool path = false);

@@ -1164,6 +1164,31 @@
       "title": "index {index} rewrote {package} {version} since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one"
     },
     {
+      "id": "paperboat.msg.install-cut-short",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short: the next command that changes packages takes back what it had put in"
+    },
+    {
+      "id": "paperboat.msg.install-taken-back",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short: what it had put in is taken out again"
+    },
+    {
+      "id": "paperboat.msg.install-not-taken-back",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short, and not all of what it had put in could be taken out:{why}"
+    },
+    {
+      "id": "paperboat.msg.half-package",
+      "kind": "message",
+      "title": "{package} is half in among {runtime}'s packages: a change that was cut short left it so"
+    },
+    {
+      "id": "paperboat.msg.half-package-out",
+      "kind": "message",
+      "title": "{package} was half in among {runtime}'s packages, from a change that was cut short: it is taken out"
+    },
+    {
       "id": "paperboat.msg.install-undone",
       "kind": "message",
       "title": "{error}\n{undone}, installed for it, removed again"
@@ -1457,6 +1482,11 @@
       "id": "paperboat.msg.component-offer-name",
       "kind": "message",
       "title": "'{source}' isn't an app package's name for a package offer"
+    },
+    {
+      "id": "paperboat.msg.component-offer-stopped",
+      "kind": "message",
+      "title": "{kind} {name} is in package {package} {version}, which can't be installed on this computer yet:{why}"
     },
     {
       "id": "paperboat.msg.component-offer-none",
