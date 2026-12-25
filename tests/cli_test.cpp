@@ -5546,6 +5546,12 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
   fs::remove_all(out);
   std::ofstream(dir / "kits" / "kit-a" / "._kit.toml") << "as a Mac leaves one on a drive without extended attributes";
+  // what a write in progress, or one that stopped, has beside its file; and files that are only named like it
+  fs::create_directories(dir / "runs" / ".live.pbr.writing" / "parts");
+  std::ofstream(dir / "runs" / ".live.pbr.writing" / "parts" / "1") << "half";
+  std::ofstream(dir / ".odd [1]*.csv.writing") << "half";
+  fs::create_directories(dir / ".notes");
+  for (const char* mine : {"runs/mine.writing", ".notes/mine.writing", ".writing", "runs/live.pbr"}) std::ofstream(dir / mine) << "whole";
   auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -5555,6 +5561,9 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring("._"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring(".live.pbr"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring("odd"));
+  for (const char* mine : {"./runs/mine.writing\n", "./.notes/mine.writing\n", "./.writing\n", "./runs/live.pbr\n"}) CHECK_THAT(list.stdout_text, ContainsSubstring(mine));
   // every header: owner and group 0 and no names, so a package says nothing of who packed it
   const std::string who =
       "import sys, tarfile\n"

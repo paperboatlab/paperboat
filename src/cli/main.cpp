@@ -6701,7 +6701,21 @@ int package_pack(Args& a) {
   else
     tar.insert(tar.end(), {"--owner=0", "--group=0", "--numeric-owner"});
   // ._*: the same attributes as files, where a Mac wrote them on a drive that holds none
-  tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "--exclude=._*", "-C", dir.string(), "."});
+  tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "--exclude=._*"});
+  // .<name>.writing: a file while it is written, or what a crash left of it. Each by its path: a tar's * matches a / too,
+  // so .*.writing would leave out ./runs/mine.writing as well
+  for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    const std::string name = it->path().filename().string();
+    if (!name.starts_with('.') || !name.ends_with(".writing") || name.size() <= std::string_view("..writing").size()) continue;
+    std::string member;  // as tar reads a pattern
+    for (const char ch : it->path().lexically_relative(dir).generic_string()) {
+      if (std::string_view("*?[]\\").find(ch) != std::string_view::npos) member += '\\';
+      member += ch;
+    }
+    tar.push_back("--exclude=./" + member);
+    it.disable_recursion_pending();
+  }
+  tar.insert(tar.end(), {"-C", dir.string(), "."});
   const auto r = ProcessRunner::run_sync(tar, {}, {}, std::chrono::minutes(5));
   if (!r.ok()) {
     fs::remove(tmp, ec);
