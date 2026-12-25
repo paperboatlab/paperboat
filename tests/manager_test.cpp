@@ -1209,7 +1209,9 @@ TEST_CASE("prune removes a volume's venv-linux with it, and one whose volume is 
 }
 
 TEST_CASE("packages added natively that the container lacks are named once; nothing is installed", "[manager]") {
-  MacRig mac(false, true, python_like());
+  Manifest python = python_like();
+  python.packages.emplace().kind = "python-package";  // as in Python's own manifest: what an add is called with
+  MacRig mac(false, true, python);
   auto user = mac.req("exec", "python");  // what makes the volumes
   user.scope = "user";
   const fs::path volume = mac.manager->acquire(user, 1)["deps"].get<std::string>();
