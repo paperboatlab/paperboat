@@ -175,6 +175,8 @@ test.beforeAll(async () => {
                 row('app:simplicial', {}),
                 row('runtime:julia', {}),
                 row('package:srvpkg', {package: 'srvpkg'}),
+                row('app:julix', {label: 'Julix', installed: false}), // Paperboat has it, the server doesn't share it
+                row('package:tank-tools', {label: 'Tank tools', package: 'tank-tools', installed: false}),
               ];
             }
             if (key === 'app list') {
@@ -786,6 +788,24 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
   await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
+
+  // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
+  await page.keyboard.press('ControlOrMeta+k');
+  const found = page.locator('.search-row');
+  await page.locator('.search input').fill('malachite');
+  await expect(found.first()).toContainText('app:malachite');
+  await expect(page.locator('.search-help')).not.toContainText('install');
+  for (const other of ['julix', 'tank tools', 'demo', 'userkit']) {
+    await page.locator('.search input').fill(other);
+    await expect(page.locator('.search-group').getByText('Not installed', {exact: true})).toHaveCount(0);
+    await expect(found.filter({hasText: new RegExp(`^${other}`, 'i')}), other).toHaveCount(0);
+  }
+  await page.locator('.search input').fill('malachite');
+  const fromSearch = app.waitForEvent('window');
+  await found.first().click();
+  const searched = await fromSearch;
+  await expect(searched).toHaveTitle('Malachite remote');
+  await searched.close();
 
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');

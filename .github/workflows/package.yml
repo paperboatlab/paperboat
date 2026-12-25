@@ -370,7 +370,7 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build  # a warning of Apple clang's in paperboat's code is an error (PAPERBOAT_WERROR, pb#553)
       - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests && ./build/tests/paperboat_pbr_service_tests
-      - run: ./build/tests/paperboat_files_tests && ./build/tests/paperboat_pbr_tests
+      - run: ./build/tests/paperboat_files_tests && ./build/tests/paperboat_pbr_tests && ./build/tests/paperboat_trash_tests
       # a sandbox on macOS has no podman (#418): a podman case says it is skipped there, and why; never a pass (Catch2's 4: all skipped)
       - name: the container tests' podman cases are skipped on macOS, saying so
         run: |

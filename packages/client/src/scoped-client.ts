@@ -148,6 +148,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
                 }))
               : r,
           );
+        if (key === 'list ') return remoteJson('/list', {}, signal).then(r => (r as {rows?: unknown[]}).rows ?? []);
         if (key === 'app list') return remoteJson('/apps', {}, signal).then(r => (r as {apps?: unknown[]}).apps ?? r);
         if (key === 'session list') return remoteJson('/apps', {}, signal).then(r => (r as {sessions?: unknown[]}).sessions ?? []);
         if (key === 'runtime list') return remoteJson('/runtimes', {}, signal).then(r => (r as {catalog?: unknown}).catalog ?? r);
