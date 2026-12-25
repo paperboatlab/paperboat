@@ -1,6 +1,7 @@
 // drive.mjs <address> <step>…: a few steps in an app, in a browser with no window, before the Launcher is pictured.
 // Steps: open:<file name> (click it in Files), press:<key>, done (until every run has ended), running (until one runs),
-// wait:<seconds>
+// wait:<seconds>, shot:<name> (the window, light and dark, as base64 text in <name>-light.b64 and <name>-dark.b64)
+import {writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 
 const {chromium} = createRequire(`${process.env.PBD_ENV}/shots/package.json`)('playwright-core');
@@ -21,6 +22,12 @@ for (const step of steps) {
       return r.length > 0 && r.every(x => x.state === 'done' || x.state === 'failed');
     });
   else if (kind === 'running') await runs(async () => (await (await fetch('/api/runs')).json()).some(x => x.state === 'running'));
+  else if (kind === 'shot')
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({colorScheme});
+      await page.waitForTimeout(2000);
+      writeFileSync(`${value}-${colorScheme}.b64`, (await page.screenshot()).toString('base64'));
+    }
   else if (kind === 'wait') await page.waitForTimeout(Number(value) * 1000);
 }
 await browser.close();

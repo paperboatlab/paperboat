@@ -1,0 +1,105 @@
+# paperboat-screenshot-annotate-window: take it with shots/take.sh paperboat-screenshot-annotate-window
+version = 1
+app = "julix"
+name = "paperboat-screenshot-annotate-window"
+
+[open]
+launch = "julix"
+folder = "sets/annotate/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 4
+
+# the capture gets the window that the setup photographed
+[[step]]
+eval = "(async () => { const t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; const r = await (await fetch('/api/file?path=.window-' + t + '.b64')).text(); let b64 = r; try { const j = JSON.parse(r); b64 = j.content ?? j.text } catch {} const img = new Image(); img.src = 'data:image/png;base64,' + b64.trim(); await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); navigator.mediaDevices.getDisplayMedia = async () => { const s = c.captureStream(30); s.getVideoTracks()[0].getCaptureHandle = undefined; g.drawImage(img, 0, 0); const id = setInterval(() => g.drawImage(img, 0, 0), 30); setTimeout(() => clearInterval(id), 10000); return s } })()"
+
+[[step]]
+click = { text = "View", nth = 1 }
+
+[[step]]
+click = { text = "Screenshot and annotate…" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 8
+
+# two letters: on the key that runs the script, and on the figure
+[[step]]
+press = "l"
+
+[[step]]
+eval = "(async () => { const w = () => new Promise(r => setTimeout(r, 500)); Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}; PointerEvent.prototype.getCoalescedEvents = function () { return [this] }; const P = (x, y) => [128 + 0.62 * x, 197 + 0.62 * y]; const ev = (type, [x, y], el) => el.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1})); const draw = async (a, b = a) => { const el = document.elementFromPoint(...P(...a)); ev('pointerdown', P(...a), el); await w(); for (let i = 1; i <= 8; i++) { ev('pointermove', P(a[0] + (b[0] - a[0]) * i / 8, a[1] + (b[1] - a[1]) * i / 8), el); await new Promise(r => setTimeout(r, 60)) } await w(); ev('pointerup', P(...b), el); await w() }; await draw([590, 880]); await draw([1070, 420]) })()"
+
+# a few words beside the peak of the curve
+[[step]]
+press = "t"
+
+[[step]]
+eval = "(async () => { const w = () => new Promise(r => setTimeout(r, 500)); Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}; PointerEvent.prototype.getCoalescedEvents = function () { return [this] }; const P = (x, y) => [128 + 0.62 * x, 197 + 0.62 * y]; const ev = (type, [x, y], el) => el.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1})); const draw = async (a, b = a) => { const el = document.elementFromPoint(...P(...a)); ev('pointerdown', P(...a), el); await w(); for (let i = 1; i <= 8; i++) { ev('pointermove', P(a[0] + (b[0] - a[0]) * i / 8, a[1] + (b[1] - a[1]) * i / 8), el); await new Promise(r => setTimeout(r, 60)) } await w(); ev('pointerup', P(...b), el); await w() }; await draw([955, 215]) })()"
+
+[[step]]
+eval = "{ const i = [...document.querySelectorAll('input, textarea')].find(e => e.value === 'Callout'); i.focus(); i.select() }"
+
+[[step]]
+type = "goes 9 % over"
+
+[[step]]
+press = "Enter"
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[step]]
+press = "v"
+
+[[step]]
+sleep = 3
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "Select V" }
+place = "top"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Marks" }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "Retake" }
+place = "top"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Copy Ctrl C" }
+place = "top"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "Save… Ctrl S" }
+place = "top"

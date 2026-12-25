@@ -19,13 +19,9 @@ Choose {menu}`View > Screenshot and annotate…`, or the same command after {kbd
 
 The picture opens in a window of its own.
 
-> [!note] Picture: paperboat-screenshot-annotate-window
-> **Shows:** the annotate window with a few marks.
-> **State:** the hub **Furuta Lab** open in Julix with `design.jl` run; the window captured; a letter on the key that runs the script, a letter on the figure, and an arrow with a text at the curve of the controller. Letters, so that nobody takes them for the labels below.
-> **Labels:** 1 the tools, 2 the list of marks, 3 Retake, 4 Copy, 5 Save…. The text of the page has these numbers: if the picture is left out, (1) to (5) go out of the text.
-> **Crop:** the whole window.
-> **Alt:** The annotate window with a picture of Julix, two letters and an arrow with a text.
-> **Caption:** Two letters and an arrow with a few words are drawn on a picture of Julix.
+![The annotate window with a picture of Julix, two letters and a few words.](../../shots/paperboat-screenshot-annotate-window-light.webp)
+
+*Two letters and a few words are drawn on a picture of Julix.*
 
 Pick a tool (1) by its key or its letter, then click or drag on the picture:
 

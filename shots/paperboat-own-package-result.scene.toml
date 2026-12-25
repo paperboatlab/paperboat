@@ -22,3 +22,10 @@ eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = awa
 
 [[step]]
 sleep = 3
+
+# the keyboard focus into the script, off the list of files
+[[step]]
+click = { css = ".cm-content" }
+
+[[step]]
+sleep = 2
