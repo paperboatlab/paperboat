@@ -53,6 +53,8 @@ import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
 import {Hubs, HUBS_FOCUS} from './Hubs.tsx';
+import {JoinWindow} from './JoinWindow.tsx';
+import type {Invitation} from '../electron/join.ts';
 import {toKitHub, toRecentHubItems, useHubScope} from './hubScope.tsx';
 import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
@@ -92,8 +94,19 @@ const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const UNSEEN = {visibility: 'hidden'} as const;
 
 export function App({settings: loaded}: {settings: LoadedSettings}) {
-  const {scope, scopeKey, recentHubs, client, localClient, connectivity, authRequired, localHubMissing, localHubNotHub, connectRecent} =
-    useHubScope();
+  const {
+    scope,
+    scopeKey,
+    recentHubs,
+    client,
+    localClient,
+    connectivity,
+    authRequired,
+    localHubMissing,
+    localHubNotHub,
+    connectRecent,
+    connectRemote,
+  } = useHubScope();
   const state = useStore(client, s => s);
   // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
   const [shared, set] = useSettings(settingsIO, loaded);
@@ -245,6 +258,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
       }),
     [],
   );
+
+  // the invitation of a link being asked about (electron/join.ts), and the hub a link led to
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  useEffect(() => {
+    void bridge().invitationCurrent().then(setInvitation);
+    return bridge().onInvitation(setInvitation);
+  }, []);
+  useEffect(() => bridge().onJoined(hub => void connectRemote(hub)), [connectRemote]);
 
   const stations = scope.kind !== 'none' || state.commands.some(c => c.group === 'Stations');
   useEffect(() => {
@@ -420,6 +441,16 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               <Hubs show={show} onClose={() => setHubManagerOpen(false)} />
             </Dialog>
           </HelpScope>
+        )}
+
+        {invitation && (
+          <JoinWindow
+            key={invitation.id}
+            invitation={invitation}
+            onJoin={name => bridge().invitationJoin(invitation.id, name)}
+            onRetry={() => bridge().invitationRetry(invitation.id)}
+            onClose={() => bridge().invitationCancel(invitation.id)}
+          />
         )}
 
         <LauncherSearch

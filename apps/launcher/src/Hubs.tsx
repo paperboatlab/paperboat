@@ -53,6 +53,7 @@ import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} fro
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
 import {RemoveFromList, TakenOut, useListedHubs} from './serverHubs.tsx';
+import {pageLink} from '../electron/joinLink.ts';
 import {localDay, localMinute} from './when.ts';
 
 /** `hub list --no-counts --json` */
@@ -238,6 +239,9 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   useEffect(() => {
     if (selectedRemote ? tab !== 'overview' && tab !== 'people' : tab === 'people') setTab('overview');
   }, [selectedRemote, tab]);
+
+  // a link led to a hub on a server: it is the chosen one, if this window was open meanwhile
+  useEffect(() => bridge().onJoined(hub => setPick({kind: 'remote', url: hub.url})), []);
 
   const listed = useListedHubs(savedRemoteHubs, remoteFetchFor, rev);
   // the chosen hub on a server: who is in it, kept up to date while it is shown
@@ -1075,12 +1079,16 @@ function ConnectRemoteDialog({
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
 
+  // an invitation's own address asks in the window of a link, and nothing below is asked of it
+  const invitation = pageLink(url) !== null;
   const parsed = url.trim() ? parseRemoteHubUrl(url) : null;
-  const urlInvalid = Boolean(url.trim()) && !parsed;
-  const canSubmit = Boolean(parsed) && !busy;
+  const urlInvalid = Boolean(url.trim()) && !parsed && !invitation;
+  const canSubmit = Boolean(parsed || invitation) && !busy;
 
   const submit = async () => {
-    if (!parsed || busy) return;
+    if (!canSubmit) return;
+    if (invitation) return void (await bridge().invitationFollow(url), onClose());
+    if (!parsed) return;
     setBusy(true);
     setSubmitErr('');
     try {
@@ -1124,32 +1132,36 @@ function ConnectRemoteDialog({
           Use https://host/h/&lt;hubId&gt; (or http://127.0.0.1:port/h/&lt;hubId&gt; for local dev).
         </p>
       )}
-      <label className="well">
-        <input
-          aria-label="Label (optional)"
-          placeholder={parsed ? `Name (default: ${parsed.hubId})` : 'Label (optional)'}
-          value={name}
-          onChange={e => setName(e.target.value)}
-        />
-      </label>
-      <label className="well">
-        <input
-          type="password"
-          aria-label="Developer code (optional)"
-          placeholder="Developer code (if required)"
-          value={code}
-          onChange={e => setCode(e.target.value)}
-        />
-      </label>
-      {code.trim() && (
-        <label className="well">
-          <input
-            aria-label="Your name"
-            placeholder="Your name (shown to collaborators)"
-            value={displayName}
-            onChange={e => setDisplayName(e.target.value)}
-          />
-        </label>
+      {!invitation && (
+        <>
+          <label className="well">
+            <input
+              aria-label="Label (optional)"
+              placeholder={parsed ? `Name (default: ${parsed.hubId})` : 'Label (optional)'}
+              value={name}
+              onChange={e => setName(e.target.value)}
+            />
+          </label>
+          <label className="well">
+            <input
+              type="password"
+              aria-label="Developer code (optional)"
+              placeholder="Developer code (if required)"
+              value={code}
+              onChange={e => setCode(e.target.value)}
+            />
+          </label>
+          {code.trim() && (
+            <label className="well">
+              <input
+                aria-label="Your name"
+                placeholder="Your name (shown to collaborators)"
+                value={displayName}
+                onChange={e => setDisplayName(e.target.value)}
+              />
+            </label>
+          )}
+        </>
       )}
       {submitErr && (
         <p className="field-error" role="alert">

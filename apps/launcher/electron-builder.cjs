@@ -58,6 +58,8 @@ module.exports = {
     icon: 'dist/renderer/marks/paperboat/icon.icns',
     identity: '-',
     hardenedRuntime: false, // ad hoc: Apple silicon runs signed code only; no Developer ID yet
+    // an invitation's link opens here (electron/joinLink.ts); Linux's entry says it in its MimeType
+    protocols: [{name: 'Paperboat invitation', schemes: ['paperboat']}],
     artifactName: 'paperboat-launcher-${version}-${arch}.${ext}',
   },
   // electron-builder's own list (Electron's libraries), and the CLI the Launcher runs (PAPERBOAT_BIN overrides)

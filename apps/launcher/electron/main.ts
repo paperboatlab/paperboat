@@ -46,6 +46,8 @@ import {closeHubsOver, overDrawn, pageOver, showHubsOver, showQuestionOver, wind
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
 import {renameHubStation, trashHubStation} from './hubStations.ts';
+import {invitationHost} from './join-host.ts';
+import {appLink, isAppLink, pageLink, withoutLinks} from './joinLink.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
@@ -529,17 +531,42 @@ const launcherWindow = (to: ReturnType<typeof goto>) => {
         ...(to.hubs ? {hubs: '1'} : {}),
       }
     : undefined;
-  return window(launcherPage, {title: 'Paperboat Launcher', query});
+  const w = window(launcherPage, {title: 'Paperboat Launcher', query});
+  // an invitation that is being asked about goes with its window, as with Cancel
+  w.once('closed', () => {
+    const asked = invitations.current();
+    if (asked) invitations.cancel(asked.id);
+  });
+  return w;
 };
+
+/** The Launcher's own window, if there is one: never an app's. */
+const ownWindow = () => BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id));
+const front = (w: BrowserWindow) => (w.isMinimized() && w.restore(), w.focus());
+
+// The invitation of a link (join.ts), asked about in the Launcher's own window: a window of an app stays where it is
+const invitations = invitationHost(hubStateStore, {
+  // a window that is only now being made asks for it itself, once it is there (invitation:current)
+  show: invitation => ownWindow()?.webContents.send('launcher:invitation', invitation),
+  open(hub) {
+    hubStateStore().setActive({kind: 'remote', hub});
+    ownWindow()?.webContents.send('launcher:joined', hub);
+  },
+});
+/** A link the system handed over: an argument of a start, or macOS's event. Nothing else of that start is looked at. */
+function followLink(arg: string) {
+  front(ownWindow() ?? launcherWindow(null));
+  const link = appLink(arg);
+  if (link) void invitations.follow(link);
+}
 
 // a toast of the Launcher's catalogue (src/messages.ts) on its window, made when there is none
 function say(id: string, values: Record<string, string>) {
-  const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id)) ?? launcherWindow(null);
+  const w = ownWindow() ?? launcherWindow(null);
   const send = () => w.webContents.send('launcher:say', id, values);
   if (w.webContents.isLoading()) w.webContents.once('dom-ready', send);
   else send();
-  w.isMinimized() && w.restore();
-  w.focus();
+  front(w);
 }
 
 // A results file (.pbr) handed to the Launcher: its app's page on the file's folder, the file opened there (results.ts).
@@ -747,6 +774,18 @@ ipcMain.handle('hub:remote:sign-in', async (e, hubUrl: string, title?: string): 
     w.once('closed', () => finish(false));
   });
 });
+ipcMain.handle('invitation:current', e => (launcherOnly(e), invitations.current()));
+ipcMain.handle('invitation:follow', (e, address: unknown) => {
+  launcherOnly(e);
+  const link = pageLink(String(address));
+  if (!link) return false;
+  front(ownWindow() ?? launcherWindow(null));
+  void invitations.follow(link);
+  return true;
+});
+ipcMain.on('invitation:join', (e, id: unknown, name: unknown) => (launcherOnly(e), void invitations.join(Number(id), String(name))));
+ipcMain.on('invitation:retry', (e, id: unknown) => (launcherOnly(e), void invitations.retry(Number(id))));
+ipcMain.on('invitation:cancel', (e, id: unknown) => (launcherOnly(e), invitations.cancel(Number(id))));
 ipcMain.handle('hub:stations:list', (e, hubPath: unknown) => {
   launcherOnly(e);
   const checked = validateOpenHubFolder(hubPath);
@@ -772,7 +811,8 @@ ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) =>
 // user's quit does (an app's busy page asks first, an app's last window stops its session)
 ipcMain.on('launcher:relaunch', e => {
   launcherOnly(e);
-  app.relaunch();
+  // a link was asked about by this run: it is not handed to the next one
+  app.relaunch({args: withoutLinks(process.argv.slice(1))});
   app.quit();
 });
 // Help (pb#62): the site's manual for this version (v<version>, dev for a dev build) when the site built it
@@ -975,16 +1015,25 @@ else {
   // a second start hands its command line here: an app's window, or the Launcher's
   app.on('second-instance', (_e, chromium, cwd, data) => {
     const argv = (data as {argv?: string[]} | undefined)?.argv ?? chromium;
+    // a start with a link is the link and nothing else: what stands beside it opens no page, file or program
+    const linked = argv.find(isAppLink);
+    if (linked) return followLink(linked);
     const o = opened(argv);
     if (o) return void window(o.url, {title: o.title, app: true});
     const results = pbrArg(argv, cwd);
     if (results) return void openResults(results);
     const to = goto(argv);
-    const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id));
+    const w = ownWindow();
     if (!w) return void launcherWindow(to);
     if (to) w.webContents.send('launcher:goto', to);
-    w.isMinimized() && w.restore();
-    w.focus();
+    front(w);
+  });
+  // macOS hands a link over as an event, one that started the app before it is ready
+  let early: string | undefined;
+  app.on('open-url', (e, url) => {
+    e.preventDefault();
+    if (app.isReady()) followLink(url);
+    else early = url;
   });
   app.whenReady().then(() => {
     nativeTheme.themeSource = look().theme;
@@ -995,9 +1044,11 @@ else {
       grant(frame ? {video: frame} : null);
     });
     listenForOpen();
-    const o = opened(process.argv),
-      results = pbrArg(process.argv);
-    if (o) window(o.url, {title: o.title, app: true});
+    const linked = early ?? process.argv.find(isAppLink),
+      o = linked ? null : opened(process.argv),
+      results = linked ? null : pbrArg(process.argv);
+    if (linked) followLink(linked);
+    else if (o) window(o.url, {title: o.title, app: true});
     else if (results) void openResults(results);
     else launcherWindow(goto(process.argv));
     app.on('activate', () => BrowserWindow.getAllWindows().length || launcherWindow(null));
