@@ -2,13 +2,9 @@
 
 You write a small Julia function in one project, turn it into a package, and use it in another project. It takes about ten minutes.
 
-> [!note] Picture: paperboat-own-package-result
-> **Shows:** the package used from another folder.
-> **State:** Julix on the folder `tank-test`, its script `tank.jl` of this page run with F5; the REPL shows the rise time.
-> **Place:** here, at the top. Also in tutorials/index.md, table *Tutorials*, column 2.
-> **Crop:** 16:10, the whole window.
-> **Alt:** Julix with a script that starts with using StepTools, and the rise time 3.07 in the REPL.
-> **Caption:** The function `rise_time` comes from the package. The folder has only this one script.
+![Julix with a script that starts with using StepTools, and the rise time 3.07 in the REPL.](../shots/paperboat-own-package-result-light.webp)
+
+*The function `rise_time` comes from the package. The folder has only this one script.*
 
 ## Before you start
 

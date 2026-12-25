@@ -11,7 +11,7 @@ A tutorial takes you from an empty folder to a result, with everything you type 
 [[tutorials/own-package]]
 ```
 
-| ![The History tab with three versions of a note, the newest one restored from the first.](../shots/paperboat-hub-with-history-result-light.webp) |  | ![Simplicial with a flow of a step, a controller and the motor from Articula, and a plot of its speed.](../shots/paperboat-model-to-flow-result-light.webp) |
+| ![The History tab with three versions of a note, the newest one restored from the first.](../shots/paperboat-hub-with-history-result-light.webp) | ![Julix with a script that starts with using StepTools, and the rise time 3.07 in the REPL.](../shots/paperboat-own-package-result-light.webp) | ![Simplicial with a flow of a step, a controller and the motor from Articula, and a plot of its speed.](../shots/paperboat-model-to-flow-result-light.webp) |
 | --- | --- | --- |
 | **[[tutorials/hub-with-history\|Make a hub and go back in its history]]** | **[[tutorials/own-package\|Make a package of your own]]** | **[[workflows/index\|Work across apps]]** |
 | Write a note, spoil it, and bring the good version back. | Turn a Julia function into a package, and use it in another project. | Three examples that follow one motor from the model to the flow, the controller and the note. |
