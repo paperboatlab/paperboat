@@ -9,6 +9,7 @@ dir=${BUILD_DIR:-build}
 nice -n 15 "$dir/tests/paperboat_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_cli_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_files_tests" "$@"
+nice -n 15 "$dir/tests/paperboat_local_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_pbr_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_pbr_service_tests" "$@"
 nice -n 15 "$dir/tests/paperboat_trash_tests" "$@"

@@ -44,13 +44,13 @@ station "spring" (0.1.0, python):
 
 A station in C++ has to be compiled before it runs. That happens by itself when you check, run, pack or open it, in a container that holds the compiler. So you need Podman or Docker, but no compiler of your own. The key **Build** is for the rare station that uses a C++ library which the container doesn't have: it compiles the station on this computer, with CMake 3.25 or newer and a C++ compiler that you have installed.
 
-**Run** starts the station by itself, for a program of yours that talks to it at the address in the card **Location**. The Launcher has no key that stops it again. If you want to stop it, start it in a terminal with `paperboat run`, where {kbd}`Ctrl C` ends it.
+**Run** starts the station by itself, for a program of yours that talks to it at the address in the card **Location**. While it runs, the key is **Stop**, and the station is a row under [[guides/launcher/sessions|Active sessions]], where **Logs** shows what it prints. It goes on when you close the Launcher. In a terminal, `paperboat run` does the same, and {kbd}`Ctrl C` ends it.
 
 ## Pack a station into one file
 
 **Pack…** asks for a folder and writes a file that ends in `.pst`. It has everything the station needs, for C++ the built program too. Whoever gets it opens it in Simplicial, without a compiler.
 
-A `.pst` that lies in a hub is listed under **In this hub**. There you can **Rename…** it, or **Move to trash…**. A station in the trash can come back: open the hub in Malachite and [[guides/organise/trash|restore it]].
+A `.pst` that lies in a hub is listed under **In this hub**. There you can **Rename…** it, or **Move to trash…**. A station in the trash can come back: open the hub in Simplicial or Malachite and [[guides/organise/trash|restore it]].
 
 ## Troubleshooting
 

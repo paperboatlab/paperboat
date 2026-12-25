@@ -20,7 +20,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `unsupported` | A source from a language's registry for a kind that belongs to an app |
 | `unlicensed` | A paid part |
 
-With one of the last five, the package is refused, unless the part is `optional`. It is also refused if a dependency is missing or at another version, if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
+With one of the last five, the package is refused, unless the part is `optional`. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
 
 A conflict names the way out, for example:
 
@@ -28,6 +28,14 @@ A conflict names the way out, for example:
 modelica-standard-library needs Modelica 4.0.0+maint.om, and you have 4.1.0+maint.om
 (added by you): paperboat addon remove modelica-library Modelica, then paperboat package …
 ```
+
+### What it needs
+
+The packages in `[dependencies]` that you don't have come from the indexes, with what they need themselves. They are planned and installed together with the package, also with `--from`: either all of them are in at the end, or none. It is refused, and nothing is fetched, if
+
+- no index has one of them, or an index can't be read,
+- you have one at a version outside the range. Paperboat never moves it by itself,
+- the package comes from a hub (`--hub`). Opening a hub doesn't install anything from an index, so the message names the command that does.
 
 ## The installation
 
@@ -44,7 +52,7 @@ Every source is checked before an app sees it:
 
 Archives are kept in `cache/sources`, so an app and its examples from one archive are one download.
 
-If the installation is cut off, by a power failure for example, the parts that were in stay, without a package. Installing the package again takes them over, and `package doctor` lists them until then.
+If the installation is cut off, by a power failure for example, it is taken back as a whole. Before its first change it writes down what it is about to do, in `packages/installing/<name>.toml`, and the note goes when it is done. The next command that changes packages finds a note that was left, takes out what was in and says so. A command that only reads shows what you had before, and `package doctor --fix` takes it back at once.
 
 ## The packages of a language
 
@@ -56,7 +64,7 @@ Julia, Python and Modelica packages are installed once for each version of the l
 | Python | A virtual environment beside the runtime | On `sys.path`, after an environment of the folder |
 | Modelica | OpenModelica's library folder | On `OPENMODELICALIBRARY`, after the project's own |
 
-The language's own tool resolves them on a copy first. If something doesn't fit, the package is refused with the words of that tool, and what you have isn't touched. All parts of a package for one language are tried together. `addon add … --dry-run` runs this check alone. A check that is stopped changes nothing and says that it didn't finish.
+The language's own tool resolves them on a copy first, and Julia installs them in a copy too, which takes the place of the old environment at the end. If something doesn't fit, the package is refused with the words of that tool, and what you have isn't touched. All parts of a package for one language are tried together. `addon add … --dry-run` runs this check alone. A check that is stopped changes nothing and says that it didn't finish.
 
 Python packages are added with everything you have as a constraint, so an addition never moves another package.
 
@@ -100,7 +108,7 @@ Removing a package takes its name off its parts. A part goes from the disk only 
 | An index | The newest there |
 | A Git repository | The highest tag such as `v1.2.3` |
 | A folder | What is in the folder now |
-| A `.pbpkg` file | None. Remove it and install the new file |
+| A `.pbpkg` file | None. The message has the two commands: remove the package, and install the new file |
 
 Versions such as `1.2.0-beta.1` count with `--pre` only. The new version must fit the packages that need this one, and its plan must have no problem. Otherwise everything stays.
 
@@ -122,10 +130,14 @@ It compares the record with what the apps and runtimes say they have:
 
 | What it finds | What `--fix` does |
 | --- | --- |
-| A part that is recorded, but gone | Forgets it if it was loose. If a package brought it, install the package again |
+| A part that a package brought is gone | Puts it back from the copy that Paperboat keeps of the package |
+| A loose part is gone | Forgets it |
 | A part that is there, but not recorded | Records it as loose |
 | A part that waits although something takes its kind | Tries to install it again |
 | A part that was built for another version of its app | Builds it again |
+| An installation that was cut off | Takes it back |
+| A Julia package that a stopped change left half in | Takes it out |
+| A part that you added while an app brings the same one | Nothing. It names the command that puts the app's in the place of yours |
 | A package without a part that it needs, or recorded twice | Nothing. Remove the package and install it again |
 | An app from its release that an index has as a package | Records it as that package |
 | Two apps that claim one kind, or an `addons.toml` with a mistake | Nothing. It names them |

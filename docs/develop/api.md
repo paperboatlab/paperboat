@@ -120,16 +120,17 @@ An app is a program that `paperboat` starts with a folder and a port, and that s
 
 ## C++ libraries
 
-The package `paperboat-devel` has the C++ libraries that Paperboat and its apps are built with. `find_package(paperboat)` gives four targets for CMake:
+The package `paperboat-devel` has the C++ libraries that Paperboat and its apps are built with. `find_package(paperboat)` gives five targets for CMake:
 
 | Target | What it is for |
 | --- | --- |
 | `paperboat::pbr` | Results files, written by a program or from the page of an app |
 | `paperboat::files` | Files in a folder that other programs write to as well, such as a hub |
 | `paperboat::trash` | The trash that all apps share: put a file in, list what is there, bring it back |
+| `paperboat::local` | Whether a connection to your server comes from the same user's programs |
 | `paperboat::runtime` | Asking `paperboatd` for a runtime, and running code in it |
 
-The first three have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. In `paperboat/pbr/`, `client.hpp` asks the service that writes results files, and `relay.hpp` lets the page of an app do so. The headers of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`. They speak the first two protocols of this page.
+The first four have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. In `paperboat/pbr/`, `client.hpp` asks the service that writes results files, and `relay.hpp` lets the page of an app do so. The headers of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`. They speak the first two protocols of this page.
 
 This program adds a line to a note in a hub:
 

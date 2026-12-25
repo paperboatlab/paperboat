@@ -62,7 +62,7 @@ A check compares a run with a file of known values, the *golden file*. For Simpl
 { "status": "done", "signals": { "angle": [0, 0.001] } }
 ```
 
-`--update` runs the example and fills in the values. From then on, `check` compares with them:
+`--update` runs the example and fills in the values. Without a golden file it writes one with every signal, and you take out those that don't count. From then on, `check` compares with them:
 
 ```text
 $ paperboat example check examples/01-shaft-angle --update

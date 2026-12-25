@@ -120,10 +120,12 @@ bool Relay::serves(std::string_view target) { return target.starts_with(kRoute);
 std::string Relay::root_of(const Open& open) {
   std::lock_guard lock(mutex_);
   client_.wait();
-  const std::string key = json::array({open.folder.string(), open.write, identity(client_.socket())}).dump();
+  std::vector<std::string> readonly = options_.readonly_paths;
+  readonly.insert(readonly.end(), open.readonly_paths.begin(), open.readonly_paths.end());
+  const std::string key = json::array({open.folder.string(), open.write, readonly, identity(client_.socket())}).dump();
   if (registered_ && registered_->key == key) return registered_->id;
   if (const auto before = std::exchange(registered_, std::nullopt)) let_go(client_, before->id);
-  const json root = {{"dir", open.folder.string()}, {"write", open.write}, {"readonly_paths", options_.readonly_paths}};
+  const json root = {{"dir", open.folder.string()}, {"write", open.write}, {"readonly_paths", readonly}};
   registered_ = Registered{key, json::parse(client_.take({"POST", "roots", {}, {}, root.dump()})).at("root").get<std::string>()};
   return registered_->id;
 }

@@ -38,6 +38,7 @@
 #include <toml++/toml.hpp>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -1223,6 +1224,24 @@ TEST_CASE("pbr service: paperboatd does not retire while a file is being written
   CHECK(stopped);
 }
 #endif
+
+TEST_CASE("pbr service: paperboat pbr inspect finds a file's source from its hub, wherever it is asked from", "[pbr-service]") {
+  TempDir dir;
+  for (const auto* folder : {"hub/.paperboat", "hub/runs", "hub/flows"}) fs::create_directories(dir.path / folder);
+  std::ofstream(dir.path / "hub/.paperboat/hub.toml") << "";
+  std::ofstream(dir.path / "hub/flows/motor-control.psf") << "changed since\n";
+  fs::copy(kFixtures / "read/results/made-of/file.pbr", dir.path / "hub/runs/speed.pbr");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  for (const fs::path& from : {dir.path, dir.path / "hub", dir.path / "hub/runs"}) {
+    const std::string file = (dir.path / "hub/runs/speed.pbr").lexically_relative(from).generic_string();
+    const auto r = paperboat::ProcessRunner::run_sync({(kBin / "paperboat").string(), "pbr", "inspect", file}, from, env, 60s);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.stdout_text.starts_with(file + ": "));  // named as it was asked
+    CHECK(r.stdout_text.find("source: flows/motor-control.psf (stale)\n") != std::string::npos);  // there, not "missing"
+  }
+}
 
 TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' answers, alone and through paperboatd",
           "[pbr-service]") {
@@ -2609,7 +2628,10 @@ TEST_CASE("pbr service: an app's spool keeps the runs it says, and one is saved 
   CHECK(fs::exists(spool / "b.pbr"));
   CHECK(fs::exists(spool / "c.pbr"));
   CHECK(fs::exists(spool / ".live.pbr.writing"));  // being written: neither counted nor touched
-  CHECK(w.ok("GET", "head", {}, {{"root", "spool:articula"}, {"path", "c.pbr"}})["origin"]["app"] == "articula");
+  const json head = w.ok("GET", "head", {}, {{"root", "spool:articula"}, {"path", "c.pbr"}});
+  CHECK(head["origin"]["app"] == "articula");
+  CHECK(head["form"] == "folder");  // finished without the time a zip takes
+  CHECK(head["state"] == "complete");
 
   // a run that stopped is one of them
   w.ok("DELETE", "write/" + live, {}, kept);
@@ -2622,18 +2644,20 @@ TEST_CASE("pbr service: an app's spool keeps the runs it says, and one is saved 
   CHECK(fs::exists(spool / "d.pbr"));
 
   // Save results…: a subset from the spool into the root
-  const std::string before = slurp(spool / "d.pbr");
+  const std::string before = slurp(spool / "d.pbr/manifest.toml");
   const json saved = w.ok("POST", "subset",
                           R"({"app":"articula","source":{"spool":"articula","run":"d.pbr"},"to":{"path":"runs/kept.pbr"},
                               "saved":"user"})");
   CHECK(saved["origin"]["saved"] == "user");
+  CHECK(fs::is_regular_file(w.root.path / "runs/kept.pbr"));
   CHECK(pbr::Results::open(w.root.path / "runs/kept.pbr").series("x").t == std::vector<double>{0, 1});
-  CHECK(slurp(spool / "d.pbr") == before);
+  CHECK(slurp(spool / "d.pbr/manifest.toml") == before);
   auto from = [](const std::string& source) {
     return R"({"app":"articula","to":{"path":"runs/no.pbr"},"source":)" + source + "}";
   };
   CHECK(w.refused("POST", "subset", "no file", from(R"({"spool":"articula","run":"a.pbr"})")) == 404);
-  CHECK(w.refused("POST", "subset", "name", from(R"({"spool":"articula","run":"x/d.pbr"})")) == 422);
+  CHECK(w.refused("POST", "subset", "no file", from(R"({"spool":"articula","run":"x/d.pbr"})")) == 404);
+  CHECK(w.refused("POST", "subset", "path", from(R"({"spool":"articula","run":"../articula/d.pbr"})")) == 400);
   CHECK(w.refused("POST", "subset", "name", from(R"({"spool":"..","run":"d.pbr"})")) == 422);
 
   CHECK(w.refused("POST", "write", "keep", body("e.pbr", 6, {{"keep", 0}}), none) == 422);
@@ -2646,6 +2670,142 @@ TEST_CASE("pbr service: an app's spool keeps the runs it says, and one is saved 
   plainly.erase("spool");
   CHECK(w.refused("POST", "write", "kept runs", plainly.dump()) == 422);
   CHECK(w.refused("GET", "head", "no root", {}, {{"root", "spool:a/.."}, {"path", "d.pbr"}}) == 404);
+}
+
+TEST_CASE("pbr service: a group of kept runs is counted by itself, and an app removes its runs", "[pbr-service]") {
+  Writing w;
+  const fs::path spool = w.spools.path / "articula";
+  const std::map<std::string, std::string> kept = {{"root", "spool:articula"}}, none = {{"root", ""}};
+  auto body = [](const std::string& path, int n, const ojson& over) {
+    ojson b = {{"kind", "results"},
+               {"spool", "articula"},
+               {"keep", 2},
+               {"path", path},
+               {"manifest", {{"created", second(n)}, {"origin", {{"app", "articula"}}}, {"results", ojson::object()}}}};
+    b.update(over);
+    return b.dump();
+  };
+  auto run = [&](const std::string& path, int n, const std::string& group) {
+    const json a = w.ok("POST", "write", body(path, n, group.empty() ? ojson::object() : ojson{{"group", group}}), none);
+    w.ok("POST", "write/" + a["id"].get<std::string>() + "/finish", {}, kept);
+    return a["path"].get<std::string>();
+  };
+  auto listed = [&](const std::map<std::string, std::string>& query) {
+    std::vector<std::string> out;
+    std::map<std::string, std::string> q = query;
+    q["root"] = "spool:articula";
+    const json found = w.ok("GET", "find", {}, q);
+    for (const auto& f : found["files"]) out.push_back(f["path"]);
+    return out;
+  };
+
+  // any text is a group, and no run of one pushes out another's
+  const std::string tank = "Modelica/Tank \xC3\xA9: two", arm = "Arm";
+  const std::string a = run("a.pbr", 1, tank), b = run("b.pbr", 2, tank);
+  const std::string other = run("a.pbr", 3, arm), alone = run("a.pbr", 4, "");
+  CHECK(alone == "a.pbr");
+  CHECK(a.ends_with("/a.pbr"));
+  CHECK(a.substr(0, 17) == b.substr(0, 17));
+  CHECK(a != other);
+  const std::string c = run("c.pbr", 5, tank);
+  CHECK(listed({{"group", tank}}) == std::vector{c, b});
+  CHECK(listed({{"group", arm}}) == std::vector{other});
+  CHECK(listed({}) == std::vector{alone});
+  CHECK(listed({{"group", ""}}) == std::vector{alone});
+  CHECK(listed({{"group", "Nobody"}}).empty());
+  CHECK(listed({{"deep", "true"}}).size() == 4);
+  // a run named by the rule, in its group too
+  const json named = w.ok("POST", "write", body("", 6, {{"group", arm}, {"name", "Arm"}}), none);
+  CHECK(named["path"].get<std::string>().starts_with(other.substr(0, 17) + "Arm "));
+  w.ok("POST", "write/" + named["id"].get<std::string>() + "/finish", {}, kept);
+
+  // Save results… names a run as its write did
+  w.ok("POST", "subset", ojson{{"app", "articula"}, {"source", {{"spool", "articula"}, {"run", c}}}, {"to", {{"path", "c.pbr"}}}}.dump());
+  CHECK(fs::is_regular_file(w.root.path / "c.pbr"));
+
+  // one run, a group, all of them; never one being written
+  auto remove = [&](std::map<std::string, std::string> query) {
+    query["root"] = "spool:articula";
+    return w.ok("DELETE", "runs", {}, query)["removed"].get<std::vector<std::string>>();
+  };
+  CHECK(remove({{"path", b}}) == std::vector{b});
+  CHECK(listed({{"group", tank}}) == std::vector{c});
+  const json live = w.ok("POST", "write", body("live.pbr", 7, {{"group", tank}}), none);
+  CHECK(w.refused("DELETE", "runs", "being written", {}, {{"root", "spool:articula"}, {"path", live["path"].get<std::string>()}}) == 409);
+  CHECK(remove({{"group", tank}}) == std::vector{c});
+  CHECK(listed({{"group", tank}}) == std::vector<std::string>{live["path"]});
+  CHECK(remove({{"group", ""}}) == std::vector{alone});
+  CHECK(remove({}).size() == 2);  // Arm's
+  CHECK(listed({{"deep", "true"}}) == std::vector<std::string>{live["path"]});
+  w.ok("POST", "write/" + live["id"].get<std::string>() + "/finish", {}, kept);
+  CHECK(remove({{"path", live["path"]}}).size() == 1);
+  CHECK(fs::is_empty(spool));  // a group's folder goes with its last run
+
+  CHECK(w.refused("DELETE", "runs", "no file", {}, {{"root", "spool:articula"}, {"path", "a.pbr"}}) == 404);
+  CHECK(w.refused("DELETE", "runs", "a group", {}, {{"root", "spool:articula"}, {"path", "a.pbr"}, {"group", "x"}}) == 422);
+  CHECK(w.refused("DELETE", "runs", "path", {}, {{"root", "spool:articula"}, {"path", ".a.pbr.writing"}}) == 400);
+  // a folder's files are a person's: no route deletes one
+  CHECK(w.refused("DELETE", "runs", "kept runs", {}, {{"path", "c.pbr"}}) == 422);
+  CHECK(fs::exists(w.root.path / "c.pbr"));
+  CHECK(w.refused("GET", "find", "kept runs", {}, {{"group", "x"}}) == 422);
+}
+
+TEST_CASE("pbr service: a kept run that a program holds stays until it is let go", "[pbr-service]") {
+  Writing w;
+  const fs::path spool = w.spools.path / "simplicial";
+  auto run = [&](int n) {
+    const std::string path = std::to_string(n) + ".pbr";
+    const json a = w.ok("POST", "write",
+                        ojson{{"kind", "results"}, {"spool", "simplicial"}, {"keep", 1}, {"path", path}, {"manifest", {{"created", second(n)}, {"origin", {{"app", "simplicial"}}}}}}
+                            .dump(),
+                        {{"root", ""}});
+    w.ok("POST", "write/" + a["id"].get<std::string>() + "/finish", {}, {{"root", "spool:simplicial"}});
+    return spool / path;
+  };
+  const fs::path first = run(1);
+  const int shown = ::open(first.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  REQUIRE(::flock(shown, LOCK_SH | LOCK_NB) == 0);
+  const fs::path second_run = run(2), third = run(3);
+  CHECK(fs::exists(first));
+  CHECK_FALSE(fs::exists(second_run));  // it does not count among those kept either
+  CHECK(fs::exists(third));
+  ::close(shown);
+  run(4);
+  CHECK_FALSE(fs::exists(first));
+  CHECK_FALSE(fs::exists(third));
+}
+
+TEST_CASE("pbr service: a kept run's sources come with their bytes, and a subset leaves kinds of parameters out",
+          "[pbr-service]") {
+  Writing w;
+  const std::map<std::string, std::string> kept = {{"root", "spool:simplicial"}};
+  const json a = w.ok("POST", "write",
+                      ojson{{"kind", "results"}, {"spool", "simplicial"}, {"keep", 3}, {"path", "run.pbr"}, {"manifest", {{"created", second(1)}, {"origin", {{"app", "simplicial"}}}}}}
+                          .dump(),
+                      {{"root", ""}});
+  const std::string write = "write/" + a["id"].get<std::string>();
+  auto source = [&](std::map<std::string, std::string> query) {
+    query["root"] = "spool:simplicial";
+    return query;
+  };
+  const json sent = w.ok("POST", write + "/source", "arm = 1\n",
+                         source({{"path", "flows/arm.psf"}, {"copied", "sources/flow.psf"}, {"role", "flow"}}));
+  CHECK(sent["path"] == "flows/arm.psf");
+  CHECK(sent["copied"] == "sources/flow.psf");
+  CHECK(sent["sha256"] == "sha256:" + pbr::sha256_hex("arm = 1\n"));
+  CHECK(sent["bytes"] == 8);
+  CHECK(w.refused("POST", write + "/source", "path=", {}, source({{"from", "flows/arm.psf"}})) == 422);
+  CHECK(w.refused("POST", write + "/source", "below sources/", "x", source({{"path", "a"}, {"copied", "tables/a"}})) == 422);
+  w.ok("POST", write + "/results/parameters",
+       R"({"rows":[{"kind":"variable","name":"k","value":2},{"kind":"prop","name":"m","value":1},{"kind":"parameter","name":"gain","value":3}]})",
+       kept);
+  w.ok("POST", write + "/finish", {}, kept);
+  w.ok("POST", "subset",
+       R"({"app":"simplicial","source":{"spool":"simplicial","run":"run.pbr"},"to":{"path":"few.pbr"},"drop_parameters":["variable","prop"]})");
+  const json rows = w.ok("GET", "results/records", {}, {{"path", "few.pbr"}, {"part", "parameters.csv"}})["rows"];
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0]["name"] == "gain");
+  CHECK(w.ok("GET", "sources", {}, {{"path", "few.pbr"}})["sources"][0]["path"] == "flows/arm.psf");
 }
 
 TEST_CASE("pbr service: the spool is in the Paperboat home", "[pbr-service]") {

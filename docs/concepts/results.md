@@ -16,7 +16,7 @@ A CSV file has the numbers, and nothing else. A month later you no longer know w
 
 It is a zip archive of plain text. Rename a copy to end in `.zip`, open it, and you can read every part with an editor, in ten years too, without Paperboat.
 
-When Simplicial or a Python script writes the file, what looks like a key, a token or a password is left out of the log and the parameters, and a source file that holds one isn't copied. A file from a Julia script has whatever the script put into it. Look at it before you send it to somebody.
+When Simplicial or a Python script writes the file, `[removed]` stands in the log and the parameters for whatever looks like a key, a token or a password. A source file with a private key or a token in it isn't copied. A file from a Julia script has whatever the script put into it. Look at it before you send it to somebody.
 
 ## Is it still true?
 
@@ -37,7 +37,7 @@ Every part has a checksum too, so a damaged file is noticed when it is read. A c
 
 ## Which app opens it
 
-The one that wrote it. In another app, a click shows what the file is, with a key that leads there. Scripts read it with `load_results` in Julia and `paperboat.results` in Python.
+The one that wrote it. In another app, a click shows what the file is, with a key that leads there. Malachite draws its plots too: a click shows them in a tab, and `![[runs/speed.pbr]]` puts one [into a note](pb:malachite/guides/see-results/show-results-in-a-note). Scripts read it with `load_results` in Julia and `paperboat.results` in Python.
 
 ## See also
 

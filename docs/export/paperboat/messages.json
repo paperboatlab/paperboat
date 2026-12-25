@@ -25,7 +25,7 @@
         "commands": "the commands that follow them"
       },
       "meaning": "The first words start commands, but none of them goes on as typed.",
-      "fix": "Pick one of the commands it lists; paperboat help <group> says what each does."
+      "fix": "Pick one of the commands it lists; paperboat <group> says what each does."
     },
     {
       "id": "paperboat.msg.no-command-no-build",
@@ -811,6 +811,17 @@
       "fix": "Check with paperboat session list."
     },
     {
+      "id": "paperboat.msg.run-not-restarted",
+      "level": "error",
+      "from": "server",
+      "title": "{session} is a run, which can't be restarted: stop it, then run it again",
+      "params": {
+        "session": "the session's id"
+      },
+      "meaning": "The session is a station or flow that the Launcher runs, not an app's server.",
+      "fix": "Run paperboat session stop with its id, then run the station again."
+    },
+    {
       "id": "paperboat.msg.program-not-started",
       "level": "error",
       "from": "server",
@@ -1571,7 +1582,7 @@
       "id": "paperboat.msg.registry-offline",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when Paperboat asks GitHub again"
       },
@@ -1582,7 +1593,7 @@
       "id": "paperboat.msg.registry-limit",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when GitHub's limit ends, or when Paperboat tries again"
       },
@@ -1601,9 +1612,10 @@
       "id": "paperboat.msg.registry-general",
       "level": "error",
       "from": "server",
-      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)",
+      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat addon add {kind} <name>)",
       "params": {
-        "runtime": "the runtime"
+        "runtime": "the runtime",
+        "kind": "the add-on kind of its packages"
       },
       "meaning": "Only Julia's packages are searched in a registry.",
       "fix": "Add the package by its name."
@@ -1904,6 +1916,33 @@
       "fix": "Read what it said, and try again."
     },
     {
+      "id": "paperboat.msg.addon-gone",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back",
+      "params": {
+        "package": "the package",
+        "kind": "the app package kind",
+        "name": "the app package"
+      },
+      "meaning": "The app package came with this package and was taken out some other way, in its app for example. The package's own copy of it is still here.",
+      "fix": "Run paperboat package doctor --fix, or remove the package if you don't want it."
+    },
+    {
+      "id": "paperboat.msg.addon-left-behind",
+      "level": "error",
+      "from": "server",
+      "title": "what {by} wrote of {kind} {name} couldn't be taken out again: {error}",
+      "params": {
+        "by": "the app",
+        "kind": "the app package kind",
+        "name": "the app package",
+        "error": "what the app said"
+      },
+      "meaning": "The app package's install failed after it had written something, and the app couldn't remove that.",
+      "fix": "Do what the app says, then remove it there."
+    },
+    {
       "id": "paperboat.msg.addon-still-waits",
       "level": "error",
       "from": "server",
@@ -1968,6 +2007,19 @@
       },
       "meaning": "An app package that came with a package goes with its package.",
       "fix": "Remove the package (the command it gives)."
+    },
+    {
+      "id": "paperboat.msg.yours-stays",
+      "level": "error",
+      "from": "server",
+      "title": "{name} stays the one you added: the one that comes with {with} couldn't be installed: {error}",
+      "params": {
+        "name": "the app package",
+        "with": "the app or package",
+        "error": "why the install failed"
+      },
+      "meaning": "Paperboat puts a package's app package in place of the one you added only once it is installed; nothing changed.",
+      "fix": "Connect, or fix what it says, then run the command again."
     },
     {
       "id": "paperboat.msg.addon-step-failed",
@@ -2559,15 +2611,91 @@
       "id": "paperboat.msg.needs-package",
       "level": "error",
       "from": "server",
-      "title": "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)",
+      "title": "{package} needs package {dep} {range}{have} · {way}",
       "params": {
         "package": "the package",
         "dep": "the package it needs",
         "range": "the versions it takes",
-        "have": "the version you have, when you have one"
+        "have": "the version you have, when you have one",
+        "way": "the command that brings it"
       },
-      "meaning": "A package from a folder needs another, which isn't installed in a version it takes.",
-      "fix": "Install that one first."
+      "meaning": "A package needs another, which isn't installed in a version it takes. Opening a hub, or updating a package, doesn't fetch it by itself.",
+      "fix": "Run the command the message ends with, then try again."
+    },
+    {
+      "id": "paperboat.msg.needs-package-nowhere",
+      "level": "error",
+      "from": "server",
+      "title": "{package} needs package {dep} {range}, which isn't installed and can't be fetched: {why}",
+      "params": {
+        "package": "the package",
+        "dep": "the package it needs",
+        "range": "the versions it takes",
+        "why": "why not"
+      },
+      "meaning": "A package needs another, and the indexes don't have it, or they can't be read now. Nothing was changed.",
+      "fix": "Check your connection, or install the package it needs from the folder or file you have it in, then try again."
+    },
+    {
+      "id": "paperboat.msg.needs-first",
+      "level": "info",
+      "from": "server",
+      "title": "{package} {version} needs {needed}: from the indexes, installed first",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "needed": "the packages that come with it, each with its version"
+      },
+      "meaning": "The package needs others that you don't have. They are installed first, and taken out again if one of them fails.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.needs-unpackaged",
+      "level": "warning",
+      "from": "server",
+      "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it",
+      "params": {
+        "package": "the package you make",
+        "kind": "the kind of what it needs",
+        "name": "its name"
+      },
+      "meaning": "Your files need something that you added by itself. A package can only bring what is in a package.",
+      "fix": "Tell the people you share it with, or make a package of that too."
+    },
+    {
+      "id": "paperboat.msg.needs-unknown",
+      "level": "error",
+      "from": "server",
+      "title": "there is no package {package}{range} to need: you don't have it, and no index does · paperboat package search {package}",
+      "params": {
+        "package": "the package named",
+        "range": "the versions asked for"
+      },
+      "meaning": "--needs names a package that Paperboat doesn't find, so nobody could install yours.",
+      "fix": "Check the name. A package of your own has to be installed here first."
+    },
+    {
+      "id": "paperboat.msg.needs-names",
+      "level": "error",
+      "from": "server",
+      "title": "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}",
+      "params": {
+        "need": "what was given"
+      },
+      "meaning": "--needs names the packages yours needs, with a comma between them, and the versions of each after an @.",
+      "fix": "Write plain names, as in the example, or a JSON list in the form the message shows."
+    },
+    {
+      "id": "paperboat.msg.needs-range",
+      "level": "error",
+      "from": "server",
+      "title": "--needs: '{range}' isn't a range of versions for {name}: ^0.3.1, or >=0.3.0 <0.5.0",
+      "params": {
+        "name": "what is needed",
+        "range": "what was given"
+      },
+      "meaning": "A range says which versions of a package yours works with: ^ and a version of three numbers, or bounds with >= and <.",
+      "fix": "Write it as in the examples, or leave it out: then it is ^ and the version Paperboat finds."
     },
     {
       "id": "paperboat.msg.install-rolled-back",
@@ -2703,6 +2831,67 @@
       },
       "meaning": "A version of a package is never supposed to change, and the index changed this one's pins.",
       "fix": "Take the new one with --accept-rewrite if you trust the index."
+    },
+    {
+      "id": "paperboat.msg.install-cut-short",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short: the next command that changes packages takes back what it had put in",
+      "params": {
+        "package": "the package",
+        "version": "its version"
+      },
+      "meaning": "The command was ended, or the computer went off, before the install was done. What is listed is what you had before it.",
+      "fix": "Install the package again, or run paperboat package doctor --fix to take it back now."
+    },
+    {
+      "id": "paperboat.msg.install-taken-back",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short: what it had put in is taken out again",
+      "params": {
+        "package": "the package",
+        "version": "its version"
+      },
+      "meaning": "The command was ended, or the computer went off, before the install was done. Your packages are as they were before it.",
+      "fix": "Install the package again if you still want it."
+    },
+    {
+      "id": "paperboat.msg.install-not-taken-back",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short, and not all of what it had put in could be taken out:{why}",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "why": "what is left and why, a line each, with its folder"
+      },
+      "meaning": "Something of a half install is still here. Nothing else is held up by it.",
+      "fix": "Do what the lines say; the next command that changes packages tries again."
+    },
+    {
+      "id": "paperboat.msg.half-package",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is half in among {runtime}'s packages: a change that was cut short left it so",
+      "params": {
+        "package": "the package",
+        "runtime": "the runtime, as people write it"
+      },
+      "meaning": "It is on the list of what you asked for, but was never put in, so it can't be used and other installs may fail.",
+      "fix": "Run paperboat package doctor --fix to take it out, then add it again if you want it."
+    },
+    {
+      "id": "paperboat.msg.half-package-out",
+      "level": "error",
+      "from": "server",
+      "title": "{package} was half in among {runtime}'s packages, from a change that was cut short: it is taken out",
+      "params": {
+        "package": "the package",
+        "runtime": "the runtime, as people write it"
+      },
+      "meaning": "It was on the list of what you asked for, but had never been put in, so it couldn't be used.",
+      "fix": "Add it again if you want it."
     },
     {
       "id": "paperboat.msg.install-undone",
@@ -3198,7 +3387,7 @@
         "runtime": "the runtime and the version its app pins",
         "why": "what is missing, or installed but not running, and what to start or install"
       },
-      "meaning": "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't.",
+      "meaning": "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. paperboatd's log says why each backend can't.",
       "fix": "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
     },
     {

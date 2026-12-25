@@ -778,9 +778,32 @@ TEST_CASE("[packages] user_check: the adds on a scratch copy first", "[manifest]
   Catalog c;
   c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
   const auto& julia = *c.resolve("julia")->packages;
-  CHECK(julia.scripts.at("user_check").find("mktempdir(e)") != std::string::npos);
+  CHECK(julia.scripts.at("user_start").find("mktempdir(e)") != std::string::npos);
+  CHECK(julia.scripts.at("user_check").find("pb_copy()") != std::string::npos);
   CHECK(julia.scripts.at("user_check_end").find("CONFLICT") != std::string::npos);  // Pkg's words, not its stack
   CHECK(julia.scripts.at("user_check").find("JULIA_PKG_PRECOMPILE_AUTO") != std::string::npos);  // a resolve: the real add precompiles
+}
+
+// A change for every folder that is killed half way changes nothing where the runtime makes it on a copy: user_change
+// before its part, user_change_end after it.
+TEST_CASE("[packages] user_change: an add or remove for the user goes between its start and its end", "[manifest]") {
+  const std::string base = std::string(kMinimal) +
+                           "[packages]\nrun = ['sh', '-c', '{script}']\nstart = 'P; '\nuser_start = 'U; '\n"
+                           "add = 'add {name}; '\nremove = 'rm {name}; '\nlist = 'ls'\n";
+  const std::string check = "user_check = 'SCRATCH; '\nuser_check_end = 'END'\n";
+  const Manifest m = parse_manifest(base + check + "user_change = 'COPY; '\nuser_change_end = 'SWAP; '\n");
+  const auto script = [](const Manifest& of, const char* op, bool user = true) { return package_command(*of.packages, op, "X", "", false, user).first.back(); };
+  CHECK(script(m, "add") == "U; COPY; add X; SWAP; ls");
+  CHECK(script(m, "remove") == "U; COPY; rm X; SWAP; ls");
+  CHECK(script(m, "mend") == "U; COPY; SWAP; ls");  // nothing but what the copy leaves out
+  CHECK(script(m, "list") == "U; ls");
+  CHECK(script(m, "add", false) == "P; add X; ls");
+  CHECK(check_command(*m.packages, {{"X", "", false}})->first.back() == "U; SCRATCH; add X; END");
+  CHECK_THROWS_WITH(parse_manifest(base + "user_change = 'C; '\n"), ContainsSubstring("packages.user_change_end"));
+  CHECK_THROWS_WITH(parse_manifest(base + "user_change_end = 'C; '\n"), ContainsSubstring("packages.user_change"));
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  CHECK(c.resolve("julia")->packages->scripts.contains("user_change"));
 }
 
 TEST_CASE("[precompile]: what builds the runtime's own image, with the entries' program and flags", "[manifest][precompile]") {

@@ -193,6 +193,74 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   fs::remove_all(app);
 }
 
+// The Launcher's run of a station can be stopped: a session while it runs, with what it started in a group of its own.
+TEST_CASE("the Launcher's run is a session: session stop and daemon stop end it, closing the Launcher doesn't", "[cli]") {
+  const fs::path app = kHome / "apps" / "demo", station = kHome / "station.pid";
+  fs::create_directories(app / "bin");
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.run\"\nname = \"run\"\n"
+                                          "args = \"<station>\"\ndesc = \"Run a station\"\ngroup = \"Stations\"\n";
+  std::ofstream(app / "bin" / "demo")
+      << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setpgid(0, 0)\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
+         "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
+      << station.string() << " &\necho \"demo got: $*\"\nwhile true; do sleep 0.1; echo tick; done\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  const auto until = [](const std::function<bool()>& so) {
+    for (int i = 0; i < 100 && !so(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return so();
+  };
+  const auto listed = [] { return json::parse(cli({"session", "list", "--json"}).stdout_text); };
+  const auto station_pid = [&] {
+    REQUIRE(until([&] { return fs::exists(station); }));
+    int pid = 0;
+    std::ifstream(station) >> pid;
+    fs::remove(station);
+    return pid;
+  };
+  const std::vector<std::pair<std::string, std::string>> launcher = {{"PAPERBOAT_FROM", "launcher"}, {"PAPERBOAT_ACTIVE_HUB", "/a/hub"}};
+  const auto start = [&] { return std::async(std::launch::async, [&] { return cli({"run", "pendulum", "--port", "7400"}, {}, launcher); }); };
+
+  // session stop, as the Launcher's Stop and Ctrl C
+  auto first = start();
+  int pid = station_pid();
+  json ss = listed();
+  REQUIRE(ss.size() == 1);
+  CHECK(ss[0]["app"] == "demo");
+  CHECK(ss[0]["run"] == "pendulum --port 7400");
+  CHECK(ss[0]["project"] == "/a/hub");
+  CHECK(cli({"session", "restart", ss[0]["id"].get<std::string>()}).exit_code == 2);
+  REQUIRE(cli({"session", "stop", ss[0]["id"].get<std::string>()}).ok());
+  auto r = first.get();
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demo got: run pendulum --port 7400\n"));
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+  CHECK(listed().empty());
+
+  // daemon stop
+  auto second = start();
+  pid = station_pid();
+  CHECK(cli({"daemon", "stop"}).ok());
+  CHECK(second.get().exit_code == 0);
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+  CHECK(listed().empty());
+
+  // the Launcher's end of the pipe closes (head takes one line): the run goes on
+  ProcessRunner::run_detached({"sh", "-c", "'" PAPERBOAT_BIN_DIR "/paperboat' run pendulum | head -1 >/dev/null"}, {},
+                              {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_FROM", "launcher"}});
+  pid = station_pid();
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  CHECK(ProcessRunner::is_alive(pid));
+  ss = listed();
+  REQUIRE(ss.size() == 1);
+  REQUIRE(cli({"session", "stop", ss[0]["id"].get<std::string>()}).ok());
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+
+  // from a terminal it is no session, as before
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"demo got: $*\"\n";
+  CHECK(cli({"run", "pendulum"}).stdout_text == "demo got: run pendulum\n");
+  CHECK(listed().empty());
+  fs::remove_all(app);
+}
+
 TEST_CASE("a failure's tail starts at a line (QA N2)", "[cli]") {
   using paperboat::text::tail_of;
   CHECK(tail_of("short\noutput\n") == "short\noutput\n");
@@ -2735,6 +2803,33 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
 // A release's tarball is untarred only when its SHA-256 is the release's: GitHub's digest, else its SHA256SUMS (pb#181).
 // An app whose server runs node (Julix, Malachite: apps.toml's `needs`) on a computer without it, or with one too old: app
 // install says so and app open refuses, each naming how to install it here (QA of 0.6.0, N15: "exec: node: not found").
+TEST_CASE("an app.toml with a mistake: said by app list, app check and where the app is started, not by every command", "[cli]") {
+  const fs::path checkout = kHome / "mistake-checkout";
+  fs::remove_all(checkout);
+  fs::create_directories(checkout / "bin");
+  std::ofstream(checkout / "app.toml") << "name = \"mistake\"\nlabel = \"Mistake\"\nlaunch = \"bin/serve\"\nport = 27361\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  REQUIRE(cli({"app", "install", "mistake", "--from", checkout.string()}).ok());
+  std::ofstream(checkout / "app.toml", std::ios::app) << "port = \"x\"\n";
+  const auto times = [](const std::vector<std::string>& args) {
+    const auto r = cli(args);
+    const std::string said = r.stdout_text + r.stderr_text;
+    int n = 0;
+    for (auto at = said.find("cannot redefine"); at != std::string::npos; at = said.find("cannot redefine", at + 1)) ++n;
+    return n;
+  };
+  CHECK(times({"app", "list"}) == 1);
+  CHECK(times({"app", "check", checkout.string()}) == 1);
+  CHECK(times({"app", "open", "mistake", "--no-open"}) == 1);
+  CHECK(times({"toolkit", "list"}) == 0);
+  CHECK(times({"package", "status"}) == 0);
+  CHECK(times({"no-such-word"}) == 0);
+  fs::remove_all(kHome / "apps" / "mistake");
+  fs::remove(kHome / "apps" / "mistake.toml");
+  fs::remove_all(checkout);
+}
+
 TEST_CASE("an app that needs node: install warns and open refuses without it, naming its install command", "[cli]") {
   const fs::path data = kHome / "data", checkout = kHome / "needy-src", bin = kHome / "path", p1 = kHome / "p1";
   fs::create_directories(data);
@@ -4380,7 +4475,7 @@ TEST_CASE("an add-on of an app's kind, installed for another version of the app:
   const auto r = cli({"package", "doctor", "--fix", "--json"});
   INFO(r.stdout_text << r.stderr_text);
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo-kit kit-a again for demo 0.2.0 (it went in for 0.1.6)"));
-  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit install kit-a --path "));  // its package, from its kept source
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit list --json\nkit install kit-a --path "));  // its package, from its kept source
   CHECK(record("kit-a")["owner"] == "tools");
   CHECK(packages_installed().size() == 1);
   j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
@@ -4444,7 +4539,7 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   auto r = cli({"package", "install", "--from", dir.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
-  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // what the app has, asked first
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
@@ -4593,14 +4688,17 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                                : "")
                       // Kill*: the check (or add) killed, as SIGKILL would (pb#410)
                       // Offline*: the resolver can't reach the server, as Pkg says it offline (QA of P8, B7)
-                      << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; Kill*) kill -9 $$;; "
+                      << "add = 'case {name} in Bad*) echo \"CONFLICT Unsatisfiable requirements detected for {name}\"; exit 3;; Kill*) kill -9 $$;; "
                          "Offline*) echo \"failed to clone from https://github.com/me/{name}.jl.git, error: GitError(Code:ERROR, Class:Net, failed to resolve address for github.com: Name or service not known)\"; exit 3;; "
                          "esac; touch \"$L/{name}\"; '\n"
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
                          // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
                       // a URL at a commit (a package's git source, pb#260): the file keeps both
-                      << (git ? "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n" : "")
+                      // with a .offline beside them, the repository can't be reached
+                      << (git ? "add_url_rev = 'if [ -e \"$L/.offline\" ]; then echo \"failed to resolve address for github.com\"; exit 3; fi; "
+                                "n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n"
+                              : "")
                       <<
       // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
       // what the folder held
@@ -4712,6 +4810,59 @@ TEST_CASE("a runtime's add-on from git installs as the repository at its pinned 
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
+// One you added from an address, taken over by a package that has another commit (JulixBase, added before it came
+// with Julix): doctor says which one runs, and `addon remove` puts the package's own in its place, or changes nothing.
+TEST_CASE("a runtime's add-on you added from git, taken over by a package, gives way to the package's on addon remove", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string url = "https://example.invalid/me/TakenLib.git", yours(40, 'a'), theirs(40, 'b');
+  const fs::path libs = kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs";
+  const auto given = [&] {
+    std::string line;
+    std::getline(std::ifstream(libs / "TakenLib"), line);
+    return line;
+  };
+  REQUIRE(cli({"addon", "add", "demo-lib", url + "@" + yours}, {}, kNative).ok());
+  const fs::path dir = package_folder("takes-over", "[[addon]]\nkind = \"demo-lib\"\nname = \"TakenLib\"\nsource = { git = \"" + url +
+                                                        "\", tag = \"v0.4.0\", commit = \"" + theirs + "\" }\n");
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, {}, kNative).ok());
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK(given() == url + " " + yours);  // yours still runs
+
+  const auto said = cli({"package", "doctor"}, {}, kNative).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("TakenLib here is the one you added"));
+  CHECK_THAT(said, ContainsSubstring("paperboat addon remove demo-lib TakenLib"));
+  cli({"package", "doctor", "--fix"}, {}, kNative);
+  CHECK(given() == url + " " + yours);  // --fix leaves it
+
+  std::ofstream(libs / ".offline") << "";
+  auto r = cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("TakenLib stays the one you added"));
+  CHECK(given() == url + " " + yours);
+  CHECK(record("TakenLib")["commit"] == yours);
+  fs::remove(libs / ".offline");
+
+  r = cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(given() == url + " " + theirs);
+  CHECK(record("TakenLib")["commit"] == theirs);
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, !ContainsSubstring("you added"));
+  // the package's now: it goes with its package
+  CHECK_THAT(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).stderr_text, ContainsSubstring("came with package takes-over"));
+  // added again from your address, after the package's: yours runs, and it is still the package's
+  REQUIRE(cli({"addon", "add", "demo-lib", url + "@" + yours}, {}, kNative).ok());
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, ContainsSubstring("TakenLib here is the one you added"));
+  REQUIRE(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).ok());
+  CHECK(given() == url + " " + theirs);
+  REQUIRE(cli({"package", "remove", "takes-over"}, {}, kNative).ok());
+  CHECK(record("TakenLib").is_null());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
 // The git form of a runtime's add-on (the doc bot's JulixPlot): `addon add <kind> <git url>@<tag>`, and the old
 // `package add <runtime> <git url>@<tag>`. The runtime fetches the repository itself (add_url_rev), so the tag is
 // resolved to its commit first: the runtime is given the URL and that commit, never the tag. `@<commit>` pins a commit.
@@ -4876,7 +5027,8 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
   // a conflict is refused as it is without --dry-run
   r = cli({"addon", "add", "demo-lib", "BadFoo", "--dry-run"}, {}, kNative);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("Unsatisfiable requirements detected for BadFoo"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed:\nUnsatisfiable requirements detected for BadFoo"));  // the reason alone: CONFLICT is the runtime's mark for it
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("CONFLICT"));
   // a killed check: no conflict to tell, it stopped
   r = cli({"addon", "add", "demo-lib", "KillFoo"}, {}, kNative);
   INFO(r.stderr_text);
@@ -5495,9 +5647,72 @@ TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, 
   CHECK(packages_installed()[0]["pending"] == 0);
   CHECK(cli({"package", "doctor"}, data).exit_code == 0);
 
+  // taken out in the app itself: doctor sent you to install the package again, and install said that it is installed
+  const auto as_installed = [&] {
+    json r = record("kit-a");
+    r.erase("added");
+    return r;
+  };
+  const json was = as_installed();
+  const std::string gone = "demo-kit kit-a came with package waiter but is not installed";
+  fs::remove_all(kits / "kit-a");
+  r = cli({"package", "install", "--from", dir.string()}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("waiter is installed, but its demo-kit kit-a is gone · paperboat package doctor --fix puts it back"));
+  r = cli({"package", "doctor", "--json"}, data);
+  CHECK(r.exit_code == 1);
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["problems"].size() == 1);
+  CHECK(said["problems"][0]["what"] == gone);
+  CHECK(said["problems"][0]["fix"] == "paperboat package doctor --fix puts it back");
+  // it can't go in now: said with why, and its record is as it was
+  std::ofstream(broken) << "";
+  r = cli({"package", "doctor", "--fix", "--json"}, data);
+  CHECK(r.exit_code == 1);
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["problems"].size() == 1);
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring(gone + ", and couldn't be put back: "));
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring("cmake: command not found"));
+  CHECK(as_installed() == was);
+  // it goes in from the package's own copy, though the folder it was installed from is gone
+  fs::remove(broken);
+  fs::rename(dir, kHome / "waiter-moved");
+  r = cli({"package", "doctor", "--fix", "--json"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text)["fixed"] == json::array({"put back demo-kit kit-a of package waiter → Demo kits"}));
+  CHECK(fs::exists(kits / "kit-a" / "plugin"));
+  CHECK(as_installed() == was);
+  CHECK(cli({"package", "doctor"}, data).exit_code == 0);
+
   REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
   CHECK_FALSE(fs::exists(kits / "kit-a"));
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+TEST_CASE("package doctor --fix puts back an example and a runtime of a package that are gone", "[cli][package-install]") {
+  const fs::path dir = package_folder("parts", kRuntime + "[[addon]]\nkind = \"example\"\nname = \"hello\"\napp = \"demo\"\nsource = { path = \"ex/hello\" }\n");
+  fs::create_directories(dir / "ex" / "hello");
+  std::ofstream(dir / "ex" / "hello" / "example.toml") << "kind = \"project\"\napp = \"demo\"\nname = \"Hello\"\ndescription = \"Says hello.\"\n";
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json runtime = record("tinyrt")["source"], example = record("parts/hello")["source"];
+  const fs::path hello = kHome / "examples" / "parts" / "hello";
+  REQUIRE(fs::exists(hello / "example.toml"));
+  fs::permissions(hello, fs::perms::owner_all);
+  fs::remove_all(hello);
+  fs::remove_all(kHome / "runtimes" / "tinyrt");
+  r = cli({"package", "doctor", "--fix"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back example parts/hello of package parts"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back runtime tinyrt of package parts"));
+  CHECK(fs::exists(hello / "example.toml"));
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  CHECK(record("tinyrt")["source"] == runtime);
+  CHECK(record("parts/hello")["source"] == example);
+  CHECK(record("parts/hello")["owner"] == "parts");
+  REQUIRE(cli({"package", "remove", "parts"}).ok());
 }
 
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
@@ -5509,7 +5724,25 @@ TEST_CASE("addon add: an app's install that fails takes out what it wrote, never
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("could not install demo-kit breaks"));
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall breaks"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("taken out"));  // it is out: nothing more to say
   CHECK(record("breaks").is_null());
+
+  // refused before anything was written: the app's remove knows no such kit, and that isn't said
+  const fs::path app = kHome / "apps" / "demo" / "bin" / "demo", list = kHome / "demo-list.json";
+  std::ofstream(app) << "#!/bin/sh\ncase \"$2\" in list) cat '" << list.string() << "';; install) echo 'kit.toml: no name' >&2; exit 2;; *) echo 'unknown kit' >&2; exit 2;; esac\n";
+  std::ofstream(list) << "[]";
+  r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "bad"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("kit.toml: no name"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("unknown kit"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("wrote"));
+  // written, and the app can't take it out: that is said
+  std::ofstream(list) << R"([{"name":"bad","installed":true}])";
+  r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "bad"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("what app demo wrote of demo-kit bad couldn't be taken out again: unknown kit"));
+  fs::remove(list);
+  handler_app("demo-kit");
 
   // recorded already (added before): a failed install again leaves it as it was
   fs::create_directories(kHome / "packages");
@@ -5546,6 +5779,12 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   const fs::path dir = package_folder("packed", kKit), out = kHome / "out";
   fs::remove_all(out);
   std::ofstream(dir / "kits" / "kit-a" / "._kit.toml") << "as a Mac leaves one on a drive without extended attributes";
+  // what a write in progress, or one that stopped, has beside its file; and files that are only named like it
+  fs::create_directories(dir / "runs" / ".live.pbr.writing" / "parts");
+  std::ofstream(dir / "runs" / ".live.pbr.writing" / "parts" / "1") << "half";
+  std::ofstream(dir / ".odd [1]*.csv.writing") << "half";
+  fs::create_directories(dir / ".notes");
+  for (const char* mine : {"runs/mine.writing", ".notes/mine.writing", ".writing", "runs/live.pbr"}) std::ofstream(dir / mine) << "whole";
   auto r = cli({"package", "pack", dir.string(), "--to", out.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
@@ -5555,6 +5794,9 @@ TEST_CASE("package pack: one file to share; it installs like the folder; never a
   CHECK_THAT(list.stdout_text, ContainsSubstring("paperboat-package.toml"));
   CHECK_THAT(list.stdout_text, ContainsSubstring("kits/kit-a/kit.toml"));
   CHECK_THAT(list.stdout_text, !ContainsSubstring("._"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring(".live.pbr"));
+  CHECK_THAT(list.stdout_text, !ContainsSubstring("odd"));
+  for (const char* mine : {"./runs/mine.writing\n", "./.notes/mine.writing\n", "./.writing\n", "./runs/live.pbr\n"}) CHECK_THAT(list.stdout_text, ContainsSubstring(mine));
   // every header: owner and group 0 and no names, so a package says nothing of who packed it
   const std::string who =
       "import sys, tarfile\n"
@@ -5659,7 +5901,7 @@ TEST_CASE("two packages share an add-on: installed once, removed with the last o
   const auto plan = json::parse(cli({"package", "install", "--from", two.string(), "--dry-run", "--json"}).stdout_text);
   CHECK(plan["addons"][0]["state"] == "share");
   REQUIRE(cli({"package", "install", "--from", two.string()}).ok());
-  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
   CHECK(record("kit-a")["owners"] == json{"share-one", "share-two"});
   REQUIRE(cli({"package", "remove", "share-one"}).ok());
   CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // share-two still needs it
@@ -6761,6 +7003,17 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   const json e = json::parse(slurp(ex / "station" / "expected.json"));
   CHECK(e["signals"]["n1"] == json::array({0.5, 0.01}));
   CHECK(e["logs"] == json::array({"never said"}));
+  // a signal without a tolerance is written as the run gave it, so the next check passes; and with no file yet, one is made
+  put(ex / "station" / "expected.json", "{\"signals\": {\"n1\": 0}}\n");
+  manifest(ex / "fine",
+           "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"type\\\":\\\"signal\\\",\\\"node\\\":\\\"n1\\\",\\\"v\\\":0.1234567891}'; "
+           "echo '{\\\"type\\\":\\\"run.finished\\\",\\\"status\\\":\\\"done\\\"}'\"]\noutput = \"simplicial\"\ngolden = \"expected.json\"\n");
+  auto u = cli({"example", "check", (ex / "fine").string(), "--update"});
+  INFO(u.stdout_text << u.stderr_text);
+  REQUIRE(u.ok());
+  CHECK(json::parse(slurp(ex / "fine" / "expected.json")) == json{{"status", "done"}, {"signals", {{"n1", 0.1234567891}}}});
+  CHECK(cli({"example", "check", (ex / "fine").string()}).ok());
+  fs::remove_all(ex / "fine");
   CHECK(cli({"example", "check", (ex / "json").string(), "--list"}).stdout_text.find("Demo · d") != std::string::npos);
   manifest(ex / "bad", "");
   fs::remove(ex / "bad" / "example.toml");
@@ -6998,7 +7251,7 @@ TEST_CASE("package update: a .pbpkg doesn't update, and a version another packag
   REQUIRE(cli({"package", "install", "--from", (out / "upfile-1.0.0.pbpkg").string()}).ok());
   r = cli({"package", "update", "upfile"});
   CHECK(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("a .pbpkg doesn't update"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("a .pbpkg doesn't update · for a new file: paperboat package remove upfile, then paperboat package install --from <file>"));
   REQUIRE(cli({"package", "remove", "upfile"}).ok());
   remove_app("demo");
 }
@@ -7211,10 +7464,10 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   // refused: --hub and --to, a folder that isn't a hub, a name the hub has
   CHECK(cli({"package", "make", "x", (mine / "a.kit").string(), "--hub", hub.string(), "--to", mine.string()}).exit_code == 2);
   CHECK(cli({"package", "make", "x", (mine / "a.kit").string(), "--hub", mine.string()}).exit_code == 2);
-  fs::remove_all(hub / "packages" / "other");
-  r = cli({"package", "make", "other", (mine / "a.kit").string(), "--hub", hub.string()});
+  std::ofstream(hub / ".paperboat" / "hub.toml", std::ios::app) << "listed = \"^0.1\"\n";  // under [packages], at the end
+  r = cli({"package", "make", "listed", (mine / "a.kit").string(), "--hub", hub.string()});
   CHECK(r.exit_code == 2);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("already has other"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("already has listed"));
 
   // a hub.toml its [packages] can't be added to as text (inline, or by dotted keys, as a hand edit or another tool may
   // write it): refused before anything is written, the hub.toml as it was and no package folder (review of #335)
@@ -7318,6 +7571,55 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
   return {exited && WIFEXITED(status) ? WEXITSTATUS(status) : 1, std::move(output), {}, !exited};
 }
 }  // namespace
+
+TEST_CASE("package remove: a package the hub made stays in its [packages], and can be made again", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-unmake"), mine = kHome / "my-work-unmake";
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  const fs::path file = hub / ".paperboat" / "hub.toml", made = hub / "packages" / "tanks";
+  const auto make = [&](std::vector<std::string> more) {
+    std::vector<std::string> args = {"package", "make", "tanks", (mine / "a.kit").string(), (mine / "b.kit").string(), "--hub", hub.string(), "--license", "MIT"};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args);
+  };
+  const auto there = [&] { return json::parse(make({"--dry-run", "--json"}).stdout_text)["there"].get<bool>(); };
+  from_hub(hub, mine / "a.kit", "tanks");
+  const std::string listed = slurp(file);
+  CHECK_THAT(listed, ContainsSubstring("tanks = { path = \"packages/tanks\" }"));
+  auto r = cli({"package", "remove", "tanks"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(file) == listed);  // the hub still offers it
+  CHECK(fs::exists(made / "demo-kit" / "a.kit"));
+
+  // made again with one file more: what the folder holds is about to be written again; the line stays the one it was
+  CHECK_FALSE(there());
+  r = make({});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(made / "demo-kit" / "b.kit"));
+  CHECK(slurp(file) == listed);
+
+  // something of yours in the folder: it is there already, and nothing is written
+  std::ofstream(made / "notes.txt") << "mine\n";
+  CHECK(there());
+  r = make({});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is there already"));
+  CHECK(slurp(file) == listed);
+
+  // the folder deleted by hand, the line still there: made again
+  fs::remove_all(made);
+  r = make({});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(made / "demo-kit" / "a.kit"));
+  CHECK(slurp(file) == listed);
+  remove_app("demo");
+}
 
 TEST_CASE("hub remove: the packages only this hub brought go on a yes; what another hub or you asked for stays", "[cli][hub-packages]") {
   const fs::path log = handler_app("demo-kit"), mine = kHome / "my-work-remove";
@@ -7855,6 +8157,21 @@ json trusted_hubs() {
 
 }  // namespace
 
+TEST_CASE("hub new --in: the folder given is the hub, never a home folder or a disk's root", "[cli][hub-cli]") {
+  const fs::path home = kHome / "a-person";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  const std::vector<std::pair<std::string, std::string>> env = {{"HOME", home.string()}, {"USERPROFILE", home.string()}};
+  auto r = cli({"hub", "new", "Lab", "--in", home.string() + "/"}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is your home folder, which is never a hub itself"));
+  CHECK_FALSE(fs::exists(home / ".paperboat"));
+  r = cli({"hub", "new", "Lab", "--in", home.root_path().string()}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is a disk's root, which is never a hub itself"));
+  fs::remove_all(home);
+}
+
 TEST_CASE("hub history and restore: versions read, and a file or the hub put back, as Malachite's History does", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("history");
@@ -7930,6 +8247,74 @@ TEST_CASE("hub history and restore: versions read, and a file or the hub put bac
   // and nothing of its own is left behind: no lock, no temporary index
   CHECK_FALSE(fs::exists(kHome / "hubs" / h.id / "git.lock"));
   for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id / "git")) CHECK(e.path().filename().string().find("restore-") != 0);
+}
+
+// The notes of tests/data/sealed were sealed by Malachite itself: one with line feeds, one whose text has CR LF, one without a last
+// line break. What came back over them proves their hashes are worked out as Malachite does it.
+TEST_CASE("hub restore: a sealed note stays as it is; only the text that was sealed comes back", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("sealed");
+  const fs::path fixtures = fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "sealed";
+  const std::vector<std::string> notes = {"encoder.md", "gains.md", "motor.md"};
+  const auto sealed_as = [&](const std::string& n) { return slurp(fixtures / n); };
+  for (const auto& n : notes) put(h.dir / n, "a draft of " + n + "\n");
+  put(h.dir / "plan.md", "plan\n");
+  const std::string drafts = save_version(h, "Drafts");
+  for (const auto& n : notes) put(h.dir / n, sealed_as(n));
+  const std::string sealed = save_version(h, "Sealed");
+  put(h.dir / "gains.md", sealed_as("gains.md") + "added to a sealed note\n");
+  const std::string tampered = save_version(h, "Another program");
+
+  // another program writes over the sealed notes, one with a byte order mark and CR LF in its front matter
+  for (const auto& n : notes) put(h.dir / n, sealed_as(n) + "more\n");
+  std::string windows = "\xEF\xBB\xBF" + sealed_as("motor.md");
+  for (std::size_t at = 0; (at = windows.find('\n', at)) != std::string::npos; at += 2) windows.insert(at, "\r");
+  put(h.dir / "motor.md", windows);
+  put(h.dir / "plan.md", "plan, edited\n");
+  const auto written = [&] { return std::vector<std::string>{slurp(h.dir / "encoder.md"), slurp(h.dir / "gains.md"), slurp(h.dir / "motor.md")}; };
+  const auto before = written();
+
+  // the drafts' version: every sealed note stays and is named, the rest comes back
+  auto r = cli({"hub", "restore", h.id, drafts, "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["stays"] == json(notes));
+  CHECK_FALSE(json::parse(r.stdout_text)["version"].get<std::string>().empty());
+  CHECK(slurp(h.dir / "plan.md") == "plan\n");
+  CHECK(written() == before);
+
+  // one of them asked for: refused, and nothing is written or made a version of
+  put(h.dir / "plan.md", "plan, again\n");
+  const std::size_t count = versions_of(h).size();
+  r = cli({"hub", "restore", h.id, drafts, "gains.md"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("gains.md is sealed: it stays as it is"));
+  CHECK(written() == before);
+  CHECK(versions_of(h).size() == count);
+  // and where nothing else differs, nothing is restored and no version is made
+  put(h.dir / "plan.md", "plan\n");
+  r = cli({"hub", "restore", h.id, drafts});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing restored from " + drafts) && ContainsSubstring("motor.md is sealed: it stays as it is"));
+  CHECK(written() == before);
+  CHECK(versions_of(h).size() == count);
+
+  // a version whose text isn't the one its hash is of doesn't come back either
+  r = cli({"hub", "restore", h.id, tampered, "gains.md"});
+  CHECK(r.exit_code == 2);
+  CHECK(written() == before);
+
+  // the text that was sealed comes back over what was made of it
+  r = cli({"hub", "restore", h.id, sealed, "gains.md"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "gains.md") == sealed_as("gains.md"));
+  r = cli({"hub", "restore", h.id, sealed, "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["stays"].empty());
+  for (const auto& n : notes) CHECK(slurp(h.dir / n) == sealed_as(n));
 }
 
 TEST_CASE("hub history and restore: a path is a name, never a pattern", "[cli][hub-cli][hub-safe]") {
@@ -11102,7 +11487,7 @@ TEST_CASE("package check compares the version a package's add-on was installed a
   {  // the app's install is told the version
     const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
     const std::string script = slurp(bin);
-    std::ofstream(bin) << "#!/bin/sh\necho \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n"
+    std::ofstream(bin) << "#!/bin/sh\n[ \"$2\" = install ] && echo \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n"
                        << script.substr(script.find('\n') + 1);
     fs::remove(kHome / "demo-versions");
   }
@@ -12441,25 +12826,31 @@ TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, b
   fs::create_directories(idx / "packages" / "control");
   fs::create_directories(idx / "packages" / "newkit");
   std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"kits\"\n";
-  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps) {
+  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps, const std::string& kit = "") {
     std::ofstream(idx / "packages" / name / (v + ".toml"))
         << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << v << "\"\ndescription = \"" << name << " " << v
         << "\"\nrepo = \"https://example.org/" << name << ".git\"\n"
-        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
+        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << (kit.empty() ? name : kit)
         << "\"\nsource = { git = \"https://example.org/" << name << ".git\", tag = \"v" << v << "\", commit = \"" << std::string(40, v[0])
         << "\" }\nprovides = [" << provides << "]\n";
   };
   entry("control", "8.0.0", "\"old\"", "");
   entry("control", "9.0.0", "\"pid\", \"lqr\"", "[dependencies]\noptimization = \"*\"\n");
   entry("newkit", "1.0.0", "\"thing\"", "");
+  // a toolkit is listed by its own name, not its package's, and so is what another needs
+  for (const auto* n : {"wrapper", "on-top"}) fs::create_directories(idx / "packages" / n);
+  entry("wrapper", "1.0.0", "\"wrapped\"", "", "inner");
+  entry("on-top", "1.0.0", "\"top\"", "[dependencies]\nwrapper = \"*\"\n", "ontop");
   REQUIRE(cli({"index", "add", "kits", idx.string()}).ok());
   const auto t = json::parse(cli({"toolkit", "list", "--json"}).stdout_text);
   cli({"index", "remove", "kits"});
   std::map<std::string, json> by;
   for (const auto& k : t) by[k["name"]] = k;
-  REQUIRE(t.size() == 3);
+  REQUIRE(t.size() == 5);
   CHECK(t[0]["name"] == "base");  // then the indexes' by name
-  CHECK(t[2]["name"] == "newkit");
+  CHECK(t[3]["name"] == "newkit");
+  CHECK_FALSE(by.contains("wrapper"));
+  CHECK(by["ontop"]["needs"] == json{"inner"});
   CHECK(by["control"]["description"] == "control 9.0.0");
   CHECK(by["control"]["blocks"] == json{"pid", "lqr"});
   CHECK(by["control"]["needs"] == json{"optimization"});
@@ -12708,7 +13099,10 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   CHECK(app["uses"] == json{"demo-kit", "example"});
   CHECK(app["packages"] == json{{"plots", "0.4.1"}});
 
-  auto r = run({"app", "install", "pinapp", "--from", checkout.string()});
+  auto r = run({"package", "update"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("no package to update: none is installed"));
+  r = run({"app", "install", "pinapp", "--from", checkout.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   json st = json::parse(run({"package", "status", "--json"}).stdout_text);
@@ -12729,6 +13123,7 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   CHECK_THAT(r.stderr_text, ContainsSubstring("plots comes with Pin App: it updates when Pin App updates"));
   r = run({"package", "update"});  // every package: the app's are skipped
   CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("every package came with an app, and updates with it (paperboat app update <app>)"));
   CHECK(packages_installed()[0]["version"] == "0.4.1");
   CHECK(run({"package", "doctor"}).ok());
 
@@ -13076,6 +13471,373 @@ fs::path no_apps() {  // a data folder whose apps.toml lists none: every app her
 
 }  // namespace
 
+namespace {
+// Everything an install can change here, file by file (a link by where it leads): what is installed, and the record's rows.
+std::map<std::string, std::string> all_installed() {
+  std::map<std::string, std::string> out;
+  for (const char* part : {"apps", "runtimes", "examples", "kits", "state/deps", "packages/src", "packages/installing"}) {
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(kHome / part, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      const std::string at = it->path().lexically_relative(kHome).generic_string();
+      if (it->is_symlink()) out[at] = "→ " + fs::read_symlink(it->path()).string();
+      else if (it->is_regular_file()) out[at] = slurp(it->path());
+    }
+  }
+  const fs::path record_file = kHome / "packages" / "installed.toml";
+  if (fs::exists(record_file)) {
+    const toml::table t = toml::parse_file(record_file.string());
+    for (const char* key : {"addon", "package"})
+      if (const auto* list = t[key].as_array())
+        for (const auto& row : *list) {
+          toml::table r = *row.as_table();
+          for (const char* when : {"added", "installed"}) r.erase(when);
+          std::ostringstream text;
+          text << r;
+          out[std::string(key) + " " + r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string())] = text.str();
+        }
+  }
+  return out;
+}
+
+// A home with your library Lib 1.0, your checkout of the app halfapp, and an index whose package `top` needs `base` and
+// puts in one of each: a library in place of yours (with one of its own), a runtime, a kit, halfapp 2.0.0 (which comes with the
+// package plots) and an example. `versioned`: the runtime keeps each version of a library apart, as omc does; else one, as Pkg.
+struct HalfWay {
+  fs::path data;
+  std::vector<std::pair<std::string, std::string>> env = web();
+  static void clear() {  // a package's examples are read-only
+    std::error_code ec;
+    for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
+      if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
+    fs::remove_all(kHome);
+  }
+  explicit HalfWay(bool versioned) {
+    clear();
+    data = no_apps();
+    env.insert(env.end(), kNative.begin(), kNative.end());
+    handler_app("demo-kit");
+    const fs::path kits = kHome / "kits", bin = kHome / "apps" / "demo" / "bin" / "demo";
+    fs::create_directories(kits);
+    std::ofstream(bin) << "#!/bin/sh\ncd '" << kits.string() << "'\ncase $2 in\n  install) cp -r \"$5\" \"$3\" ;;\n  uninstall) rm -rf \"$3\" ;;\n"
+                       << "  list) s=; printf '['; for k in *; do [ -d \"$k\" ] || continue; printf '%s{\"name\":\"%s\"}' \"$s\" \"$k\"; s=,; done; printf ']' ;;\nesac\n";
+    const fs::path runtime = kHome / "src" / "hlibs.runtime.toml";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "name = \"hlrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                              "[native]\nrequires = \"sh\"\n[packages]\nkind = \"demo-hlib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                              "start = 'L=\"$PAPERBOAT_DEPS/hlibs\"; mkdir -p \"$L\"; '\nuser_start = 'L=\"$PAPERBOAT_DEPS/hlibs\"; mkdir -p \"$L\"; '\n"
+                              "add = 'touch \"$L/{name} 1\"; '\nremove = 'rm -f \"$L/{name} \"*; '\n"
+                              "list = 'for d in \"$L\"/*; do [ -e \"$d\" ] || continue; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; true'\n"
+                           << (versioned ? "add_version = 'touch \"$L/{name} {version}\"; [ {version} = 1.0 ] || touch \"$L/Dep 0.1\"; '\n"
+                                           "remove_version = 'rm -f \"$L/{name} {version}\"; '\n"
+                                         : "add_version = 'rm -f \"$L/{name} \"*; touch \"$L/{name} {version}\"; '\n");
+    REQUIRE(run({"addon", "add", "runtime", runtime.string()}).ok());
+    REQUIRE(run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
+    REQUIRE(run({"app", "install", "halfapp", "--from", app_release("halfapp", "1.0.0", 27264).string()}).ok());
+
+    std::ofstream(app_release("halfapp", "2.0.0", 27264) / "app.toml", std::ios::app) << "[packages]\nplots = \"0.5.0\"\n";
+    const std::string app = publish("halfapp-2.0.0.tar.gz", kHome / "rel", {"halfapp-2.0.0"});
+    const fs::path src = package_folder("half-src", "");
+    const std::string kit = publish("kit.tar.gz", src / "kits", {"kit-a"});
+    fs::copy_file(src / "rt" / "tiny.runtime.toml", src / "rt" / "runtime.toml");
+    const std::string tiny = publish("rt.tar.gz", src, {"rt"});
+    const fs::path index = index_folder("half");
+    package_index_entry(index, "base", "1.0.0", url_addon("demo-kit", "base-kit", "kit.tar.gz", kit));
+    package_index_entry(index, "plots", "0.5.0", url_addon("demo-kit", "plots", "kit.tar.gz", kit));
+    package_index_entry(index, "top", "1.0.0",
+                        "[dependencies]\nbase = \"^1.0.0\"\n[[addon]]\nkind = \"demo-hlib\"\nname = \"Lib\"\nsource = { registry = \"Demo\", version = \"2.0\" }\n" +
+                            url_addon("runtime", "tinyrt", "rt.tar.gz", tiny) + url_addon("demo-kit", "top-kit", "kit.tar.gz", kit) +
+                            url_addon("app", "halfapp", "halfapp-2.0.0.tar.gz", app) + url_addon("example", "hello", "halfapp-2.0.0.tar.gz", app, "examples/hello"));
+    REQUIRE(run({"index", "add", "half", index.string()}).ok());
+  }
+  ~HalfWay() {
+    cli({"daemon", "stop"});
+    clear();
+  }
+  ProcessResult run(std::vector<std::string> args, const std::string& die = "") const {
+    auto e = env;
+    if (!die.empty()) e.emplace_back("PAPERBOAT_TEST_DIE_AFTER", die);
+    return cli(std::move(args), data, e);
+  }
+  inline static const std::vector<std::string> kInstall = {"package", "install", "top", "--replace"};
+  // The install killed at `step`:<n>, then a command that changes packages: everything is as it was. `reads`: commands
+  // that only read come between, which say it once and change nothing.
+  void killed(const std::string& at, bool reads) const {
+    const std::string cut = "an install of top 1.0.0 was cut short";
+    const auto before = all_installed();
+    const std::string packages_before = reads ? run({"package", "list", "--json"}).stdout_text : "", addons_before = reads ? run({"addon", "list", "--json"}).stdout_text : "";
+    const auto r = run(kInstall, at);
+    INFO(at << "\n"
+            << r.stdout_text << r.stderr_text);
+    REQUIRE(r.exit_code == 137);
+    if (reads) {
+      const auto start = all_installed();
+      const auto packages = run({"package", "list", "--json"}), rows = run({"addon", "list", "--json"}), doctor = run({"package", "doctor"});
+      CHECK(packages.stdout_text == packages_before);
+      CHECK_THAT(packages.stderr_text, ContainsSubstring(cut + ": the next command that changes packages takes back"));
+      CHECK(packages.stderr_text.find(cut) == packages.stderr_text.rfind(cut));
+      CHECK(json::parse(rows.stdout_text).size() == json::parse(addons_before).size());
+      CHECK(doctor.exit_code == 1);
+      CHECK_THAT(doctor.stdout_text, ContainsSubstring(cut));
+      CHECK_THAT(doctor.stdout_text, !ContainsSubstring("installed but not recorded"));
+      CHECK(all_installed() == start);
+    }
+    // one that changes packages, though it is refused itself
+    const auto next = reads ? run({"package", "doctor", "--fix"}) : run({"package", "remove", "no-such-package"});
+    INFO(next.stdout_text << next.stderr_text);
+    CHECK(next.exit_code == (reads ? 0 : 2));
+    CHECK_THAT(next.stderr_text, ContainsSubstring(cut + ": what it had put in is taken out again"));
+    const auto after = all_installed();
+    for (const auto& [where, text] : before) CHECK((after.contains(where) ? where + ": " + after.at(where) : "gone: " + where) == where + ": " + text);
+    for (const auto& [where, text] : after) CHECK((before.contains(where) ? "" : where) == "");
+    REQUIRE(after == before);
+  }
+};
+}  // namespace
+
+// A flow made into a package said nothing of the toolkit it needs, so it installed without it
+// and couldn't run. What the files need goes in the manifest, and an install from the file brings it.
+TEST_CASE("a package says what it needs, and an install from its file brings that from the indexes, all of it or nothing", "[cli][index][package-install][package-needs]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path data = kHome / "needs-data", index = index_folder("needs"), mine = kHome / "needs-work", out = kHome / "needs-out";
+  fs::remove_all(out);
+  fs::create_directories(data);
+  fs::create_directories(mine);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"needs\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-base", "0.2.0", url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  package_index_entry(index, "demo-suite", "1.1.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  std::ofstream(mine / "tank.kit") << "one\n";
+  const auto env = web();
+  const auto make = [&](const std::string& name, const std::string& needs, std::vector<std::string> more = {}) {
+    std::vector<std::string> args{"package", "make", name, (mine / "tank.kit").string(), "--to", out.string(), "--needs", needs};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args, data, env);
+  };
+  const auto needed = [&](const std::string& name) {
+    const toml::table t = toml::parse_file((out / name / "paperboat-package.toml").string());
+    std::map<std::string, std::string> got;
+    if (const auto* d = t["dependencies"].as_table())
+      for (const auto& [k, v] : *d) got[std::string(k.str())] = v.value_or(std::string());
+    return got;
+  };
+  using Needs = std::map<std::string, std::string>;
+
+  // by name: the index's newest, or the range given
+  auto r = make("tank", "demo-suite, demo-base@>=0.2.0 <0.9.0");
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(needed("tank") == Needs{{"demo-suite", "^1.1.0"}, {"demo-base", ">=0.2.0 <0.9.0"}});
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package demo-suite ^1.1.0"));
+  // as an app reads it from the file: the package that brings each. An index's range is the add-on's where both have one version
+  r = make("tank2", R"([{"kind":"demo-kit","name":"kit-a","range":"^1.0.0"},{"kind":"demo-kit","name":"lonely"}])", {"--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  json said = json::parse(r.stdout_text);
+  CHECK(said["dependencies"] == json::object({{"demo-suite", "^1.0.0"}}));
+  CHECK(needed("tank2") == Needs{{"demo-suite", "^1.0.0"}});
+  // what no package has: made all the same, and said, in the manifest too
+  const std::string alone = "tank2 needs demo-kit lonely, which is in no package: who installs tank2 has to add it";
+  REQUIRE(said["unpackaged"].size() == 1);
+  CHECK(said["unpackaged"][0]["name"] == "lonely");
+  CHECK(said["unpackaged"][0]["why"] == alone);
+  CHECK_THAT(slurp(out / "tank2" / "paperboat-package.toml"), ContainsSubstring("\n# " + alone + "\n"));
+  // a dry run says the same and writes nothing
+  r = make("tank3", R"([{"kind":"demo-kit","name":"kit-b"}])", {"--dry-run", "--json"});
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-base", "^0.2.0"}}));
+  CHECK_FALSE(fs::exists(out / "tank3"));
+  // a file's own range that can't be read stops nothing: needed as one without a range
+  r = make("tank3", R"([{"kind":"demo-kit","name":"kit-a","range":"^1"}])", {"--dry-run", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-suite", "^1.1.0"}}));
+  // refused, with nothing made: a name nobody has, a range that isn't one, and a name that would write lines of its own
+  for (const auto& [bad, why] : std::map<std::string, std::string>{
+           {"no-such-package", "there is no package no-such-package to need"},
+           {"demo-suite@^1", "'^1' isn't a range of versions for demo-suite"},
+           {R"([{"kind":"demo-kit","name":"x\n[dependencies]\nevil = \"*\""}])", "--needs takes packages by name"},
+           {"demo suite", "--needs takes packages by name"}}) {
+    r = make("bad", bad);
+    INFO(bad << ": " << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(why));
+    CHECK_FALSE(fs::exists(out / "bad"));
+  }
+
+  // the file to share: a dry run has the plan of what it needs under it, and the install brings it first
+  REQUIRE(cli({"package", "pack", (out / "tank").string(), "--to", out.string()}, data, env).ok());
+  const std::string file = (out / "tank-0.1.0.pbpkg").string();
+  r = cli({"package", "install", "--from", file, "--dry-run", "--json"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["dependencies"].size() == 2);
+  for (const auto& d : said["dependencies"]) CHECK(d["plan"]["package"]["version"] == (d["name"] == "demo-suite" ? "1.1.0" : "0.2.0"));
+  CHECK(packages_installed().empty());
+  r = cli({"package", "install", "--from", file}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank 0.1.0 needs demo-base 0.2.0 and demo-suite 1.1.0: from the indexes, installed first"));
+  std::map<std::string, std::string> from;
+  for (const auto& p : packages_installed()) from[p["name"].get<std::string>()] = p["source"].get<std::string>();
+  REQUIRE(from.size() == 3);
+  CHECK(from["tank"] == file);
+  CHECK_THAT(from["demo-suite"], ContainsSubstring("index:needs"));
+  CHECK_THAT(from["demo-base"], ContainsSubstring("index:needs"));
+  // made here now: the package you have it from, at its version
+  r = make("tank4", "demo-suite");
+  REQUIRE(r.ok());
+  CHECK(needed("tank4") == Needs{{"demo-suite", "^1.1.0"}});
+  for (const char* name : {"tank", "demo-suite", "demo-base"}) REQUIRE(cli({"package", "remove", name}).ok());
+
+  // its own part fails: what came for it goes again
+  fs::remove_all(kHome / "packages" / "src");  // the copies of packages that are gone
+  const auto before = all_installed();
+  const fs::path breaks = package_folder("needs-breaks", "[dependencies]\ndemo-suite = \"^1.0.0\"\n[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  r = cli({"package", "install", "--from", breaks.string()}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("installed for it, removed again"));
+  CHECK(packages_installed().empty());
+  CHECK(fs::exists(breaks / "paperboat-package.toml"));  // your folder stays yours
+  // ended once what it needs is in: the next command that changes packages takes all of it back
+  auto dies = env;
+  dies.emplace_back("PAPERBOAT_TEST_DIE_AFTER", "install-each:2");
+  CHECK(cli({"package", "install", "--from", file}, data, dies).exit_code == 137);
+  CHECK(cli({"package", "remove", "no-such-package"}, data, env).exit_code == 2);
+  CHECK(packages_installed().empty());
+  CHECK(all_installed() == before);
+
+  // nobody has it: refused with its name, before anything changes; the dry run says the same
+  const fs::path lost = package_folder("needs-lost", "[dependencies]\nabsent = \"^1.0.0\"\ndemo-suite = \"^1.0.0\"\n");
+  r = cli({"package", "install", "--from", lost.string()}, data, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs-lost needs package absent ^1.0.0, which isn't installed and can't be fetched"));
+  r = cli({"package", "install", "--from", lost.string(), "--dry-run", "--json"}, data, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring("needs package absent ^1.0.0"));
+  CHECK(all_installed() == before);
+  // no connection, and no copy of the index yet: that is why, with the name of what is missing
+  const fs::path away = kHome / "needs-away";
+  fs::create_directories(away);
+  std::ofstream(away / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index.git").generic_string() << "\"\n";
+  r = cli({"package", "install", "--from", file}, away, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank needs package demo-base >=0.2.0 <0.9.0, which isn't installed and can't be fetched: index far can't be read now"));
+  CHECK(all_installed() == before);
+  // a hub's own package: opening the hub fetches nothing, and the refusal names the command
+  const fs::path hub = a_hub("hub-needs"), inside = hub / "packages" / "tank2";
+  fs::create_directories(inside.parent_path());
+  fs::copy(out / "tank2", inside, fs::copy_options::recursive);
+  r = cli({"package", "install", "--from", inside.string(), "--hub", hub.string()}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank2 needs package demo-suite ^1.0.0 · paperboat package install demo-suite"));
+  CHECK(all_installed() == before);
+
+  // an index that rewrote an entry since it was installed here is never taken silently, as for an install by name
+  REQUIRE(cli({"package", "install", "demo-suite"}, data, env).ok());
+  for (const char* name : {"demo-suite", "demo-base"}) REQUIRE(cli({"package", "remove", name}).ok());
+  const auto now = all_installed();
+  std::ofstream(index / "packages" / "demo-suite" / "1.1.0.toml", std::ios::app) << "# not as it was\n";
+  r = cli({"package", "install", "--from", file}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index needs rewrote demo-suite 1.1.0 since it was installed here"));
+  r = cli({"package", "install", "--from", file, "--dry-run", "--json"}, data, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring("rewrote demo-suite 1.1.0"));
+  CHECK(packages_installed().empty());
+  CHECK(all_installed() == now);
+  r = cli({"package", "install", "--from", file, "--accept-rewrite"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(packages_installed().size() == 3);
+  for (const char* name : {"tank", "demo-suite", "demo-base"}) CHECK(cli({"package", "remove", name}).ok());
+  remove_app("demo");
+}
+
+// The doc bot on 0.16: an install that was ended half way left what had gone in so far, some of it in no record
+TEST_CASE("an install killed at any step: a command that only reads says so, the next that changes packages takes it all back", "[cli][index][install-cut-short]") {
+  const HalfWay h(true);
+  const auto before = all_installed();
+  // one to its end, which names each step it comes to, and out again
+  const auto whole = h.run(HalfWay::kInstall, "?");
+  INFO(whole.stdout_text << whole.stderr_text);
+  REQUIRE(whole.ok());
+  std::vector<std::string> kills;
+  std::map<std::string, int> times;
+  std::istringstream said(whole.stderr_text);
+  for (std::string line; std::getline(said, line);)
+    if (line.starts_with("test step ")) kills.push_back(line.substr(10) + ":" + std::to_string(++times[line.substr(10)]));
+  std::set<std::string> steps;
+  for (const auto& [step, n] : times) steps.insert(step);
+  CHECK(steps == std::set<std::string>{"install-noted", "install-adding", "install-aside", "install-added", "install-one", "install-package", "install-each", "install-over"});
+  CHECK(json::parse(h.run({"package", "list", "--json"}).stdout_text).size() == 3);
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
+  CHECK(fs::is_empty(kHome / "packages" / "installing"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".halfapp.was"));
+  REQUIRE(h.run({"package", "remove", "top"}).ok());
+  REQUIRE(h.run({"package", "remove", "base"}).ok());
+  REQUIRE(h.run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
+  REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
+  fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
+  REQUIRE(all_installed() == before);
+  for (const auto& at : kills) h.killed(at, at.ends_with(":1"));
+}
+
+TEST_CASE("an install killed as it changes a library: the version you had is back, where a runtime keeps one at a time", "[cli][index][install-cut-short]") {
+  const HalfWay h(false);
+  for (const char* at : {"install-adding:2", "install-added:2", "install-one:2"}) h.killed(at, false);  // the first is base-kit
+}
+
+TEST_CASE("an install killed half way: what can't be taken back is said with its folder and tried again, and holds up nothing else", "[cli][index][install-cut-short]") {
+  if (::geteuid() == 0) SKIP("root may change any folder");
+  const HalfWay h(true);
+  const auto before = all_installed();
+  // Lib, the runtime tinyrt and top-kit are in
+  CHECK(h.run({"package", "install", "top", "--replace"}, "install-one:4").exit_code == 137);
+  const fs::path stuck = kHome / "runtimes" / "tinyrt";
+  REQUIRE(fs::exists(stuck / "runtime.toml"));
+  fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+  auto r = h.run({"addon", "add", "demo-hlib", "Other@1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());  // its own work is done
+  CHECK_THAT(r.stderr_text, ContainsSubstring("not all of what it had put in could be taken out"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not remove " + stuck.string()));
+  CHECK_FALSE(fs::exists(kHome / "kits" / "top-kit"));  // the rest is out
+  CHECK_FALSE(fs::exists(kHome / "kits" / "base-kit"));
+  CHECK(record("Lib")["version"] == "1.0");
+  CHECK(fs::exists(kHome / "packages" / "installing" / "top.toml"));
+  r = h.run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring(stuck.string()));
+  fs::permissions(stuck, fs::perms::owner_all);
+  r = h.run({"addon", "remove", "demo-hlib", "Other"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("what it had put in is taken out again"));
+  CHECK(all_installed() == before);
+
+  // the same package can go in again while something of it is stuck: that is its now, and nothing takes it back after
+  CHECK(h.run({"package", "install", "top", "--replace"}, "install-one:4").exit_code == 137);
+  fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+  r = h.run({"package", "install", "top", "--replace"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  fs::permissions(stuck, fs::perms::owner_all);
+  r = h.run({"addon", "add", "demo-hlib", "Other@1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("cut short"));
+  CHECK(record("tinyrt")["owner"] == "top");
+  CHECK(record("top-kit")["owner"] == "top");
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
+}
+
 // ── `paperboat list`: what a search can find of the manifests, here and in the indexes ──
 
 namespace {
@@ -13298,6 +14060,29 @@ TEST_CASE("paperboat list --guest: what somebody who works in a shared hub may b
   // the hub reached through a link, as a Mac's folder for temporary files is
   fs::create_directory_symlink(hub, kHome / "linked");
   CHECK(told((kHome / "linked").string()) == rows);
+
+  // what a guest makes there needs is named by the same rule: what only the host has is in no package
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  put(hub / "tank.kit", "one\n");
+  const auto needs = [&](const std::string& name, const std::string& list, const std::optional<fs::path>& guest) {
+    std::vector<std::string> args{"package", "make", name, (hub / "tank.kit").string(), "--hub", hub.string(), "--needs", list, "--dry-run", "--json"};
+    if (guest) args.insert(args.end(), {"--guest", guest->string()});
+    const auto r = cli(args, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const std::string three = R"([{"kind":"toolkit","name":"arm"},{"kind":"toolkit","name":"blocks"},{"kind":"demo-kit","name":"kit-a"}])", rail = R"([{"kind":"example","name":"rail"}])";
+  CHECK(needs("tools", three, std::nullopt)["dependencies"] == json{{"arm", "^1.0.0"}, {"lab", "^1.0.0"}});
+  const json guests = needs("tools", three, hub);
+  CHECK(guests["dependencies"] == json{{"arm", "^1.0.0"}, {"sums", "^1.0.0"}});  // blocks: the index's, though the host has their own
+  REQUIRE(guests["unpackaged"].size() == 1);
+  CHECK(guests["unpackaged"][0]["name"] == "kit-a");
+  CHECK(guests.dump().find("\"lab\"") == std::string::npos);
+  CHECK(needs("tools", rail, hub)["dependencies"] == json{{"rig", "^1.0.0"}});  // the hub's own
+  CHECK(needs("tools", rail, other)["dependencies"] == json{{"rope", "^1.0.0"}});
+  CHECK(needs("lab", rail, std::nullopt)["installed"].is_object());
+  CHECK(needs("lab", rail, hub)["installed"].is_null());
 
   const auto gone = cli({"list", "--guest", (kHome / "gone").string(), "--json"}, data);
   CHECK(gone.exit_code == 2);

@@ -16,7 +16,7 @@ You need the address of the hub and its developer code from the person who share
 1. In the Launcher, click the button in the middle of the bar. In the Hubs window press **Connect to remote hub…**, the last of the three keys above the list.
 2. Paste the address. It ends in `/h/` and the hub's number or name.
 3. Type a label for your list, or leave it empty.
-4. Type the developer code. A field for your name appears below it.
+4. Type the developer code. It is hidden as you type. A field for your name appears below it.
 5. Press **Connect**.
 
 The hub is now under **Remote hubs** in the list and in use: the bar shows its name and address. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.

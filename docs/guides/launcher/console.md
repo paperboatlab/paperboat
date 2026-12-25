@@ -19,6 +19,7 @@ Open **Console** and type, for example, `app list`. While you type, a list shows
 | {kbd}`Tab` | Takes the choice of the list. For an app, a session or a runtime the list has the real names |
 | {kbd}`↓` {kbd}`↑` | Move in the list. On an empty line {kbd}`↑` brings back earlier commands |
 | {kbd}`Enter` | Runs the command, as **Run** does |
+| {kbd}`Ctrl C` | Ends a station or a flow that you started here with `run`. If text is selected, it copies that |
 | {kbd}`Esc` | Empties the line |
 
 What the command prints appears above the line. `help` lists every command, `help app install` explains one, and `clear` empties the page.

@@ -58,7 +58,7 @@ Task: [[guides/organise/open-work|Open your work]].
 
 ## Files
 
-The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and hides the panel. Simplicial shows the same tree in a card over the diagram when you press {kbd}`Ctrl Shift E`, to open files only.
+The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and hides the panel. In Simplicial, {kbd}`Ctrl Shift E` shows the same tree in a card over the diagram. There you can open files, make a package of them and move them to the trash, but not make, rename or move any.
 
 | At the top of the panel | What it has |
 | --- | --- |
@@ -99,7 +99,7 @@ What was deleted in **Files**, the newest first, each with the folder it was in,
 | **Delete forever** | Deletes this one, after a question |
 | **Empty trash…** | Deletes all, after a question |
 
-A folder keeps what you delete for 30 days, for each app in a trash of its own: `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep in Trash** says. Simplicial has no trash.
+A folder keeps what you delete for 30 days, for each app in a trash of its own: `.simplicial/trash`, `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep in Trash** says.
 
 Task: [[guides/organise/trash|Get back what you deleted]].
 

@@ -22,6 +22,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {provision, runningStations, takeBindings, type PackageStation} from '../src/station.ts';
 import {StationLifecycle} from '../src/station-lifecycle.ts';
+import {findShare, openDoor} from '@paperboatlab/collab/share';
 import {gateway} from '../src/gateway.ts';
 import type {Julix} from '../src/julix.ts';
 
@@ -107,6 +108,7 @@ async function start(
   const make = async (id: string) => ({
     id,
     name: 'Research <Lab>',
+    author: 'Mara Lind',
     token: id.repeat(32),
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => code,
@@ -152,7 +154,7 @@ async function start(
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked, told, upgrades, lookup};
+  return {origin, base, login, post, a, revoked, told, upgrades, lookup, door: server.door('a')};
 }
 type Told = {token: string; length: string | undefined; body: unknown};
 /** A station's end of a sign-out: what it was told, and with which token. */
@@ -226,6 +228,102 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   await post('/auth/sign-out', new URLSearchParams(), cookie);
   await tryUpgrade(base + path);
   assert.equal(upgrades.length, 1);
+});
+test('the windows of the user who shares are one more person, who comes in by a socket of the share', async t => {
+  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, true);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
+  open({live: {malachite: ['md']}, ...door});
+  t.after(close);
+  assert.equal((await findShare(dir, dir))?.hub, 'a');
+  type Answer = {status?: number; text: string};
+  const ask = (path: string, method = 'POST', headers: http.OutgoingHttpHeaders = {}, body = '') =>
+    new Promise<Answer>((resolve, reject) => {
+      http
+        .request({socketPath: socket, path, method, headers, agent: false}, res => {
+          let text = '';
+          res.on('data', part => (text += part)).on('end', () => resolve({status: res.statusCode, text}));
+        })
+        .on('error', reject)
+        .end(body);
+    });
+  // each app hears the hub's author, whatever the request says
+  const forged = {'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong', cookie: 'pb_a=1'};
+  const heard = [];
+  for (const path of ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps']) {
+    const {status, text} = await ask(path, 'POST', forged);
+    assert.equal(status, 200, path);
+    heard.push(JSON.parse(text) as Record<string, string>);
+  }
+  for (const headers of heard) {
+    assert.equal(headers['x-paperboat-person-id'], 'host');
+    assert.equal(decodeURIComponent(headers['x-paperboat-person-name']), 'Mara Lind');
+    assert.equal(headers['x-paperboat-session-id'], heard[0]['x-paperboat-session-id']);
+    assert.equal(headers.cookie, undefined);
+  }
+  assert.equal(heard[0]['x-paperboat-gateway'], a.token);
+  assert.equal(heard[0]['x-paperboat-base'], '/h/a/malachite');
+  const session = heard[0]['x-paperboat-session-id'];
+  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 5});
+  // the live editing and nothing else
+  for (const [path, method] of [
+    ['/malachite/', 'GET'],
+    ['/malachite/api/note?path=one.md', 'GET'],
+    ['/malachite/api/live/join', 'GET'],
+    ['/malachite/api/live/../note', 'POST'],
+    ['/malachite/_paperboat/revoke', 'POST'],
+    ['/simplicial/__paperboat/station/start?hub=a&path=one.pst', 'POST'],
+    ['/julix/', 'GET'],
+    ['/articula/live/join', 'POST'],
+    ['/auth/session', 'GET'],
+    ['/h/a/malachite/api/live/join', 'POST'],
+    ['/toString/', 'POST'],
+  ])
+    assert.equal((await ask(path, method)).status, 404, path);
+  const plug = (path: string) =>
+    new Promise<void>(resolve => {
+      http
+        .get({socketPath: socket, path, headers: {connection: 'Upgrade', upgrade: 'websocket'}, agent: false})
+        .on('error', () => resolve())
+        .on('response', res => res.resume().on('end', resolve));
+    });
+  await plug('/simplicial/ws/station/' + a.station);
+  await plug('/malachite/api/live/join');
+  assert.equal(upgrades.length, 0);
+  await plug('/malachite/api/live/socket?window=page1234');
+  await plug('/julix/socket?window=' + crypto.randomUUID());
+  assert.deepEqual(
+    upgrades.map(u => [u.url?.split('?')[0], u.headers['x-paperboat-session-id']]),
+    [
+      ['/api/live/socket', session],
+      ['/socket', session],
+    ],
+  );
+  // and in the list of people, as they are in it
+  const cookie = await login();
+  type Listed = {people: {actor: string; name: string; document?: string; color: number}[]};
+  const form = {'content-type': 'application/x-www-form-urlencoded'};
+  const where = (path: string) => new URLSearchParams({app: 'malachite', path, window: crypto.randomUUID()});
+  const guest = async () =>
+    (await (await fetch(base + '/auth/workspace', {method: 'POST', headers: {cookie, origin}, body: where('guest.md')})).json()) as Listed;
+  assert.deepEqual((await guest()).people, []);
+  const mine = JSON.parse((await ask('/auth/workspace', 'POST', form, String(where('mine.md')))).text) as Listed;
+  assert.deepEqual(
+    mine.people.map(p => [p.name, p.document]),
+    [['Ada', 'guest.md']],
+  );
+  const [me, ...more] = (await guest()).people;
+  assert.deepEqual([me.actor, me.name, me.document, me.color, more], ['host', 'Mara Lind', 'mine.md', 5, []]);
+  assert.equal(mine.people[0].color, 1);
+  // a new code signs the guests out, not them; and no guest is them
+  const headers = {cookie, 'x-paperboat-person-id': 'host', 'x-paperboat-session-id': session};
+  const seen = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
+  assert.notEqual(seen['x-paperboat-person-id'], 'host');
+  a.readCode = () => 't'.repeat(25);
+  assert.equal((await fetch(base + '/malachite/', {headers})).status, 401);
+  assert.equal((await fetch(origin + '/h/a/malachite/api/live/join', {method: 'POST', headers: {origin}})).status, 401);
+  assert.equal((await ask('/malachite/api/live/join')).status, 200);
 });
 test('rotation closes active streams and notifies both backends', async t => {
   const {base, a, login, revoked, told} = await start(t);

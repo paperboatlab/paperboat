@@ -59,6 +59,8 @@ In a terminal, `--yes` takes the whole package without asking, and `--only` take
 
 Press the cross in its row under **Installed**, or type `paperboat addon remove julia-package MatrixEquations`. A Julia or Python that is running keeps what it has loaded. Restart it in the app to get rid of the old version.
 
+What came with an app or with a Paperboat package can't go alone: the message names the one that brought it. If you had added a version of your own in its place, yours goes, and the one that the app was tested with is back.
+
 ## Troubleshooting
 
 | Problem | Cause and fix |

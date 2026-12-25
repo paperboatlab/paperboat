@@ -217,8 +217,17 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
   // the settings the Launcher shows: General and its own; no Editor page (no code editor)
   const settings = JSON.parse(fs.readFileSync(path.join(out, 'settings.json'), 'utf8')).settings as {page: string}[];
   assert.deepEqual([...new Set(settings.map(s => s.page))], ['General', 'Launcher']);
-  const messages = JSON.parse(fs.readFileSync(path.join(out, 'messages.json'), 'utf8')).messages as {id: string; from: string}[];
+  const messages = JSON.parse(fs.readFileSync(path.join(out, 'messages.json'), 'utf8')).messages as {
+    id: string;
+    from: string;
+    title: string;
+  }[];
   assert.ok(messages.some(m => m.id.startsWith('launcher.msg.')) && messages.some(m => m.from === 'kit'));
+  // the docs head each message with its title, so none of the Launcher's is only a value
+  assert.deepEqual(
+    [...messages, ...help.ids].filter((m: {id: string; title?: string}) => m.id.startsWith('launcher.') && /^\{\w+\}$/.test(m.title ?? '')),
+    [],
+  );
   // the platform's: the CLI's catalogue, at the platform's version
   const said = JSON.parse(fs.readFileSync(path.join(platformOut, 'messages.json'), 'utf8'));
   assert.deepEqual(
@@ -229,7 +238,9 @@ test('docs/export/launcher is as the code makes it, and holds every id', () => {
     said.messages.map((m: {id: string}) => m.id),
     platform.map(m => m.id),
   );
-  assert.ok(said.messages.every((m: {from: string; level: string}) => m.from === 'server' && ['error', 'warning'].includes(m.level)));
+  assert.ok(
+    said.messages.every((m: {from: string; level: string}) => m.from === 'server' && ['error', 'warning', 'info'].includes(m.level)),
+  );
   // no window, so none of the kit's commands (kitCommands: false)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(platformOut, 'keys.json'), 'utf8')).keys, []);
   // nothing left where the Launcher's export was before docs/export/launcher (the docs build reads the repository's)

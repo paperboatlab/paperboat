@@ -713,13 +713,30 @@ mutable struct Station
     bound::Dict{Int,Tuple{Any,Any}}
     next::Int
     channel::Any
+    folder::String  # the station's own, once loaded
 end
 
-Station(conn, mod::Module = Module(:Station)) = Station(conn, mod, Dict{Int,Any}(), Dict{Int,Tuple{Any,Any}}(), 0, nothing)
+Station(conn, mod::Module = Module(:Station)) = Station(conn, mod, Dict{Int,Any}(), Dict{Int,Tuple{Any,Any}}(), 0, nothing, "")
+
+# `include` in a station's code, as in a script: a path beside the file that calls it (in a method that runs later,
+# beside the station's file), and never outside the station's folder.
+function station_include(mod::Module, file::String, folder::String, mapexpr::Function, path::AbstractString)
+    full = normpath(joinpath(dirname(Base.source_path(file)), path))
+    real, root = ispath(full) ? (realpath(full), realpath(folder)) : (full, folder)  # a link may lead outside too
+    startswith(real, joinpath(root, "")) || error("include(\"$path\") leaves the station's folder, $folder")
+    Base.include(mapexpr, mod, full)
+end
 
 function load!(st::Station, path::String)
-    full = isabspath(path) ? path : joinpath(get(ENV, "PAPERBOAT_PROJECT", pwd()), path)
+    project = get(ENV, "PAPERBOAT_PROJECT", pwd())
+    full = normpath(isabspath(path) ? path : joinpath(project, path))
+    st.folder = startswith(full, joinpath(normpath(project), "")) ? normpath(project) : dirname(full)
     Core.eval(st.mod, :(const PaperboatRuntime = $(@__MODULE__)))
+    # a `module` (the precompile workload's) has its own include; a station's bare Module has none
+    isdefined(st.mod, :include) || Core.eval(st.mod, quote
+        include(path::AbstractString) = $station_include($(st.mod), $full, $(st.folder), identity, path)
+        include(mapexpr::Function, path::AbstractString) = $station_include($(st.mod), $full, $(st.folder), mapexpr, path)
+    end)
     Base.include(st.mod, full)
     Dict("types" => [Dict("name" => n, "definition" => d) for (n, (_, d)) in TYPES])
 end
@@ -745,6 +762,20 @@ function bind!(st::Station, instance::Int, method::String)
     st.next += 1
     st.bound[st.next] = (obj, methodof(obj, method))
     Dict("handle" => st.next)
+end
+
+# A fast call's error carries no traceback: its type and the person's line are in its words, as Python says them.
+function fast_message(e, bt, folder::String)
+    error = errdict(e, bt)
+    type, text = error["type"], error["message"]
+    startswith(text, type) || (text = "$type: $text")
+    for ip in bt, f in Base.StackTraces.lookup(ip)  # innermost first
+        file = string(f.file)
+        startswith(file, joinpath(folder, "")) || continue
+        first, rest... = split(text, '\n'; limit = 2)
+        return join(["$first ($(relpath(file, folder)), line $(f.line))"; rest], '\n')
+    end
+    text
 end
 
 const SYS_futex = Sys.ARCH === :aarch64 ? 98 : 202
@@ -805,7 +836,8 @@ function fast_loop(st::Station, mem::Vector{UInt8}, slot::Int, capacity::Int, se
             catch e
                 unsafe_store!(rep_n, UInt32(0))
                 unsafe_store!(rep_status, UInt32(1))
-                send(st.conn, Dict("type" => "fast_error", "handle" => handle, "message" => sprint(showerror, e)))
+                send(st.conn, Dict("type" => "fast_error", "handle" => handle,
+                                   "message" => fast_message(e, catch_backtrace(), st.folder)))
             end
             store_rel(rep_seq, seen)
             futex_wake(rep_seq)
@@ -891,7 +923,8 @@ function serve_connection(io, mode::String, session, stop::Threads.Event, mod::U
                 send(conn, Dict("id" => id, "ok" => false, "error" => Dict("type" => "UnknownOp", "message" => "no op \"$op\" in $mode mode", "traceback" => "")))
             end
         catch e
-            fail(e isa TaskFailedException ? e.task.result : e, catch_backtrace())
+            # a station's request runs in a task of its own: that task's trace says where in the person's code
+            fail((e isa TaskFailedException ? last(current_exceptions(e.task)) : (e, catch_backtrace()))...)
         end
     end
     close(io)

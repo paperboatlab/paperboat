@@ -126,6 +126,8 @@ SESSION      APP    URL                      UP   FOLDER
 julix-30473  julix  http://127.0.0.1:30473/  23s  /home/mei/pendulum
 ```
 
+A station that you started with **Run** in the Launcher is a row too, with `run` and its name in place of an address. It can be stopped but not restarted. One that you started in a terminal isn't here, because it ends there with {kbd}`Ctrl C`.
+
 ## session logs
 
 Shows what a session writes, and goes on showing it until you press {kbd}`Ctrl C`.

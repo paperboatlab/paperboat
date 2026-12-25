@@ -339,6 +339,11 @@
       "title": "no session named {session}; paperboat session list shows them"
     },
     {
+      "id": "paperboat.msg.run-not-restarted",
+      "kind": "message",
+      "title": "{session} is a run, which can't be restarted: stop it, then run it again"
+    },
+    {
       "id": "paperboat.msg.program-not-started",
       "kind": "message",
       "title": "{program} could not start: {error}"
@@ -681,12 +686,12 @@
     {
       "id": "paperboat.msg.registry-offline",
       "kind": "message",
-      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name"
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat addon add julia-package <name> still adds by name"
     },
     {
       "id": "paperboat.msg.registry-limit",
       "kind": "message",
-      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name"
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat addon add julia-package <name> still adds by name"
     },
     {
       "id": "paperboat.msg.registry-empty",
@@ -696,7 +701,7 @@
     {
       "id": "paperboat.msg.registry-general",
       "kind": "message",
-      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)"
+      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat addon add {kind} <name>)"
     },
     {
       "id": "paperboat.msg.search-what",
@@ -829,6 +834,16 @@
       "title": "{by} could not install {kind} {name} (exit {code}): {error}"
     },
     {
+      "id": "paperboat.msg.addon-gone",
+      "kind": "message",
+      "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
+    },
+    {
+      "id": "paperboat.msg.addon-left-behind",
+      "kind": "message",
+      "title": "what {by} wrote of {kind} {name} couldn't be taken out again: {error}"
+    },
+    {
       "id": "paperboat.msg.addon-still-waits",
       "kind": "message",
       "title": "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it"
@@ -852,6 +867,11 @@
       "id": "paperboat.msg.addon-from-package",
       "kind": "message",
       "title": "{kind} {name} came with package {package}: paperboat package remove {package}"
+    },
+    {
+      "id": "paperboat.msg.yours-stays",
+      "kind": "message",
+      "title": "{name} stays the one you added: the one that comes with {with} couldn't be installed: {error}"
     },
     {
       "id": "paperboat.msg.addon-step-failed",
@@ -1106,7 +1126,37 @@
     {
       "id": "paperboat.msg.needs-package",
       "kind": "message",
-      "title": "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)"
+      "title": "{package} needs package {dep} {range}{have} · {way}"
+    },
+    {
+      "id": "paperboat.msg.needs-package-nowhere",
+      "kind": "message",
+      "title": "{package} needs package {dep} {range}, which isn't installed and can't be fetched: {why}"
+    },
+    {
+      "id": "paperboat.msg.needs-first",
+      "kind": "message",
+      "title": "{package} {version} needs {needed}: from the indexes, installed first"
+    },
+    {
+      "id": "paperboat.msg.needs-unpackaged",
+      "kind": "message",
+      "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"
+    },
+    {
+      "id": "paperboat.msg.needs-unknown",
+      "kind": "message",
+      "title": "there is no package {package}{range} to need: you don't have it, and no index does · paperboat package search {package}"
+    },
+    {
+      "id": "paperboat.msg.needs-names",
+      "kind": "message",
+      "title": "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}"
+    },
+    {
+      "id": "paperboat.msg.needs-range",
+      "kind": "message",
+      "title": "--needs: '{range}' isn't a range of versions for {name}: ^0.3.1, or >=0.3.0 <0.5.0"
     },
     {
       "id": "paperboat.msg.install-rolled-back",
@@ -1162,6 +1212,31 @@
       "id": "paperboat.msg.index-rewrote",
       "kind": "message",
       "title": "index {index} rewrote {package} {version} since it was installed here (its pins changed): refused, nothing was installed · --accept-rewrite takes the new one"
+    },
+    {
+      "id": "paperboat.msg.install-cut-short",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short: the next command that changes packages takes back what it had put in"
+    },
+    {
+      "id": "paperboat.msg.install-taken-back",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short: what it had put in is taken out again"
+    },
+    {
+      "id": "paperboat.msg.install-not-taken-back",
+      "kind": "message",
+      "title": "an install of {package} {version} was cut short, and not all of what it had put in could be taken out:{why}"
+    },
+    {
+      "id": "paperboat.msg.half-package",
+      "kind": "message",
+      "title": "{package} is half in among {runtime}'s packages: a change that was cut short left it so"
+    },
+    {
+      "id": "paperboat.msg.half-package-out",
+      "kind": "message",
+      "title": "{package} was half in among {runtime}'s packages, from a change that was cut short: it is taken out"
     },
     {
       "id": "paperboat.msg.install-undone",

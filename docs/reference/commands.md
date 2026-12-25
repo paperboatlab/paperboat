@@ -145,8 +145,8 @@ With Simplicial installed, `paperboat` can also run and build stations and flows
 | `run` | Runs a station, or a flow without a window |
 | `open` | Opens a flow, a station file or a folder in Simplicial |
 | `new`, `build`, `check`, `pack` | Make, compile, test and pack a station |
-| `station list`, `station uninstall` | List the stations you can run, remove one |
-| `deps install` | Says which packages a station needs |
+| `station list` | Lists the stations you can run |
+| `deps install` | Says how to add the packages that a station needs |
 | `toolkit install`, `update`, `uninstall`, `blocks` | Manage toolkits one by one, list the blocks of one |
 | `library list`, `install`, `uninstall` | Manage libraries of subsystems |
 

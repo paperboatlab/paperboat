@@ -134,7 +134,7 @@ paperboat readings <folder>
 - **Show results.** With `views = ["pbr"]`, results files can be opened in the app. [[develop/results|The libraries for Python and C++]] read them.
 - **Use the system's dialogs.** In a Paperboat window, `window.paperboatShell` opens the dialogs for files and folders, and shows a file in the file manager. In a browser it isn't there.
 - **Say what isn't saved.** With `window.paperboatWindow.unsaved(["tank.csv"], save)` the page names its files with unsaved changes. Closing the window then [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]], and **Save** calls your function `save`. An empty list says that everything is saved.
-- **Write the server in C++.** The [[develop/api#c-libraries|C++ libraries]] of Paperboat open files safely in a shared hub, and give your app the same trash as the others.
+- **Write the server in C++.** The [[develop/api#c-libraries|C++ libraries]] of Paperboat open files safely in a shared hub, give your app the same trash as the others, and tell your own programs from those of other people on the same computer, who can reach `127.0.0.1` too.
 - **Look like the others.** [`@paperboatlab/ui`](https://github.com/paperboatlab/paperboat-ui) has the windows, menus, dialogs, the tree of files and the plots of Paperboat's apps as React components.
 
 ## Give it to others

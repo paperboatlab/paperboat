@@ -31,6 +31,7 @@ class Writes {
   void before_changes(Before before) { before_ = std::move(before); }
   Response start(const Root& root, const ojson& body, const Limits& limits);
   Response feed(const Root& root, const Request& request, const Limits& limits);  // a route under write/{id}
+  Response remove(const Root& root, const Request& request, const Limits& limits);  // DELETE runs: an app's kept runs
   bool writing(const std::filesystem::path& folder) const;                        // is this folder one being written?
   // A path for a new file by the naming rule (api.md 2.3), its time `created`, held for the caller until release(), so
   // that no other new file takes it meanwhile.
@@ -47,14 +48,16 @@ class Writes {
   void drop(const std::string& id);
   std::string free_path(const Root& root, const std::string& dir, const std::string& name, const std::string& created,
                         const std::string& extension = ".pbr") const;  // with mutex_ held
-  // What retention is about to delete, a path of `root`: watchers are told why it went.
-  std::function<void(const std::string&)> going(const Root& root);
+  // What is about to be deleted, a path of `root`: watchers are told why it went.
+  std::function<void(const std::string&)> going(const Root& root, std::string_view why = "retention");
   Bell& bell_;
   Before before_;
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Write>> writes_;
   std::set<std::filesystem::path> reserved_;
 };
+
+std::string group_folder(const std::string& group);  // of kept runs, in their app's spool: with its /, or empty
 
 // A new file's name by the naming rule, held from take() until this goes: the file is there by then, or was not made.
 class NameHeld {

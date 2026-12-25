@@ -1,6 +1,6 @@
 # Manage files
 
-The panel **Files** at the left shows the folder or hub as a tree. You make, rename, move and delete files there without leaving the app, and you can take back every step. Julix, Malachite and Articula have it. Simplicial shows the same tree in a card, to open files only.
+The panel **Files** at the left shows the folder or hub as a tree. You make, rename, move and delete files there without leaving the app, and you can take back every step. Julix, Malachite and Articula have it. In Simplicial the same tree is in a card, where you open files and delete them. To rename or move one, [[guides/organise/switch-app|switch to another app]].
 
 > [!note] Picture: paperboat-files-tree
 > **Shows:** the Files panel after a file was moved, with the notification that can undo it.

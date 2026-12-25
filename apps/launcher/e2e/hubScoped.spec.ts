@@ -735,7 +735,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   const conn = page.getByRole('dialog', {name: 'Connect to remote hub'});
   await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(remoteUrl);
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Shared Lab');
-  await conn.getByRole('textbox', {name: 'Developer code (optional)'}).fill(shareCode);
+  await conn.getByLabel('Developer code (optional)').fill(shareCode);
   await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');
   listUnread = true; // at first the server can't read what it has
   await conn.getByRole('button', {name: 'Connect'}).click();
@@ -835,8 +835,8 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.remote-gate')).toContainText('Sign in with your developer code to see this hub.');
   await expect(page.locator('.agrid')).toHaveCount(0);
 
-  // Disconnect returns cleanly to local machine scope.
-  await page.getByRole('button', {name: 'Disconnect'}).click();
+  // Close hub returns cleanly to local machine scope.
+  await page.getByRole('button', {name: 'Close hub'}).click();
   await expect(pill).toContainText('connect');
 });
 

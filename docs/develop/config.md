@@ -291,13 +291,14 @@ Paperboat puts `user_start`, the piece for the task and `list` together, fills i
 | `add_url`, `add_url_rev` | For a git repository, and for one at a commit |
 | `add_path`, `make` | For a folder, `PAPERBOAT_SOURCE`, and the file endings that become packages |
 | `user_check`, `user_check_end` | Before and after the tasks of a trial that changes nothing |
+| `user_change`, `user_change_end` | Before and after an `add` or `remove` for all folders, so that a stopped one changes nothing. Julia's work on a copy, which takes the place of the old one at the end |
 | `writes_project` | `true`: adding changes files of the project, such as `Project.toml` |
 | `start`, `user_<task>` | What differs between a project's own packages and the shared ones |
 | `registry`, `source`, `search` | The registry's name, its address, and how it is searched |
 | `shelf` | Packages to start from, each with `name` and `note` |
 | `note` | A sentence after each installation |
 
-A runtime without `user_start` can't install packages, and one without `add_url` refuses repositories. The trial runs before every installation. Its lines `CONFLICT <why>` are what the person reads.
+A runtime without `user_start` can't install packages, and one without `add_url` refuses repositories. The trial runs before every installation. Its lines `CONFLICT <why>` are what the person reads. A line `HALF <name>` from any script names a package that a stopped change left half in. `package doctor` reports it, and the next change takes it out.
 
 The address and the commit of a repository are checked before a script is made from them, so that neither can bring code into it: only `https`, `git` and `ssh` addresses and `file:///` with a path, in plain characters.
 

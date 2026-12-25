@@ -27,6 +27,12 @@ const PAST: Record<string, string> = {
  *  "Updating …" on the toast that said it was done). A title that doesn't start with a known verb stays as it is. */
 export const doneTitle = (title: string) => title.replace(/^[A-Z][a-z]+/, w => PAST[w] ?? w);
 
+/** Ends what `run <words>` started here: its sessions, read now, since a run records itself after the last read. */
+export async function stopRun(client: Client, words: string) {
+  await client.refresh({instances: true});
+  for (const s of client.getState().sessions) if (s.run === words) await client.run(`session stop ${s.id}`);
+}
+
 export function makeAct(client: Client, show: Show): Act {
   return async (line, title, opts = {}) => {
     const id = opts.quiet ? undefined : show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});

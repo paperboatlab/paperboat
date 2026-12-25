@@ -58,7 +58,7 @@ The page with an app's own name is described in its guide.
 | **Preview tabs** | On, off | On | `editor.previewTabs` |
 | **Your themes** | A theme and what you change in it | None | `editor.themes` |
 
-**Lint** marks mistakes while you type.
+**Lint** marks mistakes while you type. The settings of Articula have neither **Autocomplete** nor **Lint**.
 
 ## In a terminal
 

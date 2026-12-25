@@ -1283,7 +1283,7 @@ Response Service::route(const Request& r, const Door* door) {
                    {"container", {{"reads", "1.1"}, {"writes", "1.1"}}},
                    {"kinds", ks},
                    // what an earlier service may not serve: a client asks before it offers one (api.md 2.1)
-                   {"features", ojson::array({"difference", "export", "import"})},
+                   {"features", ojson::array({"difference", "export", "import", "runs"})},
                    {"limits", limits_.json()}};
     if (door) {
       ojson roots = ojson::array();
@@ -1341,6 +1341,7 @@ Response Service::route(const Request& r, const Door* door) {
       {"POST", "undo"},
       {"POST", "export"},
       {"POST", "import"},
+      {"DELETE", "runs"},
   };
   if (writes.contains({m, route}) || route.starts_with("write/")) {
     // POST write may name an app, whose kept runs it then writes to instead of a root
@@ -1373,6 +1374,7 @@ Response Service::route(const Request& r, const Door* door) {
       if (under(target, rt.readonly_paths)) throw ApiError(403, "refused", target + " is in a read-only path");
     }
     if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
+    if (route == "runs") return writes_->remove(rt, r, limits_);
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
     const Stamp as = stamp_for(r, door);
     const Changes::Spools spools = [&](const std::string& app) {

@@ -1863,6 +1863,11 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     if (!valid_hub_name(name))
       throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
     const fs::path dir = fs::weakly_canonical(fs::absolute(in_dir.empty() ? default_hub_folder(name) : in_dir));
+    // --in names the folder that becomes the hub: never one that holds all a person has
+    std::error_code other;
+    const bool root = fs::equivalent(dir, dir.root_path(), other);
+    if (!in_dir.empty() && (root || fs::equivalent(dir, home_dir(), other)))
+      throw HubError(tilde(dir.string()) + " is " + (root ? "a disk's root" : "your home folder") + ", which is never a hub itself · without --in, paperboat hub new makes it in ~/Documents/paperboat", 2);
     if (hub_text(dir)) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
     not_example(dir);
     (void)read_trust(true);  // refused before anything is made
@@ -2106,12 +2111,14 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (ec || (real != root && !real.starts_with(root + "/"))) throw HubError("outside the hub", 2);
     }
     History history(h.path, cfg, false);
-    const std::string made = history.restore(ver, rel);
+    const History::Restored done = history.restore(ver, rel);
     if (json_out) {
-      std::cout << dump_json(json{{"restored", rel.empty() ? "." : rel}, {"from", ver}, {"version", made}}) << "\n";
+      std::cout << dump_json(json{{"restored", rel.empty() ? "." : rel}, {"from", ver}, {"version", done.version}, {"stays", done.stays}}) << "\n";
       return 0;
     }
-    std::cout << "restored " << (rel.empty() ? h.name : rel) << " from " << ver << "; the version before is kept\n";
+    if (done.nothing) std::cout << "nothing restored from " << ver << "\n";
+    else std::cout << "restored " << (rel.empty() ? h.name : rel) << " from " << ver << "; the version before is kept\n";
+    for (const auto& note : done.stays) std::cout << note << " is sealed: it stays as it is\n";
     return 0;
   }
 

@@ -491,7 +491,7 @@ function Running({
 // What it says of the registry comes from the runtime's [packages] (runtime.toml): its name, a shelf to start from,
 // and whether the CLI searches it (`package search|info`, Julia's General, cached a day; Julix sends its users here);
 // else packages add by name. A runtime without [packages] has no Packages tab.
-type Pkgs = {registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
+type Pkgs = {kind: string; registry: string; source: string; search: boolean; note: string; shelf: RegistryItem[]};
 const packagesOf = (rt: Runtime) => rt.packages as Pkgs | null | undefined;
 /** What the registry's search field says; a registry the CLI doesn't search only takes a name. */
 const searchWords = (rt: Runtime, p: Pkgs) => (p.search ? `Search ${labelOf(rt)} packages` : 'Type a package name');
@@ -610,7 +610,9 @@ function Packages({
   const search = useCallback(
     async (q: string) => {
       const myEpoch = scopeEpoch;
-      const typed = (q: string, note = `paperboat package add ${rt.name} ${q}`) => ({name: q, latest: q.split('@')[1] ?? 'newest', note});
+      // what one would type in a terminal; a runtime that names no kind has only `package add`
+      const command = reg.kind ? `paperboat addon add ${reg.kind}` : `paperboat package add ${rt.name}`;
+      const typed = (q: string, note = `${command} ${q}`) => ({name: q, latest: q.split('@')[1] ?? 'newest', note});
       if (reg.search && /^[\w.+-]+$/.test(q)) {
         const j = await client.run(`package search ${rt.name} ${q}`);
         if (epochRef.current !== myEpoch) return {results: []};

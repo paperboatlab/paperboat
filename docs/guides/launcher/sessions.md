@@ -18,6 +18,8 @@ A session is one app running on one folder. Each app you open starts one, and th
 | **Logs** | Shows the last 200 lines the app wrote. Read them when an app fails without saying why |
 | **Stop** | Ends the session with everything it started |
 
+A station that you started with **Run** on the [[guides/launcher/stations|Stations page]] is a row too. It has no window, so there are only **Logs** and **Stop**.
+
 **Stop all**, above the table, ends every session. Save your work first: a session that is stopped from here doesn't ask about unsaved files.
 
 ## See what computes
@@ -39,7 +41,7 @@ stopped julix-30473
 ## Tips
 
 - Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
-- When you quit the Launcher, the app windows close and their sessions end. An app with unsaved files [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]] first. Closing only the Launcher's own window leaves the apps open.
+- When you quit the Launcher, the app windows close and their sessions end. An app with unsaved files [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]] first. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
 
 ## See also
 

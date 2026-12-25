@@ -79,7 +79,7 @@ Two complete packages to look at are in the repository, under [`tests/data/packa
 
 ### dependencies
 
-Other packages that this one needs, each with a range of versions. A package that has dependencies and no parts of its own is a bundle.
+Other packages that this one needs, each with a range of versions, such as `optimization = "^0.3.0"`. They are [[develop/package-install#what-it-needs|installed together with it]]. A package that has dependencies and no parts of its own is a bundle.
 
 ### addon
 
