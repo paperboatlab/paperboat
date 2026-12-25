@@ -5,7 +5,7 @@ import {closeHubChoice, exposeWindow, keysAt, leaveQuestion, windowControls} fro
 
 const shell: Shell = {
   pickFile: (types, title) => ipcRenderer.invoke('app:file', types ?? [], title ?? ''),
-  pickFolder: title => ipcRenderer.invoke('app:folder', title ?? ''),
+  pickFolder: (title, from) => ipcRenderer.invoke('app:folder', title ?? '', from),
   pickSave: (name, types, title) => ipcRenderer.invoke('app:save', name ?? '', types ?? [], title ?? ''),
   reveal: path => ipcRenderer.send('app:reveal', path),
 };

@@ -49,6 +49,7 @@ import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
+import {startFolder} from './startFolder.ts';
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin. The CLI itself adds the folders of node,
@@ -860,9 +861,13 @@ ipcMain.handle('app:file', async (e, types: string[], title: string) => {
   const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openFile'], filters: filters(types)});
   return r.canceled ? null : r.filePaths[0];
 });
-ipcMain.handle('app:folder', async (e, title: string) => {
+ipcMain.handle('app:folder', async (e, title: string, from: unknown) => {
   localOnly(e);
-  const r = await dialog.showOpenDialog(parent(e), {title: title || undefined, properties: ['openDirectory', 'createDirectory']});
+  const r = await dialog.showOpenDialog(parent(e), {
+    title: title || undefined,
+    defaultPath: await startFolder(from),
+    properties: ['openDirectory', 'createDirectory'],
+  });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('app:save', async (e, name: string, types: string[], title: string) => {
