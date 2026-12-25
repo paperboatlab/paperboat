@@ -2735,6 +2735,33 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
 // A release's tarball is untarred only when its SHA-256 is the release's: GitHub's digest, else its SHA256SUMS (pb#181).
 // An app whose server runs node (Julix, Malachite: apps.toml's `needs`) on a computer without it, or with one too old: app
 // install says so and app open refuses, each naming how to install it here (QA of 0.6.0, N15: "exec: node: not found").
+TEST_CASE("an app.toml with a mistake: said by app list, app check and where the app is started, not by every command", "[cli]") {
+  const fs::path checkout = kHome / "mistake-checkout";
+  fs::remove_all(checkout);
+  fs::create_directories(checkout / "bin");
+  std::ofstream(checkout / "app.toml") << "name = \"mistake\"\nlabel = \"Mistake\"\nlaunch = \"bin/serve\"\nport = 27361\n";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  REQUIRE(cli({"app", "install", "mistake", "--from", checkout.string()}).ok());
+  std::ofstream(checkout / "app.toml", std::ios::app) << "port = \"x\"\n";
+  const auto times = [](const std::vector<std::string>& args) {
+    const auto r = cli(args);
+    const std::string said = r.stdout_text + r.stderr_text;
+    int n = 0;
+    for (auto at = said.find("cannot redefine"); at != std::string::npos; at = said.find("cannot redefine", at + 1)) ++n;
+    return n;
+  };
+  CHECK(times({"app", "list"}) == 1);
+  CHECK(times({"app", "check", checkout.string()}) == 1);
+  CHECK(times({"app", "open", "mistake", "--no-open"}) == 1);
+  CHECK(times({"toolkit", "list"}) == 0);
+  CHECK(times({"package", "status"}) == 0);
+  CHECK(times({"no-such-word"}) == 0);
+  fs::remove_all(kHome / "apps" / "mistake");
+  fs::remove(kHome / "apps" / "mistake.toml");
+  fs::remove_all(checkout);
+}
+
 TEST_CASE("an app that needs node: install warns and open refuses without it, naming its install command", "[cli]") {
   const fs::path data = kHome / "data", checkout = kHome / "needy-src", bin = kHome / "path", p1 = kHome / "p1";
   fs::create_directories(data);

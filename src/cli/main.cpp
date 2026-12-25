@@ -333,7 +333,7 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
   throw say("paperboat.msg.app-command-not-started", {{"app", app_of(c)}, {"program", c.exec.string()}, {"error", std::strerror(errno)}});
 }
 
-std::vector<toml::table> app_entries();
+std::vector<toml::table> app_entries(bool say_broken = false);
 bool no_build_here(const toml::table& e);
 std::string platform_words();
 
@@ -1161,8 +1161,9 @@ toml::table registry_entry(const std::string& app) {
 }
 
 // Every app: apps.toml's, each installed one's own app.toml winning, then the installed apps no entry lists. An app.toml
-// that is broken is said once and its entry (if any) stands for it.
-std::vector<toml::table> app_entries() {
+// that is broken has its entry (if any) stand for it, and is said only by `app list` (`say_broken`): `app check` and the
+// commands that start the app read it themselves, and the others are about something else.
+std::vector<toml::table> app_entries(bool say_broken) {
   std::vector<toml::table> out;
   std::set<std::string> names;
   std::error_code ec;
@@ -1190,7 +1191,7 @@ std::vector<toml::table> app_entries() {
         out.push_back(gone);
         continue;
       }
-      std::cerr << "paperboat: " << f.what() << "\n";
+      if (say_broken) std::cerr << "paperboat: " << f.what() << "\n";
     }
   }
   return out;
@@ -2344,7 +2345,7 @@ int app_list(Args& a) {
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
   index_apps(!kept);  // the indexes refreshed first, as package install does: each app's newest version is its index's
   if (no_index_read()) say_no_index("only the apps installed and this Paperboat's own list are shown");
-  const std::vector<toml::table> entries_here = app_entries();
+  const std::vector<toml::table> entries_here = app_entries(true);
   std::vector<std::string> repos;
   for (const auto& e : entries_here)
     if (const std::string repo = e["repo"].value_or(std::string()); !repo.empty()) repos.push_back(repo);
