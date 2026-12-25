@@ -8084,7 +8084,8 @@ void wait_again(const toml::table& part) {
   json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", addon_from(*x)}, {"addon_version", addon_version(*x, m)}};
   fs::path source = kept;
   if (const fs::path repo = kept_addon(owner, version, kind, name, x->source.commit); x->source.type == "git" && fs::is_directory(repo))
-    source = repo, item["from"] = {{"type", "path"}, {"path", x->source.subdir.empty() ? "." : x->source.subdir}};
+    // the kept copy stands for the repository; the rest stays, as its ready plugin (simplicial#412) is where it was
+    source = repo, item["from"]["type"] = "path", item["from"]["path"] = x->source.subdir.empty() ? "." : x->source.subdir;
   toml::table row = waiting_row(item, source.string());
   set_owners(row, owners_of(part));
   State s = load_all();
@@ -9684,7 +9685,11 @@ int package_update(Args& a) {
     fs::remove_all(kept_source(name, version), ec);
     fs::remove_all(kept_source(name, version).string() + "-addons", ec);
     done.push_back({{"name", name}, {"from", version}, {"to", next->version}});
-    if (!a.json_out) std::cout << "updated " << name << " " << version << " → " << next->version << "\n";
+    if (!a.json_out) {
+      std::cout << "updated " << name << " " << version << " → " << next->version << "\n";
+      for (const auto& x : next->addons)
+        if (g_take_over.has(name, x.kind, x.name)) std::cout << "  " << x.kind << " " << x.name << " (the package's, in place of the one you added)\n";
+    }
   }
   if (a.json_out) print_json(done);
   return 0;

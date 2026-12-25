@@ -11179,6 +11179,49 @@ TEST_CASE("a package's add-on plugin is fetched, checked by its sha256 and passe
   remove_app("demo");
 }
 
+// The toolkit is put back from the kept copy of its repository, which lost the address of its ready plugin: the app was
+// asked to build it, and said CMake is missing
+TEST_CASE("package doctor --fix puts an add-on with a ready plugin back with its plugin", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  (void)handler_app("demo-kit");
+  const fs::path plugins = kHome / "demo-plugins", list = kHome / "demo-list.json";
+  {
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    std::ofstream(bin) << "#!/bin/sh\n[ \"$2\" = install ] && echo \"plugin=$PAPERBOAT_ADDON_PLUGIN\" >> '" << plugins.string() << "'\n"
+                       << script.substr(script.find('\n') + 1);
+  }
+  std::ofstream(list) << R"([{"name":"kit-a"}])";
+  const std::string bytes = "the kit's module", sha = paperboat::update::sha256_hex(bytes), commit(40, 'a');
+  const fs::path cached = kHome / "cache" / "plugins" / sha / "kit-a.plugin.wasm";
+  fs::create_directories(cached.parent_path());
+  std::ofstream(cached) << bytes;
+  // the repository as an install at this commit kept it: nothing is fetched
+  const fs::path kept = kHome / "packages" / "src" / "plugged" / ("1.0.0-addons") / ("demo-kit-kit-a-" + commit);
+  fs::create_directories(kept);
+  std::ofstream(kept / "kit.toml") << "name = \"kit-a\"\n";
+  const fs::path dir = package_folder("plugged",
+                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { git = \"https://example.invalid/kit-a.git\", "
+                                      "tag = \"v1.0.0\", commit = \"" +
+                                          commit +
+                                          "\" }\nplugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", "
+                                          "sha256 = \"" +
+                                          sha + "\" }\n");
+  const auto installed = cli({"package", "install", "--from", dir.string()});
+  INFO(installed.stderr_text);
+  REQUIRE(installed.ok());
+  REQUIRE(slurp(plugins) == "plugin=" + cached.string() + "\n");
+
+  std::ofstream(list) << "[]";  // uninstalled in the app
+  fs::remove(plugins);
+  const auto r = cli({"package", "doctor", "--fix", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back demo-kit kit-a of package plugged"));
+  CHECK(slurp(plugins) == "plugin=" + cached.string() + "\n");
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
 // ── indexes (pb#256): where packages are found by name ──
 
 namespace {
