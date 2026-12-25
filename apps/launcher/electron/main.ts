@@ -1,6 +1,7 @@
 // The Launcher's main process: its window and the bridge to the paperboat CLI (the only transport,
 // @paperboat/client's cliTransport) for its sandboxed page; and the apps' windows (Paperboat windows), each
-// an app's local page with only the system's dialogs (app-preload.ts). One instance: `--open <url>
+// an app's local page with only the system's dialogs (app-preload.ts), and its question about unsaved work as one closes
+// (unsaved.ts). One instance: `--open <url>
 // [--title <t>]` (what `paperboat app open` runs) opens an app's window in the running Launcher; `--page <page>
 // [--runtime <name>]` (`paperboat launcher`: an app's Manage runtimes…) opens or focuses the Launcher's window on
 // that page. A results file (`paperboat-launcher x.pbr`, the desktop's Open with) opens in the app that wrote it
@@ -41,7 +42,7 @@ import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr/node';
 import type {CallResult, OpenFolderResult, RemoteFetchResult} from './bridge.ts';
 import {displayMediaGrant} from './displayMedia.ts';
-import {closeHubsOver, overDrawn, pageOver, showHubsOver, windowUnder} from './hubs-over.ts';
+import {closeHubsOver, overDrawn, pageOver, showHubsOver, showQuestionOver, windowUnder} from './hubs-over.ts';
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
 import {renameHubStation, trashHubStation} from './hubStations.ts';
@@ -49,6 +50,7 @@ import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
+import {closeQuestions, readFiles, readWhy} from './unsaved.ts';
 
 // The CLI: $PAPERBOAT_BIN, else on PATH, else where the macOS pkg puts it: an app opened from Finder or the Dock has
 // launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which hasn't /usr/local/bin. The CLI itself adds the folders of node,
@@ -240,7 +242,9 @@ try {
   /* no home to watch: settings show as read at start */
 }
 
+let quitting = false; // a quit was asked for, and no window has turned it down since
 app.on('before-quit', () => {
+  quitting = true;
   for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
 });
 
@@ -278,6 +282,22 @@ const switches = switching({
   appIn,
   move: (w, url) => moves.get(w)?.(url),
   open: (url, title, remote, instead) => window(url, {title, app: true, remote, instead}),
+});
+
+// an app window that closes with unsaved work (unsaved.ts)
+const keysInset = new Map<number, number>(); // where its page draws the window's keys, for the question's to lie on them
+const closes = closeQuestions<BrowserWindow>({
+  open: (w, gone) =>
+    showQuestionOver(w, keysInset.get(w.webContents.id), {file: launcherPage, preload: join(__dirname, 'preload.cjs')}, gone),
+  say: (w, q) => pageOver(w)?.send('ask:changed', q),
+  close: closeHubsOver,
+  save: (w, n) => w.webContents.send('win:save?', n),
+  stays: w => {
+    quitting = false;
+    switches.keep(w);
+  },
+  quitting: () => quitting,
+  quit: () => app.quit(),
 });
 
 /** `instead`: the window this one is to replace: it opens where that one is, hidden until it is there. */
@@ -352,12 +372,21 @@ function window(
     });
   }
   if (opts.app) {
-    // a page that is busy or holds unsaved work says so (beforeunload): ask before closing it. A close that comes while
-    // the person is asked (the window manager's, a quit) is turned down: let through, it closes the window whatever the
+    // a page that names its unsaved files is asked about by name as the window closes (unsaved.ts). One that is busy or
+    // holds unsaved work and names none says so (beforeunload): ask before closing it. A close that comes while the
+    // person is asked (the window manager's, a quit) is turned down: let through, it closes the window whatever the
     // answer, Keep open too (#711)
+    const {id} = w.webContents;
     let asking = false;
-    w.on('close', e => asking && e.preventDefault());
+    w.on('close', e => (asking || closes.hold(w)) && e.preventDefault());
+    // what a page said goes with it
+    const forget = () => (keysInset.delete(id), closes.forget(id));
+    w.webContents.on('did-navigate', forget);
+    w.webContents.on('render-process-gone', forget);
+    w.on('closed', forget);
     w.webContents.on('will-prevent-unload', e => {
+      if (closes.givenUp(id)) return e.preventDefault();
+      if (closes.asking(id)) return; // a page that reloads itself under the question stays
       asking = true;
       const close =
         dialog.showMessageBoxSync(w, {
@@ -370,7 +399,10 @@ function window(
         }) === 1;
       asking = false;
       if (close) e.preventDefault();
-      else switches.keep(w);
+      else {
+        quitting = false;
+        switches.keep(w);
+      }
     });
   }
   // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
@@ -799,6 +831,27 @@ ipcMain.on('win:zoom', (e, factor: unknown) => {
   zoom(w, factor);
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
+
+// an app's page names its files with unsaved work, and says how the save it was asked for went (window-preload.ts)
+const fromAppPage = (e: IpcMainEvent) => appPages.has(e.sender.id) && !!e.senderFrame && !e.senderFrame.parent;
+ipcMain.on('win:unsaved', (e, files: unknown, keys: unknown) => {
+  if (!fromAppPage(e)) return;
+  if (typeof keys === 'number' && keys >= 0 && keys <= 64) keysInset.set(e.sender.id, keys);
+  closes.declare(e.sender.id, readFiles(files));
+});
+ipcMain.on('win:saved', (e, n: unknown, why: unknown) => {
+  if (fromAppPage(e) && typeof n === 'number') closes.saved(e.sender.id, n, why === undefined ? undefined : readWhy(why));
+});
+// the question's own page, over the window it asks about
+const askedAbout = (e: IpcMainEvent | IpcMainInvokeEvent) => (launcherOnly(e), windowUnder(e.sender)?.webContents.id);
+ipcMain.handle('ask:question', e => {
+  const id = askedAbout(e);
+  return (id !== undefined && closes.question(id)) || null;
+});
+ipcMain.on('ask:answer', (e, answer: unknown) => {
+  const id = askedAbout(e);
+  if (id !== undefined && (answer === 'save' || answer === 'discard' || answer === 'cancel')) closes.answer(id, answer);
+});
 
 // the hub's key in an app's window: the Hubs window over it. Only for the window's own app, right after a click or key
 // in it: a local app's page, on the server the window is on, says its folder (its Start page none); a remote hub's page,

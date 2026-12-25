@@ -2,6 +2,8 @@
 // an app's page in a Paperboat window through window.paperboatShell (app-preload.ts), and every page its own
 // window's keys through window.paperboatWindow (both). The kit mirrors Shell and WindowControls.
 
+import type {Answer, Question} from './unsaved.ts';
+
 export interface CallResult {
   ok: boolean;
   value?: unknown;
@@ -44,6 +46,11 @@ export interface Bridge {
   closeView(): void;
   /** That page has drawn: the Launcher puts it over the app's window. */
   viewDrawn(): void;
+  /** The question over an app's window that closes with unsaved work (src/CloseQuestion.tsx): what it shows now, `fn` on
+   *  every change (returns stop), and what was pressed. */
+  closeQuestion(): Promise<Question | null>;
+  onCloseQuestion(fn: (q: Question) => void): () => void;
+  answerClose(answer: Answer): void;
   /** The Hubs window over an app's window chose a hub, or none, for that window: null once its app is asked about
    *  unsaved work, else why it can't go there. */
   goToHub(to: {kind: 'local'; path: string} | {kind: 'remote'; url: string} | {kind: 'none'}): Promise<string | null>;
@@ -129,4 +136,9 @@ export interface WindowControls {
   /** An app's page on a folder of this computer only: `run` when "Close hub" is chosen in the Hubs window over it, and
    *  the app closes its hub as its own Close hub does. Returns stop. */
   onCloseHub?(run: () => void): () => void;
+  /** An app's page only: the names of its files with unsaved work, each time they change (none: nothing is unsaved, or
+   *  it was given up), and how to save them all. A window closed with some is asked about by name: Save calls `save`,
+   *  which resolves once they are written and rejects with the reason a person reads. The page takes its beforeunload
+   *  and its names back as soon as they are written. */
+  unsaved?(files: string[], save?: () => Promise<unknown>): void;
 }
