@@ -897,9 +897,14 @@ TEST_CASE("julia: the runtime loads precompiled from the package volume", "[runt
     cache = mkpath(joinpath(DEPOT_PATH[1], "compiled", "v$(VERSION.major).$(VERSION.minor)", "PaperboatRuntime"))
     write(joinpath(cache, "IP1ug_old.ji.pidfile"), "999999999 $(gethostname())")
     foreach(f -> touch(joinpath(cache, f)), ["jl_AbCdEf", "jl_GhIjKl"])
+    write(joinpath(DEPOT_PATH[1], "left-by-stopped-build"), join(sort(readdir(cache)), " "))
   )jl"});
   const fs::path volume = rig.lease["deps"].get<std::string>();
-  CHECK(julia_cache(volume).size() == 3);
+  {  // as `before` left it: the build that clears these files starts 10 s after the runtime asks, which a slow start passes
+    std::ifstream in(volume / "left-by-stopped-build");
+    const std::string left{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(left == "IP1ug_old.ji.pidfile jl_AbCdEf jl_GhIjKl");
+  }
   rig.rt->request("load", {{"path", "blocks.jl"}});
   rig.rt.reset();
   rig.control->call("release", {{"lease", rig.lease["id"]}, {"stop", true}});
