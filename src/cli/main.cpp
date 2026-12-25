@@ -6975,9 +6975,8 @@ int package_doctor(Args& a) {
 // new form, and records what it adds.
 int package_remove(Args& a);
 
-// Whether the runtime's own list of packages (the user scope's) has `name`. A list that can't be read says yes: the
-// remove is then tried, as it always was.
-bool runtime_has(const Args& a, const std::string& runtime, const std::string& name) {
+// What the runtime lists, as `package list` says it; nullopt when it can't say.
+std::optional<json> listed_by(const Args& a, const std::string& runtime) {
   Args l = a;
   l.pos = {runtime};
   l.json_out = true;
@@ -6987,13 +6986,10 @@ bool runtime_has(const Args& a, const std::string& runtime, const std::string& n
   try {
     packages(l, "list");
     std::cout.rdbuf(out);
-    const json listed = json::parse(captured.str());
-    for (const auto& p : listed.at("packages"))
-      if (p.value("name", std::string()) == name) return true;
-    return false;
+    return json::parse(captured.str()).at("packages");
   } catch (...) {
     std::cout.rdbuf(out);
-    return true;
+    return std::nullopt;
   }
 }
 
@@ -7018,8 +7014,15 @@ int package_old_form(Args& a, const std::string& op) {
     if (std::ranges::none_of(rows, [&](const toml::table& r) { return same_addon(r, kind, a.arg(1)); })) {
       // added before records, or never: the runtime's own list says which, so a name it doesn't have is said plainly
       // and not left to the remove script's trace (QA of 0.6.0, NB7)
-      if (!runtime_has(a, runtime, spec(a.arg(1)).first))
-        throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", spec(a.arg(1)).first}}, 2);
+      if (const auto listed = listed_by(a, runtime)) {
+        const auto [name, version] = spec(a.arg(1));
+        const auto named = [&](const json& p) { return p.value("name", std::string()) == name; };
+        if (std::ranges::none_of(*listed, named)) throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", name}}, 2);
+        // a runtime that keeps a folder per version (omc's): another one of that name is not it, and nothing would go
+        if (!version.empty() && m.packages->scripts.contains("remove_version") &&
+            std::ranges::none_of(*listed, [&](const json& p) { return named(p) && p.value("version", std::string()) == version; }))
+          throw say("paperboat.msg.none-installed", {{"name", name}, {"version", version}}, 2);
+      }
       return packages(a, op);
     }
   }

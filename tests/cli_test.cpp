@@ -6340,6 +6340,26 @@ TEST_CASE("doctor: a runtime that couldn't be asked is said, and nothing to fix 
   fs::remove_all(kHome);
 }
 
+TEST_CASE("package remove of a version that isn't there, with no record, says so", "[cli][package-install]") {
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+  const fs::path home = kHome / "omc-other-home", bin = stand_in_omc(kHome / "omc-other-bin"), libs = home / ".openmodelica" / "libraries";
+  fs::create_directories(libs / "Buildings 4.0.0");  // there with no record: OMEdit's, or from before records
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const auto r = run({"package", "remove", "omc", "Buildings@9.9"});
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("no Buildings 9.9 installed"));
+  CHECK(fs::exists(libs / "Buildings 4.0.0"));
+  CHECK(run({"package", "remove", "omc", "Buildings@4.0.0"}).ok());
+  CHECK_FALSE(fs::exists(libs / "Buildings 4.0.0"));
+  CHECK(run({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
 TEST_CASE("addon add: an app's install that fails takes out what it wrote, never what was there (pb#444)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
