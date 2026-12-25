@@ -1,6 +1,7 @@
 # Python 3.12; session and station through lib/ (paperboat_runtime, stdlib only). Packages live in a venv made inside the image, so wheels
 # match its libc: the user's in Python's user volume (/work/user/venv, on every session's path), a folder's own in its deps volume
-# (/work/deps/venv, first on the path). The image holds the interpreter only.
+# (/work/deps/venv, first on the path). A read-only lease has a deps volume of its own, and the folder's read-only behind it
+# (/work/shared-deps/venv, second on the path). The image holds the interpreter only.
 name     = "python"
 label    = "Python"
 version  = "3.12"
@@ -23,6 +24,7 @@ station = ["python3", "-u", "{lib}/serve.py", "{ipc}/runtime.sock", "station"]
 HOME                    = "/tmp"
 PYTHONDONTWRITEBYTECODE = "1"
 PIP_CACHE_DIR           = "/work/deps/pip-cache"
+PAPERBOAT_FOLDER_VENV   = "/work/shared-deps/venv"  # a read-only lease: the folder's packages, behind its own
 PAPERBOAT_USER_VENV     = "/work/user/venv"  # the user's packages (pb#158): lib/ puts them on the path after the folder's
 
 # The venv is built for one system: on a Mac a container's is venv-linux beside the Mac's own venv, mounted at
