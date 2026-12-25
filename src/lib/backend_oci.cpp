@@ -260,10 +260,13 @@ class OciBackend final : public Backend {
     const auto r = ProcessRunner::run_sync(run, {}, {}, start_time_);
     if (!r.ok()) {
       ProcessRunner::run_sync({exe(), "rm", "-f", spec.name}, {}, {}, kQuick);  // a created-but-failed container
-      // one that hangs has said nothing that tells why
-      throw std::runtime_error(engine_ + " could not start " + spec.manifest->id() + ": " +
-                               (r.timed_out ? "no answer in " + network::time_words(start_time_) + " to `" + written(run) + "`"
-                                            : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text)));
+      const std::string failed = engine_ + " could not start " + spec.manifest->id() + ": ";
+      if (!r.timed_out) throw std::runtime_error(failed + last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text));
+      // One that hangs has said nothing that tells why. The command names folders of this computer and the error is read
+      // in apps, by a shared hub's guests too: it goes to the log only.
+      const std::string waited = "it didn't answer in " + network::time_words(start_time_);
+      std::cerr << "paperboatd: " << failed << waited << " to: " << written(run) << std::endl;
+      throw std::runtime_error(failed + waited + ". paperboatd's log has the command.");
     }
     Instance i;
     i.backend = engine_;

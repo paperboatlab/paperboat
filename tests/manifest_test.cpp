@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <regex>
+#include <sstream>
 #include <tuple>
 
 #include <unistd.h>
@@ -938,7 +940,7 @@ TEST_CASE("oci: docker removes a lease's container (its rm has no -t)", "[manife
   fs::remove_all(dir);
 }
 
-TEST_CASE("oci: an engine whose run hangs is said with the time it had and the command", "[manifest]") {
+TEST_CASE("oci: an engine whose run hangs is said in short, and the log has the command", "[manifest]") {
   const fs::path dir = fs::temp_directory_path() / ("pb-run-hangs-" + std::to_string(::getpid()));
   fs::create_directories(dir);
   const fs::path podman = dir / "podman";
@@ -951,17 +953,25 @@ TEST_CASE("oci: an engine whose run hangs is said with the time it had and the c
   spec.mode = "exec";
   spec.command = {"julia", "-e", "println(1 + 1)"};
   spec.name = "pb-hangs";
+  spec.project = dir / "a hub";
   const auto b = make_oci_backend("podman", podman.string(), false, false, std::chrono::seconds(1));
   std::string said;
+  std::ostringstream log;
+  auto* const was = std::cerr.rdbuf(log.rdbuf());
   try {
     b->start(spec);
   } catch (const std::exception& e) {
     said = e.what();
   }
-  INFO(said);
-  CHECK(said.starts_with("podman could not start " + m.id() + ": no answer in 1 second to `" + podman.string() +
-                         " run -d --init --name pb-hangs "));
-  CHECK(said.ends_with(" julia -e 'println(1 + 1)'`"));
+  std::cerr.rdbuf(was);
+  CHECK(said == "podman could not start " + m.id() + ": it didn't answer in 1 second. paperboatd's log has the command.");
+  CHECK(said.find(dir.string()) == std::string::npos);
+  const std::string line = log.str();
+  INFO(line);
+  CHECK(line.starts_with("paperboatd: podman could not start " + m.id() + ": it didn't answer in 1 second to: " +
+                         podman.string() + " run -d --init --name pb-hangs "));
+  CHECK_THAT(line, ContainsSubstring("'" + spec.project.string() + ":"));  // quoted: it has a space
+  CHECK(line.ends_with(" julia -e 'println(1 + 1)'\n"));
   fs::remove_all(dir);
 }
 #endif
