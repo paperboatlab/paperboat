@@ -9,7 +9,7 @@ folder = "sets/apps/Furuta Lab"
 wait = { text = "Active sessions" }
 
 [[step]]
-wait = { text = "Update to 0.11.0" }
+wait = { text = "Update", in = { css = ".app-julix" } }
 
 [[step]]
 sleep = 2

@@ -14,7 +14,7 @@ reset() {
 #   pretend [<repo>=<version>]…   the repos named have this release, the others none
 pretend() {
   d=$HOME/pretend/github/repos/paperboatlab
-  rm -rf "$HOME/pretend/github"
+  rm -rf "$HOME/pretend/github" "$PAPERBOAT_HOME/cache/releases"   # the releases Paperboat kept of the last look
   for r in paperboat malachite julix articula simplicial; do
     mkdir -p "$d/$r"; echo '[]' > "$d/$r/releases"
   done
@@ -95,4 +95,37 @@ settled() {
     i=$((i + 1)); [ $i -lt 120 ] || { echo "paperboatd is still building after 10 minutes" >&2; return 1; }
     sleep 5
   done
+}
+
+# A pretend Paperboat release after the installed one, with three dummy files and an installer that installs nothing,
+# for the update in the Launcher (the scene's .env points the Launcher at it). PRETEND is its version.
+newer() {
+  have=$(paperboat about | sed -nE 's/^paperboat ([0-9]+\.[0-9]+)\..*/\1/p')
+  PRETEND=${have%.*}.$((${have#*.} + 1)).0
+  pretend julix=0.11.0 malachite=0.16.1 simplicial=0.14.2 articula=0.11.0
+  mkdir -p "$HOME/pretend/release"; rm -f "$HOME/pretend/newer"
+  python3 -I - "$HOME/pretend" "$PRETEND" <<'PY'
+import hashlib, json, pathlib, sys
+r, v = pathlib.Path(sys.argv[1]), sys.argv[2]
+files = {f"paperboat-cli-{v}-1.x86_64.rpm": 9, f"paperboat-devel-{v}-1.x86_64.rpm": 4, f"paperboat-launcher-{v}.x86_64.rpm": 40}
+assets = []
+for n, mb in files.items():
+    b = n[:1].encode() * mb * 1_000_000
+    (r / "release" / n).write_bytes(b)
+    assets.append(dict(name=n, browser_download_url=f"file:///home/mei/pretend/release/{n}", size=len(b), digest="sha256:" + hashlib.sha256(b).hexdigest()))
+(r / "github/repos/paperboatlab/paperboat/releases").write_text(json.dumps([dict(tag_name="v" + v, html_url="https://example.org/v" + v, assets=assets)]))
+PY
+  printf '#!/bin/sh\nsleep 2\ntouch /home/mei/pretend/newer\n' > "$HOME/pretend/installer"
+  cat > "$HOME/pretend/paperboat" <<SH
+#!/bin/sh
+b=$(command -v paperboat)
+if [ -f /home/mei/pretend/newer ]; then
+  case " \$* " in
+    *" about "*) "\$b" "\$@" | sed -E 's/("paperboat": *")[^"]*/\1$PRETEND/'; exit;;
+    *" update --check "*) "\$b" "\$@" | sed -E 's/("current": *")[^"]*/\1$PRETEND/; s/("update": *)true/\1false/'; exit;;
+  esac
+fi
+exec "\$b" "\$@"
+SH
+  chmod +x "$HOME/pretend/installer" "$HOME/pretend/paperboat"
 }
