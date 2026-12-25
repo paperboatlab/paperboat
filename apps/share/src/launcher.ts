@@ -8,14 +8,13 @@ import {promisify} from 'node:util';
 import {
   discoverHubPstFiles,
   mergeScopedStations,
-  readHubOverviewFallback,
   sanitizeHostPaths,
   type HubOverview,
   type HubRecentChange,
   type RawStation,
   type ScopedStation,
 } from '@paperboat/client';
-import {guestAnswers} from './guest.ts';
+import {guestAnswers, ListUnread} from './guest.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,8 +27,6 @@ export interface LauncherProvider {
   scrubRoots?: string[];
   /** Test seam: run a `paperboat` command and return parsed JSON. */
   runCli?: (argv: string[]) => Promise<unknown>;
-  /** Test seam: read overview fallback directly. */
-  readOverviewFallback?: () => HubOverview;
   /** Test seam: list `.pst` files inside the hub. */
   listStations?: () => Promise<{stations: ScopedStation[]}>;
 }
@@ -159,8 +156,8 @@ const KEEPS = ['90d', '1y', 'always'] as const;
 
 /**
  * What a guest is told of a hub's overview, from the CLI's answer (`paperboat hub show --json`: the host's own view, with the
- * folder in `path`, `shown` and `locationLabel`) or from the fallback's: the settings, the totals and the recent files, field by
- * field. Nothing else is passed on, so a field the CLI grows later is not a path leaked by default. The hub is named by its name.
+ * folder in `path`, `shown` and `locationLabel`): the settings, the totals and the recent files, field by field.
+ * Nothing else is passed on, so a field the CLI grows later is not a path leaked by default. The hub is named by its name.
  */
 export function toGuestOverview(raw: unknown, hubName: string): HubOverview | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -246,37 +243,11 @@ export function createLauncherService(
   const known = async () => guestAnswers(await ask(['list', '--guest', provider.root ?? '']), hub.apps, provider.root);
 
   return {
-    async overview(_sessionHeaders: Record<string, string>) {
-      if (provider.root) {
-        try {
-          const guest = toGuestOverview(await runCli(['hub', 'show', provider.root]), hub.name);
-          if (guest) return scrub(guest);
-        } catch {
-          // Fall back to direct read-only scan if CLI hub show isn't available.
-        }
-      }
-      const fallback = provider.readOverviewFallback
-        ? provider.readOverviewFallback()
-        : provider.root
-          ? readHubOverviewFallback(provider.root)
-          : null;
-      const guest = toGuestOverview(fallback, hub.name);
-      if (guest) return scrub(guest);
-      return scrub({
-        hub: {
-          id: hub.id,
-          name: hub.name,
-          locationLabel: hub.name,
-          author: '',
-          created: '',
-          keep: 'always',
-          ignore: '',
-          schema: 3,
-        },
-        holds: {notes: 0, models: 0, runs: 0, files: 0, bytes: 0},
-        fileTypes: {notes: 0, models: 0, runs: 0, media: 0, others: 0},
-        recent: [],
-      } satisfies HubOverview);
+    // `hub show` alone counts a hub's files: when it can't, that is said, never a hub with nothing in it
+    async overview() {
+      const guest = provider.root ? toGuestOverview(await ask(['hub', 'show', provider.root]), hub.name) : null;
+      if (!guest) throw new ListUnread();
+      return scrub(guest);
     },
 
     async apps() {

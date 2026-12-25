@@ -3,11 +3,12 @@
 // and a toast's Learn more its message's entry in Messages, both at the docs of the version running (`next` for a
 // build that isn't a release: __DOCS__, scripts/build.ts). `npm run docs:export` writes INTERFACE and the catalogue
 // (messages.ts) to docs/export/launcher/help-ids.json.
-import {appDocs, helpUrl} from '@paperboatlab/ui';
+import {appDocs, guideItems, helpUrl, type GuidePage} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
 import {MESSAGES, type MessageId} from './messages.ts';
 
 declare const __DOCS__: string; // scripts/build.ts: a release's version, else "next"
+declare const __GUIDE__: GuidePage[]; // and the pages of Paperboat's two manuals
 
 /** The Launcher's name in the docs' URLs. */
 export const APP = 'launcher';
@@ -35,6 +36,7 @@ export const INTERFACE = [
   {id: 'launcher.dialog.rename-hub', kind: 'dialog', title: 'Rename a hub'},
   {id: 'launcher.dialog.remove-hub', kind: 'dialog', title: 'Take a hub off the list'},
   {id: 'launcher.dialog.restore-version', kind: 'dialog', title: "Restore a hub's version"},
+  {id: 'launcher.dialog.unsaved', kind: 'dialog', title: 'Save changes?'},
 ] as const satisfies readonly HelpEntry[];
 
 const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__ : undefined, ids: INTERFACE, messages: MESSAGES});
@@ -48,8 +50,14 @@ export const {HELP, docsAt, docsUrl, toast, news, failed, f1} = docs;
 /** What F1 does, for its entry in Settings › Shortcuts and keys.json. */
 export const F1_DOES = 'On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version';
 
-/** The platform's name in the docs' URLs: the CLI's and paperboatd's messages (src/cli/messages.toml). */
+/** The platform's name in the docs' URLs: the manuals, and the CLI's and paperboatd's messages (src/cli/messages.toml). */
 export const PLATFORM = 'paperboat';
+
+/** Ctrl K's rows for the manuals' pages. */
+export const GUIDE_ITEMS = guideItems(
+  typeof __GUIDE__ === 'object' ? __GUIDE__ : [],
+  appDocs({app: PLATFORM, version: docsAt().version, ids: [], messages: []}).openPage,
+);
 
 /** A failed command's Learn more: the CLI says its refusal's id as `msg` (src/cli/said.hpp), whose page is in the
  *  platform's docs, at this version (the Launcher and the CLI are released together); a refusal without one keeps the

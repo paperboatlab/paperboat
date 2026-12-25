@@ -69,6 +69,16 @@ const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_str
 // more than its one folder (pb#776). This leaves them out; GNU tar doesn't read it.
 [[maybe_unused]] const int kPlainArchives = ::setenv("COPYFILE_DISABLE", "1", 1);
 
+// The data folder a test's command line reads, `data` or an empty one, always with an index list of its own: the shipped
+// indexes.toml is paperboatlab's on GitHub, never read by a test. The other data files not in it are the build's.
+// Every start of the CLI names it, a script's too.
+std::string data_dir(const fs::path& data = {}) {
+  const fs::path dir = data.empty() ? kHome / "no-indexes" : data;
+  fs::create_directories(dir);  // each time: tests remove kHome
+  if (!fs::exists(dir / "indexes.toml")) std::ofstream(dir / "indexes.toml") << "";
+  return dir.string();
+}
+
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
                   const fs::path& cwd = {}) {
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
@@ -77,14 +87,7 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
                          // example's id is looked up there too); a test that wants a GitHub names its own
                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // never a running Launcher's (a test's own, given first, wins)
                          {"PAPERBOAT_TOOL_DIRS", ""}});  // PATH as the test gives it, on macOS too: no /opt/homebrew/bin after it
-  // by default no platform index: the shipped indexes.toml is paperboatlab's on GitHub, never read by a test (the
-  // other data files aren't in this folder, so they're the build's)
-  const fs::path no_indexes = kHome / "no-indexes";  // made each time: tests remove kHome
-  fs::create_directories(no_indexes);
-  if (!fs::exists(no_indexes / "indexes.toml")) std::ofstream(no_indexes / "indexes.toml") << "";
-  // a test's own data folder without an indexes.toml has none either (app list reads the indexes since P9)
-  if (!data.empty() && fs::is_directory(data) && !fs::exists(data / "indexes.toml")) std::ofstream(data / "indexes.toml") << "";
-  env.emplace_back("PAPERBOAT_DATA_DIR", (data.empty() ? no_indexes : data).string());
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir(data));
   // longer than the 30 s app open waits for an app's port: a server that never listens is said by the CLI, with its log
   auto r = ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(45));
   if (r.timed_out) {  // its test sees no output at all: which call it was goes to stderr
@@ -546,7 +549,7 @@ TEST_CASE("settings: a patch merged under a lock (null drops a key); twenty writ
 // `script` in sh with the CLI's environment ($1 the CLI, then `args`): for stdin and limits cli() can't give
 ProcessResult cli_sh(const std::string& script, std::vector<std::string> args = {}) {
   args.insert(args.begin(), {"sh", "-c", script, "sh", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
-  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
+  return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data_dir()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}}, std::chrono::seconds(30));
 }
 
 TEST_CASE("settings: nothing written over a file it can't read, nor a cut file on a failed write; a patch on stdin", "[cli]") {
@@ -1488,7 +1491,7 @@ TEST_CASE("a command killed while it asks GitHub leaves no token in any file (pb
   wait_for_file(port);
   const std::string api = "http://127.0.0.1:" + slurp(port);
   const int command = ProcessRunner::run_detached({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "app", "list"}, {},
-                                                  {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data.string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", api}, {"PAPERBOAT_GITHUB_TOKEN_API", api}, {"GITHUB_TOKEN", "t0ken"}});
+                                                  {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_DATA_DIR", data_dir(data)}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", api}, {"PAPERBOAT_GITHUB_TOKEN_API", api}, {"GITHUB_TOKEN", "t0ken"}});
   wait_for_file(asked);
   CHECK(slurp(asked) == "Bearer t0ken");  // the token still goes to GitHub
   ProcessRunner::kill_pid(command, SIGINT);
@@ -7331,7 +7334,7 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
     ::setenv("PAPERBOAT_LAUNCHER_SOCKET", "", 1);
     ::setenv("PAPERBOAT_GITHUB_API", "file:///nowhere", 1);
     ::setenv("PAPERBOAT_TOOL_DIRS", "", 1);
-    ::setenv("PAPERBOAT_DATA_DIR", data.c_str(), 1);
+    ::setenv("PAPERBOAT_DATA_DIR", data_dir(data).c_str(), 1);
     for (const auto& [key, value] : web()) ::setenv(key.c_str(), value.c_str(), 1);
     std::vector<char*> argv;
     for (auto& arg : args) argv.push_back(arg.data());
@@ -7686,10 +7689,10 @@ TEST_CASE("package install: only a package made in a hub is recorded from it, wh
   remove_app("demo");
 }
 
-// Malachite 0.14 takes `hub list` and the rest into paperboat (hub.cpp) and keeps three in its commands.toml: the site export and the
-// trust of a hub, which need its code. Added under paperboat's own `hub` word, they run through the app; the ten paperboat has stay
-// its own, with Malachite 0.13 installed (it lists all thirteen) as well.
-TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site, trust and untrust run through it, the native ten stay native", "[cli][hub-cli]") {
+// The site export needs Malachite's code, so its commands.toml adds `hub site` under paperboat's own `hub` word and it runs through the
+// app. The commands paperboat has stay its own, whatever an installed Malachite still lists: `hub trust` and `hub untrust` (0.14 to
+// 0.16), and every hub command (0.13).
+TEST_CASE("an installed app adds a verb under paperboat's own hub word: hub site runs through it, the ones paperboat has stay native", "[cli][hub-cli]") {
   const fs::path data = kHome / "data", app = kHome / "apps" / "malachite";
   fs::remove_all(kHome);
   fs::create_directories(data);
@@ -7741,13 +7744,17 @@ TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site,
   CHECK_THAT(r.stderr_text, ContainsSubstring("no command 'hub site docs'"));
   CHECK_THAT(r.stderr_text, ContainsSubstring("hub has list, show, new"));
 
-  for (const std::string& commands : {three, old_ones + three}) {  // 0.14's three, and 0.13's, which lists the ten as well
+  for (const std::string& commands : {three, old_ones + three}) {  // 0.14's three, and 0.13's, which lists the others as well
     install(commands);
-    for (const std::string verb : {"site", "trust", "untrust"}) {
-      r = cli({"hub", verb, "docs", "out", "--check"}, data);
-      INFO(verb << r.stderr_text);
-      CHECK(r.ok());
-      CHECK(r.stdout_text == "malachite got: hub " + verb + " docs out --check\n");  // every word as typed
+    r = cli({"hub", "site", "docs", "out", "--check"}, data);
+    INFO(r.stderr_text);
+    CHECK(r.ok());
+    CHECK(r.stdout_text == "malachite got: hub site docs out --check\n");  // every word as typed
+    for (const std::string verb : {"trust", "untrust"}) {
+      r = cli({"hub", verb, "docs"}, data);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stdout_text, !ContainsSubstring("malachite got"));
+      CHECK_THAT(r.stderr_text, ContainsSubstring("no hub 'docs'"));
     }
     r = cli({"hub", "list", "--json"}, data);  // paperboat's own: no hubs here, a list
     REQUIRE(r.ok());
@@ -7760,14 +7767,14 @@ TEST_CASE("an installed app adds verbs under paperboat's own hub word: hub site,
     const json help = json::parse(cli({"help", "--json"}, data).stdout_text);
     CHECK(native(help, "hub list") == 1);  // not listed twice: one id, one row in the palette
     CHECK(native(help, "hub show") == 1);
+    CHECK(native(help, "hub trust") == 1);
+    CHECK(native(help, "hub untrust") == 1);
     std::set<std::string> ids;
     for (const auto& c : help) CHECK(ids.insert(c["id"].get<std::string>()).second);
-    for (const char* name : {"hub site", "hub trust", "hub untrust"}) {
-      const auto row = std::ranges::find_if(help, [&](const json& c) { return c["name"] == name; });
-      REQUIRE(row != help.end());
-      CHECK((*row)["app"] == "malachite");
-      CHECK((*row)["group"] == "Hubs");
-    }
+    const auto row = std::ranges::find_if(help, [&](const json& c) { return c["name"] == "hub site"; });
+    REQUIRE(row != help.end());
+    CHECK((*row)["app"] == "malachite");
+    CHECK((*row)["group"] == "Hubs");
     r = cli({"hub"}, data);  // the group lists what it has: paperboat's and the app's
     CHECK_THAT(r.stdout_text, ContainsSubstring("hub list"));
     CHECK_THAT(r.stdout_text, ContainsSubstring("hub site <hub> <folder>"));
@@ -9159,7 +9166,7 @@ TEST_CASE("a hub is trusted only in the folder where a person trusted it, and on
   auto named = cli({"hub", "move", h.id, other.string()});
   INFO(named.stderr_text);
   REQUIRE(named.ok());
-  CHECK_THAT(named.stdout_text, ContainsSubstring("It isn't trusted in its new folder yet: its own packages ask before they install"));
+  CHECK_THAT(named.stdout_text, ContainsSubstring("isn't trusted in its new folder yet · paperboat hub trust " + h.id + " trusts it"));
   is(other, false);
   CHECK(trusted_hubs().empty());  // nor in the folder it left
   const json asked = json::parse(slurp(kHome / "trusted-hubs.json"))["asked"];
@@ -9226,6 +9233,222 @@ TEST_CASE("a hub is trusted only in the folder where a person trusted it, and on
   CHECK(json::parse(cli({"hub", "show", other.string(), "--json"}).stdout_text)["trusted"] == true);
   REQUIRE(cli({"hub", "rename", lab.string(), "Bench"}).ok());
   is(lab, false);
+}
+
+// ── hub trust and hub untrust: a person at this computer trusts a hub, in the folder it is in. Nothing else does ──
+
+TEST_CASE("hub trust and hub untrust: one hub, in its folder; what was trusted before stays so, and the rest of the file is kept", "[cli][hub-cli][hub-safe][hub-trust]") {
+  const HubSlate slate;
+  const fs::path file = kHome / "trusted-hubs.json";
+  const HubFx h = make_hub("trust"), bench = make_hub("trust-bench", "Bench");
+  const std::string lab = fs::canonical(h.dir).string();
+  const auto trusted = [&](const HubFx& hub) {
+    const json out = json::parse(cli({"hub", "show", hub.dir.string(), "--json"}).stdout_text);
+    return out["trusted"].get<bool>();
+  };
+  CHECK(trusted(h));  // made here
+
+  // what a Malachite of before wrote, with a key this paperboat doesn't know: trusted, and as it was after a second time
+  put(file, json{{"version", 1},
+                 {"hubs", json::array({{{"id", h.id}, {"path", lab}, {"at", 7}, {"by", "ada"}}, {{"id", bench.id}, {"path", fs::canonical(bench.dir).string()}, {"at", 8}}})},
+                 {"asked", json::array({{{"id", h.id}, {"path", lab}, {"name", "mytools"}, {"version", "0.1.0"}}})}}
+                .dump());
+  const std::string before = slurp(file);
+  CHECK(trusted(h));
+  CHECK(trusted(bench));
+  auto r = cli({"hub", "trust", h.id});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("trusted Furuta Lab (") && ContainsSubstring("its own packages install when it opens, without asking"));
+  CHECK(slurp(file) == before);
+
+  // untrusted: this one alone; what it was asked about stays, so nobody is asked that again
+  r = cli({"hub", "untrust", h.id});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Furuta Lab (") && ContainsSubstring("isn't trusted now: its own packages ask before they install"));
+  CHECK_FALSE(trusted(h));
+  CHECK(trusted(bench));
+  json now = json::parse(slurp(file));
+  REQUIRE(now["hubs"].size() == 1);
+  CHECK(now["hubs"][0]["id"] == bench.id);
+  CHECK(now["asked"].size() == 1);
+  CHECK(cli({"hub", "untrust", h.id}).ok());  // twice is once
+
+  // by its name and by its folder, and what an app reads
+  r = cli({"hub", "trust", "Furuta Lab", "--json"});
+  REQUIRE(r.ok());
+  json out = json::parse(r.stdout_text);
+  CHECK(out["id"] == h.id);
+  CHECK(out["path"] == lab);
+  CHECK(out["trusted"] == true);
+  CHECK(trusted(h));
+  CHECK(json::parse(slurp(file))["asked"].size() == 1);
+  out = json::parse(cli({"hub", "untrust", h.dir.string(), "--json"}).stdout_text);
+  CHECK(out["trusted"] == false);
+  CHECK_FALSE(trusted(h));
+  CHECK((mode_of(file) & 0022) == 0);  // written by nobody else
+
+  // a hub whose folder is gone can be trusted no more, and not trusted
+  REQUIRE(cli({"hub", "trust", h.id}).ok());
+  fs::rename(h.dir, h.base / "elsewhere");
+  r = cli({"hub", "trust", h.id});
+  CHECK(r.exit_code != 0);
+  CHECK(cli({"hub", "untrust", h.id}).ok());
+  CHECK(trusted_hubs().size() == 1);
+  fs::rename(h.base / "elsewhere", h.dir);
+  CHECK_FALSE(trusted(h));
+
+  // no hub, no word
+  CHECK(cli({"hub", "trust"}).exit_code == 2);
+  CHECK(cli({"hub", "trust", "nothing"}).exit_code == 2);
+  CHECK(cli({"hub", "untrust", "nothing"}).exit_code == 2);
+  fs::create_directories(h.base / "plain");
+  CHECK(cli({"hub", "trust", (h.base / "plain").string()}).exit_code == 2);
+  CHECK(trusted_hubs().size() == 1);
+
+  // commands at once each keep the other's
+  REQUIRE(cli({"hub", "untrust", bench.id}).ok());
+  std::vector<std::thread> both;
+  for (const auto& id : {h.id, bench.id}) both.emplace_back([id] { cli({"hub", "trust", id}); });
+  for (auto& t : both) t.join();
+  CHECK(trusted_hubs().size() == 2);
+}
+
+TEST_CASE("nothing in a hub trusts it: not its files, not a copy, another name, another folder or the id of a trusted one", "[cli][hub-cli][hub-safe][hub-trust]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("untrusted");
+  const fs::path base = fs::canonical(h.base), lab = base / "lab";
+  const auto trusted = [&](const fs::path& at) {
+    const auto r = cli({"hub", "show", at.string(), "--json"});
+    INFO(at << r.stderr_text);
+    REQUIRE(r.ok());
+    const bool shown = json::parse(r.stdout_text)["trusted"].get<bool>();
+    for (const auto& x : json::parse(cli({"hub", "list", "--json"}).stdout_text))
+      if (x["path"] == at.string()) CHECK(x.value("trusted", false) == shown);
+    return shown;
+  };
+  REQUIRE(trusted(lab));
+  const json only = trusted_hubs();
+
+  // its own files say it is: a hub that came from somebody else
+  const fs::path sent = base / "sent";
+  put(sent / ".paperboat" / "hub.toml", "id = \"h_sent\"\nname = \"Sent\"\ntrusted = true\n\n[trust]\ntrusted = true\n");
+  const std::string claims = json{{"version", 1}, {"hubs", json::array({{{"id", "h_sent"}, {"path", sent.string()}, {"at", 1}}})}, {"asked", json::array()}}.dump();
+  put(sent / "trusted-hubs.json", claims);
+  put(sent / ".paperboat" / "trusted-hubs.json", claims);
+  CHECK_FALSE(trusted(sent));
+  REQUIRE(cli({"hub", "add", sent.string()}).ok());
+  CHECK_FALSE(trusted(sent));
+  CHECK_FALSE(json::parse(cli({"hub", "show", "h_sent", "--json"}, sent).stdout_text)["trusted"].get<bool>());
+
+  // it takes the id of a trusted hub, with a copy or by hand
+  fs::copy(lab, base / "copy", fs::copy_options::recursive);
+  CHECK_FALSE(trusted(base / "copy"));
+  put(sent / ".paperboat" / "hub.toml", "id = \"" + h.id + "\"\nname = \"Furuta Lab\"\n");
+  CHECK_FALSE(trusted(sent));
+  CHECK(trusted(lab));
+
+  // it takes the name of another hub for its id, or is in a folder of that name: the word is no answer to which one
+  put(sent / ".paperboat" / "hub.toml", "id = \"Bench\"\nname = \"Sent\"\n");
+  REQUIRE(cli({"hub", "add", sent.string()}).ok());
+  const HubFx bench = make_hub("untrusted-bench", "Bench");
+  REQUIRE(cli({"hub", "untrust", bench.dir.string()}).ok());
+  const auto which = cli({"hub", "trust", "Bench"});
+  INFO(which.stdout_text << which.stderr_text);
+  CHECK(which.exit_code == 2);
+  CHECK_THAT(which.stderr_text, ContainsSubstring("2 hubs go by Bench: name one by its folder (") && ContainsSubstring(sent.string()));
+  CHECK_FALSE(trusted(sent));
+  CHECK_FALSE(trusted(fs::canonical(bench.dir)));
+  REQUIRE(cli({"hub", "trust", bench.dir.string()}).ok());
+  CHECK_FALSE(trusted(sent));
+  CHECK(trusted(fs::canonical(bench.dir)));
+  REQUIRE(cli({"hub", "remove", bench.id, "--yes"}).ok());
+  CHECK(trusted_hubs() == only);
+  put(sent / ".paperboat" / "hub.toml", "id = \"" + h.id + "\"\nname = \"Furuta Lab\"\n");
+
+  // two folders with one id: each is trusted for itself, and no more for itself
+  REQUIRE(cli({"hub", "trust", (base / "copy").string()}).ok());
+  CHECK(trusted(base / "copy"));
+  CHECK(trusted(lab));
+  CHECK_FALSE(trusted(sent));
+  REQUIRE(cli({"hub", "untrust", (base / "copy").string()}).ok());
+  CHECK_FALSE(trusted(base / "copy"));
+  CHECK(trusted(lab));
+
+  // a trusted folder that becomes another hub isn't trusted as that one
+  const std::string own = slurp(lab / ".paperboat" / "hub.toml");
+  put(lab / ".paperboat" / "hub.toml", "id = \"h_other\"\nname = \"Other\"\n");
+  CHECK_FALSE(trusted(lab));
+  put(lab / ".paperboat" / "hub.toml", own);
+  CHECK(trusted(lab));
+
+  // moved or renamed by hand, or reached by a link that then leads elsewhere
+  fs::rename(lab, base / "byhand");
+  CHECK_FALSE(trusted(base / "byhand"));
+  fs::rename(base / "byhand", lab);
+  CHECK(trusted(lab));
+  fs::create_directory_symlink(lab, base / "link");
+  CHECK(trusted_hubs() == only);
+  REQUIRE(cli({"hub", "untrust", lab.string()}).ok());
+  REQUIRE(cli({"hub", "trust", (base / "link").string()}).ok());
+  REQUIRE(trusted_hubs().size() == 1);
+  CHECK(trusted_hubs()[0]["path"] == lab.string());  // the folder itself, not the link
+  fs::remove(base / "link");
+  fs::create_directory_symlink(base / "copy", base / "link");
+  CHECK_FALSE(json::parse(cli({"hub", "show", (base / "link").string(), "--json"}).stdout_text)["trusted"].get<bool>());
+
+  // renamed or changed with paperboat it is the same hub in the same folder
+  REQUIRE(cli({"hub", "rename", lab.string(), "Bench"}).ok());
+  CHECK(trusted(lab));
+
+  // a hub.toml with no id, or one that is no id, is trusted by nobody
+  for (const std::string& toml : {std::string("name = \"No id\"\n"), std::string("id = \"../../etc\"\nname = \"No id\"\n")}) {
+    put(lab / ".paperboat" / "hub.toml", toml);
+    const auto r = cli({"hub", "trust", h.id});
+    INFO(toml << r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code != 0);
+    for (const auto& x : json::parse(cli({"hub", "list", "--json"}).stdout_text))
+      if (x["path"] == lab.string()) CHECK_FALSE(x.value("trusted", false));
+  }
+}
+
+TEST_CASE("hub trust: a list that can't be read trusts nothing and stays as it is", "[cli][hub-cli][hub-safe][hub-trust]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("badlist");
+  const fs::path file = kHome / "trusted-hubs.json", to = h.base / "new";
+  for (const std::string& text : {std::string("{\"version\": 1, \"hubs\": ["), std::string("[]"), std::string()}) {
+    put(file, text);
+    INFO("the list: " << text);
+    CHECK(json::parse(cli({"hub", "show", h.id, "--json"}).stdout_text)["trusted"] == false);
+    auto r = cli({"hub", "trust", h.id});
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("the list of the hubs you trust, can't be read, so it stays as it is"));
+    r = cli({"hub", "new", "Bench", "--in", to.string()});
+    CHECK(r.exit_code == 1);
+    CHECK_FALSE(fs::exists(to));
+    CHECK(slurp(file) == text);
+  }
+}
+
+// A guest's commands run here with PAPERBOAT_FROM=share, and the servers a guest works in with PAPERBOAT_SHARE_HOME.
+TEST_CASE("the guests of a shared hub can't change which hubs are trusted", "[cli][hub-cli][hub-safe][hub-trust]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("guests"), bench = make_hub("guests-bench", "Bench");
+  REQUIRE(cli({"hub", "untrust", bench.id}).ok());
+  const std::string before = slurp(kHome / "trusted-hubs.json"), list = slurp(kHome / "hubs.toml");
+  const std::vector<std::vector<std::pair<std::string, std::string>>> guests = {{{"PAPERBOAT_FROM", "share"}}, {{"PAPERBOAT_SHARE_HOME", (h.base / "share").string()}}};
+  for (const auto& env : guests) {
+    INFO(env[0].first);
+    for (const auto& args : std::vector<std::vector<std::string>>{{"hub", "trust", bench.id}, {"hub", "untrust", h.id}, {"hub", "trust", bench.dir.string(), "--json"}, {"hub", "new", "Mine", "--in", (h.base / "mine").string()}}) {
+      const auto r = cli(args, {}, env);
+      INFO(args[1] << r.stdout_text);
+      CHECK(r.exit_code == 2);
+      CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("can't be changed from a shared hub"));
+    }
+    CHECK_FALSE(fs::exists(h.base / "mine"));
+    CHECK(slurp(kHome / "trusted-hubs.json") == before);
+    CHECK(slurp(kHome / "hubs.toml") == list);
+  }
 }
 
 TEST_CASE("hub move across disks: what is saved in the original after the copy was checked is not removed with it", "[cli][hub-cli][hub-safe]") {
@@ -9972,8 +10195,8 @@ TEST_CASE("hub restore's version leaves out what tests/data/hub-ignore.json says
   CHECK(hub_git_sh(h, "git show " + had + ":données/café.md") == "x");
 }
 
-// tests/data/hub-overview.json: one small hub and its overview, kept equal by this command, @paperboat/client's fallback
-// (packages/client/test/hub.test.ts) and Malachite's overview. The fixture says how the tree is built and what is asked, in its `about`.
+// tests/data/hub-overview.json: one small hub and the overview this command gives of it. The fixture says how the tree is built and what
+// is asked, in its `about`.
 TEST_CASE("hub show: the overview of tests/data/hub-overview.json", "[cli][hub-cli]") {
   std::ifstream in(PAPERBOAT_SOURCE_DIR "/tests/data/hub-overview.json");
   const json fx = json::parse(in);
@@ -13171,7 +13394,7 @@ struct Beside {
     args.insert(args.begin(), {"/bin/sh", "-c", "echo $$ > \"$0.t\" && mv \"$0.t\" \"$0\"; e=$1; shift; exec \"$@\" 2> \"$e\"", pid_file.string(), err.string(),
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
     // first, so the test's own wins: sh keeps the last of two
-    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data.string()}});
+    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data_dir(data)}});
     result = std::async(std::launch::async, [args, env] { return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(45)); });
   }
   void signal(int sig) {
@@ -13732,6 +13955,7 @@ namespace {
 ProcessResult check_index(const fs::path& idx, std::vector<std::pair<std::string, std::string>> env = {}) {
   const auto w = web();
   env.insert(env.end(), w.begin(), w.end());
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir());
   return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
                                   std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
                                  {}, env, std::chrono::seconds(60));
@@ -13797,7 +14021,7 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
                                     "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
                                     "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
                                     "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
-                                   {}, {}, std::chrono::seconds(60));
+                                   {}, {{"PAPERBOAT_DATA_DIR", data_dir()}}, std::chrono::seconds(60));
   };
   auto r = make();
   INFO(out_of(r));
@@ -14742,10 +14966,11 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   git({"commit", "-q", "-m", "one"});
   std::ofstream(entry, std::ios::app) << "# changed\n";
   git({"commit", "-q", "-am", "two"});
-  const auto w = web();
+  auto env = web();
+  env.emplace_back("PAPERBOAT_DATA_DIR", data_dir());
   r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--paperboat",
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "--base", "HEAD~1"},
-                              {}, {w.begin(), w.end()}, std::chrono::seconds(60));
+                              {}, env, std::chrono::seconds(60));
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml is published"));
   wipe_home();
