@@ -17,7 +17,7 @@ $ paperboat example copy simplicial/02-cart-pole-cpp --to ~/cart
 $ paperboat module build ~/cart/02-cart-pole-cpp
 building 02-cart-pole-cpp's module in the build image…
 /home/mei/cart/02-cart-pole-cpp/build-wasm/station.wasm
-sha256 e98cd30f0799a1e9… · ABI 3 · paperboat-runtime-wasm-build:0.13.0-dev-r1
+sha256 b936c1993cc4de5e… · ABI 3 · paperboat-runtime-wasm-build:0.15.0-dev-r1
 web part control 0.3.0 in /home/mei/.paperboat/web-parts/control@0.3.0
 ```
 

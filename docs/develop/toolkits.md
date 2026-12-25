@@ -117,7 +117,7 @@ provides = ["encoder"]
 
 `provides` lists the blocks. A search for `encoder` then finds the package, and Simplicial can say which toolkit a flow lacks. A package may also hold examples that use the blocks, or a Julia package that goes with them.
 
-Install it once in the way the others will. Take out the toolkit that you added from the folder first, because a package leaves what is there already as it is:
+Install it once in the way the others will. Take out the toolkit that you added from the folder first. Otherwise the package takes over the one that is there, and builds its own only at its next update:
 
 ```text
 $ paperboat addon remove toolkit labblocks
@@ -184,7 +184,6 @@ The file is built in the image that [[develop/stations#the-module-of-a-c-station
 | --- | --- |
 | *unknown toolkit "blocks", and … has no toolkit.toml to say what it is* | The folder has another name than the toolkit: add `--name labblocks`. Or the file is missing. It belongs at the top of the folder or in `engine/toolkit/<name>` |
 | *app simplicial could not install toolkit labblocks* | The compiler stopped. The line with *error:* above says where. Correct the code and run the command again |
-| The toolkit stays as it was after `package update` | You had added it from the folder, too: `paperboat addon remove toolkit labblocks`, then `paperboat package install --from ~/labblocks` |
 | The block isn't in the search | The station still runs with the old blocks: {menu}`Run > Restart station` |
 
 ## See also

@@ -17,7 +17,7 @@ station "pump" (0.1.0, cpp, solver: rk4):
 [ok] station verification passed (all steps)
 $ paperboat pack pump
 ==> Packing station pump…
-[ok] package created: pump-0.1.0.pst (8 files, 5431.7 KB)
+[ok] package created: pump-0.1.0.pst (8 files, 5522.5 KB)
 ```
 
 | Command | What it does |
@@ -53,7 +53,7 @@ The code of a C++ station is compiled to WebAssembly, into one file `station.was
 $ paperboat module build pump
 building pump's module in the build image…
 /home/mei/pump/build-wasm/station.wasm
-sha256 dad7f8f0bb4c4570… · ABI 3 · paperboat-runtime-wasm-build:0.13.0-dev-r1
+sha256 094368b1008df6df… · ABI 3 · paperboat-runtime-wasm-build:0.15.0-dev-r1
 ```
 
 The build image is a container with the compiler, CMake and Simplicial's library. It has no network, and sees two folders: a copy of the code, and the place for the result. The code is `main.cpp` and everything in `domain`. A `.c` file there is compiled as C, for example one that Articula wrote. A link that leads out of the station's folder is refused.

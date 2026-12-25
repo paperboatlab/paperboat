@@ -24,7 +24,9 @@ Results that a program can make again only fill the history. Name them under **L
 .paperboat/out/ out/ *.tmp *.log build/
 ```
 
-A `.gitignore` file in the hub counts too. Left-out files are ordinary files otherwise: every app shows and opens them.
+A `.gitignore` file in the hub counts too.
+
+Julix, Articula and Simplicial show and open left-out files like any others. Malachite passes over them: they aren't in its **Files**, and a note can't show one or link to it. So don't leave out a picture or a results file that a note uses.
 
 ## Use the terminal
 

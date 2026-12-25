@@ -9,7 +9,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | State | What it means |
 | --- | --- |
 | `install` | It goes to the app or runtime that takes its kind |
-| `adopt` | You had added it by itself. It isn't installed again, and stays yours when the package goes |
+| `adopt` | You had added it by itself. It isn't installed again, and stays when the package goes. If an app builds it, as Simplicial does a toolkit, the package's next update builds its own |
 | `share` | Another package brought it. It goes with the last package that needs it |
 | `replace` | With `--replace`: the package's version takes the place of one that you added |
 | `pending` | Nothing takes its kind yet. It waits, and is installed when an app or runtime comes that does |
@@ -126,7 +126,7 @@ Installing, updating and removing apps count too, because they change packages. 
 
 ## Checking: `package doctor`
 
-It compares the record with what the apps and runtimes say they have:
+It compares the record with what is there. The app that takes a kind says what it has. Examples, runtimes and apps are looked for in Paperboat's folder:
 
 | What it finds | What `--fix` does |
 | --- | --- |
@@ -142,7 +142,7 @@ It compares the record with what the apps and runtimes say they have:
 | An app from its release that an index has as a package | Records it as that package |
 | Two apps that claim one kind, or an `addons.toml` with a mistake | Nothing. It names them |
 
-It never deletes a part. The exit code is 1 while something is left. What Julia or Python have installed inside a project of your own isn't checked, because that belongs to the project.
+It never deletes a part. The exit code is 1 while something is left. A Julia, Python or Modelica package that was deleted by hand isn't noticed, because the record isn't compared with the languages. What Julia or Python have installed inside a project of your own isn't checked either: that belongs to the project.
 
 ## Telling the apps
 

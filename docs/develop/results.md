@@ -85,8 +85,11 @@ results.save("runs/arm.pbr", {"main": columns}, manifest)
 - `None` is a missing value.
 - Copies of sources may have 8 MiB together. What is larger, or not plain text, is listed only.
 
-> [!warning] Keep passwords out
-> What looks like a key, a token or a password becomes `[removed]` in the log and the parameters, and a script that holds a key is listed, not copied. The log then says how many were removed. No rule knows every secret, so keep them out yourself.
+## Keep passwords out
+
+What looks like a key, a token or a password becomes `[removed]` in every text that you give, and a source that holds one is listed, not copied. The last line of the log says how many were removed. What is removed because of its name, such as the value of a parameter `mail_password`, is also taken out of the texts that you write later. Names stay as they are, such as that of a signal or an event.
+
+A password of letters only or of digits only, or one with fewer than 8 characters, isn't followed in this way. No rule knows every secret, so keep them out yourself. A script that asks for its password, with `password = input()`, has no secret in it and is copied as usual.
 
 ## Write while it runs
 
@@ -116,7 +119,7 @@ The next run refuses to start while that folder is there, so that nothing is ove
 
 `writer.log`, `writer.events` and `writer.parameters` take the same rows as the arguments of `save`, as often as you call them. Of a very long log, the first 10 000 and the last 1 000 lines are kept.
 
-In a session of Paperboat, such as a Python cell in Malachite, the file is written by Paperboat's own service. `paperboat pbr find` then lists the run as *writing*, and as *complete* after `close`.
+`paperboat pbr find` lists the run as *writing* while the script goes on, as *stopped* when it broke off, and as *complete* after `close`.
 
 ## Read a file
 

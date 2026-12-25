@@ -39,7 +39,7 @@ RUNTIME                MODES                 WHERE   RUNNING
 julia@1.11.9           session,station,exec  podman  1 running
 omc@1.27.1             session,exec          podman
 python@3.12            session,station,exec  podman
-wasm-build@0.13.0-dev  exec                  podman
+wasm-build@0.15.0-dev  exec                  podman
 
 ✓ podman  podman 6.2.1, rootless, SELinux
   docker  docker is not installed

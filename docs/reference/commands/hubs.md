@@ -30,7 +30,7 @@ $ paperboat hub new "Tank study"
 made Tank study in ~/Documents/paperboat/Tank study · paperboat app open malachite …
 ```
 
-With `--in`, that folder itself becomes the hub, and the files in it stay. Your home folder can't be a hub, and neither can a whole disk.
+With `--in`, that folder itself becomes the hub, and the files in it stay. What the apps had in their own trash for this folder goes into the hub's trash. Your home folder can't be a hub, and neither can a whole disk.
 
 ## hub add
 
@@ -154,11 +154,11 @@ moved Tank course: ~/Documents/paperboat/Tank study → ~/teaching/tank-course
 
 Close the hub in the apps first. The lists of recent folders follow the move, and so does your trust in the hub.
 
-If you moved the folder yourself, `hub list` shows the hub by the name of its old folder. Use that name. Its own packages then ask before they install, until you trust the hub again:
+If you moved the folder yourself, name the hub and the folder where it is now. Its own packages then ask before they install, until you trust the hub again:
 
 ```text
-$ paperboat hub move tank-course ~/lectures/tank-course
-tank-course is at ~/lectures/tank-course now
+$ paperboat hub move "Tank course" ~/lectures/tank-course
+Tank course is at ~/lectures/tank-course now
 It isn't trusted in its new folder yet · paperboat hub trust h_… trusts it
 ```
 

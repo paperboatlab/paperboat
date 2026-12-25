@@ -7,7 +7,7 @@ Paperboat's apps install one by one, so you only have the ones you use. An app b
 1. Open the Launcher and press {kbd}`Alt 1` for the **Apps** page.
 2. Press **Install** on the app's card.
 
-A notification follows the download and ends with *Installed Julix*. The card now has the key **Open**. On Linux the app also gets an entry of its own in your applications menu, so you can open it without the Launcher.
+The card says what is going on, such as *downloading julia@1.11*. At the end a notification says *Installed Julix*, and the card has the key **Open**. On Linux the app also gets an entry of its own in your applications menu, so you can open it without the Launcher.
 
 The first app that computes with Julia takes the longest, because Julia comes with it. A runtime that is there already isn't downloaded again.
 

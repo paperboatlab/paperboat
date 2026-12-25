@@ -1,6 +1,6 @@
 # Repair packages
 
-Paperboat writes down every package it installs. If something is deleted by hand or taken out in its app, the notes and the truth drift apart: a block is missing in Simplicial, or `using` can't find a package that is listed as installed. **Doctor** compares the two and puts them right.
+Paperboat writes down every package it installs, with all its parts. If a part is taken out in its app or its folder is deleted by hand, the notes and the truth drift apart: a block is missing in Simplicial, or an example isn't in the Launcher any more. **Doctor** compares the two and puts them right.
 
 ![The Developer tab: Doctor lists one problem, with the keys Check again and Repair.](../../shots/paperboat-repair-doctor-light.webp)
 
@@ -16,16 +16,27 @@ In a terminal:
 
 ```text
 $ paperboat package doctor
-✗ julixplot 0.2.4 comes with Julix, but 0.2.3 is installed
-    paperboat package doctor --fix installs it
+✗ toolkit optimization came with package optimization but is not installed
+    paperboat package doctor --fix puts it back
 $ paperboat package doctor --fix
 …
-installed what comes with Julix (julixplot 0.2.4)
+put back toolkit optimization of package optimization → Simplicial toolkits
 $ paperboat package doctor
 Nothing to fix: every app package is where its record says.
 ```
 
 Doctor installs what is missing and corrects its notes. It never deletes a part. Where that would be needed, it tells you to remove the package and to install it again.
+
+## What Doctor looks at
+
+Doctor asks your apps what they have, and looks into Paperboat's own folders. So it notices
+
+- a toolkit, a library of subsystems, a template, an example, a runtime or an app that is gone, or that is there and not in the notes,
+- a toolkit that was built for another version of its app,
+- a package that comes with an app, when the app needs another version of it,
+- an install or an update that was cut short.
+
+It doesn't look at the packages inside a language. If somebody deleted a Julia or Python package by hand, Doctor finds nothing. Remove the Paperboat package that brought it, and install that again.
 
 ## After an install that was cut short
 
@@ -49,7 +60,7 @@ an install of optimization 0.3.0 was cut short: what it had put in is taken out 
 
 | Problem | Cause and fix |
 | --- | --- |
-| A toolkit is still on the list after **Repair** | Its blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]]. A toolkit that needed neither when you installed it, such as `optimization`, comes back if you remove its package and install it again |
+| A toolkit is still on the list after **Repair** | Its blocks are built on your computer, and that failed. The line says why; most often [[guides/packages/install#install-blocks-for-simplicial\|CMake or a compiler is missing]] |
 | Doctor finds nothing, but a package doesn't load | A session that was open before keeps its old state. Restart it in the app |
 
 ## See also

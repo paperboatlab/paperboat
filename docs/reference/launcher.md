@@ -50,7 +50,7 @@ A card for each app, and below them the sessions that run.
 
 | On a card | What it says or does |
 | --- | --- |
-| The tag at the top right (1) | *running*, *available*, *in the index*, *no release yet* or *no build* (for your kind of computer) |
+| The tag at the top right (1) | *running*, *available*, *in the index*, *no release yet* or *no build* (for your kind of computer). During an install or an update it names the step, such as *downloading omc@1.27*. Point at it to read the whole line |
 | **From** (2) | Where the app came from: its repository, an index, a folder, or your own checkout |
 | **Version** (3) | Yours, and an arrow to the newer one if there is one |
 | **Runtimes** | The languages it uses, and whether they are downloaded |

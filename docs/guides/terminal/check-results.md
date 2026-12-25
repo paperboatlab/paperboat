@@ -55,7 +55,7 @@ paperboat pbr export runs/speed.pbr --signals scope-1.b --from 1 --to 3 --out ru
 
 ## Make one from other data
 
-`pbr convert` turns a CSV file into a results file, so that Julix and Simplicial can use a measurement like a run. The first column is the time.
+`pbr convert` turns a CSV file into a results file, so that Julix and Simplicial can use a measurement like a run. The first column is the time. Write the unit of a signal in brackets behind its name, `level (cm)` or `level [cm]`, and the results file has it too.
 
 ```text
 $ paperboat pbr convert data/step.csv --out runs/bench.pbr --title "0.5 V on the bench"
@@ -73,7 +73,9 @@ runs/bench.pbr  complete  2026-12-24T20:58:53Z  paperboat   0.5 V on the bench
 runs/speed.pbr  complete  2026-12-24T20:58:52Z  simplicial
 ```
 
-Without a folder it looks in the one you are in, and with `--deep` in the folders below as well. `--app simplicial` and `--since 2026-12-01T00:00:00Z` shorten the list.
+A run that isn't finished says *writing* while it goes on, and *stopped* when it broke off.
+
+Without a folder the command looks in the one you are in, and with `--deep` in the folders below as well. `--app simplicial` and `--since 2026-12-01T00:00:00Z` shorten the list.
 
 ## Give it a title
 
@@ -82,7 +84,9 @@ $ paperboat pbr edit runs/speed.pbr --title "First controller, kp = ki = 0.1"
 runs/speed.pbr: edit 1 (meta) Changed title
 ```
 
-Every change leaves a mark in the file, with the time, your user name and the name of the computer, so that a reader can see that somebody touched it. `pbr inspect` lists the marks. `paperboat pbr edit runs/speed.pbr --undo` takes the last one back.
+Every change leaves a mark in the file, with the time, your user name and the name of your computer, so that a reader can see that somebody touched it. `pbr inspect` lists the marks. `paperboat pbr edit runs/speed.pbr --undo` takes the last change back.
+
+The marks go with the file: whoever gets it can read both names. When a guest changes a file in a [[guides/hubs/share|shared hub]], the mark has the name that they gave at sign-in, and the name of the computer that shares the hub.
 
 ## Check that it is intact
 

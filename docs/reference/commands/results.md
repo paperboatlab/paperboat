@@ -54,7 +54,7 @@ paperboat pbr find [<folder>] [options]
 | `--deep` | Looks in the folders below, too |
 | `--app <app>` | Only files that this app wrote |
 | `--source <path>` | Only files that were made from this flow or script |
-| `--state <state>` | `complete`, or `writing` and `stopped` for runs that aren't finished |
+| `--state <state>` | `complete`, `writing` for a run that goes on, or `stopped` for one that broke off |
 | `--since <time>`, `--until <time>` | Only files made in this time, such as `2026-12-24T00:00:00Z` |
 | `--edited` | Only files whose data was changed |
 | `--kind <kind>` | Only this kind of `.pbr` file. At present all are `results` |
@@ -65,6 +65,8 @@ FILE            STATE     CREATED               APP         TITLE
 runs/bench.pbr  complete  2026-12-24T20:58:53Z  paperboat   0.5 V on the bench
 runs/speed.pbr  complete  2026-12-24T20:58:52Z  simplicial
 ```
+
+A run that another computer writes into a shared folder has a dash under **STATE**, because nobody can tell from here whether it goes on.
 
 ## pbr export
 
@@ -99,11 +101,13 @@ $ paperboat pbr convert data/step.csv --out runs/bench.pbr --title "0.5 V on the
 runs/bench.pbr: made of data/step.csv
 ```
 
-The first column of a CSV file is the time. The results file gets the same name with the ending `.pbr` and lies beside the source, unless `--out` says otherwise. `--title` gives it another title than that name. `--init` names the `_init.xml` file that OpenModelica writes beside its results. It has the units and tells parameters from signals.
+The first column of a CSV file is the time. A unit in brackets at the end of a heading becomes the unit of that signal, as in `level (cm)` or `level [cm]`. Leave a space before a square bracket, because `x[1]` is a name.
+
+The results file gets the same name as its source, with the ending `.pbr`, and lies beside it, unless `--out` says otherwise. `--title` gives it another title than that name. `--init` names the `_init.xml` file that OpenModelica writes beside its results. It has the units and tells parameters from signals.
 
 ## pbr edit
 
-Changes a results file, and leaves a mark that says who did it and when.
+Changes a results file, and leaves a mark in it that says what was changed, when and by whom: your user name and the name of your computer. The mark goes with the file.
 
 ```sh
 paperboat pbr edit <file.pbr> --title <text>

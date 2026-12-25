@@ -84,7 +84,7 @@ The figure compares two ways to bring the arm to 10 rad/s. A constant voltage ne
 
 ## 3. Use them in the flow
 
-While Julix is open, Simplicial sees the variables of its session. Open `speed.psf` in Simplicial and look at the **Variables** card at the right: `kp` and `ki` stand under **From Julix**.
+While Julix is open, Simplicial sees the variables of its session, as the last run left them. Open `speed.psf` in Simplicial and look at the **Variables** card at the right: `kp` and `ki` stand under **From Julix**.
 
 1. Double-click the PID.
 2. Click the value of **kp**, type `kp` and press {kbd}`Enter`. Do the same with **ki**.
@@ -135,7 +135,7 @@ The motor of this example is linear, so model and script agree. With a pendulum 
 | Problem | Cause and fix |
 | --- | --- |
 | *opening file "…/out/ArmMotor-lin.jl": No such file or directory* | Export the linear model first, and keep `design.jl` in the top folder, beside `out`. |
-| **From Julix** isn't there | Julix is closed, or the script hasn't run since it was opened. |
+| **From Julix** isn't there | Julix is closed, or the script hasn't run to its end since Julix was opened. |
 | The run fails with *unknown variable "kp"* | The same: open Julix and run the script, or type numbers into the PID. |
 
 ## See also

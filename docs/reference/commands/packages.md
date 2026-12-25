@@ -132,7 +132,7 @@ paperboat package status [--hub <hub folder>]
 
 ## package doctor
 
-Checks that every part of every package is where it should be.
+Compares the list of what is installed with what is there: toolkits, libraries of subsystems, templates, examples, runtimes and apps. A Julia, Python or Modelica package that was deleted by hand isn't noticed.
 
 ```sh
 paperboat package doctor [--fix]

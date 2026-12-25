@@ -11,7 +11,7 @@ On an app's card, the version line shows both versions, such as `0.9.3 → 0.10.
 ## Update an app
 
 1. Stop the app if it runs, with **Stop** on its card. An app can't be replaced while it works.
-2. Press **Update** on its card.
+2. Press **Update** on its card. Until it is done, the card says what is going on, such as *downloading*.
 
 The packages that belong to the app are updated with it. Your projects stay as they are.
 

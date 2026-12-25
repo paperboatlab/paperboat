@@ -10,7 +10,7 @@ The **Apps** page of the Launcher has a card for each app. The card tells you wh
 
 | On the card | What it tells you |
 | --- | --- |
-| The words beside the mark | *running* while the app is open. An app you don't have says *available*, *in the index*, *no release yet* or *no build* |
+| The words beside the mark | *running* while the app is open. An app you don't have says *available*, *in the index*, *no release yet* or *no build*. During an install or an update they name the step, such as *downloading omc@1.27* |
 | **From** | Where the app comes from: its page on GitHub, a [[guides/packages/index-add\|package index]], a file, or your own checkout |
 | **Version** or **Package** | The version you have. An arrow with a second version means that a newer one is out |
 | **Runtimes** | What the app computes with, and how it runs here: `julia 1.11.9 · ready` in a container, or `this computer's Julia 1.11` without one |
