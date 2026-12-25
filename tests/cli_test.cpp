@@ -13644,6 +13644,29 @@ TEST_CASE("paperboat list --guest: what somebody who works in a shared hub may b
   fs::create_directory_symlink(hub, kHome / "linked");
   CHECK(told((kHome / "linked").string()) == rows);
 
+  // what a guest makes there needs is named by the same rule: what only the host has is in no package
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  put(hub / "tank.kit", "one\n");
+  const auto needs = [&](const std::string& name, const std::string& list, const std::optional<fs::path>& guest) {
+    std::vector<std::string> args{"package", "make", name, (hub / "tank.kit").string(), "--hub", hub.string(), "--needs", list, "--dry-run", "--json"};
+    if (guest) args.insert(args.end(), {"--guest", guest->string()});
+    const auto r = cli(args, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const std::string three = R"([{"kind":"toolkit","name":"arm"},{"kind":"toolkit","name":"blocks"},{"kind":"demo-kit","name":"kit-a"}])", rail = R"([{"kind":"example","name":"rail"}])";
+  CHECK(needs("tools", three, std::nullopt)["dependencies"] == json{{"arm", "^1.0.0"}, {"lab", "^1.0.0"}});
+  const json guests = needs("tools", three, hub);
+  CHECK(guests["dependencies"] == json{{"arm", "^1.0.0"}, {"sums", "^1.0.0"}});  // blocks: the index's, though the host has their own
+  REQUIRE(guests["unpackaged"].size() == 1);
+  CHECK(guests["unpackaged"][0]["name"] == "kit-a");
+  CHECK(guests.dump().find("\"lab\"") == std::string::npos);
+  CHECK(needs("tools", rail, hub)["dependencies"] == json{{"rig", "^1.0.0"}});  // the hub's own
+  CHECK(needs("tools", rail, other)["dependencies"] == json{{"rope", "^1.0.0"}});
+  CHECK(needs("lab", rail, std::nullopt)["installed"].is_object());
+  CHECK(needs("lab", rail, hub)["installed"].is_null());
+
   const auto gone = cli({"list", "--guest", (kHome / "gone").string(), "--json"}, data);
   CHECK(gone.exit_code == 2);
   CHECK(gone.stdout_text.find("package:grip") == std::string::npos);

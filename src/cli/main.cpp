@@ -6813,7 +6813,8 @@ struct MadeNeeds {
   std::map<std::string, std::string> packages;
   json unpackaged = json::array();
 };
-MadeNeeds made_needs(const std::string& text, const std::string& package);  // below, with package check
+// `guest`: the hub folder of the guest who makes it, as `paperboat list` has it.
+MadeNeeds made_needs(const std::string& text, const std::string& package, const std::optional<fs::path>& guest);  // below, with package check
 
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
@@ -6879,7 +6880,8 @@ int package_make(Args& a) {
   static const std::regex kLicense(R"([A-Za-z0-9][A-Za-z0-9.+()-]*( +(AND|OR|WITH|and|or|with) +[A-Za-z0-9(][A-Za-z0-9.+()-]*)*)");
   if (a.has("--license") && !std::regex_match(a.get("--license"), kLicense))
     throw say("paperboat.msg.bad-licence", {{"licence", a.get("--license")}}, 2);
-  const MadeNeeds needs = a.has("--needs") ? made_needs(a.get("--needs"), name) : MadeNeeds{};
+  const auto guest = a.has("--guest") ? std::optional<fs::path>(a.get("--guest")) : std::nullopt;
+  const MadeNeeds needs = a.has("--needs") ? made_needs(a.get("--needs"), name, guest) : MadeNeeds{};
   const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
@@ -6931,7 +6933,7 @@ int package_make(Args& a) {
     json installed = nullptr;  // the installed package of that name, if one is: the app can say the name is taken
     const State s = load_all();
     for (const auto& r : s.packages)
-      if (r["name"].value_or(std::string()) == name) installed = package_row(s, r);
+      if (!guest && r["name"].value_or(std::string()) == name) installed = package_row(s, r);
     const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}, {"installed", installed}, {"dependencies", needs.packages}, {"unpackaged", needs.unpackaged}};
     if (a.json_out) return print_json(out), 0;
     for (const auto& f : file_list) std::cout << f["file"].get<std::string>() << ": " << (f["kind"].is_null() ? "nothing takes it" : f["kind"].get<std::string>()) << "\n";
@@ -9676,6 +9678,14 @@ json whose(const toml::table& record, const std::vector<IndexSource>& indexes) {
   return {{"from", "yours"}};
 }
 
+// Whether somebody may be told of a package from there who works in the shared hub in the folder `guest` ("" for a share
+// of no hub): what is in Paperboat's own index, and the hub's own packages. The rest is the host's.
+bool guest_told(const fs::path& guest, const json& from) {
+  std::error_code ec;
+  const std::string whose = text_of(from, "from");
+  return whose == "paperboat" || (whose == "hub" && fs::equivalent(text_of(from, "hub"), guest, ec));
+}
+
 // The packages, each name once: what is installed, then of each index what isn't and has a build for this computer.
 // Only the copies of the indexes here are read, however old: the network is never asked. `plans`: each that isn't
 // installed says what keeps it from going in here.
@@ -9731,17 +9741,13 @@ std::vector<ListedPackage> listed_packages(const State& s, bool plans) {
 //   app          the app it is of or opens in; package: the package it comes in
 //   from, hub    whose()
 //   why          one that isn't installed and can't be on this computer yet: what is missing, as a dry run says it
-// `guest`: only what somebody may be told who works in the shared hub in that folder ("" for a share of no hub), and this
-// is the one place that decides it: what ships with Paperboat or is in Paperboat's own index, and the hub's own packages.
-// The rest is the host's, and these rows don't say so: they have no `from` and no `hub`.
+// `guest`: only what somebody may be told who works in the shared hub in that folder ("" for a share of no hub): what
+// ships with Paperboat, and what guest_told() says. The rest is the host's, and these rows don't say so: they have no
+// `from` and no `hub`.
 json list_rows(const std::optional<fs::path>& guest = std::nullopt) {
   json rows = json::array();
   std::set<std::string> ids;
-  const auto told = [&](const json& from) {
-    std::error_code ec;
-    const std::string whose = text_of(from, "from");
-    return !guest || whose == "paperboat" || (whose == "hub" && fs::equivalent(text_of(from, "hub"), *guest, ec));
-  };
+  const auto told = [&](const json& from) { return !guest || guest_told(*guest, from); };
   struct Said {
     std::string label, description;
     std::vector<std::string> alias;
@@ -10446,7 +10452,9 @@ std::optional<std::tuple<std::string, std::string, std::string>> package_with(co
 // Packages by name (`control, optimization@^0.2.0`: without a range ^ and the version you have, else the index's newest), or
 // the list `package check --needs` takes, as an app reads it from a file. Each is the package that brings it: the one you
 // have it from, else the index's. One that no package has isn't refused: who made the file may have added it alone.
-MadeNeeds made_needs(const std::string& text, const std::string& package) {
+// A guest's names only packages a guest may be told of, and no network is asked for them: one that only the host has is
+// in no package.
+MadeNeeds made_needs(const std::string& text, const std::string& package, const std::optional<fs::path>& guest) {
   json needs = json::array();
   const auto at = text.find_first_not_of(" \t\n");
   const bool from_files = at != std::string::npos && (text[at] == '[' || text[at] == '{');
@@ -10462,7 +10470,8 @@ MadeNeeds made_needs(const std::string& text, const std::string& package) {
     }
   }
   MadeNeeds out;
-  const State s = load_all();
+  State s = load_all();
+  if (guest) std::erase_if(s.packages, [&, sources = index_sources()](const toml::table& r) { return !guest_told(*guest, whose(r, sources)); });
   std::optional<std::vector<LoadedIndex>> indexes;  // read only for what isn't here
   const auto add = [&](const std::string& name, const std::string& range) {
     if (name == package) return;  // one of its own parts
@@ -10491,7 +10500,10 @@ MadeNeeds made_needs(const std::string& text, const std::string& package) {
       add(from, !range.empty() && addon == version ? range : "^" + version);
       continue;
     }
-    if (!indexes) indexes = load_indexes();
+    if (!indexes) {
+      indexes = load_indexes(!guest);
+      if (guest) std::erase_if(*indexes, [](const LoadedIndex& li) { return !li.source.platform; });
+    }
     if (const IndexOffer found = offered(*indexes, kind, name, range); found.best) {
       const auto& [from, version] = *found.best;
       add(from, !range.empty() && (kind == "package" || found.addon == version) ? range : "^" + version);
