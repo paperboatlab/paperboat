@@ -15,7 +15,6 @@ import {
   PaperboatLogo,
   Rail,
   RuntimesKey,
-  Search,
   Segmented,
   SettingRow,
   Settings,
@@ -25,6 +24,7 @@ import {
   WindowKeys,
   chordMatches,
   dialogOpen,
+  settingItems,
   useShortcuts,
   useBarFit,
   readStored,
@@ -58,10 +58,12 @@ import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
 import {noteEvent} from './notes.ts';
-import {HELP, docsAt, f1, failed, toast} from './docs.ts';
+import {GUIDE_ITEMS, HELP, docsAt, f1, failed, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
 import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
-import {FIRST_STEPS, searchItems} from './searchItems.ts';
+import {LauncherSearch} from './LauncherSearch.tsx';
+import {searchItems} from './searchItems.ts';
+import {CHANNEL_SETTING} from './searchWords.ts';
 
 // what the Launcher ships beyond the kit (About lists the kit's after these)
 const OWN: Credit[] = [
@@ -83,6 +85,9 @@ const first: Goto = {
   runtime: query.get('runtime') ?? undefined,
   hubs: query.get('hubs') === '1' || undefined,
 };
+// Settings' pages with settings of their own to find
+const GENERAL = {id: 'general', label: 'General', icon: 'settings-gear'} as const;
+const LAUNCHER = {id: 'launcher', label: 'Launcher', icon: 'mark-paperboat'} as const;
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const UNSEEN = {visibility: 'hidden'} as const;
 
@@ -263,10 +268,11 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const shot = useScreenshot({app: 'paperboat', menu: 'launcher', group: 's', notify: notes.show, asks: false});
   useShortcuts(shot.commands);
 
-  // Ctrl+K: the pages and every command of the registry. One with nothing to fill in runs; else the Console gets it.
+  // Ctrl+K: the pages and every command of the registry (one with nothing to fill in runs; else the Console gets it), the
+  // single settings and the manuals' pages. What Paperboat's list adds: LauncherSearch.
   const items: SearchItem[] = useMemo(
-    () =>
-      searchItems(pages, state.commands, shot.commands, {
+    () => [
+      ...searchItems(pages, state.commands, shot.commands, {
         page: id => setPage(id as Page),
         hubs: () => setHubManagerOpen(true),
         settings: () => setSettings('general'),
@@ -275,6 +281,9 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
         run: c => void act(c.name, c.desc),
         fill: c => (setLine(c.name + ' '), setPage('console')),
       }),
+      ...settingItems([GENERAL, LAUNCHER], setSettings, [CHANNEL_SETTING]),
+      ...GUIDE_ITEMS,
+    ],
     [state.commands, pages.length, act, about, shot.commands],
   );
 
@@ -402,11 +411,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </HelpScope>
         )}
 
-        {search && (
-          <HelpScope id={HELP.search}>
-            <Search items={items} app="launcher" start={FIRST_STEPS} onClose={() => setSearch(false)} />
-          </HelpScope>
-        )}
+        <LauncherSearch
+          key={`${scopeKey} ${connectivity === 'available'}`}
+          open={search}
+          items={items}
+          show={show}
+          onApps={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
+          onClose={() => setSearch(false)}
+        />
         {aboutOpen && (
           <HelpScope id={HELP.about}>
             <About
@@ -433,17 +445,16 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               page={settings}
               onClose={() => setSettings(null)}
               pages={[
-                {id: 'general', label: 'General', icon: 'settings-gear', body: <GeneralSettings settings={shared} set={set} />},
+                {...GENERAL, body: <GeneralSettings settings={shared} set={set} />},
                 {
-                  id: 'launcher',
-                  label: 'Launcher',
-                  icon: 'mark-paperboat',
+                  ...LAUNCHER,
                   body: (
                     <>
                       <AppSettings app="launcher" settings={shared} set={set} />
                       <SettingsSection title="Updates">
                         <SettingRow
-                          label="Update channel"
+                          setting={CHANNEL_SETTING.key}
+                          label={CHANNEL_SETTING.label}
                           hint="Release: tested versions. Beta: the next version early. Dev: every change on main"
                         >
                           <Segmented
