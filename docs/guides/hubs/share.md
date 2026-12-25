@@ -43,7 +43,9 @@ A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher 
 
 ## Take part yourself
 
-To work together with your guests, open the address in your own browser too, with the code and your name. The app windows that you use otherwise show the same files, but the one of Simplicial isn't part of the shared session: you don't see the others in it, and it can't save a flow that they have changed.
+To work together with your guests, open the address in your own browser too, with the code and your name. There you see what they type, and who has which file open.
+
+Your own app windows aren't part of the shared session. They work on the same files: a change of yours reaches the guests when it is saved, and theirs appear in your window a few seconds later. In Simplicial, press **Edit live** before you change a flow that a guest has open. Otherwise your window can't save it.
 
 ## What guests can do
 
