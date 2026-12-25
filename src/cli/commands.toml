@@ -233,7 +233,7 @@ id = "package.list"
 name = "package list"
 args = "[<runtime>]"
 also = ["--backend"]
-desc = "The Paperboat packages installed, or a runtime's packages (yours, or a hub's)"
+desc = "The Paperboat packages installed, or a runtime's packages"
 group = "Packages"
 
 [[command]]
@@ -293,7 +293,7 @@ group = "Packages"
 [[command]]
 id = "package.make"
 name = "package make"
-args = "<name> <file>… [--to <folder> | --hub <hub folder>] [--license <spdx>] [--dry-run]"
+args = "<name> <file>… [--needs <package>[@<range>],… | <json>] [--to <folder> | --hub <hub folder>] [--guest <hub folder>] [--license <spdx>] [--dry-run]"
 desc = "Make a package from your own files: each to the kind that takes it"
 group = "Packages"
 
@@ -358,7 +358,7 @@ group = "Packages"
 id = "package.doctor"
 name = "package doctor"
 args = "[--fix]"
-desc = "Check that every app package is where its record says; --fix makes them agree, and installs for you what a folder had from before"
+desc = "Check that every app package is where its record says; --fix makes them agree"
 group = "Packages"
 
 [[command]]
@@ -467,7 +467,7 @@ group = "Hubs"
 id = "hub.new"
 name = "hub new"
 args = "<name> [--in <folder>]"
-desc = "Create a new hub folder and register it"
+desc = "Create and register a hub in ~/Documents/paperboat, or make the --in folder one"
 group = "Hubs"
 
 [[command]]

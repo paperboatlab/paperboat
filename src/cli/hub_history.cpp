@@ -7,6 +7,7 @@
 
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
+#include "paperboat/sha256.hpp"
 
 #include <httplib.h>
 
@@ -187,6 +188,45 @@ std::string from_pointer(const fs::path& git_dir, std::string bytes) {
   const fs::path kept = git_dir / "lfs" / "objects" / oid.substr(0, 2) / oid.substr(2, 2) / oid;
   std::error_code ec;
   return fs::is_regular_file(kept, ec) ? read_whole(kept) : bytes;  // none there: the file is a pointer in the hub too
+}
+
+// `"…"` or `'…'` alone but for a comment: what is between the quotes; anything else as it is written.
+std::string unquoted(const std::string& value) {
+  if (value.empty() || (value[0] != '"' && value[0] != '\'')) return value;
+  const std::size_t end = value.find(value[0], 1);
+  if (end == std::string::npos) return value;
+  const std::string rest = trim(value.substr(end + 1));
+  return rest.empty() || (rest[0] == '#' && std::isspace(static_cast<unsigned char>(value[end + 1]))) ? value.substr(1, end - 1) : value;
+}
+
+// What a seal needs of a note's front matter, read as Malachite reads it (shared/frontmatter.ts): `---` lines first, after a
+// byte order mark if the file has one. A line may end in CR LF, and the body is what follows, byte for byte.
+struct Front {
+  std::string sealed, hash;  // "" none
+  std::string_view body;
+};
+Front front_of(std::string_view text) {
+  Front front{.sealed = "", .hash = "", .body = text};
+  std::string_view s = text;
+  if (s.starts_with("\xEF\xBB\xBF")) s.remove_prefix(3);
+  const std::size_t start = s.starts_with("---\n") ? 4 : s.starts_with("---\r\n") ? 5
+                                                                                  : 0;
+  const std::size_t close = start ? s.find("\n---", start) : std::string_view::npos;
+  if (close == std::string_view::npos) return front;
+  std::size_t body = close + 4;
+  if (body < s.size() && s[body] == '\r') ++body;
+  if (body < s.size() && s[body] == '\n') ++body;
+  front.body = s.substr(body);
+  const auto lines = split(std::string(s.substr(start, close - start)), '\n');
+  for (std::size_t i = 0; i < lines.size(); ++i)
+    for (const auto& [key, into] : {std::pair{std::string_view("sealed:"), &front.sealed}, std::pair{std::string_view("hash:"), &front.hash}}) {
+      if (!lines[i].starts_with(key)) continue;
+      std::string value = trim(lines[i].substr(key.size()));
+      // a value on the next line, indented, or a list
+      if (value.empty() && i + 1 < lines.size() && (lines[i + 1].starts_with(' ') || lines[i + 1].starts_with('\t') || lines[i + 1].starts_with('-'))) value = trim(lines[i + 1]);
+      *into = unquoted(value);
+    }
+  return front;
 }
 
 // NUL-ended, as `--stdin -z` reads paths.
@@ -631,7 +671,7 @@ void History::check_paths(const std::string& id) const {
 
 // `git checkout <id> -- <under>` by hand: Git writes in place, so a full disk would cut a file short (malachite#534). The files
 // that differ from now (just saved as a version) are written as the version has them; one added since stays.
-void History::checkout(const std::string& id, const std::string& under) const {
+void History::checkout(const std::string& id, const std::string& under, const std::set<std::string>& stays) const {
   if (under != "." && trim(git({"ls-tree", "--name-only", id, "--", under})).empty())
     throw HubError(under + " is not in that version", 2);
   // ":<mode> <mode> <sha> <sha> <status>", then the path, each ended by a NUL
@@ -652,6 +692,7 @@ void History::checkout(const std::string& id, const std::string& under) const {
   // a read-only file is never replaced: each is asked before the first write, so none of the version is half there
   for (const auto& f : files)
     if (const auto own = plain_file(root_, f.rel)) check_writable(*own);
+  std::erase_if(files, [&](const Blob& f) { return stays.contains(f.rel); });
   if (files.empty()) return;
 
   // sizes, so that a big hub's files are never all in memory at once
@@ -809,7 +850,21 @@ void versions_of_who_wrote(const std::string& hub_id, const fs::path& root) {
 
 }  // namespace
 
-std::string History::restore(const std::string& id, const std::string& rel_in) {
+// Malachite's sealed() (server/history.ts): a sealed note stays as it is. Only the text that was sealed comes back, over what
+// another program made of it: the version has the same hash, and its body still has that hash.
+bool History::stays_sealed(const std::string& id, const std::string& rel) const {
+  if (!rel.ends_with(".md")) return false;
+  const auto own = plain_file(root_, rel);
+  if (!own) return false;
+  const std::string now = read_whole(*own);
+  const Front is = front_of(now);
+  if (is.sealed.empty()) return false;
+  const std::string text = git({"cat-file", "blob", id + ":" + rel});
+  const Front was = front_of(text);
+  return was.hash != is.hash || was.hash != "sha256:" + sha256_hex(was.body);
+}
+
+History::Restored History::restore(const std::string& id, const std::string& rel_in) {
   if (!ok_) throw HubError("this hub keeps no versions", 2);
   static const std::regex ver("^[0-9a-f]{7,40}$");
   if (!std::regex_match(id, ver)) throw HubError("no version " + id, 2);
@@ -826,11 +881,24 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
   DirLock lock(lock_dir_);
   json note = {{"id", id_}, {"name", name_}, {"root", root_.string()}, {"version", id}, {"path", rel}};
   UnderWay under_way(id_, "restore", note);
+  // the sealed notes among what differs from that version stay. Asked before any version is made: a restore of one of them,
+  // or of nothing else, makes none.
+  stage();
+  std::set<std::string> stays;
+  std::size_t differ = 0;
+  for (const auto& f : split(git({"diff", "--cached", "-R", "--name-only", "-z", "--no-renames", "--ignore-submodules=all", "--diff-filter=d", id, "--", under}), '\0')) {
+    if (f.empty()) continue;
+    ++differ;
+    if (stays_sealed(id, f)) stays.insert(f);
+  }
+  if (stays.contains(under)) throw HubError(under + " is sealed: it stays as it is", 2);
+  Restored done{.version = "", .stays = {stays.begin(), stays.end()}, .nothing = differ && stays.size() == differ};
+  if (done.nothing) return done;
   (void)save_locked("Before a restore");
   note["before"] = head_id();
   under_way.say(note);
   try {
-    checkout(id, under);
+    checkout(id, under, stays);
   } catch (const HubError& e) {
     // a failure said as one that stopped part way when files are already as the version has them: each is written whole, one
     // after the other, and those before the one that failed stay (malachite#541)
@@ -853,11 +921,11 @@ std::string History::restore(const std::string& id, const std::string& rel_in) {
   when = when.substr(0, 16);
   std::ranges::replace(when, 'T', ' ');
   try {
-    return save_locked("Restored " + (rel.empty() ? std::string("the hub") : rel) + " from " + when);
+    done.version = save_locked("Restored " + (rel.empty() ? std::string("the hub") : rel) + " from " + when);
   } catch (const HubError& e) {
     std::cerr << "paperboat: history: " << e.what() << "\n";  // the files are back: the next version has them
-    return "";
   }
+  return done;
 }
 
 }  // namespace paperboat::hub

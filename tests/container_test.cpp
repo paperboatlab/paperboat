@@ -461,8 +461,9 @@ TEST_CASE("omc: a made library installs from its folder and loadModel takes it",
   fs::create_directories(one);
   fs::create_directories(two);
   std::ofstream(one / "Tank.mo") << "within;\nmodel Tank\n  Real h(start = 1);\nequation\n  der(h) = -h;\nend Tank;\n";
-  std::ofstream(two / "A.mo") << "model A Real x; equation x = 1; end A;\n";
-  std::ofstream(two / "B.mo") << "model B Real y; equation y = 2; end B;\n";
+  // classes of a package have their `within`, which is taken out: two of them in one file can't be read
+  std::ofstream(two / "A.mo") << "within Tanks;\nmodel A Real x; equation x = 1; end A;\n";
+  std::ofstream(two / "B.mo") << "within Tanks.Parts; // as it was\nmodel B Real y; equation y = 2; end B;\n";
   const auto [code, out] = install(one, "MyTank");
   INFO(out << d.log());
   REQUIRE(code == 0);
@@ -472,6 +473,13 @@ TEST_CASE("omc: a made library installs from its folder and loadModel takes it",
   INFO(out2);
   REQUIRE(code2 == 0);
   CHECK_THAT(classes("MyPair"), ContainsSubstring("{A, B}"));  // several, each within the package, in their names' order
+  const fs::path alone = d.root / "alone" / "modelica-library";  // one alone, wrapped, its `within` on the class's line
+  fs::create_directories(alone);
+  std::ofstream(alone / "A.mo") << "within Tanks; model A Real x; equation x = 1; end A;\n";
+  const auto [code4, out4] = install(alone, "MyOne");
+  INFO(out4);
+  REQUIRE(code4 == 0);
+  CHECK_THAT(classes("MyOne"), ContainsSubstring("{A}"));
   const auto [code3, out3] = install(two, "my-pair");
   CHECK(code3 != 0);
   CHECK_THAT(out3, ContainsSubstring("isn't a Modelica name"));

@@ -1209,7 +1209,9 @@ TEST_CASE("prune removes a volume's venv-linux with it, and one whose volume is 
 }
 
 TEST_CASE("packages added natively that the container lacks are named once; nothing is installed", "[manager]") {
-  MacRig mac(false, true, python_like());
+  Manifest python = python_like();
+  python.packages.emplace().kind = "python-package";  // as in Python's own manifest: what an add is called with
+  MacRig mac(false, true, python);
   auto user = mac.req("exec", "python");  // what makes the volumes
   user.scope = "user";
   const fs::path volume = mac.manager->acquire(user, 1)["deps"].get<std::string>();
@@ -1227,8 +1229,8 @@ TEST_CASE("packages added natively that the container lacks are named once; noth
   REQUIRE(mac.saw("packages.native_only"));
   const json e = *mac.saw("packages.native_only");
   CHECK(e["packages"] == json{"pandas", "scipy"});
-  // one command for them all
-  CHECK(e["message"] == "pandas and scipy were added for sessions on this Mac, not for containers: paperboat package add python pandas scipy");
+  // one line to paste, a command for each: an add takes one package
+  CHECK(e["message"] == "pandas and scipy were added for sessions on this Mac, not for containers: paperboat addon add python-package pandas && paperboat addon add python-package scipy");
   mac.manager->acquire(mac.req("session", "python"), 2);
   CHECK(mac.count("packages.native_only") == 1);  // once
   CHECK(mac.podman->pulls == 0);

@@ -116,6 +116,10 @@ Response Index::find(const Root& root, const Request& r, const Limits& limits, c
     if (!fs::is_directory(resolve(root, dir, limits.path_bytes))) missing("no folder " + dir);
     dir += '/';
   }
+  if (r.query.contains("group")) {
+    if (!root.kept() || !dir.empty()) invalid("group is for kept runs (root spool:<app>), without dir");
+    dir = group_folder(query(r, "group"));
+  }
   const std::string kind = query(r, "kind"), app = query(r, "app"), source = query(r, "source"),
                     state = query(r, "state");
   const std::optional<std::string> since = time_of(r, "since"), until = time_of(r, "until");

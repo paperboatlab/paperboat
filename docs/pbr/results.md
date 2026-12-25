@@ -271,7 +271,7 @@ every table with a kept signal is kept with `t` and the kept signals' columns in
 `from <= t <= to` (all rows without a range); a table with none is left out with its part; `rows` is the new count.
 `events.csv` keeps its rows in the range (and when it has a `signal` column, leaves out per-signal events whose
 `signal` is not among the kept signals; run-wide events with no `signal` stay), `parameters.csv` stays unless the
-subset says without, and `log.csv`,
+subset says without, all of it or the rows of some kinds, and `log.csv`,
 `sources/`, `[[source]]`, `[[component]]`, `[[seed]]` and the rest stay as they are (a `[results.run]`
 the file has gets the range as its `start` and `stop`; a file without one gets none). A view keeps the kept signals
 in `signals`, `hidden` and `display_units`, and goes if none is left. The mark is `what = "subset"`, `spans` the

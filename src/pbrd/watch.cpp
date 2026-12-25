@@ -321,7 +321,7 @@ News::News(const Writes& writes, Bell& bell, Limits limits) : writes_(writes), b
 
 void News::follow(const Root& root, const std::string& path, bool fresh) {
   const std::lock_guard lock(mutex_);
-  const auto at = roots_.try_emplace(root.id, root, writes_, bell_, limits_).first;
+  const auto at = roots_.try_emplace({root.lease, root.id}, root, writes_, bell_, limits_).first;
   at->second.follow(path, fresh, std::chrono::steady_clock::now());
 }
 
@@ -335,14 +335,16 @@ std::vector<ojson> News::next(std::uint64_t& seen) {
   const std::lock_guard lock(mutex_);
   std::vector<ojson> out;
   writing_ = false;
-  for (auto& [id, watch] : roots_) {
+  for (auto& [whose, watch] : roots_) {
     for (Event& e : watch.look(std::chrono::steady_clock::now())) {
       ojson told = {{"event", e.name}};
+      if (!whose.first.empty()) told["lease"] = whose.first;
       told.update(e.data);
       out.push_back(std::move(told));
     }
     writing_ = writing_ || watch.writing();
   }
+  std::erase_if(roots_, [](const auto& w) { return w.second.idle(); });
   return out;
 }
 

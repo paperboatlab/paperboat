@@ -36,7 +36,7 @@ export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHu
               </Key>
             )}
             <Key kind="quiet" onClick={() => void disconnect()}>
-              Disconnect
+              Close hub
             </Key>
           </div>
         </div>

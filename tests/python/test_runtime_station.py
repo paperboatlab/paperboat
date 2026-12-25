@@ -111,7 +111,7 @@ class Exits(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertEqual(struct.unpack('<I', shared[slot + 4 : slot + 8])[0], status)
             shared[0:4] = struct.pack('<I', 0xFFFFFFFF)  # closed, as a client closes it
-        self.assertEqual(self.read()['message'], "SystemExit: the station's file ended the program: sys.exit(4)")
+        self.assertEqual(self.read()['message'], "SystemExit: the station's file ended the program: sys.exit(4) (station.py, line 12)")
 
 
 if __name__ == '__main__':

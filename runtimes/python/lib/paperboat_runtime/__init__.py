@@ -137,6 +137,17 @@ def _station_error(e: BaseException) -> dict:
     return error
 
 
+def _place(e: BaseException, folder: str) -> str:
+    """" (file, line N)" of the station's own code that raised, as Python writes a syntax error's: a fast call sends
+    no traceback."""
+    at = ""
+    for frame in traceback.extract_tb(e.__traceback__):  # the innermost last
+        path = os.path.abspath(frame.filename)
+        if path.startswith(os.path.join(folder, "")):
+            at = f" ({os.path.relpath(path, folder)}, line {frame.lineno})"
+    return at
+
+
 # --- session ----------------------------------------------------------------------------------
 
 
@@ -388,7 +399,9 @@ class FastChannel(threading.Thread):
             except BaseException as e:  # sys.exit too, as below
                 self.rep_n.value, self.rep_status.value = 0, 1
                 error = _station_error(e)
-                self.conn.send({"type": "fast_error", "handle": handle, "message": f"{error['type']}: {error['message']}"})
+                first, *rest = f"{error['type']}: {error['message']}".split("\n", 1)
+                message = "\n".join([first + _place(e, self.station.folder), *rest])
+                self.conn.send({"type": "fast_error", "handle": handle, "message": message})
             self.rep_seq.value = seen
             _futex(ctypes.byref(self.rep_seq), 1, 1)  # FUTEX_WAKE
 
@@ -402,6 +415,7 @@ class Station:
         self.bound: dict[int, tuple[object, object]] = {}
         self.next = 0
         self.channel: FastChannel | None = None
+        self.folder = ""  # the station's own, once loaded
 
     def load(self, path: str):
         import runpy
@@ -409,6 +423,8 @@ class Station:
         _add_package_volume()
         full = path if os.path.isabs(path) else os.path.join(os.environ.get("PAPERBOAT_PROJECT", os.getcwd()), path)
         folder = os.path.dirname(os.path.abspath(full))
+        project = os.path.join(os.path.abspath(os.environ.get("PAPERBOAT_PROJECT", os.getcwd())), "")
+        self.folder = project.rstrip(os.sep) if os.path.abspath(full).startswith(project) else folder
         if folder not in sys.path:
             sys.path.insert(0, folder)  # the file imports the station's other modules
         runpy.run_path(full, run_name="__paperboat_station__")
