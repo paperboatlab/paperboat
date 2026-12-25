@@ -1547,6 +1547,52 @@ TEST_CASE("pbr service: a columns frame's rows are not made before its bytes are
 }
 #endif
 
+TEST_CASE("pbr service: a batch of rows takes a few times its bytes, and is written whole or not at all", "[pbr-service]") {
+  Helper helper;
+  TempDir root;
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  const std::string rid = json::parse(call("roots", json{{"dir", root.path.string()}, {"write", true}}.dump()).body)["root"];
+  const pbrd::ojson manifest = {{"created", "2026-12-09T14:42:09Z"}, {"origin", {{"app", "simplicial"}}}, {"results", pbrd::ojson::object()}};
+  const std::string id = json::parse(call("write", pbrd::ojson{{"kind", "results"}, {"manifest", manifest}, {"path", "r.pbr"}}.dump(), {{"root", rid}}).body)["id"];
+  REQUIRE(call("write/" + id + "/results/table", R"({"table":{"id":"main"},"signals":[{"id":"x"}]})", {{"root", rid}}).status == 200);
+  const auto rows = [&](const std::string& body, const std::string& type) {
+    return call("write/" + id + "/results/rows", body, {{"root", rid}, {"table", "main"}}, type);
+  };
+
+  const int count = 1 << 20;  // of few bytes each
+  std::string text;
+  for (int i = 0; i < count; ++i) text += std::to_string(i % 10) + ",1\n";
+  const long before = kib(helper.pid, "VmRSS");
+  const Answer all = rows(text, "text/csv");
+  INFO(all.body);
+  REQUIRE(all.status == 200);
+  CHECK(json::parse(all.body)["rows"] == count);
+  const long after = kib(helper.pid, "VmHWM");
+  INFO("helper: " << before << " KiB before, a peak of " << after << " KiB");
+  CHECK(after - before < 64 * 1024);
+
+  // the last row of each is refused, so none of the others is there
+  const Answer cell = rows("1,1\n2,1\n3,no\n", "text/csv"), time = rows("1,1\n,1\n", "text/csv");
+  CHECK(cell.status == 422);
+  CHECK(cell.body.find("row 3, column x") != std::string::npos);
+  CHECK(time.status == 422);
+  CHECK(time.body.find("row 2: t is missing") != std::string::npos);
+  std::string frame = R"({"columns":[{"id":"t","type":"f64","missing":true},{"id":"x","type":"f64"}],"rows":2})";
+  frame += "\n" + std::string(16, '\0') + '\2' + std::string(16, '\0');
+  const Answer mask = rows(frame, "application/vnd.paperboat.columns");
+  CHECK(mask.status == 422);
+  CHECK(mask.body.find("row 2: t is missing") != std::string::npos);
+  CHECK(json::parse(rows("9,1\n", "text/csv").body)["rows"] == count + 1);
+}
+
 #ifdef __linux__
 TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pbr-service]") {
   TempDir tmp;

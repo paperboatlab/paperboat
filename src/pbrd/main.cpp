@@ -16,14 +16,18 @@
 
 #include <paperboat/sandbox.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
+#include <string>
 #include <thread>
+#include <utility>
 
 #include <httplib.h>
 
@@ -33,6 +37,7 @@
 
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef PAPERBOAT_VERSION
@@ -41,6 +46,7 @@
 
 namespace {
 
+namespace fs = std::filesystem;
 using paperboat::pbrd::Door;
 using paperboat::pbrd::Headers;
 using paperboat::pbrd::Request;
@@ -167,7 +173,7 @@ std::string lower(std::string s) {
   return s;
 }
 
-void serve(Service& service, const httplib::Request& req, httplib::Response& res, const Door* door = nullptr) {
+void serve(Service& service, const httplib::Request& req, std::string body, httplib::Response& res, const Door* door = nullptr) {
   constexpr std::string_view prefix = "/pbr/0/";
   Request r;
   r.method = req.method;
@@ -179,7 +185,7 @@ void serve(Service& service, const httplib::Request& req, httplib::Response& res
   r.route = req.path.substr(prefix.size());
   for (const auto& [k, v] : req.params) r.query.emplace(k, v);  // the first of each
   for (const auto& [k, v] : req.headers) r.headers.emplace(lower(k), v);
-  r.body = req.body;
+  r.body = std::move(body);
   Response out = service.handle(r, door);
   std::string type = out.header("Content-Type");
   if (type.empty()) type = "application/octet-stream";
@@ -236,12 +242,13 @@ void serve(Service& service, const httplib::Request& req, httplib::Response& res
   });
 }
 
-void route_all(httplib::Server& server, const httplib::Server::Handler& handler) {
-  server.Get(R"(/.*)", handler);
-  server.Post(R"(/.*)", handler);
-  server.Put(R"(/.*)", handler);
-  server.Patch(R"(/.*)", handler);
-  server.Delete(R"(/.*)", handler);
+// `writes` answers the methods that have a body, `gets` the one that has none.
+void route_all(httplib::Server& server, const httplib::Server::Handler& gets, const auto& writes) {
+  server.Get(R"(/.*)", gets);
+  server.Post(R"(/.*)", writes);
+  server.Put(R"(/.*)", writes);
+  server.Patch(R"(/.*)", writes);
+  server.Delete(R"(/.*)", writes);
 }
 
 // ---- the leases' own sockets (doors.hpp) ----
@@ -255,40 +262,107 @@ class LeaseServer : public httplib::Server {
 std::mutex g_doors_mutex;
 std::map<std::string, std::shared_ptr<LeaseServer>> g_doors;  // by lease
 
-// A lease's body is held in memory while it comes: 32 of them together are far from the memory cap. What is larger is a
-// file, which an import reads from the lease's own folder.
-constexpr std::size_t kLeaseBody = std::size_t{64} << 20;
+// A lease's body is held in memory until it is answered: so large at most, and so large all of the lease's together. What
+// is larger is a file, which an import reads from the lease's own folder.
+constexpr std::size_t kLeaseBody = std::size_t{64} << 20, kLeaseBodies = std::size_t{128} << 20;
+
+// One body's part of what its lease's may hold together, given back when it goes.
+class Part {
+ public:
+  explicit Part(std::atomic<std::size_t>& all) : all_(all) {}
+  ~Part() { all_ -= mine_; }
+  Part(const Part&) = delete;
+  Part& operator=(const Part&) = delete;
+  // Room for a body of so many bytes; false where the lease's others leave none.
+  bool holds(std::size_t bytes) {
+    if (bytes <= mine_) return true;
+    const std::size_t more = bytes - mine_;
+    if (all_.fetch_add(more) + more > kLeaseBodies) {
+      all_ -= more;
+      return false;
+    }
+    mine_ = bytes;
+    return true;
+  }
+
+ private:
+  std::atomic<std::size_t>& all_;
+  std::size_t mine_ = 0;
+};
+
+void refuse(httplib::Response& res, int status, const char* code, const char* message) {
+  res.status = status;
+  res.set_content(paperboat::pbrd::ojson{{"error", {{"code", code}, {"message", message}}}}.dump(), "application/json");
+}
+
+// Answers one lease until close_door(), and then until its last connection ends. Every thread that answers it is started
+// by this one, and is held as it is.
+void answer(Service& service, LeaseServer& server, const paperboat::pbrd::Opening& opening) {
+  std::string why;
+  const paperboat::pbrd::Reach reach = paperboat::pbrd::reach_of(opening);
+  const bool held = !opening.held.empty() && paperboat::confine_self(reach.write, reach.read, &why);
+  bool open = held || !opening.walled;
+  for (const int fd : opening.held) ::close(fd);
+  try {
+    if (open) service.admit(opening.door);
+  } catch (const std::exception& e) {
+    open = false;
+    why = e.what();
+  }
+  if (!open) log("the socket of lease " + opening.door.lease + " is shut: " + why);
+  server.set_address_family(AF_UNIX);
+  server.new_task_queue = [] { return new LeaseThreads; };
+  server.set_payload_max_length(kLeaseBody);
+  std::atomic<std::size_t> bodies{0};
+  const auto pass = [&](const httplib::Request& req, std::string body, httplib::Response& res) {
+    if (open) serve(service, req, std::move(body), res, &opening.door);
+    else refuse(res, 503, "refused", "this lease's folders can't be kept apart here");
+  };
+  // before a body is read where none belongs
+  server.set_pre_request_handler([](const httplib::Request& req, httplib::Response& res) {
+    if (req.method != "GET" || (!req.has_header("Transfer-Encoding") && req.get_header_value_u64("Content-Length") == 0))
+      return httplib::Server::HandlerResponse::Unhandled;
+    refuse(res, 400, "invalid", "a GET has no body");
+    return httplib::Server::HandlerResponse::Handled;
+  });
+  route_all(
+      server, [&](const httplib::Request& req, httplib::Response& res) { pass(req, {}, res); },
+      [&](const httplib::Request& req, httplib::Response& res, const httplib::ContentReader& read) {
+        Part part(bodies);
+        std::string body;
+        const std::size_t told = std::min(req.get_header_value_u64("Content-Length"), kLeaseBody);
+        bool room = part.holds(told), whole = true;
+        if (room && !req.is_multipart_form_data()) {  // no route takes a form
+          body.reserve(told);
+          whole = read([&](const char* bytes, std::size_t n) {
+            room = part.holds(body.size() + n);
+            if (room) body.append(bytes, n);
+            return room;
+          });
+        }
+        if (!room) return refuse(res, 413, "limit", "this session's requests hold 128 MiB together: wait for one to be answered");
+        if (whole) return pass(req, std::move(body), res);
+        if (res.status < 400) res.status = 400;  // over kLeaseBody (413), or cut off
+      });
+  server.listen_after_bind();
+  service.leave(opening.door.lease);
+}
 
 void open_door(Service& service, paperboat::pbrd::Opening opening) {
   auto server = std::make_shared<LeaseServer>(opening.listening);
   {
     std::lock_guard lock(g_doors_mutex);
-    if (!g_doors.emplace(opening.door.lease, server).second) return;  // it has one: `opening`'s is closed with `server`
-  }
-  std::thread([&service, server, opening = std::move(opening)] {
-    // Every thread that answers this lease is started by this one, and is held as it is.
-    std::string why;
-    const paperboat::pbrd::Reach reach = paperboat::pbrd::reach_of(opening);
-    const bool held = !opening.held.empty() && paperboat::confine_self(reach.write, reach.read, &why);
-    bool open = held || !opening.walled;
-    for (const int fd : opening.held) ::close(fd);
-    try {
-      if (open) service.admit(opening.door);
-    } catch (const std::exception& e) {
-      open = false;
-      why = e.what();
+    if (!g_doors.emplace(opening.door.lease, server).second) {  // it has one
+      ::close(opening.listening);
+      for (const int fd : opening.held) ::close(fd);
+      return;
     }
-    if (!open) log("the socket of lease " + opening.door.lease + " is shut: " + why);
-    server->set_address_family(AF_UNIX);
-    server->new_task_queue = [] { return new LeaseThreads; };
-    server->set_payload_max_length(kLeaseBody);
-    route_all(*server, [&service, &opening, open](const httplib::Request& req, httplib::Response& res) {
-      if (open) return serve(service, req, res, &opening.door);
-      res.status = 503;
-      res.set_content(R"({"error":{"code":"refused","message":"this lease's folders can't be kept apart here"}})", "application/json");
-    });
-    server->listen_after_bind();  // until close_door(), and then until its last connection ends
-    service.leave(opening.door.lease);
+  }
+  std::thread([&service, server, opening = std::move(opening)]() mutable {
+    service.prepare(opening.door);
+    std::thread([&] { answer(service, *server, opening); }).join();
+    std::error_code ec;
+    fs::remove_all(opening.door.downloads, ec);  // from out here: the wall holds what is in it, not its own name
     report();
   }).detach();
 }
@@ -329,6 +403,7 @@ int main(int argc, char** argv) {
   cap_memory();
   room_for_files();
 
+  ::tzset();  // the time zone, which a run is named by: read now, for the threads that can't
   Service service(PAPERBOAT_VERSION);
   g_service = &service;
   // set before any thread is started, so that all of them are inside it
@@ -340,7 +415,8 @@ int main(int argc, char** argv) {
   server.set_address_family(AF_UNIX);
   server.new_task_queue = [] { return new Threads; };
   server.set_payload_max_length(static_cast<std::size_t>(service.limits().upload_bytes));  // JSON is held to its own
-  route_all(server, [&service](const httplib::Request& req, httplib::Response& res) { serve(service, req, res); });
+  const auto handler = [&service](const httplib::Request& req, httplib::Response& res) { serve(service, req, req.body, res); };
+  route_all(server, handler, handler);
 
   ::unlink(socket.c_str());  // stale: paperboatd holds its lock, so no other service listens on it
   const mode_t old = ::umask(0177);  // the socket is the user's alone

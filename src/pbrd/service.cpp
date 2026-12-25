@@ -259,8 +259,12 @@ Stamp Service::stamp_for(const Request& r, const Door* door) const {
     std::lock_guard lock(mutex_);
     as = stamp_;
   }
+  if (door) {
+    if (as.by.empty()) as.by = door->person;
+    return as;
+  }
   const auto given = r.headers.find("x-paperboat-person-name");
-  if (door || given == r.headers.end()) return as;
+  if (given == r.headers.end()) return as;
   if (const std::string name = guest_name(given->second); !name.empty()) {
     const std::string host = pbr::this_host();
     as.by = name + "@" + (host.empty() ? "unknown" : host);
@@ -1140,6 +1144,14 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
   return id;
 }
 
+void Service::prepare(Door& door) const {
+  door.person = pbr::this_person();
+  std::error_code ec;
+  fs::create_directories(exports_scratch_, ec);
+  std::string made = (exports_scratch_ / "lease-XXXXXX").string();
+  if (::mkdtemp(made.data())) door.downloads = made;  // where it can't be made, a download says so
+}
+
 void Service::admit(const Door& door) {
   for (const Door::Folder& f : door.folders) {
     const fs::path& dir = f.root.dir;
@@ -1402,7 +1414,7 @@ Response Service::route(const Request& r, const Door* door) {
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
   if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
   if (route == "export")
-    return exports_->download(the_root(), r, limits_, stamp_for(r, door), version_, *writes_, exports_scratch_);
+    return exports_->download(the_root(), r, limits_, stamp_for(r, door), version_, *writes_, door ? door->downloads : exports_scratch_);
 
   if (route == "compare" || route == "results/difference") {  // two files of one root, a= and b=
     const Root rt = the_root();

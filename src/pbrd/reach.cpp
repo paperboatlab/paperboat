@@ -74,12 +74,8 @@ Reach reach_of(const Opening& lease) {
   for (std::size_t i = 0; i < lease.held.size() && i < lease.door.folders.size(); ++i)
     // the open folder itself, whatever its name leads to by now
     (lease.door.folders[i].root.write ? r.write : r.read).push_back("/proc/self/fd/" + std::to_string(lease.held[i]));
-  std::error_code ec;
-  const fs::path downloads = paths::home() / "cache" / "pbr" / "exports";
-  fs::create_directories(downloads, ec);
-  r.write.push_back(downloads);
-  r.write.emplace_back("/dev/null");
-  for (const char* p : {"/usr", "/etc", "/lib", "/lib64", "/dev/urandom"}) r.read.emplace_back(p);
+  if (!lease.door.downloads.empty()) r.write.push_back(lease.door.downloads);
+  r.read.emplace_back("/dev/urandom");
   return r;
 }
 

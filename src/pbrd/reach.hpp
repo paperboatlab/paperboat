@@ -10,8 +10,8 @@ namespace paperboat::pbrd {
 Reach reach_of(const std::filesystem::path& socket);
 
 struct Opening;
-// The folders of the threads that answer one lease (doors.hpp): the lease's own, as it was handed them, and of the
-// service's own only where a file to download is made.
+// What the threads that answer one lease reach (doors.hpp): the lease's own folders, as they were handed over, and the one
+// its downloads are made in. Nothing of the computer's own: what they need of it is asked before (Service::prepare).
 Reach reach_of(const Opening& lease);
 
 }  // namespace paperboat::pbrd

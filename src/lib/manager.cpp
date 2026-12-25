@@ -4,6 +4,7 @@
 #include "paperboat/paths.hpp"
 #include "paperboat/sandbox.hpp"
 #include "paperboat/sha256.hpp"
+#include "text_util.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -147,21 +148,6 @@ json read_tries(const fs::path& file) {
   } catch (const json::exception&) {
   }
   return out;
-}
-
-bool valid_utf8(const std::string& s) {
-  for (std::size_t i = 0; i < s.size();) {
-    const auto c = static_cast<unsigned char>(s[i]);
-    const std::size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2
-                                     : (c >> 4) == 0xE   ? 3
-                                     : (c >> 3) == 0x1E  ? 4
-                                                         : 0;
-    if (n == 0 || i + n > s.size()) return false;
-    for (std::size_t k = 1; k < n; ++k)
-      if ((static_cast<unsigned char>(s[i + k]) >> 6) != 0x2) return false;
-    i += n;
-  }
-  return true;
 }
 
 }  // namespace
@@ -1066,7 +1052,7 @@ void Manager::choose_checks(LaunchSpec& spec, const fs::path& project, const fs:
         break;
       }
       any = true;
-      if (const std::string n = it->path().filename().string(); valid_utf8(n)) {
+      if (const std::string n = it->path().filename().string(); text::valid_utf8(n)) {
         first = n;
         break;
       }

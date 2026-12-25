@@ -75,6 +75,9 @@ struct Door {
   };
   std::string lease;
   std::vector<Folder> folders;  // the first is the one a request that names none is for
+  // What prepare() adds, for threads that reach nothing of the computer's own:
+  std::filesystem::path downloads = {};  // where a subset it downloads is made, and nobody else's is
+  std::string person = {};               // user@host, for the marks of its changes
 };
 
 struct Limits {
@@ -130,6 +133,8 @@ class Service {
 
   // `door`: the lease's socket the request came through, if it came through one, which admit() has taken.
   Response handle(const Request& request, const Door* door = nullptr);
+  // Before the wall round the threads that answer a lease (reach.hpp); its folder for downloads is the caller's to remove.
+  void prepare(Door& door) const;
   // Throws where one of its folders is not where it was, or can't be read here.
   void admit(const Door& door);
 

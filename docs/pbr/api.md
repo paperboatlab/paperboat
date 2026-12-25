@@ -64,8 +64,8 @@ it is opened beneath its root, never through a link, never a hidden name (but th
   them: `"roots": [{ "root": "project", "dir": "/work/project", "write": true, "readonly_paths": [".paperboat"] }, …]`,
   each `dir` as the runtime has it. Any other `root`, `roots` and a `spool` are 403 there. A write is its lease's: no
   other caller feeds or finishes it, and one that is unfinished when the lease ends is left as a stopped one. A lease
-  has 32 connections and 64 unfinished writes at once (413 `limit`), and 64 MiB in one body (an import of a larger file
-  names it with `from`). `X-Paperboat-Person-Name` is not heard on it.
+  has 32 connections and 64 unfinished writes at once, 64 MiB in one body (an import of a larger file names it with
+  `from`) and 128 MiB in all that are being answered (413 `limit`). `X-Paperboat-Person-Name` is not heard on it.
 - Two roots are the service's own: `spool:<app>` (each app's kept runs, `<home>/cache/pbr/spool/<app>/`, never
   synced) and, on the server install, `upload:<session>` (files from the browser's computer, until imported).
 - A root without `write`, an example's root and a read-only lease are read-only (403 on every write);
@@ -357,8 +357,9 @@ spec's later kinds are added as they are specified, and every other kind goes th
   narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
   `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
   starts again. A kernel without it runs the service unconfined, with a line in its log. What answers a lease's socket is
-  held to that lease's own folders, opened before its runtime starts, and to where a download is made. A lease that is a
-  container, or read-only, has no socket on a kernel without it.
+  held to that lease's own folders, opened before its runtime starts, and to a folder of its own for its downloads, gone
+  when the lease ends; nothing of the system's, and nothing another lease or an app downloads. A lease that is a
+  container, or read-only, has no socket on a kernel without it, and none has one whose folder's name is not UTF-8.
 - **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
   4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
   the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
