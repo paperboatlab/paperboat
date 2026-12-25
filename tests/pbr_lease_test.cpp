@@ -19,7 +19,9 @@
 #include <nlohmann/json.hpp>
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -311,6 +313,35 @@ TEST_CASE("pbr lease: its writes are its own, a few at once, and are left when i
   CHECK(r.call("POST", "write/" + mine + "/finish", "{}").status == 404);
   CHECK(fs::is_directory(l.project.path / ".mine.pbr.writing"));  // stopped, and still to be read
   CHECK(app.ok("GET", "head", {}, {{"root", rid}, {"path", "mine.pbr"}})["state"] == "stopped");
+}
+
+TEST_CASE("pbr lease: the news of a file says whose it is", "[pbr-service][lease]") {
+  Leased l;
+  l.service.follow_changes();
+  TempDir theirs;  // another session's project: a `project` too
+  pbrd::Door other = l.door;
+  other.lease = "l2";
+  other.folders[0].root.dir = theirs.path;
+  for (auto& f : other.folders) f.root.lease = "l2";
+  l.service.admit(other);
+  const std::string rid = l.service.add_root(l.outside.path, true);
+
+  l.runtime().save("a.pbr");
+  l.through(&other).save("b.pbr");
+  l.runtime().save("c.pbr", {{"root", "work"}});
+  l.app().save("d.pbr", {{"root", rid}});
+
+  std::map<std::string, std::vector<std::string>> finished;  // each file, by whose it is
+  std::uint64_t seen = 0;
+  for (const auto until = std::chrono::steady_clock::now() + 20s; finished.size() < 4 && std::chrono::steady_clock::now() < until;)
+    for (const auto& e : l.service.news(seen))
+      if (e["event"] == "pbr.finished")
+        finished[e["path"]].push_back(e.value("lease", "none") + " " + e.value("root", ""));
+  using Whose = std::vector<std::string>;
+  CHECK(finished["a.pbr"] == Whose{"l1 project"});
+  CHECK(finished["b.pbr"] == Whose{"l2 project"});
+  CHECK(finished["c.pbr"] == Whose{"l1 work"});
+  CHECK(finished["d.pbr"] == Whose{"none " + rid});
 }
 
 TEST_CASE("pbr lease: its writes wait for as long as it lives", "[pbr-service][lease]") {

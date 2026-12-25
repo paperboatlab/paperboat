@@ -305,7 +305,8 @@ mark, raises `pbr.finished`; one written and finished at once raises that alone.
 never told as stopped, as nothing says that it is.
 
 `paperboat-control/0`'s subscribers get the events of the files the service writes (writes, edits, subsets and what
-retention deletes), of every root, each as `{ "event": "pbr.finished", "root", "path", "kind", … }`. A change that
+retention deletes), of every root, each as `{ "event": "pbr.finished", "root", "path", "kind", … }`. For a file that
+came through a lease's socket (1.1) `lease` names the lease, and `root` is its `project` or `work`. A change that
 another program makes is told there only for a file the service wrote in the last ten minutes.
 
 ## 5. The kinds registry
