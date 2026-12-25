@@ -1,0 +1,55 @@
+# paperboat-runtime-package-offer: take it with shots/take.sh paperboat-runtime-package-offer
+version = 1
+app = "paperboat"
+name = "paperboat-runtime-package-offer"
+
+[shots.crop]
+on = { css = "dialog[open], [role=dialog]" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/no-modelica/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+4"
+
+[[step]]
+sleep = 4
+
+[[step]]
+click = { text = "omc", in = { help = "launcher.page.runtimes" }, nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { text = "Packages", in = { help = "launcher.page.runtimes" } }
+
+[[step]]
+sleep = 5
+
+[[step]]
+click = { text = "Add packages", in = { help = "launcher.page.runtimes" }, nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { css = "[data-help='launcher.page.runtimes'] input[placeholder]" }
+
+[[step]]
+type = "Modelica"
+
+[[step]]
+sleep = 4
+
+[[step]]
+click = { text = "Add", in = { help = "launcher.page.runtimes" } }
+
+[[step]]
+sleep = 6
+
+[[step]]
+eval = "document.activeElement.blur()"
