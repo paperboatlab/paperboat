@@ -2561,12 +2561,14 @@ void refuse_app_links_out(const std::string& app, const fs::path& from) {
 
 void note_app(const AppSwap& swap);  // in the note of the install under way
 
-// The tests' kill: PAPERBOAT_TEST_DIE_AFTER=<step>[:<n>] ends the command at that step, the nth time it gets there.
+// The tests' kill: PAPERBOAT_TEST_DIE_AFTER=<step>[:<n>] ends the command at that step, the nth time it gets there; with
+// "?" each step is only named.
 void test_die(const std::string& step) {
   static std::map<std::string, int> times;
   const char* v = std::getenv("PAPERBOAT_TEST_DIE_AFTER");
   if (!v || !*v) return;
   const std::string_view at = v;
+  if (at == "?") return void(std::cerr << "test step " << step << "\n");
   const auto colon = at.find(':');
   if (at.substr(0, colon) != step) return;
   if (++times[step] >= (colon == std::string_view::npos ? 1 : std::atoi(v + colon + 1))) std::_Exit(137);

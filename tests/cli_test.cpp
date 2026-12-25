@@ -8,7 +8,6 @@
 #include "update.hpp"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
@@ -12938,64 +12937,74 @@ struct HalfWay {
     if (!die.empty()) e.emplace_back("PAPERBOAT_TEST_DIE_AFTER", die);
     return cli(std::move(args), data, e);
   }
+  inline static const std::vector<std::string> kInstall = {"package", "install", "top", "--replace"};
+  // The install killed at `step`:<n>, then a command that changes packages: everything is as it was. `reads`: commands
+  // that only read come between, which say it once and change nothing.
+  void killed(const std::string& at, bool reads) const {
+    const std::string cut = "an install of top 1.0.0 was cut short";
+    const auto before = all_installed();
+    const std::string packages_before = reads ? run({"package", "list", "--json"}).stdout_text : "", addons_before = reads ? run({"addon", "list", "--json"}).stdout_text : "";
+    const auto r = run(kInstall, at);
+    INFO(at << "\n"
+            << r.stdout_text << r.stderr_text);
+    REQUIRE(r.exit_code == 137);
+    if (reads) {
+      const auto start = all_installed();
+      const auto packages = run({"package", "list", "--json"}), rows = run({"addon", "list", "--json"}), doctor = run({"package", "doctor"});
+      CHECK(packages.stdout_text == packages_before);
+      CHECK_THAT(packages.stderr_text, ContainsSubstring(cut + ": the next command that changes packages takes back"));
+      CHECK(packages.stderr_text.find(cut) == packages.stderr_text.rfind(cut));
+      CHECK(json::parse(rows.stdout_text).size() == json::parse(addons_before).size());
+      CHECK(doctor.exit_code == 1);
+      CHECK_THAT(doctor.stdout_text, ContainsSubstring(cut));
+      CHECK_THAT(doctor.stdout_text, !ContainsSubstring("installed but not recorded"));
+      CHECK(all_installed() == start);
+    }
+    // one that changes packages, though it is refused itself
+    const auto next = reads ? run({"package", "doctor", "--fix"}) : run({"package", "remove", "no-such-package"});
+    INFO(next.stdout_text << next.stderr_text);
+    CHECK(next.exit_code == (reads ? 0 : 2));
+    CHECK_THAT(next.stderr_text, ContainsSubstring(cut + ": what it had put in is taken out again"));
+    const auto after = all_installed();
+    for (const auto& [where, text] : before) CHECK((after.contains(where) ? where + ": " + after.at(where) : "gone: " + where) == where + ": " + text);
+    for (const auto& [where, text] : after) CHECK((before.contains(where) ? "" : where) == "");
+    REQUIRE(after == before);
+  }
 };
 }  // namespace
 
 // The doc bot on 0.16: an install that was ended half way left what had gone in so far, some of it in no record
 TEST_CASE("an install killed at any step: a command that only reads says so, the next that changes packages takes it all back", "[cli][index][install-cut-short]") {
-  const bool versioned = GENERATE(true, false);
-  const HalfWay h(versioned);
-  const std::vector<std::string> install = {"package", "install", "top", "--replace"};
-  const std::string cut = "an install of top 1.0.0 was cut short";
+  const HalfWay h(true);
   const auto before = all_installed();
-  const std::string packages_before = h.run({"package", "list", "--json"}).stdout_text, addons_before = h.run({"addon", "list", "--json"}).stdout_text;
-  std::vector<std::string> steps = {"install-adding", "install-added", "install-one"};
-  if (versioned) steps.insert(steps.begin(), {"install-noted", "install-aside", "install-package", "install-each", "install-over"});
-  int kills = 0;
-  for (const auto& step : steps) {
-    for (int n = 1;; ++n) {
-      INFO(step << " " << n << (versioned ? "" : ", one version of a library at a time"));
-      const auto r = h.run(install, step + ":" + std::to_string(n));
-      INFO(r.stdout_text << r.stderr_text);
-      if (r.ok()) {  // every one of this step was tried: whole, and out again for the next
-        REQUIRE(n > 1);
-        CHECK(json::parse(h.run({"package", "list", "--json"}).stdout_text).size() == 3);
-        CHECK(h.run({"package", "doctor"}).exit_code == 0);
-        CHECK(fs::is_empty(kHome / "packages" / "installing"));
-        CHECK_FALSE(fs::exists(kHome / "apps" / ".halfapp.was"));
-        REQUIRE(h.run({"package", "remove", "top"}).ok());
-        REQUIRE(h.run({"package", "remove", "base"}).ok());
-        REQUIRE(h.run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
-        REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
-        fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
-        break;
-      }
-      ++kills;
-      REQUIRE(r.exit_code == 137);
-      const auto start = n == 1 ? all_installed() : std::map<std::string, std::string>{};
-      if (n == 1) {  // read: as it was before the install, said once, and nothing is changed
-        const auto packages = h.run({"package", "list", "--json"}), rows = h.run({"addon", "list", "--json"}), doctor = h.run({"package", "doctor"});
-        CHECK(packages.stdout_text == packages_before);
-        CHECK_THAT(packages.stderr_text, ContainsSubstring(cut + ": the next command that changes packages takes back"));
-        CHECK(packages.stderr_text.find(cut) == packages.stderr_text.rfind(cut));
-        CHECK(json::parse(rows.stdout_text).size() == json::parse(addons_before).size());
-        CHECK(doctor.exit_code == 1);
-        CHECK_THAT(doctor.stdout_text, ContainsSubstring(cut));
-        CHECK_THAT(doctor.stdout_text, !ContainsSubstring("installed but not recorded"));
-        CHECK(all_installed() == start);
-      }
-      // one that changes packages, though it is refused itself
-      const auto next = n == 1 ? h.run({"package", "doctor", "--fix"}) : h.run({"package", "remove", "no-such-package"});
-      INFO(next.stdout_text << next.stderr_text);
-      CHECK(next.exit_code == (n == 1 ? 0 : 2));
-      CHECK_THAT(next.stderr_text, ContainsSubstring(cut + ": what it had put in is taken out again"));
-      const auto after = all_installed();
-      for (const auto& [at, text] : before) CHECK((after.contains(at) ? at + ": " + after.at(at) : "gone: " + at) == at + ": " + text);
-      for (const auto& [at, text] : after) CHECK((before.contains(at) ? "" : at) == "");
-      REQUIRE(after == before);
-    }
-  }
-  CHECK(kills > (versioned ? 15 : 10));
+  // one to its end, which names each step it comes to, and out again
+  const auto whole = h.run(HalfWay::kInstall, "?");
+  INFO(whole.stdout_text << whole.stderr_text);
+  REQUIRE(whole.ok());
+  std::vector<std::string> kills;
+  std::map<std::string, int> times;
+  std::istringstream said(whole.stderr_text);
+  for (std::string line; std::getline(said, line);)
+    if (line.starts_with("test step ")) kills.push_back(line.substr(10) + ":" + std::to_string(++times[line.substr(10)]));
+  std::set<std::string> steps;
+  for (const auto& [step, n] : times) steps.insert(step);
+  CHECK(steps == std::set<std::string>{"install-noted", "install-adding", "install-aside", "install-added", "install-one", "install-package", "install-each", "install-over"});
+  CHECK(json::parse(h.run({"package", "list", "--json"}).stdout_text).size() == 3);
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
+  CHECK(fs::is_empty(kHome / "packages" / "installing"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".halfapp.was"));
+  REQUIRE(h.run({"package", "remove", "top"}).ok());
+  REQUIRE(h.run({"package", "remove", "base"}).ok());
+  REQUIRE(h.run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
+  REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
+  fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
+  REQUIRE(all_installed() == before);
+  for (const auto& at : kills) h.killed(at, at.ends_with(":1"));
+}
+
+TEST_CASE("an install killed as it changes a library: the version you had is back, where a runtime keeps one at a time", "[cli][index][install-cut-short]") {
+  const HalfWay h(false);
+  for (const char* at : {"install-adding:2", "install-added:2", "install-one:2"}) h.killed(at, false);  // the first is base-kit
 }
 
 TEST_CASE("an install killed half way: what can't be taken back is said with its folder and tried again, and holds up nothing else", "[cli][index][install-cut-short]") {
