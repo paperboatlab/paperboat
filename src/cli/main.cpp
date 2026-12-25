@@ -6722,33 +6722,15 @@ int package_doctor(Args& a) {
         if (std::ranges::none_of(now, [&](const json& p) { return listed_as(p) == l.with; }))
           throw std::runtime_error("the runtime still doesn't list it");
       } else {
-        // still on its list: a new add would find it there
-        if (l.listed && !owner.empty()) packages_quietly(cmd, "remove", {l.runtime, name});
-        if (!owner.empty() && !l.record["yours"].value_or(false)) {
+        // yours, a package's too or not, goes back as you had it; a package's own, or one whose source is a folder
+        // within the package's (only the package can install that), goes in as the package installs it
+        if (owner.empty() || (l.record["yours"].value_or(false) && l.record["source"].value_or(std::string()).find('#') == std::string::npos))
+          put_back_yours(a, l.runtime, l.record, l.listed);
+        else {
+          if (l.listed) packages_quietly(cmd, "remove", {l.runtime, name});  // still on its list: a new add would find it there
           wait_again(l.record);  // goes in with what waits, below, from the package's kept source
           put_back.push_back(l.record);
           continue;
-        }
-        if (owner.empty()) {
-          put_back_yours(a, l.runtime, l.record, l.listed);
-          fixed.push_back(said::words("paperboat.msg.put-back", {{"kind", kind}, {"name", part}}));
-          continue;
-        }
-        // yours: added again from where it came, at the commit it had
-        const std::string commit = l.record["commit"].value_or(std::string());
-        Args sub = as_command(a, "addon.add", {kind, l.record["source"].value_or(name)});
-        sub.opt = {{"--name", name}};
-        if (a.has("--backend")) sub.opt["--backend"] = a.get("--backend");
-        if (!commit.empty()) sub.opt["rev"] = commit;
-        {
-          StdoutToStderr quiet;
-          if (const int code = addon_add(sub); code != 0) throw std::runtime_error("it failed (exit " + std::to_string(code) + ")");
-        }
-        if (!commit.empty()) {
-          auto now = load_state();
-          for (auto& r : now)
-            if (same_addon(r, kind, name)) r.insert_or_assign("commit", commit);
-          save_state(now);
         }
       }
       fixed.push_back(said::words("paperboat.msg.put-back", {{"kind", kind}, {"name", part}}));

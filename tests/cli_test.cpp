@@ -5880,6 +5880,15 @@ ProcessResult python_cli(const std::vector<std::string>& args, const fs::path& h
   UNSCOPED_INFO(r.stdout_text << r.stderr_text);
   return r;
 }
+// whether the record says an add-on is also yours (`addon list --json` doesn't say it)
+bool recorded_yours(const std::string& name) {
+  const auto t = toml::parse_file((kHome / "packages" / "installed.toml").string());
+  if (const auto* rows = t["addon"].as_array())
+    for (const auto& x : *rows)
+      if (const auto* r = x.as_table(); r && (*r)["name"].value_or(std::string()) == name) return (*r)["yours"].value_or(false);
+  return false;
+}
+
 // pip goes on listing a package whose folder was deleted, and takes it for installed: the runtime says it is GONE.
 TEST_CASE("a Python package deleted by hand: doctor says it, --fix puts it back, and its package still removes", "[cli][package-install]") {
   if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
@@ -5944,6 +5953,34 @@ TEST_CASE("a Python package you added, deleted by hand: --fix puts back the vers
   CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat addon add python-package pb_probe"));
   CHECK_FALSE(fs::exists(module));
   CHECK(record("pb_probe") == was);
+  REQUIRE(run({"addon", "remove", "python-package", "pb_probe"}).ok());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+// Yours first, then a package's too: it has an owner, so an `addon add` of it is taken for done and installs nothing.
+TEST_CASE("a Python package of yours that a package took over, deleted by hand: --fix installs it, still both", "[cli][package-install]") {
+  if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-over-home", wheels = kHome / "wheels-over";
+  fs::remove_all(home);
+  fs::remove_all(wheels);
+  fs::create_directories(home);
+  probe_wheel(wheels, "1.0");
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) { return python_cli(args, home, wheels); };
+  REQUIRE(run({"addon", "add", "python-package", "pb_probe"}).ok());
+  const fs::path dir = package_folder("py-over", "[[addon]]\nkind = \"python-package\"\nname = \"pb_probe\"\nsource = { registry = \"PyPI\", version = \"1.0\" }\n");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  const json was = record("pb_probe");
+  REQUIRE(was["owner"] == "py-over");
+  REQUIRE(recorded_yours("pb_probe"));
+  const fs::path module = probe_module();
+  REQUIRE_FALSE(module.empty());
+  fs::remove_all(module.parent_path());  // its dist-info stays: pip still lists it
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back python-package pb_probe"));
+  CHECK(fs::exists(module));
+  CHECK(record("pb_probe") == was);
+  CHECK(recorded_yours("pb_probe"));
+  REQUIRE(run({"package", "remove", "py-over"}).ok());
   REQUIRE(run({"addon", "remove", "python-package", "pb_probe"}).ok());
   CHECK(run({"daemon", "stop"}).ok());
 }
