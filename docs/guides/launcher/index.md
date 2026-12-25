@@ -6,9 +6,9 @@ The Launcher is Paperboat's own window, and its rail has five pages. **Apps** in
 
 You can close the Launcher while you work. The apps keep running without it, and it shows them again when you open it.
 
-![The Launcher's search, listing the commands and pages for "install julia".](../../shots/paperboat-launcher-commands-light.webp)
+![The Launcher's search, listing commands and pages of this guide for "install julia".](../../shots/paperboat-launcher-commands-light.webp)
 
-*Ctrl K finds a page or a command by your own words. The sentence below the list says what the chosen one does.*
+*Ctrl K finds a command, or a page of the guide, by your own words. The sentence below the list says what the chosen one does.*
 
 ## Topics
 
