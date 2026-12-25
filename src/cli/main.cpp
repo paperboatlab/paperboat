@@ -30,6 +30,7 @@
 #include "said.hpp"
 #include "text.hpp"
 #include "channel.hpp"
+#include "module_builds.hpp"
 #include "share.hpp"
 #include "hub.hpp"
 #include "update.hpp"
@@ -4329,12 +4330,6 @@ int module_build(Args& a) {
   if (!ec) copy_station_source(station, own, "main.cpp", sources / "main.cpp", above, ec);
   if (!ec && fs::is_directory(station / "domain")) copy_station_source(station, own, "domain", sources / "domain", above, ec);
   if (ec) throw say("paperboat.msg.cant-copy-sources", {{"path", sources.string()}, {"error", ec.message()}});
-  ControlClient& c = daemon(a);
-  const json listed = c.call("runtimes.list");
-  if (std::ranges::none_of(listed["runtimes"], [](const json& r) { return r["name"] == kBuildRuntime; }))
-    throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
-  // whether an engine can run it is the lease's to say: it starts a podman machine that is stopped (pb#712)
-  if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
   // the toolkits it links, by name: the image's station_module finds them in its SDK (STATION_TOOLKITS). The station
   // sees PAPERBOAT_HAS_<TOOLKIT> for each, as its native CMakeLists.txt gives it (example 08 takes its OpenCV path by
   // it); CMake's first configure reads CXXFLAGS, so images whose station_module doesn't define them yet (0.4.0-dev-r2)
@@ -4350,18 +4345,32 @@ int module_build(Args& a) {
     }
     command = json::array({"env", "STATION_TOOLKITS=" + names, "CXXFLAGS=" + defines, "sh", "/opt/pb/build-module.sh"});
   }
-  json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()}, {"readonly", true}, {"work", work.string()}};
-  if (a.has("--backend")) args["backend"] = a.get("--backend");
-  int code = -1;
-  std::string log;
+  // the same sources in the same image give the same module (pb#300): built before, it is taken from the cache, and
+  // nothing runs. Only for an image pinned by digest: another's content can change under its name.
+  const Catalog catalog = default_catalog();
+  const Manifest* image = catalog.resolve(kBuildRuntime);
+  const std::string build = image && image->pinned() ? module_builds::key(image->image(), command, toolkits_json(kits), sources) : "";
+  const bool built = !build.empty() && module_builds::take(module_builds::root(), build, work);
   json lease;
-  try {
-    std::tie(code, log) = run_in(a, args, &lease);
-  } catch (const ControlError& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
-    if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
-    throw;
+  if (!built) {
+    ControlClient& c = daemon(a);
+    const json listed = c.call("runtimes.list");
+    if (std::ranges::none_of(listed["runtimes"], [](const json& r) { return r["name"] == kBuildRuntime; }))
+      throw say("paperboat.msg.no-build-image", {{"image", std::string(kBuildRuntime)}});
+    // whether an engine can run it is the lease's to say: it starts a podman machine that is stopped (pb#712)
+    if (!a.json_out) std::cerr << "building " << station.filename().string() << "'s module in the build image…\n";
+    json args = {{"runtime", kBuildRuntime}, {"command", command}, {"project", sources.string()}, {"readonly", true}, {"work", work.string()}};
+    if (a.has("--backend")) args["backend"] = a.get("--backend");
+    int code = -1;
+    std::string log;
+    try {
+      std::tie(code, log) = run_in(a, args, &lease);
+    } catch (const ControlError& e) {  // the daemon's own order of backends (PAPERBOAT_BACKENDS) has none that can
+      if (e.msg == "paperboat.msg.no-backend") throw say("paperboat.msg.no-container-why", {{"error", e.what()}});
+      throw;
+    }
+    if (code != 0) throw say("paperboat.msg.module-build-failed", {{"code", std::to_string(code)}, {"log", tail_of(log)}});
   }
-  if (code != 0) throw say("paperboat.msg.module-build-failed", {{"code", std::to_string(code)}, {"log", tail_of(log)}});
   json about;
   try {
     std::ifstream in(work / "station.wasm.json");
@@ -4378,12 +4387,19 @@ int module_build(Args& a) {
     throw say("paperboat.msg.build-toolkits-differ", {{"linked", linked.dump()}, {"listed", toolkits_json(kits).dump()}});
   // the digest of the image it was built in (the lease's), in its record: Simplicial builds a module another image built
   // again, so an upgrade's image reaches it (its QA B2)
-  const std::string digest = lease.is_object() && lease.value("digest", json()).is_string() ? lease["digest"].get<std::string>() : "";
-  if (!digest.empty()) {
-    about["build_digest"] = digest;
+  // (one from the cache has its record as it was kept)
+  if (lease.is_object() && lease.value("digest", json()).is_string() && !lease["digest"].get<std::string>().empty()) {
+    about["build_digest"] = lease["digest"];
     std::ofstream record(work / "station.wasm.json", std::ios::trunc);
     record << about.dump() << "\n";
     if (!record) throw say("paperboat.msg.cant-write", {{"path", (work / "station.wasm.json").string()}, {"error", "write failed"}});
+  }
+  const std::string digest = about.value("build_digest", "");
+  // kept when it ran in the image it was looked up for
+  if (!built && !build.empty() && digest == image->image_digest) {
+    std::vector<std::string> names;
+    for (const auto& k : kits) names.push_back(k.name);
+    module_builds::keep(module_builds::root(), build, work, names);
   }
   stays_in();  // again: a synced folder may have changed while it built
   fs::create_directories(out, ec);
@@ -4456,14 +4472,17 @@ int runtime_interrupt(Args& a) {
   return 0;
 }
 
-// The package volumes of deleted projects (paperboatd's), and the precompiled station modules no run used for 30
-// days (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another). Each says why (pb#373).
+// The package volumes of deleted projects (paperboatd's), and the station modules unused for 30 days: the precompiled
+// ones (the precompile cache, pb#300: whatever their Wasmtime, as JulixBase's may be another) and the built ones kept by
+// `module build`. Each says why (pb#373).
 int runtime_prune(Args& a) {
   const bool dry = a.has("--dry-run");
   json r = daemon(a).call("prune", {{"dry_run", dry}});
   r["modules"] = json::array();
   for (const auto& m : module_cache::prune(module_cache::root(), std::chrono::hours(24 * 30), dry))
     r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}, {"reason", m.temp ? "a temp file left by a run that stopped" : "unused for 30 days"}});
+  for (const auto& m : module_builds::prune(module_builds::root(), std::chrono::hours(24 * 30), dry))
+    r["modules"].push_back({{"path", m.path.string()}, {"bytes", m.bytes}, {"reason", "a module no build used for 30 days"}});
   if (a.json_out) return print_json(r), 0;
   const char* verb = dry ? "would remove " : "removed ";
   for (const auto& x : r["removed"]) {
