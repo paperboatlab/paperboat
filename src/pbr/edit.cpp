@@ -25,8 +25,6 @@ std::string this_host() {
 #endif
 }
 
-namespace {
-
 // user@host, the computer's user and host names; "unknown" when either can't be told.
 std::string this_person() {
   std::string user;
@@ -41,6 +39,8 @@ std::string this_person() {
   const std::string host = this_host();
   return user.empty() || host.empty() ? "unknown" : user + "@" + host;
 }
+
+namespace {
 
 void erase_from(Value& table, const KeyPath& path, std::size_t from) {
   if (from + 1 == path.size()) {

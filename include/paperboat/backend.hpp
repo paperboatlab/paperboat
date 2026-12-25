@@ -45,6 +45,9 @@ struct Machine {
 // VM doesn't share, so the container would see it empty.
 constexpr int kFolderNotShared = 86;
 
+// A lease's socket to the pbr service, in its ipc folder (docs/pbr/api.md 1.1).
+inline constexpr const char* kPbrSocket = "pbr.sock";
+
 // Everything a backend needs to start one runtime instance.
 struct LaunchSpec {
   const Manifest* manifest = nullptr;
@@ -63,6 +66,7 @@ struct LaunchSpec {
   // The exec transport (paperboat#1, exec_relay.hpp): the ipc folder is a tmpfs in the container, not the host's `ipc`,
   // and the runtime offers its socket alone (PAPERBOAT_TRANSPORTS=uds): paperboatd relays it through `exec`.
   bool relayed = false;
+  bool pbr = false;                     // the lease has a socket to the pbr service, <ipc>/pbr.sock ($PAPERBOAT_PBR)
   // Folders mounted over a part of a package volume (host, container): a container on a host of another system gets
   // `<name>-linux` where the host keeps its own (a Python venv on a Mac, paperboat#1; the manifest's [deps] per_system).
   struct Overlay {

@@ -17,6 +17,9 @@
 
 Every double is written in the container's one spelling (container.md 3.3) and read back bit for bit; what a newer
 minor adds is kept on rewrite and counted in `unknown`. The standard library only (pandas only for to_pandas).
+
+In a session ($PAPERBOAT_PBR) a file of the project is read, written and changed through the pbr service, with the same
+bytes: it gives the file its mark and keeps the folder's last runs (docs/pbr/api.md).
 """
 
 import builtins
@@ -27,8 +30,9 @@ import hashlib
 import itertools
 import os
 import platform
+import time
 
-from . import _secrets, pbr
+from . import _secrets, _service, pbr
 
 KIND_VERSION = '1.1'
 TABLE_KINDS = {'variable', 'fixed', 'changes'}
@@ -353,7 +357,6 @@ class TableRows:
     def __init__(self, writer, entry, ids, types, f):
         self._w, self.entry, self.ids, self._types, self._f = writer, entry, ids, types, f
         self.rows = 0
-        f.write(pbr.format_row(ids))
 
     def append(self, row):
         if len(row) != len(self.ids):
@@ -377,7 +380,15 @@ class ResultsWriter:
     While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
     behind; close() makes the zip and renames it onto the target (form="folder": the folder form)."""
 
+    def __new__(cls, target, manifest=None, copy_limit=COPY_LIMIT):
+        ours = cls is ResultsWriter and not os.path.isdir(target) and _service.file(target)  # it makes zips only
+        return super().__new__(_SessionWriter if ours else cls)
+
     def __init__(self, target, manifest=None, copy_limit=COPY_LIMIT):
+        self._prepare(manifest, copy_limit)
+        self._w = pbr.Writer(target, self._to_write(), RESULTS)
+
+    def _prepare(self, manifest, copy_limit):
         m = copy.deepcopy(manifest or {})
         self._caller_kind_version = 'kind_version' in m
         self._event_signals = False
@@ -393,7 +404,6 @@ class ResultsWriter:
         self._tables = {}
         self._removed, self._removed_wall, self._key_open, self._not_copied = 0, None, False, []
         self._log = None  # log.csv's file, when it has begun
-        self._w = pbr.Writer(target, self._to_write(), RESULTS)
 
     def _to_write(self):
         """The manifest, its solver's settings without secrets: a program's own values go into it there."""
@@ -445,29 +455,30 @@ class ResultsWriter:
 
     def open_table(self, table_id, ids):
         """A table to write row by row: `ids` its columns, t first. Returns a TableRows (append, flush)."""
-        entry = self._table_entry(table_id)
-        types = self._types(table_id, list(ids))
-        path = entry.get('part') or f'tables/{table_id}.csv'
-        entry['part'] = path
-        rows = TableRows(self, entry, list(ids), types, self._w.append(path, 'text/csv', 'table'))
-        self._tables[table_id] = rows
-        self._w.manifest = self._to_write()
-        self._w.write_manifest()
-        return rows
+        return self._begin(table_id, list(ids))
 
     def table(self, table_id, columns):
         """A whole table: `columns` {id: values}, t first, in the order to write."""
-        ids = list(columns)
-        n = {len(v) for v in columns.values()}
-        if len(n) > 1:
+        if len({len(v) for v in columns.values()}) > 1:
             raise pbr.PbrError(f'table {table_id}: columns of different lengths')
-        entry = self._table_entry(table_id)
-        types = self._types(table_id, ids, columns)
-        entry.setdefault('part', f'tables/{table_id}.csv')
-        rows = TableRows(self, entry, ids, types, self._w.append(entry['part'], 'text/csv', 'table'))
+        rows = self._begin(table_id, list(columns), columns)
         for row in zip(*columns.values()):
             rows.append(row)
-        self._tables[table_id] = rows
+
+    def _begin(self, table_id, ids, columns=None):
+        entry = self._table_entry(table_id)
+        types = self._types(table_id, ids, columns)
+        rows = self._tables[table_id] = TableRows(self, entry, ids, types, self._rows_of(entry, ids))
+        return rows
+
+    def _rows_of(self, entry, ids):
+        """Where a table's rows are written, its header first."""
+        path = entry.setdefault('part', f'tables/{entry["id"]}.csv')
+        f = self._w.append(path, 'text/csv', 'table')
+        f.write(pbr.format_row(ids))
+        self._w.manifest = self._to_write()
+        self._w.write_manifest()
+        return f
 
     def source(self, path, data, copied=None, role=None):
         """A source that made the run (container.md 4.1): its hash and size in its [[source]] (added with `role` when
@@ -496,9 +507,12 @@ class ResultsWriter:
         if fits:
             entry['copied'] = copied or _source_copy(path)
             self._copied += len(data)
-            self._w.add(entry['copied'], data, type=pbr.media_type(path), role='source')
+            self._copy(entry['copied'], data, pbr.media_type(path))
         else:
             entry.pop('copied', None)
+
+    def _copy(self, part, data, type_):
+        self._w.add(part, data, type=type_, role='source')
 
     def _part(self, path, role, header, rows, cell):
         begun = path in self._w._open
@@ -534,19 +548,23 @@ class ResultsWriter:
         """parameters.csv: rows of kind, name, value, type, unit, path, description; more may follow. A value that isn't
         text is spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool); a secret is removed."""
         out = []
-        for row in rows:
-            row = dict(row)
-            v = row.get('value')
-            if not isinstance(v, str) and v is not None:
-                ty = row.get('type') or ('bool' if isinstance(v, bool) else 'i64' if isinstance(v, int) else 'f64')
-                row['type'], row['value'] = ty, _cell(v, ty)
-            row.setdefault('type', 'text')
-            if row['type'] == 'text' and v is not None:
-                row['value'], n = _secrets.remove_value(str(v), str(row.get('name') or ''))
+        for row in self._spelt(rows):
+            if row['type'] == 'text' and row.get('value') is not None:
+                row['value'], n = _secrets.remove_value(row['value'], str(row.get('name') or ''))
                 self._removed += n
             out.append(row)
         self._part('parameters.csv', 'parameters', PARAMETERS_HEADER, out,
                    lambda h, v: None if v is None else str(v))
+
+    @staticmethod
+    def _spelt(rows):
+        for row in map(dict, rows):
+            v, ty = row.get('value'), row.get('type')
+            ty = row['type'] = ty or ('text' if v is None or isinstance(v, str) else 'bool' if isinstance(v, bool) else
+                                      'i64' if isinstance(v, int) else 'f64')
+            if v is not None:  # a number given as its text is spelt again
+                row['value'] = str(v) if ty == 'text' else _cell(decode(v, ty) if isinstance(v, str) else v, ty)
+            yield row
 
     def log(self, rows):
         """log.csv: rows of wall (a datetime, or its RFC 3339 text), t, level, source, text; more may follow. Secrets
@@ -622,6 +640,125 @@ class ResultsWriter:
         self._w.abort()
 
 
+class _AloneWriter(ResultsWriter):
+    """A ResultsWriter that writes by itself, in a session too."""
+
+
+class _SentRows:
+    """A table's rows on their way to the pbr service: a batch each second at least, or each MiB."""
+
+    def __init__(self, writer, table_id):
+        self._w, self._table, self._held, self._size, self._sent = writer, table_id, [], 0, time.monotonic()
+
+    def write(self, text):
+        self._held.append(text)
+        self._size += len(text)
+        if self._size > 1 << 20 or time.monotonic() - self._sent > 1:
+            self.flush()
+
+    def flush(self):
+        if self._held:
+            self._w._send('results/rows', ''.join(self._held), {'table': self._table}, 'text/csv')
+            self._held, self._size, self._sent = [], 0, time.monotonic()
+
+
+class _SessionWriter(ResultsWriter):
+    """A session's ResultsWriter: the pbr service writes the file from what it is sent (docs/pbr/api.md 2.3), and shows
+    it as being written meanwhile. What the service can't be told as the caller gave it is written alone."""
+
+    TIMES = {('created',), ('results', 'run', 'started'), ('results', 'run', 'finished'),
+             ('results', 'signal', 'start_date')}  # the times the service knows
+    OWN = {'format', 'kind', 'version', 'kind_version', 'state', 'part', 'edit'}  # the keys it writes itself
+
+    def __init__(self, target, manifest=None, copy_limit=COPY_LIMIT):
+        self._file = _service.file(target)
+        self._prepare(manifest, copy_limit)
+        try:
+            own = self.OWN & set(manifest or {}) - {'kind'} or any('part' in t for t in _items(self.manifest, 'table'))
+            if own or not self._file:
+                raise _service.Unsaid
+            m = self._said()
+            for key in ('table', 'signal'):
+                del m['results'][key]  # told as each table begins
+            self._told = m['results']
+            for source in m.get('source', []):
+                source.pop('copied', None)  # told at the end, with what was copied
+            body = {'kind': 'results', 'path': self._file.path, 'manifest': m}
+            self._id = self._file.take('POST', 'write', body=body)['id']
+        except (_service.Unsaid, _service.Gone):
+            self.__class__ = _AloneWriter
+            self.__init__(target, manifest, copy_limit)
+
+    def _said(self):
+        m = _service.said({k: v for k, v in self.manifest.items() if k not in self.OWN}, self.TIMES)
+        for table in m['results']['table']:
+            table.pop('part', None), table.pop('rows', None)
+        return m
+
+    def _send(self, what, body, query=None, type_='application/json', method='POST'):
+        self._file.ask(method, f'write/{self._id}{what and "/"}{what}', query, body, type_).close()
+
+    def _rows_of(self, entry, ids):
+        signals = [s for s in self._said()['results']['signal']
+                   if s.get('table') == entry['id'] and set(element_ids(s)) & set(ids)]
+        table = {k: v for k, v in entry.items() if k not in ('part', 'rows')}
+        self._send('results/table', {'table': _service.said(table), 'signals': signals, 'columns': ids})
+        return _SentRows(self, entry['id'])
+
+    def _copy(self, part, data, type_):
+        self._send('part', data, {'part': part, 'role': 'source', 'type': type_}, 'application/octet-stream', 'PUT')
+
+    def _records(self, what, rows, header):
+        """Rows as the service takes them, some thousand at a time: `t` a number, any other cell its text or null."""
+        def cell(h, v):
+            if v is None or h != 't':
+                return None if v is None else str(v)
+            text = pbr.format_double(float(v))
+            return text if text in ('NaN', 'Inf', '-Inf') else float(v)
+
+        rows = ({h: cell(h, row.get(h)) for h in header} for row in rows)
+        batch = list(itertools.islice(rows, 5000))
+        while True:
+            self._send(what, {'rows': batch})
+            if not (batch := list(itertools.islice(rows, 5000))):
+                return
+
+    def events(self, rows):
+        self._records('results/events', rows, [*EVENTS_HEADER, 'signal'])
+
+    def parameters(self, rows):
+        self._records('results/parameters', self._spelt(rows), PARAMETERS_HEADER)
+
+    def log(self, rows):
+        rows = ({**row, 'wall': row.get('wall') and pbr.format_time(row['wall'])} for row in rows)
+        self._records('results/log', rows, LOG_HEADER)
+
+    def close(self, form='zip'):
+        if form not in ('zip', 'folder'):
+            raise pbr.PbrError(f'form {form!r}: zip or folder')
+        for rows in self._tables.values():
+            rows.flush()
+        if self._not_copied:
+            wall = pbr.format_time(self.manifest['created'])
+            self.log({'wall': wall, 'level': 'info', 'source': 'log',
+                      'text': f'{path} not copied: it holds what looks like a key'} for path in self._not_copied)
+        m = self._said()
+        m['results'] = {k: v for k, v in m['results'].items() if v != self._told.get(k)}  # a secret counts once
+        self._send('finish', {'manifest': m})
+        if form == 'folder':  # the service makes zips only: the folder is made of its zip here
+            parent, name = os.path.split(self._file.given)
+            made = os.path.join(parent, f'.{name}.zipped')
+            os.rename(self._file.given, made)
+            pbr.rewrite(made, self._file.given, form='folder')
+            os.remove(made)
+
+    def abort(self):
+        try:
+            self._send('', None, method='DELETE')
+        except (OSError, pbr.PbrError):
+            pass  # it went, or was finished
+
+
 def save(path, tables, manifest=None, *, units=None, sources=(), events=None, parameters=None, log=None,
          title=None, description=None, form='zip'):
     """Write a results file in one go. `tables`: {table id: {column id: values}} (t first), or one table's columns
@@ -661,6 +798,22 @@ def rewrite(source, target, *, title=None, description=None, views=None, add_vie
     it doesn't know as it was (container.md 5.1). `views` replaces them all; `add_view` appends one; an empty title,
     description or list of views removes it. The change leaves a mark in the file (container.md 2.8): `app` made it, and
     `note` is the person's own words. Where nothing changes, nothing is written."""
+    in_place = os.path.isfile(target) and not os.path.islink(target) and os.path.samefile(source, target)
+    file = _service.file(target) if form == 'zip' and in_place else None
+    if file:
+        body = {'app': app, 'app_version': app_version, 'note': note, 'title': title, 'description': description}
+        headers = {}
+        try:
+            if add_view is not None:
+                with pbr.open(source) as c:
+                    views = [*(_items(c.manifest, 'view') if views is None else views), add_view]
+                    headers['If-Match'] = f'"sha256:{hashlib.sha256(c.read(pbr.MANIFEST)).hexdigest()}"'
+            if views is not None:
+                body['views'] = _service.said(list(views))
+            body = {k: v for k, v in body.items() if v is not None}
+            return file.of_file('PATCH', 'file', body=body, headers=headers).close()
+        except (_service.Unsaid, _service.Gone):
+            pass  # alone
     with pbr.open(source) as c:
         if c.opens != 'kind' or c.kind != 'results':
             raise pbr.PbrError(f'{source}: a {c.kind} {c.kind_version} file, not results {KIND_VERSION}')

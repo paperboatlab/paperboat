@@ -18,6 +18,8 @@ MANIFEST = {'created': datetime.datetime(2026, 12, 9, 14, 42, 9, tzinfo=datetime
 
 
 class Library(unittest.TestCase):
+    VIA = r'^python \d'  # who writes a mark
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='pbr-lib-')
 
@@ -76,7 +78,7 @@ class Library(unittest.TestCase):
         rows.append([0, 1.0])
         rows.append([1, 2.0])
         rows.flush()
-        with open(os.path.join(w._w.folder, 'tables', 'main.csv'), 'a') as f:
+        with open(self.path('.live.pbr.writing/tables/main.csv'), 'a') as f:
             f.write('1.5,2.')  # a row cut short, as a crash leaves it
         r = results.load(os.path.join(self.tmp, '.live.pbr.writing'))  # what a crash leaves is a results file
         self.assertTrue(r.stopped)
@@ -137,7 +139,7 @@ class Library(unittest.TestCase):
                          {'app': 'script', 'app_version': '2', 'what': 'meta', 'summary': 'Changed title, views',
                           'note': 'a better name', 'undo': 'edits/1.ndjson', 'undoable': True})
         self.assertRegex(mark['by'], '^(unknown|[^@]+@[^@]+)$')
-        self.assertRegex(mark['via'], r'^python \d')
+        self.assertRegex(mark['via'], self.VIA)
         self.assertLess(abs(datetime.datetime.now(datetime.timezone.utc) - mark['at']), datetime.timedelta(minutes=5))
         with pbr.open(path) as c:
             self.assertEqual(c.text('edits/1/manifest.toml'), 'absent = ["results.view"]\ntitle = "Run"\n')
@@ -197,7 +199,7 @@ class Library(unittest.TestCase):
             for i in range(0, lines, 700):
                 w.log([{'wall': f'2026-12-09T14:42:{10 + n // 1000}Z', 'level': 'info', 'text': f'line {n}'}
                        for n in range(i, min(lines, i + 700))])
-                with open(os.path.join(w._w.folder, 'log.csv')) as f:
+                with open(self.path(f'.{lines}.pbr.writing/log.csv')) as f:
                     most = max(most, sum(1 for _ in f))
             w.close()
             self.assertLessEqual(most, 1 + 10_000 + 2_001)

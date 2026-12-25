@@ -1549,6 +1549,52 @@ TEST_CASE("pbr service: a columns frame's rows are not made before its bytes are
 }
 #endif
 
+TEST_CASE("pbr service: a batch of rows takes a few times its bytes, and is written whole or not at all", "[pbr-service]") {
+  Helper helper;
+  TempDir root;
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  const std::string rid = json::parse(call("roots", json{{"dir", root.path.string()}, {"write", true}}.dump()).body)["root"];
+  const pbrd::ojson manifest = {{"created", "2026-12-09T14:42:09Z"}, {"origin", {{"app", "simplicial"}}}, {"results", pbrd::ojson::object()}};
+  const std::string id = json::parse(call("write", pbrd::ojson{{"kind", "results"}, {"manifest", manifest}, {"path", "r.pbr"}}.dump(), {{"root", rid}}).body)["id"];
+  REQUIRE(call("write/" + id + "/results/table", R"({"table":{"id":"main"},"signals":[{"id":"x"}]})", {{"root", rid}}).status == 200);
+  const auto rows = [&](const std::string& body, const std::string& type) {
+    return call("write/" + id + "/results/rows", body, {{"root", rid}, {"table", "main"}}, type);
+  };
+
+  const int count = 1 << 20;  // of few bytes each
+  std::string text;
+  for (int i = 0; i < count; ++i) text += std::to_string(i % 10) + ",1\n";
+  const long before = kib(helper.pid, "VmRSS");
+  const Answer all = rows(text, "text/csv");
+  INFO(all.body);
+  REQUIRE(all.status == 200);
+  CHECK(json::parse(all.body)["rows"] == count);
+  const long after = kib(helper.pid, "VmHWM");
+  INFO("helper: " << before << " KiB before, a peak of " << after << " KiB");
+  CHECK(after - before < 64 * 1024);
+
+  // the last row of each is refused, so none of the others is there
+  const Answer cell = rows("1,1\n2,1\n3,no\n", "text/csv"), time = rows("1,1\n,1\n", "text/csv");
+  CHECK(cell.status == 422);
+  CHECK(cell.body.find("row 3, column x") != std::string::npos);
+  CHECK(time.status == 422);
+  CHECK(time.body.find("row 2: t is missing") != std::string::npos);
+  std::string frame = R"({"columns":[{"id":"t","type":"f64","missing":true},{"id":"x","type":"f64"}],"rows":2})";
+  frame += "\n" + std::string(16, '\0') + '\2' + std::string(16, '\0');
+  const Answer mask = rows(frame, "application/vnd.paperboat.columns");
+  CHECK(mask.status == 422);
+  CHECK(mask.body.find("row 2: t is missing") != std::string::npos);
+  CHECK(json::parse(rows("9,1\n", "text/csv").body)["rows"] == count + 1);
+}
+
 #ifdef __linux__
 TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pbr-service]") {
   TempDir tmp;
@@ -1865,6 +1911,61 @@ TEST_CASE("pbr service: a new file is named by its name and the time, a taken na
   const json run = begin("Run", {{"auto", true}});
   const json head = w.ok("POST", "write/" + run["id"].get<std::string>() + "/finish");
   CHECK(head["origin"]["saved"] == "auto");
+}
+
+TEST_CASE("pbr service: a table's columns have the order asked, and a finish can say its signals again",
+          "[pbr-service][said-again]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json table = json::parse(R"({"table":{"id":"main"},"signals":[{"id":"p","table":"main","shape":[2]},{"id":"n","table":"main","type":"i64"}],
+                               "columns":["t","n","p[2]","p[1]"]})");
+  for (const auto& columns : {json({"t", "n", "p[2]"}), json({"n", "t", "p[2]", "p[1]"}), json({"t", "n", "p[2]", "p[2]"}),
+                              json({"t", "n", "p[2]", "q"}), json({"t", "n", "p[2]", "p[1]", "p[1]"}), json("t"), json::array(), json({1, 2, 3, 4})}) {
+    json other = table;
+    other["columns"] = columns;
+    CAPTURE(columns.dump());
+    CHECK(w.refused("POST", "write/" + id + "/results/table", "columns are t", other.dump()) == 422);
+  }
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table.dump())["columns"] == json({"t", "n", "p[2]", "p[1]"}));
+  w.rows(id, "0,1,0.2,0.1\n");
+
+  const json n = {{"id", "n"}, {"table", "main"}, {"type", "i64"}, {"unit", "1"}}, p = {{"id", "p"}, {"name", "Place"}, {"shape", {2}}},
+             main = {{"id", "main"}, {"kind", "variable"}, {"x_mine", 0.5}};
+  const auto finish = [&](const json& tables, const json& signals) {
+    return json{{"manifest", {{"results", {{"table", tables}, {"signal", signals}}}}}}.dump();
+  };
+  const auto with = [](json entry, const char* key, const json& v) {
+    entry[key] = v;
+    return entry;
+  };
+  for (const auto& [tables, signals] : std::vector<std::pair<json, json>>{
+           {json::array({main}), json::array({n})},                                // not every one
+           {json::array({main}), json::array({n, p, {{"id", "p[1]"}, {"table", "main"}}})},  // a column of another's
+           {json::array({main}), json::array({n, n})},
+           {json::array({main}), json::array({with(n, "type", "f64"), p})},        // what its rows are
+           {json::array({main}), json::array({n, with(p, "shape", {1, 2})})},
+           {json::array({main}), json::array({n, with(p, "table", "other")})},
+           {json::array({with(main, "kind", "fixed")}), json::array({n, p})},
+           {json::array({with(main, "part", "tables/other.csv")}), json::array({n, p})},
+           {json::array(), json::array({n, p})},
+           {json(1), json::array({n, p})}}) {
+    CAPTURE(tables.dump(), signals.dump());
+    CHECK(w.call("POST", "write/" + id + "/finish", finish(tables, signals)).status == 422);
+  }
+  const json never = {{"id", "late"}, {"table", "second"}};  // the run stopped before it
+  w.ok("POST", "write/" + id + "/finish", finish(json::array({main}), json::array({n, p, never})));
+
+  const auto c = pbr::Container::open(w.root.path / "a.pbr");
+  CHECK(c.read("tables/main.csv") == "t,n,p[2],p[1]\n0,1,0.2,0.1\n");
+  const auto r = pbr::Results::open(w.root.path / "a.pbr");
+  CHECK(r.signals.size() == 3);
+  const std::string text = c.read("manifest.toml");
+  INFO(text);
+  CHECK(text.find("unit = \"1\"") < text.find("name = \"Place\""));  // in the order of the last word
+  CHECK(text.find("name = \"Place\"") < text.find("id = \"late\""));
+  CHECK(text.find("x_mine = 0.5") != std::string::npos);
+  CHECK(text.find("part = \"tables/main.csv\"") != std::string::npos);
+  CHECK(text.find("rows = 1") != std::string::npos);
 }
 
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
