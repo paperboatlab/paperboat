@@ -28,6 +28,8 @@ $ paperboat pack pump
 | `paperboat build <station>` | Compiles a C++ station with the CMake of this computer. Rarely needed |
 | `paperboat pack <station>` | Packs it into one `.pst` file |
 
+`<station>` is its folder, or the name of a station that you opened from a `.pst` file. Of several versions the newest is taken, and a line says so: *tank 0.2.0; 0.1.0 is here too*.
+
 These commands belong to Simplicial and are there once it is installed. While `run` runs, Simplicial lists the station under **Choose a station**. A package that a Python or Julia station imports is [[guides/packages/runtime-package|added for that language]], for example with `paperboat addon add python-package numpy`.
 
 The folder has these files:

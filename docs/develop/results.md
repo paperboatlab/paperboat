@@ -86,7 +86,7 @@ results.save("runs/arm.pbr", {"main": columns}, manifest)
 - Copies of sources may have 8 MiB together. What is larger, or not plain text, is listed only.
 
 > [!warning] Keep passwords out
-> What looks like a key, a token or a password is removed from the log and the parameters, and a script that holds a key is listed, not copied. The log then says how many were removed. No rule knows every secret, so keep them out yourself.
+> What looks like a key, a token or a password becomes `[removed]` in the log and the parameters, and a script that holds a key is listed, not copied. The log then says how many were removed. No rule knows every secret, so keep them out yourself.
 
 ## Write while it runs
 

@@ -50,7 +50,7 @@ A station in C++ has to be compiled before it runs. That happens by itself when 
 
 **Pack…** asks for a folder and writes a file that ends in `.pst`. It has everything the station needs, for C++ the built program too. Whoever gets it opens it in Simplicial, without a compiler.
 
-A `.pst` that lies in a hub is listed under **In this hub**. There you can **Rename…** it, or **Move to trash…**. A station in the trash can come back: open the hub in Malachite and [[guides/organise/trash|restore it]].
+A `.pst` that lies in a hub is listed under **In this hub**. There you can **Rename…** it, or **Move to trash…**. A station in the trash can come back: open the hub in Simplicial or Malachite and [[guides/organise/trash|restore it]].
 
 ## Troubleshooting
 

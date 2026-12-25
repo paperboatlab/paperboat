@@ -113,7 +113,7 @@ Gives a `.pst` of the hub another name, or another folder in the hub: you type t
 
 ## Uninstall a station
 
-Removes the folder of a station that you installed, after a question. A `.pst` in a hub isn't uninstalled but moved to the trash of the hub, where Malachite can restore it.
+Removes the folder of a station that you installed, after a question. A `.pst` in a hub isn't uninstalled but moved to the trash of the hub, where Simplicial or Malachite can restore it.
 
 ## Packages
 
