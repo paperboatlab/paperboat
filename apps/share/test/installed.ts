@@ -1,0 +1,106 @@
+// Stand-ins for the installed apps, in a home of their own, that say what they were given: for the tests of the real
+// entry (main.test.ts, service.test.ts).
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+// a stand-in's server says which process it is
+export const pidTo = (file: string) => `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid));\n`;
+const listen = (status: number) =>
+  `const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+require('node:http').createServer((q, r) => r.writeHead(${status}).end()).listen(port, '127.0.0.1');`;
+
+// The module an installed Articula brings, in place of the real one: it answers with who it was told is asking and what
+// reached it. `open` is its answer to a request from nobody.
+const articulaModule = (seen: string, open: number) => `import fs from 'node:fs';
+import http from 'node:http';
+export const sharesTheHub = true;
+export async function mountShared(root, grant, authenticate) {
+  fs.writeFileSync(${JSON.stringify(join(seen, 'articula'))}, JSON.stringify({root, grant}));
+  const server = http.createServer((q, r) => {
+    const person = authenticate(q);
+    if (!person) return r.writeHead(${open}).end();
+    r.end(JSON.stringify({person, url: q.url, headers: q.headers}));
+  });
+  server.on('upgrade', (q, socket) => {
+    socket.on('error', () => socket.destroy());
+    if (!authenticate(q)) return socket.end('HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n');
+    socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: x\\r\\n\\r\\n');
+    socket.write(JSON.stringify({url: q.url, headers: q.headers}) + '\\n');
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  const close = () => {
+    fs.writeFileSync(${JSON.stringify(join(seen, 'closed'))}, 'closed');
+    server.closeAllConnections();
+    server.close();
+    throw Error('a module that fails on the way out');
+  };
+  return {port: server.address().port, close};
+}
+`;
+
+// `before`: told the share's home before the share starts, to put people in its hub.
+export type More = {articula?: number; example?: boolean; before?: (home: string) => void};
+// 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
+export type Julix = 'leaves' | 'new' | 'old';
+export function installed(julix: Julix, more: More) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'share-')));
+  const remove = () => rmSync(dir, {recursive: true, force: true});
+  const home = join(dir, 'home'),
+    root = join(dir, 'hub'),
+    seen = join(dir, 'seen');
+  const put = (file: string, text: string, mode?: number) => {
+    mkdirSync(join(home, 'apps', file, '..'), {recursive: true});
+    writeFileSync(join(home, 'apps', file), text);
+    if (mode) chmodSync(join(home, 'apps', file), mode);
+  };
+  mkdirSync(root);
+  mkdirSync(seen);
+  // a folder's own hub.json says which hub it is; a folder that is gone is none
+  put(
+    'malachite/server/hub.ts',
+    "import {existsSync, readFileSync} from 'node:fs';\n" +
+      'export const peek = (root: string) =>\n' +
+      "  existsSync(root + '/hub.json') ? JSON.parse(readFileSync(root + '/hub.json', 'utf8')) : existsSync(root) ? {id: 'h_test', name: 'Test'} : null;\n" +
+      `export const exampleAbove = () => ${more.example ? "'An example'" : 'undefined'};\n`,
+  );
+  if (more.articula) put('articula/share/gateway.mjs', articulaModule(seen, more.articula));
+  put(
+    'malachite/server/shareCode.ts',
+    "export const ensureCode = () => 'j'.repeat(25);\nexport const readCode = ensureCode;\n" +
+      "export const spoken = (code: string) => code;\nexport const codeFile = () => 'code';\n",
+  );
+  put(
+    'malachite/server/main.ts',
+    `import fs from 'node:fs';
+import http from 'node:http';
+fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
+fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
+fs.writeFileSync(${JSON.stringify(join(seen, 'path'))}, process.env.PATH ?? '');
+http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
+`,
+  );
+  // Simplicial's server writes down what it is told of running code
+  const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
+  // a test breaks its next start by a file
+  const broken = `if (require('node:fs').existsSync(${JSON.stringify(join(seen, 'break-engine'))})) process.exit(1);\n`;
+  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + broken + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
+  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
+  put(
+    'julix/server/gateway.ts',
+    `import fs from 'node:fs';
+import http from 'node:http';
+${julix === 'old' ? '' : 'export const sharesTheHub = true;'}
+${julix === 'leaves' ? 'export const leaves = true;' : ''}
+export async function mountShared(root: string, grant: unknown) {
+  fs.writeFileSync(${JSON.stringify(join(seen, 'grant'))}, JSON.stringify(grant));
+  const server = http.createServer((q, r) => r.writeHead(401).end()).listen(0, '127.0.0.1');
+  await new Promise(done => server.once('listening', done));
+  return {port: (server.address() as {port: number}).port, scripts: () => [], close: () => server.close()};
+}
+`,
+  );
+  const said = (file: string) => (existsSync(join(seen, file)) ? readFileSync(join(seen, file), 'utf8') : undefined);
+  more.before?.(home);
+  return {dir, home, root, run: join(dir, 'run'), said, remove};
+}

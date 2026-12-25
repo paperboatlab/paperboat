@@ -16,6 +16,7 @@ import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
+import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -156,6 +157,7 @@ test.beforeAll(async () => {
         token: 'z'.repeat(64),
         ports: {malachite: await startBackend('Malachite'), simplicial: await startBackend('Simplicial')},
         readCode: () => (remoteAuthLocked ? null : shareCode),
+        people: PeopleStore.open(join(home, 'gateway'), 'srv1'),
         launcher: {
           root: remoteHubRoot,
           scrubRoots: [remoteHubRoot, home],
@@ -722,6 +724,14 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
     const missingPill = page.locator('header.bar .pb-hub-pill.is-missing');
     await expect(missingPill).toBeVisible();
     await expect(missingPill.locator('.pb-hub-pill-status.is-missing')).toHaveText("can't find the folder");
+    // what changes packages or add-ons is the hub's or yours by the hub in use: with its folder gone it isn't run as yours
+    for (const argv of [
+      ['package', 'remove', 'nothing'],
+      ['addon', 'remove', 'demo', 'nothing'],
+    ]) {
+      const r = await page.evaluate(a => (window as any).paperboat.call(a, false, () => {}), argv);
+      expect(r, argv.join(' ')).toMatchObject({ok: false, error: expect.stringContaining('point it at where it is now')});
+    }
   } finally {
     renameSync(movedA, hubA);
   }

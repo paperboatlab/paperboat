@@ -65,6 +65,16 @@ fs::path store(const fs::path& root, const Key& k, std::string_view cwasm);
 void write_new(const fs::path& p, std::string_view bytes);
 void forget(const fs::path& root, const Key& k);  // one Wasmtime refused, before it is stored again
 
+// A cache of builds is held to this as it takes a new one: of each group the kKept used last, and none unused for kUnused
+constexpr std::size_t kKept = 20;
+constexpr std::chrono::hours kUnused{24 * 30};
+struct Entry {
+  std::string group;
+  fs::file_time_type used;
+  fs::path path;
+};
+std::vector<fs::path> over_limit(std::vector<Entry> entries);  // the paths of those that go
+
 struct Removed {
   fs::path path;
   std::uintmax_t bytes = 0;

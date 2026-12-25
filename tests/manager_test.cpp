@@ -183,6 +183,17 @@ struct Fake final : Backend {
   std::chrono::milliseconds signal_delay{0};
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
+  std::vector<std::string> waited;  // the instances whose end was waited for
+  // what `podman wait` is told: set by a test; a waiter gives up after 10 s, so none outlives a failed test for long
+  std::shared_ptr<std::atomic<bool>> gone;  // none: nothing is waited for
+  std::function<void()> waiter(const std::string& n) override {
+    if (!gone) return {};
+    std::lock_guard lock(mu);
+    waited.push_back(n);
+    return [gone = gone] {
+      for (int i = 0; i < 2000 && !*gone; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+  }
   std::vector<std::pair<std::string, std::string>> cancels;  // runtime.cancel: each instance and work folder asked
   std::vector<std::string> kept;  // what the last cancel was told never to stop
   std::optional<int> cancel(const Instance& i, const std::string& work, const std::vector<std::string>& keep) override {
@@ -1509,6 +1520,29 @@ TEST_CASE("an exec runtime that ends with 0 has exited, not failed", "[manager]"
   rig.manager->tick();
   CHECK(rig.manager->ps()[0]["state"] == "exited");
   CHECK(rig.manager->ps()[0]["error"] == "");
+}
+
+TEST_CASE("an exec runtime's end cuts the daemon's sleep short, once; a session's isn't waited for", "[manager]") {
+  Rig rig;
+  rig.podman->gone = std::make_shared<std::atomic<bool>>(false);
+  rig.manager->acquire(rig.req(), 1);
+  CHECK(rig.podman->waited.empty());
+  auto r = rig.req("julia", "exec");
+  r.command = {"true"};
+  const std::string instance = rig.manager->acquire(r, 1)["instance"];
+  CHECK(rig.podman->waited == std::vector<std::string>{instance});
+  CHECK_FALSE(rig.manager->wait_exit(std::chrono::milliseconds(1)));
+  {
+    std::lock_guard lock(rig.podman->mu);
+    auto& i = rig.podman->running.at(instance);
+    i.state = "exited";
+    i.exit_code = 0;
+  }
+  *rig.podman->gone = true;
+  CHECK(rig.manager->wait_exit(std::chrono::seconds(20)));
+  rig.manager->tick();
+  CHECK(rig.saw("runtime.exited"));
+  CHECK_FALSE(rig.manager->wait_exit(std::chrono::milliseconds(1)));
 }
 
 TEST_CASE("the reaper removes instances of daemons that are gone, and only those", "[manager]") {

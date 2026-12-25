@@ -3,109 +3,20 @@
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
-import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {findShare} from '@paperboatlab/collab/share';
 
-// a stand-in's server says which process it is
-const pidTo = (file: string) => `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid));\n`;
-const listen = (status: number) =>
-  `const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
-require('node:http').createServer((q, r) => r.writeHead(${status}).end()).listen(port, '127.0.0.1');`;
-
-// The module an installed Articula brings, in place of the real one: it answers with who it was told is asking and what
-// reached it. `open` is its answer to a request from nobody.
-const articulaModule = (seen: string, open: number) => `import fs from 'node:fs';
-import http from 'node:http';
-export const sharesTheHub = true;
-export async function mountShared(root, grant, authenticate) {
-  fs.writeFileSync(${JSON.stringify(join(seen, 'articula'))}, JSON.stringify({root, grant}));
-  const server = http.createServer((q, r) => {
-    const person = authenticate(q);
-    if (!person) return r.writeHead(${open}).end();
-    r.end(JSON.stringify({person, url: q.url, headers: q.headers}));
-  });
-  server.on('upgrade', (q, socket) => {
-    socket.on('error', () => socket.destroy());
-    if (!authenticate(q)) return socket.end('HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n');
-    socket.write('HTTP/1.1 101 Switching Protocols\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\nSec-WebSocket-Accept: x\\r\\n\\r\\n');
-    socket.write(JSON.stringify({url: q.url, headers: q.headers}) + '\\n');
-  });
-  await new Promise(done => server.listen(0, '127.0.0.1', done));
-  const close = () => {
-    fs.writeFileSync(${JSON.stringify(join(seen, 'closed'))}, 'closed');
-    server.closeAllConnections();
-    server.close();
-    throw Error('a module that fails on the way out');
-  };
-  return {port: server.address().port, close};
-}
-`;
-
-type More = {articula?: number; example?: boolean};
-// 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
-type Julix = 'leaves' | 'new' | 'old';
-function installed(julix: Julix, more: More) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'share-')));
-  const remove = () => rmSync(dir, {recursive: true, force: true});
-  const home = join(dir, 'home'),
-    root = join(dir, 'hub'),
-    seen = join(dir, 'seen');
-  const put = (file: string, text: string, mode?: number) => {
-    mkdirSync(join(home, 'apps', file, '..'), {recursive: true});
-    writeFileSync(join(home, 'apps', file), text);
-    if (mode) chmodSync(join(home, 'apps', file), mode);
-  };
-  mkdirSync(root);
-  mkdirSync(seen);
-  put(
-    'malachite/server/hub.ts',
-    "export const peek = () => ({id: 'h_test', name: 'Test'});\n" +
-      `export const exampleAbove = () => ${more.example ? "'An example'" : 'undefined'};\n`,
-  );
-  if (more.articula) put('articula/share/gateway.mjs', articulaModule(seen, more.articula));
-  put(
-    'malachite/server/shareCode.ts',
-    "export const ensureCode = () => 'j'.repeat(25);\nexport const readCode = ensureCode;\n" +
-      "export const spoken = (code: string) => code;\nexport const codeFile = () => 'code';\n",
-  );
-  put(
-    'malachite/server/main.ts',
-    `import fs from 'node:fs';
-import http from 'node:http';
-fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
-fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
-http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
-`,
-  );
-  // Simplicial's server writes down what it is told of running code
-  const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
-  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
-  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
-  put(
-    'julix/server/gateway.ts',
-    `import fs from 'node:fs';
-import http from 'node:http';
-${julix === 'old' ? '' : 'export const sharesTheHub = true;'}
-${julix === 'leaves' ? 'export const leaves = true;' : ''}
-export async function mountShared(root: string, grant: unknown) {
-  fs.writeFileSync(${JSON.stringify(join(seen, 'grant'))}, JSON.stringify(grant));
-  const server = http.createServer((q, r) => r.writeHead(401).end()).listen(0, '127.0.0.1');
-  await new Promise(done => server.once('listening', done));
-  return {port: (server.address() as {port: number}).port, scripts: () => [], close: () => server.close()};
-}
-`,
-  );
-  const said = (file: string) => (existsSync(join(seen, file)) ? readFileSync(join(seen, file), 'utf8') : undefined);
-  return {home, root, run: join(dir, 'run'), said, remove};
-}
+import {PeopleStore, type Invitation} from '../src/people.ts';
+import {installed, type Julix, type More} from './installed.ts';
 
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
 async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
@@ -152,7 +63,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     child.kill('SIGKILL');
     await ended;
   };
-  return {out, err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
+  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
 }
 
 /** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
@@ -482,8 +393,152 @@ test('of two shares of a hub started at once, one starts and the other says why 
   assert.deepEqual(said.sort(), ['paperboat share: This hub is shared already. Stop that share first.\n', 'started']);
 });
 
-test('a hub is shared also where the socket cannot be made', async t => {
-  const s = await share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'});
-  assert.match(s.err, /^Your own windows don't join the live editing: /);
+test('a share that can’t make its socket stops and says why: nothing else would keep a second one out', async t => {
+  await assert.rejects(share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'}), /This hub can't be shared: .*socket can't be made.*\/dev\/null/);
+});
+
+test('a hub’s people are written by one share: not by one of a copy of its folder, nor by one that looks elsewhere', async t => {
+  const s = await share(t);
+  const copy = join(dirname(s.root), 'copy');
+  mkdirSync(copy);
+  // the folder itself, by a share that has another runtime folder, as one started without XDG_RUNTIME_DIR
+  for (const [root, run] of [
+    [s.root, join(dirname(s.root), 'other-run')],
+    [copy, s.run],
+  ]) {
+    await refused(t, s.home, root, run);
+  }
   await signIn(s.origin, 'Ada');
+});
+
+async function refused(
+  t: TestContext,
+  home: string,
+  root: string,
+  run: string,
+  why = /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./,
+) {
+  const probe = net.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const {port} = probe.address() as net.AddressInfo;
+  probe.close();
+  const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), root], {
+    env: {...process.env, PAPERBOAT_RUNTIME_DIR: run, PAPERBOAT_HOME: home, PAPERBOAT_SHARE_PORT: String(port)},
+  });
+  t.after(() => second.kill('SIGKILL'));
+  let err = '';
+  second.stderr.on('data', d => (err += d));
+  const [status] = await once(second, 'close', {signal: AbortSignal.timeout(20_000)});
+  assert.equal(status, 1);
+  assert.match(err, why);
+}
+
+test('what is in the way of the hub folder’s socket is named, never waited on', async t => {
+  const apps = installed('new', {});
+  t.after(apps.remove);
+  const file = join(apps.run, 'shares', createHash('sha256').update(realpathSync(apps.root)).digest('hex').slice(0, 16) + '-1.sock');
+  mkdirSync(dirname(file), {recursive: true, mode: 0o700});
+  writeFileSync(file, 'left over');
+  await refused(t, apps.home, apps.root, apps.run, new RegExp(file + ' is in the way: remove it\\.'));
+});
+
+/** A link for the host and one for a guest who may only edit, in the people of the hub before the share reads them. */
+function links() {
+  const codes = {host: '', edit: ''};
+  const before = (home: string) => {
+    const people = PeopleStore.open(home, 'h_test');
+    codes.host = people.hostLink().code;
+    codes.edit = (people.invite({many: false, may: 'edit', days: 1}) as Invitation).code;
+  };
+  return {codes, before};
+}
+async function comeIn(origin: string, code: string, name: string) {
+  const reply = await fetch(origin + '/join', {
+    method: 'POST',
+    headers: {origin, 'content-type': 'application/json'},
+    body: JSON.stringify({code, name}),
+  });
+  assert.equal(reply.status, 200);
+  return reply.headers.get('set-cookie')!.split(';')[0];
+}
+/** What a request to each app is answered with: a stand-in's own status once it is reached, 503 while it is not. */
+const reached = async (origin: string, cookie: string) =>
+  Promise.all(
+    ['malachite', 'simplicial', 'julix', 'articula'].map(async app => {
+      const reply = await fetch(origin + '/h/h_test/' + app + '/', {headers: {cookie}});
+      await reply.body?.cancel();
+      return reply.status;
+    }),
+  );
+const soon = async (done: () => Promise<boolean>) => {
+  for (let i = 0; i < 200 && !(await done()); i++) await delay(50);
+  assert.ok(await done());
+};
+
+test('apps that do not know who may run code are started again without the right, and keep without it for a while', async t => {
+  const {codes, before} = links();
+  const s = await share(t, ['--run-code'], {}, 'leaves', {articula: 401, before});
+  const given = () => [
+    s.said('cells') === 'none' ? false : JSON.parse(s.said('cells')!).execute === 'julia',
+    s.said('engine') === '1',
+    JSON.parse(s.said('grant')!).execute,
+    JSON.parse(s.said('articula')!).grant.execute,
+  ];
+  const up = async (cookie: string) => (await reached(s.origin, cookie)).join() === '403,403,401,200';
+  const mika = await comeIn(s.origin, codes.host, 'Mika');
+  assert.deepEqual(given(), [true, true, true, true]);
+  const first = Number(s.said('malachite.pid'));
+  assert.ok(await up(mika));
+  const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
+  await soon(() => up(jonas));
+  assert.deepEqual(given(), [false, false, false, false]);
+  const second = Number(s.said('malachite.pid'));
+  assert.deepEqual([second !== first, alive(first)], [true, false]);
+  const listed = await (await fetch(s.origin + '/h/h_test/auth/people', {headers: {cookie: mika}})).json();
+  const {id} = (listed as {people: {id: string; name: string}[]}).people.find(p => p.name === 'Jonas')!;
+  const changed = await fetch(s.origin + '/h/h_test/auth/people/' + id, {
+    method: 'PATCH',
+    headers: {cookie: mika, origin: s.origin, 'content-type': 'application/json'},
+    body: '{"may":"run"}',
+  });
+  assert.equal(changed.status, 200);
+  // it comes back ten minutes later (older.test.ts), not at once: nothing is started again now
+  await delay(1500);
+  assert.ok(await up(jonas));
+  assert.deepEqual(given(), [false, false, false, false]);
+  assert.equal(Number(s.said('malachite.pid')), second);
+  // the module in this process is asked again who is there, and hears what they may
+  const told = await (await fetch(s.origin + '/h/h_test/articula/', {headers: {cookie: jonas}})).json();
+  assert.equal((told as {person: {may: string}}).person.may, 'run');
+  // what was started again ends with the share
+  assert.equal(await s.stop(), 0);
+  await soon(async () => !alive(second));
+});
+
+test('an app whose new start ends is started again after a while, and the share goes on', async t => {
+  const {codes, before} = links();
+  const s = await share(t, ['--run-code'], {}, 'leaves', {before});
+  const broken = join(dirname(s.root), 'seen', 'break-engine');
+  const mika = await comeIn(s.origin, codes.host, 'Mika');
+  writeFileSync(broken, '');
+  await comeIn(s.origin, codes.edit, 'Jonas');
+  await soon(async () => /Simplicial did not start again: its server ended\./.test(s.log()));
+  rmSync(broken);
+  // the request waits for the next start
+  const reply = await fetch(s.origin + '/h/h_test/simplicial/', {headers: {cookie: mika}});
+  assert.equal(reply.status, 403);
+  assert.equal(s.said('engine'), 'none');
+  await soon(async () => /Simplicial runs again\./.test(s.log()));
+  assert.equal(s.log().match(/Simplicial did not start again/g)!.length, 1);
+  assert.equal(await s.stop(), 0);
+});
+
+test('without --run-code nothing is started again, whoever comes', async t => {
+  const {codes, before} = links();
+  const s = await share(t, [], {}, 'leaves', {articula: 401, before});
+  const first = s.said('malachite.pid');
+  await comeIn(s.origin, codes.host, 'Mika');
+  const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
+  assert.deepEqual(await reached(s.origin, jonas), [403, 403, 401, 200]);
+  assert.deepEqual([s.said('malachite.pid'), s.said('cells'), s.err], [first, 'none', '']);
 });

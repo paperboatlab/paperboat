@@ -810,10 +810,10 @@ int main(int argc, char** argv) {
   std::thread ticker([&] {
     bool replaced = false;
     while (!g_stop) {
-      std::this_thread::sleep_for(std::chrono::seconds(1));
+      const bool exited = manager.wait_exit(std::chrono::seconds(1));  // an exec runtime's end: its holder waits
       static int n = 0;
       manager.reinterrupt();
-      if (++n % 2 == 0) manager.tick();
+      if (++n % 2 == 0 || exited) manager.tick();
       // replaced by an upgrade: it goes once nothing runs in it and nothing is asked for a moment, whoever is connected
       // (a subscriber follows again); the next client, an app's own connection too, starts the new one
       if (started_as.ok && !replaced && n % 2 == 0 && !(exe_id(exe) == started_as)) {
