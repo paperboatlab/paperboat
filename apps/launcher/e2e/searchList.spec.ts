@@ -128,6 +128,7 @@ test.afterAll(async () => {
     try {
       cli(...args);
     } catch {}
+  execFileSync('chmod', ['-R', 'u+w', home]); // a package's examples are installed read-only
   removeHome(home);
 });
 
@@ -136,6 +137,9 @@ test('with a Paperboat that has no list, the search has what it had, and nothing
   await search('pulse');
   await expect(heading('Not installed')).toHaveCount(0);
   await expect(row('Pulse')).toHaveCount(0);
+  await search('kalman');
+  await expect(page.locator('.search-row')).toHaveCount(0);
+  await shoot('older');
   await search('app open');
   await expect(row('app open').first()).toBeVisible();
   await expect(page.locator('.toast')).toHaveCount(0);
