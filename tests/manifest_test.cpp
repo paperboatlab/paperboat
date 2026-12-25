@@ -937,4 +937,31 @@ TEST_CASE("oci: docker removes a lease's container (its rm has no -t)", "[manife
   CHECK(podman == std::vector<std::string>{"/usr/bin/podman", "rm", "-f", "-t", "1", "pb-left"});
   fs::remove_all(dir);
 }
+
+TEST_CASE("oci: an engine whose run hangs is said with the time it had and the command", "[manifest]") {
+  const fs::path dir = fs::temp_directory_path() / ("pb-run-hangs-" + std::to_string(::getpid()));
+  fs::create_directories(dir);
+  const fs::path podman = dir / "podman";
+  // a stand-in podman: its run says nothing and does not end
+  std::ofstream(podman) << "#!/bin/sh\nif [ \"$1\" = run ]; then exec sleep 30; fi\nexit 0\n";
+  fs::permissions(podman, fs::perms::owner_all);
+  const Manifest m = load_manifest(fs::path(PAPERBOAT_SOURCE_RUNTIMES) / "julia" / "runtime.toml");
+  LaunchSpec spec;
+  spec.manifest = &m;
+  spec.mode = "exec";
+  spec.command = {"julia", "-e", "println(1 + 1)"};
+  spec.name = "pb-hangs";
+  const auto b = make_oci_backend("podman", podman.string(), false, false, std::chrono::seconds(1));
+  std::string said;
+  try {
+    b->start(spec);
+  } catch (const std::exception& e) {
+    said = e.what();
+  }
+  INFO(said);
+  CHECK(said.starts_with("podman could not start " + m.id() + ": no answer in 1 second to `" + podman.string() +
+                         " run -d --init --name pb-hangs "));
+  CHECK(said.ends_with(" julia -e 'println(1 + 1)'`"));
+  fs::remove_all(dir);
+}
 #endif

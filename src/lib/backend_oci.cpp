@@ -2,6 +2,7 @@
 // apart from user mapping (podman --userns=keep-id, docker --user) and GPU syntax.
 
 #include "paperboat/backend.hpp"
+#include "paperboat/network.hpp"
 #include "text_util.hpp"
 
 #include <algorithm>
@@ -31,6 +32,24 @@ constexpr const char* kFolderCheck =
     "while [ \"$1\" != -- ]; do [ -e \"$1\" ] || [ -L \"$1\" ] || exit 86; shift; done; shift; : > /tmp/.paperboat-checked; exec \"$@\"";
 
 using text::trim;
+
+// A command as a person can read it and run it again: an argument a shell would split or change is quoted.
+std::string written(const std::vector<std::string>& argv) {
+  std::string out;
+  for (const auto& a : argv) {
+    if (!out.empty()) out += ' ';
+    if (!a.empty() && a.find_first_of(" \t\n\"'$;&|<>()*?") == std::string::npos) {
+      out += a;
+      continue;
+    }
+    out += '\'';
+    for (const char ch : a)
+      if (ch == '\'') out += "'\\''";
+      else out += ch;
+    out += '\'';
+  }
+  return out;
+}
 
 std::string last_line(const std::string& text) {
   const std::string t = trim(text);
@@ -124,8 +143,8 @@ std::map<std::string, std::string> labels_of(const json& j) {
 
 class OciBackend final : public Backend {
  public:
-  OciBackend(std::string engine, std::string exe, bool relay, bool machines)
-      : engine_(std::move(engine)), found_(std::move(exe)), relay_(relay), machines_(machines && engine_ == "podman") {}
+  OciBackend(std::string engine, std::string exe, bool relay, bool machines, std::chrono::seconds start_time)
+      : engine_(std::move(engine)), found_(std::move(exe)), relay_(relay), machines_(machines && engine_ == "podman"), start_time_(start_time) {}
 
   std::string name() const override { return engine_; }
 
@@ -237,11 +256,14 @@ class OciBackend final : public Backend {
     if (spec.mode == "exec" && spec.command.empty()) throw std::runtime_error("exec mode needs a command");
     if (spec.mode != "exec" && !spec.manifest->entry.contains(spec.mode))
       throw std::runtime_error(spec.manifest->id() + " has no " + spec.mode + " entry");
-    const auto r = ProcessRunner::run_sync(command(spec), {}, {}, std::chrono::seconds(120));
+    const auto run = command(spec);
+    const auto r = ProcessRunner::run_sync(run, {}, {}, start_time_);
     if (!r.ok()) {
       ProcessRunner::run_sync({exe(), "rm", "-f", spec.name}, {}, {}, kQuick);  // a created-but-failed container
+      // one that hangs has said nothing that tells why
       throw std::runtime_error(engine_ + " could not start " + spec.manifest->id() + ": " +
-                               last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text));
+                               (r.timed_out ? "no answer in " + network::time_words(start_time_) + " to `" + written(run) + "`"
+                                            : last_line(r.stderr_text.empty() ? r.stdout_text : r.stderr_text)));
     }
     Instance i;
     i.backend = engine_;
@@ -498,6 +520,7 @@ class OciBackend final : public Backend {
   mutable std::mutex found_mutex_;
   bool relay_ = false;
   bool machines_ = false;
+  std::chrono::seconds start_time_;
   bool selinux_ = false;
   bool rootless_ = false;
 };
@@ -596,8 +619,9 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   return a;
 }
 
-std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe, bool relay, bool machines) {
-  return std::make_unique<OciBackend>(engine, exe, relay, machines);
+std::unique_ptr<Backend> make_oci_backend(const std::string& engine, const std::string& exe, bool relay, bool machines,
+                                          std::chrono::seconds start_time) {
+  return std::make_unique<OciBackend>(engine, exe, relay, machines, start_time);
 }
 
 bool vm_host() {
