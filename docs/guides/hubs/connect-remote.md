@@ -45,6 +45,7 @@ Everything that would change the other computer is off in the Launcher: installi
 | --- | --- |
 | **Sign in…** appears on the hub | The sign-in is over after a week, or the code has changed. Press it and type the code again |
 | The hub doesn't answer | The other person has stopped sharing, or the tunnel is closed. Then press **Try again** |
+| *The server could not read what it has* | The other computer couldn't list its packages or stations. Go to another page and back, and the Launcher asks again. If the message stays, tell the person who shares the hub |
 | *Julix isn't shared on this hub* | The app isn't installed there, or its version can't share |
 
 ## See also

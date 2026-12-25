@@ -1,6 +1,6 @@
 # Commands for hubs
 
-Make, find, move and share hubs, and go back in their history. A hub is named by its name in quotes, such as `"Furuta Lab"`, by its folder, or by its `id`.
+Make, find, move and share hubs, and go back in their history. A hub is named by its name in quotes, such as `"Furuta Lab"`, by its folder, or by its `id`. If two hubs have the same name, use the folder.
 
 ## hub list
 
@@ -62,6 +62,8 @@ holds       1 notes · 2 runs · 4 models · 10 files · 1.1 MiB
 made        2026-12-23 by Mei · hub format 3
 trust       yours: its own packages install when it opens
 ```
+
+For a hub that you have from somebody else, the line **trust** ends with the command that trusts it.
 
 `--limit` says how many of the latest changes to list.
 
@@ -148,7 +150,15 @@ $ paperboat hub move "Tank course" ~/teaching/tank-course
 moved Tank course: ~/Documents/paperboat/Tank study → ~/teaching/tank-course
 ```
 
-Close the hub in the apps first. The lists of recent folders follow the move. So does your trust in the hub, unless you moved the folder yourself: then its own packages ask once more before they install.
+Close the hub in the apps first. The lists of recent folders follow the move, and so does your trust in the hub.
+
+If you moved the folder yourself, `hub list` shows the hub by the name of its old folder. Use that name. Its own packages then ask before they install, until you trust the hub again:
+
+```text
+$ paperboat hub move tank-course ~/lectures/tank-course
+tank-course is at ~/lectures/tank-course now
+It isn't trusted in its new folder yet · paperboat hub trust h_… trusts it
+```
 
 ## hub remove
 
@@ -174,7 +184,14 @@ paperboat hub trust <hub>
 paperboat hub untrust <hub>
 ```
 
-Malachite brings both commands. In its window the same is the switch **Trust this hub**: [Manage a hub's packages](pb:malachite/guides/organise/manage-hub-packages).
+```text
+$ paperboat hub trust "Tank course"
+trusted Tank course (~/copied/tank-course): its own packages install when it opens, …
+$ paperboat hub untrust "Tank course"
+Tank course (~/copied/tank-course) isn't trusted now: its own packages ask before …
+```
+
+In Malachite's window the same is the switch **Trust this hub**: [Manage a hub's packages](pb:malachite/guides/organise/manage-hub-packages).
 
 ## hub site
 

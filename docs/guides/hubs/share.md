@@ -41,6 +41,10 @@ Every guest needs two things: the address after *Shared hub* and the developer c
 
 A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week.
 
+## Take part yourself
+
+To work together with your guests, open the address in your own browser too, with the code and your name. The app windows that you use otherwise show the same files, but the one of Simplicial isn't part of the shared session: you don't see the others in it, and it can't save a flow that they have changed.
+
 ## What guests can do
 
 | Guests can | Guests can't |
@@ -48,6 +52,8 @@ A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher 
 | Open, make, change and delete the files of this hub | See your other hubs and folders |
 | Check models and run flows | Run scripts, cells and simulations, unless you allow it |
 | Bring back an older version of a note | Install packages or change the hub's settings |
+
+A flow on a [station](pb:simplicial/concepts/flows-and-stations) of your own runs for guests if the station is written in C++ or exported from Articula, and is in the hub as a `.pst` file. Guests can't start one that is written in Python or Julia.
 
 The [[guides/hubs/history|history]] names the guest beside each version they made, so you see who wrote what and can go back.
 

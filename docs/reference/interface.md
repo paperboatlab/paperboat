@@ -24,7 +24,7 @@ On a Mac, press {kbd}`⌘` where this page says {kbd}`Ctrl`, and {kbd}`Option` f
 | **Panels** | Shows and hides the panels of the app |
 | **Window keys** | Minimise, maximise and close. A browser tab has none |
 
-In a shared hub, the bar also has a disc for each person who is in it.
+In a shared hub, the bar also has a disc for each person who is in it. A click lists them with the file that each has open, and says since when somebody is disconnected.
 
 An empty part of the bar moves the window when you drag it, and a double-click there maximises it.
 
