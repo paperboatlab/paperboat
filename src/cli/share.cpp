@@ -50,14 +50,6 @@ void find_runtime_dir() {
   if (::lstat(dir.c_str(), &found) == 0 && S_ISDIR(found.st_mode) && found.st_uid == ::getuid()) ::setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
 }
 
-// What the service and what it starts need to know of this Paperboat.
-void set_environment() {
-  find_runtime_dir();
-  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
-  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-  ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
-}
-
 // ── the socket (control.ts) ──
 
 httplib::Client over_socket() {
@@ -234,6 +226,13 @@ std::string listed(const std::vector<std::string>& names) {
 }
 
 }  // namespace
+
+void set_environment() {
+  find_runtime_dir();
+  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
+  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
+  ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
+}
 
 void serve(const fs::path& script) {
   set_environment();

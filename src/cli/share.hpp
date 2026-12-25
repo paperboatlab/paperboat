@@ -9,6 +9,9 @@
 
 namespace paperboat::share {
 
+/** What the share server and what it starts need to know of this Paperboat, and where to look for each other. */
+void set_environment();
+
 /** Becomes the service: Node on the share server's `script`. Returns only when it can't run. */
 void serve(const std::filesystem::path& script);
 
