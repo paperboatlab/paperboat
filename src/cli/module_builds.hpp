@@ -25,7 +25,8 @@ std::string key(const std::string& image, const nlohmann::json& command, const n
 bool take(const fs::path& root, const std::string& key, const fs::path& work);
 
 // Keeps what a build left in `work`: its module, its record and the web parts of `toolkits` (files only, never a link
-// the build made). A cache that can't be written stays as it was.
+// the build made). Then the builds over the limit go (module_cache::over_limit). A cache that can't be written stays as
+// it was.
 void keep(const fs::path& root, const std::string& key, const fs::path& work, const std::vector<std::string>& toolkits) noexcept;
 
 struct Removed {

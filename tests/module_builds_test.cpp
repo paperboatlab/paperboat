@@ -80,3 +80,30 @@ TEST_CASE("module builds: kept without links, taken while whole, pruned once unu
   write(root / "k" / "station.wasm", "modul");  // cut short
   CHECK_FALSE(module_builds::take(root, "k", dir.path / "cut"));
 }
+
+TEST_CASE("module builds: a new one keeps the 20 used last, and drops what wasn't used for 30 days") {
+  const Folder dir;
+  const fs::path root = dir.path / "builds", work = dir.path / "work";
+  write(work / "station.wasm", "module");
+  write(work / "station.wasm.json", "{}\n");
+  using std::chrono::hours;
+  const auto used = [&](const std::string& key, hours ago) {
+    fs::last_write_time(root / key / "station.wasm", fs::file_time_type::clock::now() - ago);
+  };
+  const auto kept = [&] { return std::distance(fs::directory_iterator(root), fs::directory_iterator()); };
+  for (int i = 0; i < 20; ++i) {
+    module_builds::keep(root, "k" + std::to_string(i), work, {});
+    used("k" + std::to_string(i), hours(i + 1));
+  }
+  CHECK(kept() == 20);
+  module_builds::keep(root, "new", work, {});
+  CHECK(kept() == 20);
+  CHECK_FALSE(fs::exists(root / "k19"));  // the one used longest ago
+  CHECK(fs::exists(root / "k18"));
+  used("k0", hours(24 * 31));
+  used("k1", hours(24 * 31));
+  module_builds::keep(root, "newer", work, {});
+  CHECK(kept() == 19);
+  CHECK_FALSE(fs::exists(root / "k0"));
+  CHECK_FALSE(fs::exists(root / "k1"));
+}

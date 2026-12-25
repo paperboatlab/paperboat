@@ -1,5 +1,6 @@
 #include "module_builds.hpp"
 
+#include "paperboat/module_cache.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/sha256.hpp"
 
@@ -93,7 +94,19 @@ void keep(const fs::path& root, const std::string& key, const fs::path& work, co
     if (!sha) return;
     fs::remove_all(root / key, ec);
     fs::rename(next, root / key, ec);  // whole or not at all
-    if (ec) fs::remove_all(next, ec);
+    if (ec) {
+      fs::remove_all(next, ec);
+      return;
+    }
+    // A new one is kept, so the old ones go
+    std::vector<module_cache::Entry> all;
+    for (const auto& name : folders_in(root)) {
+      if (name.starts_with(".")) continue;
+      const auto used = fs::last_write_time(root / name / "station.wasm", ec);
+      if (!ec) all.push_back({"", used, root / name});
+    }
+    for (const auto& p : module_cache::over_limit(std::move(all)))
+      if (p != root / key) fs::remove_all(p, ec);
   } catch (const std::exception&) {
   }
 }
