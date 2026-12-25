@@ -634,6 +634,21 @@
       "title": "--open takes anywhere or tailscale, not {open}"
     },
     {
+      "id": "paperboat.msg.share-name",
+      "kind": "message",
+      "title": "\"{name}\" can't be a hub's name"
+    },
+    {
+      "id": "paperboat.msg.share-say-name",
+      "kind": "message",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+    },
+    {
+      "id": "paperboat.msg.share-say-open",
+      "kind": "message",
+      "title": "say who may reach the hub: --open anywhere|tailscale"
+    },
+    {
       "id": "paperboat.msg.share-not-a-hub",
       "kind": "message",
       "title": "{folder} is not a hub"

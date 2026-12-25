@@ -1,6 +1,7 @@
 #include "share.hpp"
 
 #include "hub.hpp"
+#include "share_ask.hpp"
 #include "said.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
@@ -8,6 +9,9 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -19,6 +23,7 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -267,142 +272,236 @@ class Here {
 
 std::string listed(const std::vector<std::string>& names) {
   std::string out;
-  for (std::size_t i = 0; i < names.size(); ++i) out += (i == 0 ? "" : i + 1 == names.size() ? " and "
-                                                                                             : ", ") +
-                                                        names[i];
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    if (i) out += i + 1 == names.size() ? " and " : ", ";
+    out += names[i];
+  }
   return out;
 }
 
-}  // namespace
+// ── the hubs ──
 
-void set_environment() {
-  find_runtime_dir();
-  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
-  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-  ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
+/** The hubs that are shared: what the service says of them. Without one, what the list names, where this computer has the
+ *  service that would serve it. */
+std::vector<json> shared_hubs() {
+  if (const auto said = status()) return (*said)["hubs"].get<std::vector<json>>();
+  const auto list = systemd_here() == Systemd::ready ? read_list() : std::nullopt;
+  if (!list) return {};
+  std::vector<json> hubs;
+  for (const auto& row : (*list)["hubs"])
+    if (!folder_in(row).empty()) hubs.push_back(row);
+  return hubs;
 }
 
-void serve(const fs::path& script) {
-  set_environment();
-  ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
-}
+fs::path usual_folder(const std::string& name) { return fs::path(variable("HOME")) / "Hubs" / name; }
 
-int share(const fs::path& script, const Asked& asked) {
-  if (asked.open != "anywhere" && asked.open != "tailscale") throw said::error("paperboat.msg.share-open", {{"open", asked.open}});
+bool is_hub(const fs::path& folder) {
   std::error_code ec;
-  if (!fs::is_directory(asked.folder, ec)) throw said::error("paperboat.msg.not-a-folder", {{"path", asked.folder.string()}});
-  const fs::path folder = fs::canonical(asked.folder);
-  // before anything is switched on for it
-  if (!hub::hub_text(folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", folder.string()}});
-  set_environment();
+  return fs::is_directory(folder, ec) && hub::hub_text(folder).has_value();
+}
 
-  Switching switching;
-  const Noted noted;
-  auto said = status();
-  const Systemd systemd = systemd_here();
-  // a service of a terminal is left as it is: the unit beside it could not start
-  const bool unit = systemd == Systemd::ready && (!said || said->value("service", "") == "systemd");
+/** A hub that exists already is taken, not made again: ~/Hubs/<name>, else one on your list with that name, else it is
+ *  made at ~/Hubs/<name>. */
+fs::path folder_of(const std::string& name, const std::vector<hub::Listed>& listed) {
+  const fs::path usual = usual_folder(name);
+  std::error_code ec;
+  if (fs::exists(usual / ".paperboat", ec)) return usual;
+  for (const auto& h : listed)
+    if (h.name == name && fs::is_directory(h.path, ec)) return h.path;
+  return usual;
+}
+
+std::string with_tilde(const fs::path& path) {
+  const std::string home = variable("HOME"), text = path.string();
+  return !home.empty() && text.starts_with(home + "/") ? "~" + text.substr(home.size()) : text;
+}
+
+// ── what is run for it ──
+
+/** `args` with what they print kept, in this terminal's process group: Ctrl C reaches them as it reaches this. */
+std::pair<bool, std::string> quietly(const std::vector<std::string>& args) {
+  std::vector<char*> argv;
+  for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+  argv.push_back(nullptr);
+  int out[2];
+  if (::pipe(out) != 0) return {false, "it couldn't be run"};
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::dup2(out[1], 1);
+    ::dup2(out[1], 2);
+    ::close(out[0]);
+    ::close(out[1]);
+    ::execv(argv[0], argv.data());
+    ::_exit(127);
+  }
+  ::close(out[1]);
+  std::string text;
+  std::array<char, 4096> buffer{};
+  for (;;) {
+    const auto n = ::read(out[0], buffer.data(), buffer.size());
+    if (n > 0) text.append(buffer.data(), static_cast<std::size_t>(n));
+    else if (n == 0 || errno != EINTR) break;
+  }
+  ::close(out[0]);
+  int status = -1;
+  while (child > 0 && ::waitpid(child, &status, 0) < 0 && errno == EINTR) {
+  }
+  return {child > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0, text};
+}
+
+std::string self() { return (paths::exe_dir() / "paperboat").string(); }
+
+// what a shared hub is served with: the first two are needed, the others are shared where they are
+struct App {
+  const char *name, *label;
+  bool needed;
+};
+constexpr std::array<App, 4> kApps{{{"malachite", "Malachite", true}, {"julix", "Julix", false}, {"simplicial", "Simplicial", true}, {"articula", "Articula", false}}};
+
+/** Installs the apps that are missing, and says which. */
+void install_apps(bool shown, bool turning) {
+  std::vector<std::string> installed;
+  for (const App& app : kApps) {
+    std::error_code ec;
+    if (fs::exists(paths::home() / "apps" / (std::string(app.name) + ".toml"), ec)) continue;
+    std::pair<bool, std::string> made;
+    {
+      const Turning turn(std::string("Installing ") + app.label, turning);
+      made = quietly({self(), "app", "install", app.name});
+    }
+    if (g_signal) return;
+    if (made.first) installed.push_back(app.label);
+    else if (app.needed) throw std::runtime_error(std::string(app.label) + " couldn't be installed:\n" + made.second);
+    else std::cerr << app.label << " couldn't be installed, so the hub is shared without it:\n"
+                   << made.second;
+  }
+  if (shown && !installed.empty()) std::cout << "✓ " << listed(installed) << std::endl;
+}
+
+/** What was not there before `hub new`. */
+struct Before {
+  bool parent, folder, data;
+};
+
+/** A hub that this run made for itself, taken away again: its .paperboat, and the folders that came with it. */
+void unmake(const fs::path& folder, const Before& before) {
+  std::optional<hub::Listed> made;
+  try {
+    made = hub::listed_hub(folder.string(), false);  // one just made brought no packages
+  } catch (const hub::HubError&) {  // it never reached your list
+  }
+  try {
+    if (made) hub::forget_listed(*made);
+  } catch (const hub::HubError& e) {
+    std::cerr << "paperboat: " << folder.string() << " stays on your list of hubs: " << e.what() << "\n";
+  }
+  std::error_code ec;
+  if (before.data) fs::remove_all(folder / ".paperboat", ec);
+  if (before.folder) fs::remove(folder, ec);  // only when empty
+  if (before.parent) fs::remove(folder.parent_path(), ec);
+}
+
+// ── the service of a share ──
+
+/** The service that serves: the user's unit, else one of this terminal (`here`), else the one that answers already. */
+struct Service {
+  Systemd systemd = Systemd::none;
+  bool unit = false, lingers = true, switched_linger = false;
   std::optional<Here> here;
-  bool lingers = true, switched_linger = false;
-  // ends the service this share uses: the terminal's own, or the unit, with the lingering this command switched on
-  const auto end_service = [&] {
+  std::optional<json> said;  // what it says of itself, once it does
+  bool ended = false;
+
+  /** Switched on or started, and waited for. With nothing said afterwards, a signal came or `here` said why. */
+  void start(const fs::path& script) {
+    said = status();
+    systemd = systemd_here();
+    // a service of a terminal is left as it is: the unit beside it could not start
+    unit = systemd == Systemd::ready && (!said || said->value("service", "") == "systemd");
+    if (unit) {
+      write_drop_in();
+      systemctl({"daemon-reload"});
+      if (!systemctl({"enable", kUnit})) throw said::error("paperboat.msg.share-not-started", {{"why", "systemctl --user enable failed"}});
+      // started, or started again where an upgrade left the one before running
+      if (!g_signal && (!said || said->value("paperboat", "") != PAPERBOAT_VERSION)) {
+        if (!systemctl({"restart", kUnit})) {
+          give_up();
+          throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
+        }
+        said = await_service([] { return systemctl({"is-failed", "--quiet", kUnit}).has_value() == false; });
+      }
+      if (said && !g_signal) {
+        const bool was_off = lingering_off();
+        lingers = linger();
+        switched_linger = was_off && lingers;
+      }
+    } else if (!said) {
+      here.emplace(script);
+      said = await_service([&] { return here->running(); });
+    }
+    if (!said && !here && !g_signal) {
+      give_up();
+      throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
+    }
+  }
+
+  /** Ends the service this share uses: the terminal's own, or the unit, with the lingering this command switched on. */
+  void end() {
+    if (std::exchange(ended, true)) return;
     if (here) here->end();
     else if (unit) {
       systemctl({"disable", "--now", kUnit});
       if (switched_linger) loginctl("disable-linger");
     }
-  };
-  // nothing comes of this share: what it switched on goes again, unless the service has other hubs
-  const auto give_up = [&] {
-    if (here || serves_nothing()) end_service();
-  };
-  if (unit) {
-    write_drop_in();
-    systemctl({"daemon-reload"});
-    if (!systemctl({"enable", kUnit})) throw said::error("paperboat.msg.share-not-started", {{"why", "systemctl --user enable failed"}});
-    // started, or started again where an upgrade left the one before running
-    if (!g_signal && (!said || said->value("paperboat", "") != PAPERBOAT_VERSION)) {
-      if (!systemctl({"restart", kUnit})) {
-        give_up();
-        throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
-      }
-      said = await_service([] { return systemctl({"is-failed", "--quiet", kUnit}).has_value() == false; });
-    }
-    if (said && !g_signal) {
-      const bool was_off = lingering_off();
-      lingers = linger();
-      switched_linger = was_off && lingers;
-    }
-  } else if (!said) {
-    here.emplace(script);
-    said = await_service([&] { return here->running(); });
-  }
-  if (g_signal) return give_up(), 128 + g_signal;
-  if (!said) {
-    if (here) {
-      const int code = here->wait();
-      return code ? code : 1;  // it said why
-    }
-    give_up();
-    throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
   }
 
-  // what there was before this share: an interrupted one leaves that, and takes back the rest
-  const bool nothing_served = serves_nothing();
-  bool shared_before = false;
-  if (const auto now = status())
-    for (const auto& row : (*now)["hubs"]) shared_before = shared_before || folder_in(row) == folder.string();
-  json request = {{"folder", folder.string()}, {"open", asked.open}};
-  // where the apps that are started for it look for programs: a service that runs keeps its own otherwise
-  if (const std::string path = variable("PATH"); !path.empty()) request["path"] = path;
-  auto asking = std::async(std::launch::async, [body = request.dump(-1, ' ', false, json::error_handler_t::replace)] {
-    return over_socket().Post("/hubs", body, "application/json");
-  });
-  bool ended = false;
-  while (asking.wait_for(100ms) != std::future_status::ready)
-    // with nothing else to serve, the service is ended while it still starts the hub
-    if (g_signal && nothing_served && !ended) {
-      end_service();
-      ended = true;
-    }
-  const auto reply = asking.get();
-  if (g_signal) {
-    if (!ended) {
-      // served before this was noticed: a hub that was not shared before is let go again
-      if (!shared_before && reply && reply->status == 200) over_socket().Delete("/hubs/" + json::parse(reply->body).value("id", ""));
-      give_up();
-    }
-    return 128 + g_signal;
+  /** Nothing comes of this share: what it switched on goes again, unless the service has other hubs. */
+  void give_up() {
+    if (here || serves_nothing()) end();
   }
-  if (!reply || reply->status != 200) {
-    give_up();
-    refused(reply);
+
+  /** The service says itself that it is the one the computer starts. */
+  bool computers() const { return said && said->value("service", "") == "systemd"; }
+
+  /** The exit code of the command, once everything is said: a service of this terminal is waited for. */
+  int stay() { return here ? here->wait() : 0; }
+
+  /** How long it runs, after "<name> is running". */
+  std::string how_long() const {
+    if (computers()) return ", and starts again with this computer.";
+    if (here)
+      return std::string(" while this terminal stays open (Ctrl C ends it): ") +
+             (systemd == Systemd::none ? "this computer has no systemd for your user." : "Paperboat's service isn't installed here.");
+    return " while the terminal that started sharing stays open.";
   }
-  switching.release();  // it is served: the next command may go ahead
-  const json made = json::parse(reply->body);
-  const std::string name = made.at("name"), url = made.at("address").get<std::string>() + "/h/" + made.at("id").get<std::string>() + "/";
-  const bool computers = said->value("service", "") == "systemd";  // the service says itself how it runs
-  if (asked.json) {
-    std::cout << json{{"id", made["id"]}, {"name", name}, {"url", url}, {"service", computers ? "systemd" : "terminal"}, {"codeFile", made.value("codeFile", "")}}.dump(2) << std::endl;
-  } else {
-    if (computers) std::cout << "✓ " << name << " is running, and starts again with this computer.\n";
-    else if (here)
-      std::cout << "✓ " << name << " is running while this terminal stays open (Ctrl C ends it): "
-                << (systemd == Systemd::none ? "this computer has no systemd for your user." : "Paperboat's service isn't installed here.") << "\n";
-    else std::cout << "✓ " << name << " is running while the terminal that started sharing stays open.\n";
+
+  void say_lingering() const {
     if (!lingers)
       std::cout << "It runs while you are signed in here: an administrator keeps it running with loginctl enable-linger "
                 << ::getpwuid(::getuid())->pw_name << ".\n";
-    std::cout << "\n  " << url << "\n  Developer code "
-              << (::isatty(1) ? made.value("code", "") : "in " + made.value("codeFile", "")) << std::endl;
   }
-  return here ? here->wait() : 0;
+};
+
+json host_link(const std::string& id) {
+  const auto reply = over_socket().Post("/hubs/" + id + "/host-link", "", "application/json");
+  if (!reply || reply->status != 200) refused(reply);
+  return json::parse(reply->body);
 }
 
-int stop(const std::string& folder, bool json_out) {
-  const std::optional<fs::path> wanted = folder.empty() ? std::nullopt : std::optional(fs::weakly_canonical(fs::absolute(folder)));
-  set_environment();
-  const Switching switching;
+json row_of(const std::string& id, const std::string& name, const std::string& address, const json& link, const Service& service) {
+  return {{"id", id}, {"name", name}, {"url", address + "/h/" + id + "/"}, {"link", link.at("link")}, {"until", link.at("until")}, {"people", link.at("people")}, {"service", service.computers() ? "systemd" : "terminal"}};
+}
+
+std::string running_with(const std::string& name, int people) {
+  return "✓ " + name + " is running. " +
+         (people == 0 ? "Nobody has joined yet." : people == 1 ? "1 person has joined."
+                                                               : std::to_string(people) + " people have joined.");
+}
+
+// an address of this computer alone: nothing else reaches it
+bool only_here(const std::string& address) { return address.starts_with("http://127.0.0.1:"); }
+
+/** Takes the hub in `wanted`, or every hub, out of what is shared: their names. With none left the service is off. */
+std::vector<std::string> unshare(const std::optional<fs::path>& wanted) {
   const Systemd systemd = systemd_here();
   const auto said = status();
   // a unit that is on and says nothing: its list isn't changed behind it
@@ -453,9 +552,192 @@ int stop(const std::string& folder, bool json_out) {
       }
     }
   }
-  if (wanted && names.empty()) throw said::error("paperboat.msg.share-not-shared", {{"folder", wanted->string()}});
   // nothing to serve: the computer no longer starts it
-  if (!left && systemd == Systemd::ready) systemctl({"disable", "--now", kUnit});
+  if (!left && systemd == Systemd::ready && !(wanted && names.empty())) systemctl({"disable", "--now", kUnit});
+  return names;
+}
+
+bool names_folder(const json& rows, const fs::path& folder) {
+  return std::ranges::any_of(rows, [&](const json& row) { return fs::path(folder_in(row)) == folder; });
+}
+
+/** `paperboat share` typed again: who is in each hub, and a new host link. */
+int again(const fs::path& script, bool json_out) {
+  Switching switching;
+  const Noted noted;
+  Service service;
+  service.start(script);
+  if (g_signal) return service.give_up(), 128 + g_signal;
+  if (!service.said) {
+    const int code = service.stay();
+    return code ? code : 1;  // it said why
+  }
+  // a service that has just started serves its hubs one after the other
+  std::vector<json> hubs = (*service.said)["hubs"].get<std::vector<json>>();
+  {
+    const auto starting = [](const json& hub) { return !hub.value("running", false) && !hub.contains("error"); };
+    const Turning turn("Starting", !json_out && ::isatty(0) && ::isatty(1) && std::ranges::any_of(hubs, starting));
+    for (const auto end = std::chrono::steady_clock::now() + 2min;
+         !g_signal && std::ranges::any_of(hubs, starting) && std::chrono::steady_clock::now() < end; std::this_thread::sleep_for(200ms)) {
+      const auto said = status();
+      if (!said) break;
+      hubs = (*said)["hubs"].get<std::vector<json>>();
+    }
+  }
+  if (g_signal) return 128 + g_signal;
+  json rows = json::array();
+  bool first = true;
+  for (const auto& hub : hubs) {
+    const std::string name = hub.value("name", ""), address = hub.value("address", "");
+    if (!hub.value("running", false)) {
+      if (json_out) rows.push_back({{"id", hub.value("id", "")}, {"name", name}, {"error", hub.value("error", "it is starting")}});
+      else std::cout << name << " isn't shared yet: " << hub.value("error", "it is starting.") << std::endl;
+      continue;
+    }
+    const json link = host_link(hub.at("id"));
+    if (json_out) {
+      rows.push_back(row_of(hub.at("id"), name, address, link, service));
+      continue;
+    }
+    if (!std::exchange(first, false)) std::cout << "\n";
+    std::cout << running_with(name, link.value("people", 0)) << "\n"
+              << (only_here(address) ? "A new link. It works once and makes you the host, in a browser on this computer."
+                                     : "A link for another computer of yours. It works once and makes you the host there.")
+              << "\n\n  " << link.value("link", "") << std::endl;
+  }
+  if (json_out) std::cout << rows.dump(2) << std::endl;
+  else service.say_lingering();
+  switching.release();
+  return service.stay();
+}
+
+}  // namespace
+
+void set_environment() {
+  find_runtime_dir();
+  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
+  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
+  ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
+}
+
+void serve(const fs::path& script) {
+  set_environment();
+  ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
+}
+
+int share(const fs::path& script, const Asked& asked) {
+  if (asked.open && *asked.open != "anywhere" && *asked.open != "tailscale") throw said::error("paperboat.msg.share-open", {{"open", *asked.open}});
+  std::error_code ec;
+  if (asked.folder && !fs::is_directory(*asked.folder, ec)) throw said::error("paperboat.msg.not-a-folder", {{"path", asked.folder->string()}});
+  if (asked.name && !hub::valid_hub_name(*asked.name)) throw said::error("paperboat.msg.share-name", {{"name", *asked.name}});
+  // before anything is installed or switched on for it
+  if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
+  set_environment();
+  if (!asked.folder && !asked.name && !asked.open && !shared_hubs().empty()) return again(script, asked.json);
+
+  // what --name and --open don't say is asked, on a terminal (`share <hub folder>` comes here with --open: main.cpp)
+  const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
+  std::optional<std::string> name = asked.name, open = asked.open;
+  std::vector<hub::Listed> listed_here;
+  if (!asked.folder) listed_here = hub::listed_hubs();
+  if (!asked.folder && (!name || !open)) {
+    if (!terminal) throw said::error(name ? "paperboat.msg.share-say-open" : "paperboat.msg.share-say-name", {});
+    const auto answers = ask({.name = name, .open = open, .proposed = listed_here.size() == 1 ? listed_here.front().name : "", .folder = [&](const std::string& typed) { return with_tilde(folder_of(typed, listed_here)); }});
+    if (!answers) return 130;
+    name = answers->name;
+    open = answers->open;
+  }
+
+  // one share at a time, and from here on a signal takes back what was made and switched on
+  Switching switching;
+  const Noted noted;
+  install_apps(!asked.json, terminal);
+  if (g_signal) return 128 + g_signal;
+
+  fs::path folder = asked.folder ? *asked.folder : folder_of(*name, listed_here);
+  std::optional<Before> made;  // a hub this run made
+  if (!is_hub(folder)) {
+    const Before before{.parent = !fs::exists(folder.parent_path(), ec), .folder = !fs::exists(folder, ec), .data = !fs::exists(folder / ".paperboat", ec)};
+    const auto [ok, why] = quietly({self(), "hub", "new", *name, "--in", folder.string()});
+    if (g_signal) return unmake(folder, before), 128 + g_signal;
+    if (!ok) throw std::runtime_error("the hub couldn't be made:\n" + why);
+    made = before;
+  }
+  folder = fs::canonical(folder);
+  // what there was before this share: a share that comes to nothing leaves that, and takes back the rest
+  const auto before = status();
+  const bool was_served = before && names_folder((*before)["hubs"], folder);
+  const auto list = read_list();
+  const bool kept = was_served || (list && names_folder((*list)["hubs"], folder));
+
+  Service service;
+  bool served = false;  // the service said that it serves it
+  const auto take_back = [&] {
+    try {
+      // where the service was ended under the request, its list may name the hub already
+      if (!kept && (served || service.ended)) unshare(folder);
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: " << e.what() << "\n";
+    }
+    service.give_up();
+    if (made) unmake(folder, *made);
+  };
+  json shared, link;
+  try {
+    const Turning turn("Starting " + (name ? *name : folder.filename().string()), terminal);
+    service.start(script);
+    if (service.said && !g_signal) {
+      json request = {{"folder", folder.string()}, {"open", *open}};
+      // where the apps that are started for it look for programs: a service that runs keeps its own otherwise
+      if (const std::string path = variable("PATH"); !path.empty()) request["path"] = path;
+      const bool nothing_served = serves_nothing();
+      auto asking = std::async(std::launch::async, [body = request.dump(-1, ' ', false, json::error_handler_t::replace)] {
+        return over_socket().Post("/hubs", body, "application/json");
+      });
+      while (asking.wait_for(100ms) != std::future_status::ready)
+        // with nothing else to serve, the service is ended while it still starts the hub
+        if (g_signal && nothing_served) service.end();
+      const auto reply = asking.get();
+      served = reply && reply->status == 200;
+      if (!g_signal) {
+        if (!served) refused(reply);
+        shared = json::parse(reply->body);
+        link = host_link(shared.at("id"));
+      }
+    }
+  } catch (...) {
+    take_back();
+    if (g_signal) return 128 + g_signal;
+    throw;
+  }
+  if (g_signal) return take_back(), 128 + g_signal;
+  if (!service.said) {  // the service of this terminal ended, and said why
+    const int code = service.stay();
+    take_back();
+    return code ? code : 1;
+  }
+  switching.release();  // it is served: the next command may go ahead
+
+  const std::string id = shared.at("id"), said_name = shared.at("name"), address = shared.at("address");
+  if (asked.json) {
+    std::cout << row_of(id, said_name, address, link, service).dump(2) << std::endl;
+  } else {
+    if (was_served) std::cout << running_with(said_name, link.value("people", 0)) << "\n";
+    else std::cout << "✓ " << address << "\n✓ " << said_name << " is running" << service.how_long() << "\n";
+    service.say_lingering();
+    std::cout << (only_here(address) ? "Open this link in a browser on this computer. It works once and makes you the host."
+                                     : "Open this link on your own computer. It works once and makes you the host.")
+              << "\n\n  " << link.value("link", "") << std::endl;
+  }
+  return service.stay();
+}
+
+int stop(const std::string& folder, bool json_out) {
+  const std::optional<fs::path> wanted = folder.empty() ? std::nullopt : std::optional(fs::weakly_canonical(fs::absolute(folder)));
+  set_environment();
+  const Switching switching;
+  const std::vector<std::string> names = unshare(wanted);
+  if (wanted && names.empty()) throw said::error("paperboat.msg.share-not-shared", {{"folder", wanted->string()}});
   if (json_out) std::cout << json{{"stopped", names}}.dump(2) << std::endl;
   else if (names.empty()) std::cout << "Nothing was shared." << std::endl;
   else std::cout << "✓ " << listed(names) << (names.size() == 1 ? " is" : " are") << " no longer shared." << std::endl;
