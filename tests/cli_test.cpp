@@ -10679,7 +10679,8 @@ TEST_CASE("a package that can't be built on this computer is offered with what i
   const fs::path addons = kHome / "apps" / "demo" / "addons.toml";
   std::string kinds = slurp(addons);
   const auto at = kinds.find("kind = \"demo-kit\"");
-  std::ofstream(addons) << kinds << "builds = [\"c++\"]\n" << kinds.replace(at, 17, "kind = \"demo-plain\"");
+  std::ofstream(addons) << kinds << "builds = [\"c++\"]\n"
+                        << kinds.replace(at, 17, "kind = \"demo-plain\"");
   const fs::path data = kHome / "offer-builds-data", index = index_folder("offers-builds");
   fs::create_directories(data);
   std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-builds\"\nsource = \"" << index.generic_string() << "\"\n";
