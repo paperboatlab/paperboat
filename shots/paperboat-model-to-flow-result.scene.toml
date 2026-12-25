@@ -17,7 +17,7 @@ sleep = 8
 press = "Control+r"
 
 [[step]]
-sleep = 90
+sleep = 60
 
 [[step]]
 click = { text = "Commander", nth = 1 }
@@ -25,14 +25,6 @@ click = { text = "Commander", nth = 1 }
 [[step]]
 sleep = 3
 
-[[step]]
-press = "Alt+1"
-
-[[step]]
-sleep = 2
-
-[[step]]
-sleep = 3
-
+# Commander has no key that hides the Station panel in 0.16.1
 [[step]]
 eval = "document.activeElement.blur()"
