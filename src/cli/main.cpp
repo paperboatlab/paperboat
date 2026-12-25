@@ -7251,11 +7251,12 @@ int package_pack(Args& a) {
     tar.insert(tar.end(), {"--owner=0", "--group=0", "--numeric-owner"});
   // ._*: the same attributes as files, where a Mac wrote them on a drive that holds none
   tar.insert(tar.end(), {"--exclude=.git", "--exclude=*.pbpkg", "--exclude=._*"});
-  // .<name>.writing: a file while it is written, or what a crash left of it. Each by its path: a tar's * matches a / too,
-  // so .*.writing would leave out ./runs/mine.writing as well
+  // what a container is written in, or what a crash left of it (src/pbr/writer.cpp): .<name>.writing, .<name>.zipping and,
+  // for one saved again, .<name>.rewriting-<id>. Each by its path: a tar's * matches a / too, so .*.writing would leave
+  // out ./runs/mine.writing as well
+  static const std::regex kHalfWritten(R"(\.[^/]+\.(writing|zipping|rewriting-[0-9a-f]{8}))");
   for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    const std::string name = it->path().filename().string();
-    if (!name.starts_with('.') || !name.ends_with(".writing") || name.size() <= std::string_view("..writing").size()) continue;
+    if (!std::regex_match(it->path().filename().string(), kHalfWritten)) continue;
     std::string member;  // as tar reads a pattern
     for (const char ch : it->path().lexically_relative(dir).generic_string()) {
       if (std::string_view("*?[]\\").find(ch) != std::string_view::npos) member += '\\';
