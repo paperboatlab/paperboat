@@ -284,7 +284,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
 Response Changes::subset(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
                          const std::string& version, Writes& writes, const Spools& spools) {
   const ojson body = json_body(r, limits);
-  only(body, {"app", "app_version", "note", "source", "to", "signals", "range", "parameters", "saved"}, "subset");
+  only(body, {"app", "app_version", "note", "source", "to", "signals", "range", "parameters", "drop_parameters", "saved"}, "subset");
   pbr::ResultsSubset subset;
   subset.change = change_of(body, stamp, version);
   if (subset.change.at.empty()) subset.change.at = pbr::now_utc();  // the file's time and its name's are one
@@ -301,7 +301,6 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
     only(source_of, {"path"}, "source");
   }
   const std::string from = text_of(source_of, spool ? "run" : "path");
-  if (spool && from.find('/') != std::string::npos) invalid("run is a kept run's name");
   const Root& in = spool ? *spool : root;
   subset.from = from;
   if (!body.contains("to") || !body["to"].is_object()) invalid("subset takes to: { path } or { name, dir }");
@@ -321,6 +320,11 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
     if (!body["parameters"].is_boolean()) invalid("parameters is true or false");
     subset.parameters = body["parameters"].get<bool>();
   }
+  if (body.contains("drop_parameters"))
+    for (const auto& kind : list_of(body, "drop_parameters")) {
+      if (!kind.is_string()) invalid("drop_parameters is a list of parameters' kinds");
+      subset.drop_parameters.insert(kind.get<std::string>());
+    }
   subset.saved = text_of(body, "saved");
   if (!subset.saved.empty() && subset.saved != "user" && subset.saved != "auto") invalid("saved is user or auto");
 

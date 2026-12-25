@@ -64,6 +64,7 @@ struct Root {
   bool write = false;
   std::vector<std::string> readonly_paths = {};
   std::string lease = {};  // whose socket it is reached through: a write belongs to it
+  bool kept() const { return id.starts_with("spool:"); }  // an app's kept runs (api.md 2.3)
 };
 
 // A lease's own socket (api.md 1.1): the folders it reaches, `project` and `work`, each with the lease's rights, and

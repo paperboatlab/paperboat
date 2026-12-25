@@ -16,9 +16,10 @@ using Going = std::function<void(const std::string& path)>;
 // among those counted.
 void retain_auto(const Root& root, const std::string& made, const Limits& limits, const Going& going);
 
-// Of the runs in a spool folder, finished or stopped, all but the `keep` newest go: `made` (its name) is one of those
-// kept, and a run `writing` answers true for, by its folder, is neither counted nor touched.
-void retain_runs(const std::filesystem::path& spool, std::size_t keep, const std::string& made,
+// Of the runs in a folder of the spool `dir` (`group`, with its /, or none), finished or stopped, all but the `keep`
+// newest go: `made` (its path) is one of those kept, a run `writing` answers true for, by its folder, is neither counted
+// nor touched, and one that a program holds (api.md 2.3) stays until it is let go.
+void retain_runs(const std::filesystem::path& dir, const std::string& group, std::size_t keep, const std::string& made,
                  const std::function<bool(const std::filesystem::path&)>& writing, const Going& going);
 
 }  // namespace paperboat::pbrd

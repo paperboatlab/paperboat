@@ -256,6 +256,13 @@ TEST_CASE("pbr relay: another folder is another root, and an example's is not wr
     for (const auto& a : service.asked())
       if (a.method == "POST") registered = json::parse(a.body);
     CHECK(registered == json{{"dir", "/home/me/example"}, {"write", false}, {"readonly_paths", {".paperboat"}}});
+    // the folder's own paths beside the server's: what a guest may not write, say, which can change while it is open
+    app.open = {"/home/me/example", true, {"packages"}};
+    CHECK(url_of(app.ask("head?path=a.pbr")) == "/pbr/0/head?path=a.pbr&root=r3");
+    CHECK(service.held() == std::set<std::string>{"r3"});
+    for (const auto& a : service.asked())
+      if (a.method == "POST") registered = json::parse(a.body);
+    CHECK(registered == json{{"dir", "/home/me/example"}, {"write", true}, {"readonly_paths", {".paperboat", "packages"}}});
     app.open = {"/home/me/gone", true};  // the service's own refusal of a folder reaches the page
     CHECK(refusal(app.ask("head")) == std::pair{404, std::string("missing")});
     app.open = std::nullopt;

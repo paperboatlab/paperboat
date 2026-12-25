@@ -1,6 +1,8 @@
 // The pbr service's routes that write a file as it is made (docs/pbr/api.md 2.3).
 #include "writes.hpp"
 
+#include "changes.hpp"  // lock_of
+#include "find.hpp"     // pbr_files
 #include "retention.hpp"
 #include "watch.hpp"
 
@@ -43,7 +45,14 @@ struct Writes::Write {
   Time fed;  // guarded by Writes::mutex_
   std::string lease;     // whose socket it came through, if a lease's
   std::size_t keep = 0;  // a kept run: how many runs its app keeps; 0 for a file in a folder
+  std::string group;     // a kept run's: the folder of its group in the spool, with its /
 };
+
+// The folder of a group of kept runs in its app's spool, with its /, and the spool itself for no group. A group is any
+// text, which no name need hold, so the folder is a hash of it.
+std::string group_folder(const std::string& group) {
+  return group.empty() ? std::string() : pbr::sha256_hex(group).substr(0, 16) + "/";
+}
 
 // ---- what a caller sends ----
 
@@ -382,9 +391,9 @@ std::string given_part(const Request& r) {
 Writes::Writes(Bell& bell) : bell_(bell) {}
 Writes::~Writes() = default;
 
-std::function<void(const std::string&)> Writes::going(const Root& root) {
-  return [this, root](const std::string& path) {
-    bell_.retired(root.dir / fs::path(path));
+std::function<void(const std::string&)> Writes::going(const Root& root, std::string_view why) {
+  return [this, root, retired = why == "retention"](const std::string& path) {
+    if (retired) bell_.retired(root.dir / fs::path(path));
     if (before_) before_(root, path, false);
   };
 }
@@ -412,9 +421,10 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
   const std::string name = text_of(body, "name");
   if (path.empty() == name.empty()) invalid("write takes a path, or a name");
 
-  // a kept run (api.md 2.3): in its app's spool, one folder, which holds as many as the app says
-  const bool kept = root.id.starts_with("spool:");
+  // a kept run (api.md 2.3): in its app's spool, or in its group's folder there, which holds as many as the app says
+  const bool kept = root.kept();
   std::size_t keep = 0;
+  std::string group;
   if (kept) {
     const ojson n = body.value("keep", ojson());
     if (!n.is_number_unsigned() || n.get<std::uint64_t>() < 1 || n.get<std::uint64_t>() > 1000)
@@ -422,14 +432,16 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
     keep = n.get<std::size_t>();
     if (body.contains("dir") || path.find('/') != std::string::npos)
       invalid("the kept runs of an app are in one folder: a run has a name, not a path");
-    retain_runs(root.dir, keep, {}, [this](const fs::path& folder) { return writing(folder); }, going(root));
-  } else if (body.contains("keep")) {
-    invalid("keep is for kept runs (spool)");
+    if (body.contains("group")) group = group_folder(text_of(body, "group"));
+    if (!path.empty()) path = group + path;
+    retain_runs(root.dir, group, keep, {}, [this](const fs::path& folder) { return writing(folder); }, going(root));
+  } else if (body.contains("keep") || body.contains("group")) {
+    invalid("keep and group are for kept runs (spool)");
   }
 
   std::unique_lock lock(mutex_);  // one name is taken at a time
   if (!name.empty())
-    path = free_path(root, kept ? std::string() : text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
+    path = free_path(root, kept ? group.substr(0, group.find('/')) : text_of(body, "dir", "runs"), name, manifest.at("created").as_string());
   if (!path.ends_with(".pbr")) throw ApiError(400, "path", path + ": a results file ends .pbr");
   (void)resolve(root, path, limits.path_bytes, false);  // beneath the root, through no link, no hidden name
   if (under(path, root.readonly_paths)) throw ApiError(403, "refused", path + " is in a read-only path");
@@ -439,6 +451,7 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
   write->lease = root.lease;
   write->path = path;
   write->keep = keep;
+  write->group = group;
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
@@ -539,6 +552,36 @@ void Writes::expire(Time now) {
   }
 }
 
+// The kept run `path`, those of a `group`, or all: an app's own, and the service asks nobody whether they are held.
+Response Writes::remove(const Root& root, const Request& r, const Limits& limits) {
+  if (!root.kept()) invalid("runs are an app's kept runs: root is spool:<app>");
+  const std::string path = query(r, "path");
+  const bool of_group = r.query.contains("group");
+  if (!path.empty() && of_group) invalid("runs takes a path, or a group");
+  const std::string group = of_group ? group_folder(query(r, "group")) : std::string();
+  std::vector<std::string> paths = {path};
+  if (path.empty()) paths = pbr_files(root, group, !of_group);
+
+  ojson removed = ojson::array();
+  const auto gone = going(root, "user");
+  for (const std::string& run : paths) {
+    if (!run.ends_with(".pbr")) throw ApiError(400, "path", run + ": a kept run ends .pbr");
+    const fs::path at = resolve(root, run, limits.path_bytes, !path.empty());  // the folder a stopped one left, too
+    const std::shared_ptr<std::mutex> one = lock_of(root.dir / fs::path(run));
+    const std::lock_guard lock(*one);
+    if (writing(writing_folder(root.dir / fs::path(run)))) {
+      if (!path.empty()) throw ApiError(409, "conflict", run + " is being written");
+      continue;
+    }
+    gone(run);
+    if (pbr::Beneath::to_write(at).remove()) removed.push_back(run);
+  }
+  std::error_code ec;  // a group's folder goes with its last run
+  for (const std::string& run : paths)
+    if (const auto slash = run.find('/'); slash != std::string::npos) fs::remove(root.dir / fs::path(run.substr(0, slash)), ec);
+  return json_answer({{"removed", std::move(removed)}});
+}
+
 Response Writes::feed(const Root& root, const Request& r, const Limits& limits) {
   const std::string rest = r.route.substr(std::string_view("write/").size());
   const auto slash = rest.find('/');
@@ -578,10 +621,18 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   }
 
   if (what == "source") {
-    const std::string from = required(r, "from");
-    const fs::path at = resolve(root, from, limits.path_bytes);
-    if (!fs::is_regular_file(at)) throw ApiError(400, "path", from + ": not a file");
-    w.source_file(from, at, query(r, "role"));
+    // a kept run's sources are not in the spool: their bytes come with the request, by their own path
+    const bool sent = root.kept();
+    const std::string from = required(r, sent ? "path" : "from");
+    if (sent) {
+      if (const std::string copied = query(r, "copied"); !copied.empty() && !copied.starts_with("sources/"))
+        invalid("a source is copied below sources/", copied);
+      w.source(from, r.body, query(r, "copied"), query(r, "role"));
+    } else {
+      const fs::path at = resolve(root, from, limits.path_bytes);
+      if (!fs::is_regular_file(at)) throw ApiError(400, "path", from + ": not a file");
+      w.source_file(from, at, query(r, "role"));
+    }
     ojson out = {{"path", from}, {"copied", nullptr}};
     for (const auto& s : w.manifest().at("source").items())
       if (s.string_or("path") == from) {
@@ -753,7 +804,7 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     }
     pbr::make_doubles(w.manifest());
     try {
-      w.close();
+      w.close(root.kept() ? pbr::Form::folder : pbr::Form::zip);  // a kept run is there at once, however large
     } catch (...) {
       write->w.reset();  // its folder stays, stopped, with everything it was fed
       drop(id);
@@ -764,7 +815,7 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     // the file is there: what goes now to keep the number is not this request's to fail for
     try {
       if (write->keep)
-        retain_runs(root.dir, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); }, going(root));
+        retain_runs(root.dir, write->group, write->keep, write->path, [this](const fs::path& folder) { return writing(folder); }, going(root));
       else
         retain_auto(root, write->path, limits, going(root));
     } catch (const std::exception&) {
