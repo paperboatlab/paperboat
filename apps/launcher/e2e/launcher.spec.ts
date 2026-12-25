@@ -93,17 +93,18 @@ test.beforeAll(async () => {
   );
   writeFileSync(
     join(checkout, 'bin/stations'),
-    `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n`,
+    `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n` +
+      '[ "$1 $2" = "run 02-cart-pole" ] && exec sleep 300\nexit 0\n',
   );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
-  // before an add (on a scratch copy, mktempdir) changes nothing. While there is a file `refuse`, both the check and
+  // before an add (on a scratch copy; it alone ends in exit(3)) changes nothing. While there is a file `refuse`, both the check and
   // Pkg.rm say what is in it and fail. What it has is 1.10.0, or the version in the file `newer`
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
-    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *mktempdir*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
-      'case "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *'exit(3)'*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
+      'case "$3" in *\'exit(3)\'*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
       `sed "s/^/PKG /;s/$/ $(cat '${join(home, 'newer')}' 2>/dev/null || echo 1.10.0)/" "$f"\n` +
@@ -486,6 +487,56 @@ test('stations and runtimes from the keyboard alone: one Tab stop a list, the ar
   await page.keyboard.press('ArrowLeft');
   await focused('omc');
   rmSync(join(slowDir, 'engine'));
+  await page.keyboard.press('Alt+1');
+});
+
+// before the demo app is uninstalled below: its Stations page goes with it
+test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl C ends it in the Console", async () => {
+  const stations = page.locator('.bay');
+  const toStation = async () => {
+    await page.keyboard.press('Alt+2');
+    await page.locator('.item-row', {hasText: '02-cart-pole'}).click(); // the page opens on its first station
+  };
+  await toStation();
+  await stations.getByRole('button', {name: 'Run', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  const row = page.getByRole('row', {name: /run 02-cart-pole/});
+  await expect(row.getByRole('button', {name: 'Stop'})).toBeVisible();
+  await expect(row.getByRole('button', {name: 'Open'})).toHaveCount(0);
+  await expect(row.getByRole('button', {name: 'Restart'})).toHaveCount(0);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+    await page.waitForTimeout(600); // the theme's transition, for the pictures
+    await shot(`run-session-${theme}`);
+    await toStation();
+    await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
+    await shot(`run-stop-${theme}`);
+    await page.keyboard.press('Alt+1');
+  }
+  await toStation();
+  await stations.getByRole('button', {name: 'Stop', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Run', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  await expect(row).toHaveCount(0);
+
+  await page.keyboard.press('Alt+5');
+  const input = page.getByRole('textbox', {name: 'Command'});
+  await input.fill('run 02-cart-pole');
+  await input.press('Enter');
+  // the newest entry of this command: Stop above ran it too, and ending it adds a `session stop` entry below
+  const entry = page
+    .locator('.transcript .entry')
+    .filter({has: page.locator('.cmd', {hasText: '› run 02-cart-pole'})})
+    .last();
+  await expect(entry.locator('.d')).toBeVisible(); // the line that says it goes on, by the spinner
+  // Ctrl C ends what is recorded: wait until the run has written its session
+  const env = {...process.env, PAPERBOAT_HOME: home, PAPERBOAT_RUNTIME_DIR: join(home, 'run'), PAPERBOAT_DATA_DIR: data};
+  await expect.poll(() => execFileSync(bin, ['session', 'list', '--json'], {env}).toString()).toContain('02-cart-pole');
+  await input.press('Control+c');
+  await expect(entry.locator('.d')).toHaveCount(0);
+  await expect(entry.locator('.bad')).toHaveCount(0);
+  await expect(entry).toContainText('stations got: run 02-cart-pole');
   await page.keyboard.press('Alt+1');
 });
 

@@ -335,7 +335,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "add_url_rev", "remove", "remove_version",
                                                    "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_url_rev", "user_add_path",
-                                                   "user_remove", "user_remove_version", "user_check", "user_check_end"};
+                                                   "user_remove", "user_remove_version", "user_check", "user_check_end", "user_change", "user_change_end"};
     Packages pk;
     for (const auto& [k, v] : *p) {
       const std::string key(k.str()), at = "packages." + key;
@@ -370,9 +370,9 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       fail(source, "packages.add_path", "missing: what make takes, add_path installs");
     for (const auto& [k, v] : pk.scripts)
       if (k.starts_with("user_") && !pk.user()) fail(source, "packages.user_start", "missing: " + k + " is for the user scope, which starts with it");
-    if (pk.scripts.contains("user_check") != pk.scripts.contains("user_check_end"))  // one opens what the other closes
-      fail(source, pk.scripts.contains("user_check") ? "packages.user_check_end" : "packages.user_check",
-           "missing: user_check and user_check_end go together (the check's start and its end)");
+    for (const std::string k : {"user_check", "user_change"})  // one opens what the other closes
+      if (const std::string end = k + "_end"; pk.scripts.contains(k) != pk.scripts.contains(end))
+        fail(source, "packages." + (pk.scripts.contains(k) ? end : k), "missing: " + k + " and " + end + " go together (the start and the end)");
     m.packages = std::move(pk);
   }
   if (const auto* hc = t["healthcheck"].as_table())
@@ -412,7 +412,8 @@ nlohmann::json to_json(const Manifest& m) {
                                                                                                                                                                                                nlohmann::json shelf = nlohmann::json::array();
                                                                                                                                                                                                for (const auto& [n, note] : m.packages->shelf) shelf.push_back({{"name", n}, {"note", note}});
                                                                                                                                                                                                return shelf;
-                                                                                                                                                                                             }()}}
+                                                                                                                                                                                             }()},
+                                                   {"kind", m.packages->kind}}
                                   : nullptr},
           {"source", m.source.string()}};
 }
@@ -441,7 +442,11 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
   const auto has = [&](const std::string& k) { return pk.scripts.contains(k) || (user && pk.scripts.contains("user_" + k)); };
   const auto part_of = [&](const std::string& k) { return user && pk.scripts.contains("user_" + k) ? pk.scripts.at("user_" + k) : pk.scripts.at(k); };
   std::string script = has("start") ? part_of("start") : "";
-  if (op != "list") {
+  // a change for every folder is made between these two, where the runtime has them: on a copy, swapped in at the end.
+  // "mend" is the two alone, for what a change that was killed has left (`package doctor --fix`)
+  const bool on_copy = user && op != "list" && pk.scripts.contains("user_change");
+  if (on_copy) script += pk.scripts.at("user_change");
+  if (op != "list" && op != "mend") {
     if (path && (op != "add" || !has("add_path"))) throw std::runtime_error("this runtime doesn't install from a folder (no [packages] add_path)");
     // a URL at a commit (a package's git source, pb#260): add_url_rev, where the runtime has it
     if (url && !version.empty() && !has("add_url_rev")) throw std::runtime_error("this runtime doesn't install a repository at a commit (no [packages] add_url_rev)");
@@ -452,6 +457,7 @@ std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packag
                                                                         : op + "_version";
     script += expand({part_of(part)}, {{"name", name}, {"version", version}})[0];
   }
+  if (on_copy) script += pk.scripts.at("user_change_end");
   script += part_of("list");
   return {expand(pk.run, {{"script", script}}), policy};
 }

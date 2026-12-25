@@ -305,7 +305,7 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
   const connect = page.getByRole('dialog', {name: 'Connect to remote hub'});
   await connect.getByRole('textbox', {name: 'Remote hub URL'}).fill(`http://127.0.0.1:${port}/h/srv1`);
   await connect.getByRole('textbox', {name: 'Label (optional)'}).fill('Balance Bench');
-  await connect.getByRole('textbox', {name: 'Developer code (optional)'}).fill(code);
+  await connect.getByLabel('Developer code (optional)').fill(code);
   await connect.getByRole('textbox', {name: 'Your name'}).fill('Ada');
   await connect.getByRole('button', {name: 'Connect'}).click();
   await expect(connect).toHaveCount(0);

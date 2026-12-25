@@ -189,7 +189,7 @@ A checkout or a folder with a link that points outside it (`key -> ~/.ssh/id_ed2
 
 `package doctor` compares `installed.toml` with what each kind's handler says is installed: an app's `list`, the runtime folders in `<PAPERBOAT_HOME>/runtimes`, and the installed apps. It reports, one line each, with the command that fixes it:
 
-- an add-on recorded but not installed;
+- an add-on recorded but not installed. One that a package brought (a toolkit taken out in its app since): `--fix` puts it back from the package's kept source, and its record stays as it was, also when it can't go in now. `package install` of that package says the same instead of "is installed";
 - an add-on installed but not recorded (one `simplicial toolkit install` put there directly, or a runtime folder copied by hand);
 - a record whose kind nothing takes any more (not one waiting for its kind: that one is meant to wait, and installs when its kind comes, pb#322);
 - an add-on that still waits though an app or runtime takes its kind now: its install failed when the kind came (a toolkit whose plugin couldn't build on a computer without CMake), with why, kept on its record as `failed` (pb#444). Installing the package again is not the way (it is installed): `--fix` tries it again, once what it lacked is there;
@@ -200,7 +200,7 @@ A checkout or a folder with a link that points outside it (`key -> ~/.ssh/id_ed2
 - a package missing an add-on it asks for (read from its kept manifest, as an install plans it, so a paid, optional or skipped one isn't expected): "qa-crayons 0.2.0 asks for julia-package Crayons, which isn't recorded as its". When that add-on is loose at another version, it says so instead: "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way: remove the package, then install it again.
 - an app installed before 0.6.0 that its index package would adopt, one at a version no index has, and an index package's app whose `app.toml` isn't its index's (see "Apps from the index", below).
 
-`--fix` adopts what is installed but not recorded (as `loose`), drops loose records with nothing behind them, installs the add-ons still waiting for a kind that is taken now, and installs again the add-ons installed for another version of their app. It never deletes an add-on. It never drops a record a package brought (it says to install the package again), nor one whose app's `addons.toml` it had to skip: those kinds are unknown for now, not gone. It exits 1 while something is left to fix, so a script can check it. A runtime's kind isn't checked: each project's own files (Julia's `Project.toml`), and the user scope's environment, say what they have.
+`--fix` adopts what is installed but not recorded (as `loose`), drops loose records with nothing behind them, installs the add-ons still waiting for a kind that is taken now, installs again the add-ons installed for another version of their app, and puts back what a package brought that is gone. It never deletes an add-on. It never drops a record a package brought, nor one whose app's `addons.toml` it had to skip: those kinds are unknown for now, not gone. It exits 1 while something is left to fix, so a script can check it. A runtime's kind isn't checked: each project's own files (Julia's `Project.toml`), and the user scope's environment, say what they have.
 
 ## Telling the apps: `packages.changed` and `packages.failed`
 
@@ -303,6 +303,7 @@ Installing is one transaction:
 
 - Every `install` add-on goes through `paperboat addon add`, with the same handlers and checks. `path` sources come from inside the package. `git` sources are cloned at their tag and must still be at the pinned commit, or the tag has moved and nothing is installed. `url` sources come from the archive's folder in the cache (below). `registry` sources go to the runtime's `[packages]` scripts as `name@version`.
 - When one add-on fails, the ones installed before it are removed again, last first, and the error says what was rolled back. An app the package put in place goes too, and the app that was there before (a release, or the link to your checkout) comes back as it was. Nothing is recorded.
+- An install that is ended half way (killed, a power cut; from 0.17.0) is taken back whole. It is written down before its first change, in `packages/installing/<name>.toml` (what it installs, the add-on it is at, what it replaced, the apps it put in place), and the note goes when it is over. The next command that changes packages takes back what an install with a note left had put in, once it has the packages' lock, and says so; what can't be taken back (a folder in use, or without rights) is said with its path and tried again by the one after, and holds up nothing else. A command that only reads changes nothing: it shows the record as it was before that install and says on one line that it was cut short, and `package doctor --fix` takes it back at once. An app update from a GitHub release isn't noted: a killed one leaves the version that is in place.
 - When all are in, each becomes the package's, and so do the adopted and shared ones. `installed.toml` keeps `owners` (every package that needs it), `owner` (the first of them, or `loose`) and `yours` (you added it before a package did). Pending add-ons are recorded with why they wait. The package itself is recorded as a `[[package]]`: name, version, source, commit and dependencies.
 
 ### Archive sources
@@ -317,11 +318,11 @@ An add-on whose source is `{ url, sha256, subdir? }` (P9, pb#261) installs from 
 
 Then the kind's own install runs from that folder, as for a `git` source. An app from an archive is a copy in `<PAPERBOAT_HOME>/apps/<app>`, never a link into the cache. The app that was there before waits beside it until the package is installed, and comes back if the package fails, with its own pinned packages: those the new app brought go with it. An add-on from an archive that waits for its kind keeps the `url` and `sha256`, and takes the archive from the cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is a folder its runtime's `add_path` installs (below, "A package's own folder").
 
-An install is not crash-atomic. If it is killed part-way (a power cut, `kill -9`), the add-ons it had already installed stay, recorded as loose, and the package isn't recorded. Installing the package again adopts them. `paperboat package doctor` lists them in the meantime.
+An install that is killed part-way (a power cut, `kill -9`) is taken back by the next command that changes packages (below).
 
 Before anything is installed:
 
-- every package in `[dependencies]` must already be installed, at a version in its range;
+- every package in `[dependencies]` must be there, at a version in its range. One you don't have comes from the indexes first, with what it needs itself, found and planned as for an install by name (below); a line says which, each with its version, before anything is fetched. They and the package go in as one: if one fails, all of them are taken out again. One that no index has, or an index that can't be read, is refused with its name, and nothing changes. One you have at another version is never moved. With `--hub` nothing is fetched, as opening a hub installs no index package: the refusal names the command that does;
 - the plan must have no problems (this Paperboat outside `package.paperboat`, or a required add-on incompatible, in conflict or unsupported);
 - the package must not already be installed. Remove it first; `package update` comes later.
 
@@ -502,7 +503,7 @@ Each package updates from where it came:
 - a folder: its manifest as it is now;
 - an index: its newest version there (pre-releases only with `--pre`);
 - a git repository: its highest version tag (`v1.2.3` or `1.2.3`); a pre-release (`1.2.0-beta.1`) only with `--pre`;
-- a `.pbpkg`: it doesn't update; install the new file.
+- a `.pbpkg`: it doesn't update; for a new file, `package remove` it, then `package install --from` the file (the message gives both).
 
 A package whose newer version is no higher is left as it is ("is the newest"). Before anything is removed, the newer version must fit every installed package that needs this one (their `[dependencies]` range), and its plan must have no problems; otherwise it stays as it is.
 
@@ -548,12 +549,14 @@ paperboat package install --from mytools-0.1.0.pbpkg
 `package make` makes a package from your own files (a user package):
 
 ```text
-paperboat package make mytools a.kit b.kit tiny.runtime.toml [--to ~/src] [--license MIT]
+paperboat package make mytools a.kit b.kit tiny.runtime.toml [--needs control] [--to ~/src] [--license MIT]
 ```
 
 Each file goes to the kind whose installer takes files ending that way. An app says so with `make = [".kit"]` in its `addons.toml`, and the platform's `kinds.toml` gives `runtime` `.runtime.toml`, so Paperboat itself knows no file types. The longest matching ending wins: `tiny.runtime.toml` goes to `runtime` even when an app takes every `.toml`. The files of one kind become one add-on, a folder named after the kind (`mytools/demo-kit/a.kit`). A runtime manifest is an add-on of its own, named after its runtime.
 
 `addon kinds --json` gives each kind's endings as `make`, so an app's *Make a package…* can list the files that something takes before it asks `make --dry-run` what they become.
+
+`--needs` writes `[dependencies]`: the packages that whoever installs this one needs too. It takes them by name, with a comma between several (`--needs "control, optimization@^0.2.0"`; without a range it is `^` and the version you have, else the index's newest), or as the JSON list that `package check --needs` takes, which is what an app reads from a file (`[{"kind": "toolkit", "name": "control", "range": "^0.3.1"}]`). Paperboat itself reads no file. Each need becomes the package that brings it: the one you have it from, else the index's. Its range is the need's where the add-on and its package have one version, else `^` and the package's. A range in the list that Paperboat can't read counts as none. What no package has (an add-on you added by itself) doesn't stop it: `make` says so, and so does a comment in the manifest. `--json` has both, with `--dry-run` too: `dependencies`, and `unpackaged` (each `kind`, `name` and `why`). An app that makes one for a guest of a shared hub adds `--guest <hub folder>`: only packages that `paperboat list --guest` tells of are named then, and a need that only the host's own packages meet is in no package.
 
 `make` copies the files and never moves them. It writes the manifest at `0.1.0` (`--json` says the `version` it wrote, with `name`, `folder`, `files` and `hub`), with `--license` if given (an SPDX identifier or expression, such as `MIT` or `Apache-2.0 OR MIT`; anything else is refused, as it is written into the manifest). Everything is checked before anything is written, so a refusal leaves no half-made folder. It refuses:
 
@@ -581,7 +584,7 @@ A folder without one is a made package's, as above.
 
 A name the language can't take (one that starts with a digit, `3d-tools`) is refused in the runtime's words, and nothing is installed.
 
-`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.paperboat/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.paperboat`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
+`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.paperboat/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused, but for the very entry `make` writes, with its folder gone or holding nothing but what would be written, byte for byte: then the package is made again and the entry stays as it is. `package remove` changes nothing in the hub. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.paperboat`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
 
 ### A package that lives in a hub
 
@@ -608,7 +611,7 @@ Which hubs install their packages without asking (yours, or ones you trust) is M
 - every `path` source is in the folder;
 - no link leaves the folder.
 
-It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.git` and without any `.pbpkg` in it. The archive is written outside the folder first, so `package pack` with its defaults works from inside the package's folder. A version is packed once, so a change is a new version (`package.version`).
+It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.git`, without any `.pbpkg` in it and without a file that is still being written (`.<name>.writing`, beside the file it becomes). The archive is written outside the folder first, so `package pack` with its defaults works from inside the package's folder. A version is packed once, so a change is a new version (`package.version`).
 
 `package install --from <file>.pbpkg` checks the archive before anything is unpacked. Names and kinds come from tar's own listing. The size is counted, never read: every member's bytes are streamed out of the archive and counted as they pass, without being kept, and the count stops at the limit. Nothing in the archive (an owner's or a group's name, say) can make it smaller than it is. It refuses:
 

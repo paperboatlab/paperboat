@@ -1084,6 +1084,7 @@ function ConnectRemoteDialog({
       </label>
       <label className="well">
         <input
+          type="password"
           aria-label="Developer code (optional)"
           placeholder="Developer code (if required)"
           value={code}

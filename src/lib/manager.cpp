@@ -1095,8 +1095,10 @@ void Manager::tell_native_only(const Manifest& m, const LaunchSpec& spec, const 
     std::lock_guard tl(told_mutex_);
     if (!told_.insert(key).second) return;
   }
-  std::string commands = "paperboat package add " + m.name;  // one command for all of them
-  for (const auto& p : missing) commands += " " + p;
+  const std::string kind = m.packages ? m.packages->kind : std::string();
+  const std::string add = kind.empty() ? "paperboat package add " + m.name : "paperboat addon add " + kind;
+  std::string commands;  // one for each package: the command takes one
+  for (const auto& p : missing) commands += (commands.empty() ? "" : " && ") + add + " " + p;
   const std::string where = options_.system == "macos" ? "on this Mac" : "on this computer";
   emit({{"event", "packages.native_only"}, {"lease", lease}, {"runtime", m.id()}, {"project", spec.project.string()}, {"packages", missing}, {"message", listed(missing, "and") + (missing.size() == 1 ? " was" : " were") + " added for sessions " + where + ", not for containers: " + commands}});
 }

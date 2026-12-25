@@ -538,6 +538,68 @@ TEST_CASE("station mode", "[runtime]") {
   }
 }
 
+TEST_CASE("a station's code includes the files beside it, and its errors name the file and line", "[runtime]") {
+  const auto runtime = GENERATE(std::string("python"), std::string("julia"));
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
+  INFO(runtime << " on " << backend);
+  const bool jl = runtime == "julia";
+  Rig rig(runtime, backend, "station");
+  RuntimeClient& rt = *rig.rt;
+  const auto write = [&](const std::string& name, const std::string& code) { std::ofstream(rig.project / name) << code; };
+  fs::create_directories(rig.project / "parts");
+  if (jl) {
+    write("station.jl",
+          "include(\"parts/gain.jl\")\n"
+          "PaperboatRuntime.register(\"gain\", Gain; definition = Dict(\"inputs\" => [\"u\"], \"outputs\" => [\"y\"]))\n");
+    write("parts/gain.jl", "struct Gain end\ninclude(\"steps.jl\")\n");  // beside the file that calls it
+    write("parts/steps.jl", "step(::Gain, u) = 2 .* u\nfail(::Gain, u) = error(\"fast boom\")\naway(::Gain) = include(\"../outside.jl\")\n");
+    write("broken.jl", "x = 1\ny = no_such_name + x\n");
+    write("escape.jl", "include(\"parts/../../outside.jl\")\n");
+    std::ofstream(rig.project.parent_path() / "outside.jl") << "1\n";
+  } else {
+    write("station.py",
+          "import paperboat_runtime as pb\nfrom parts.gain import Gain\n"
+          "pb.register(\"gain\", Gain, definition={\"inputs\": [\"u\"], \"outputs\": [\"y\"]})\n");
+    write("parts/gain.py",
+          "class Gain:\n    def step(self, u):\n        return [2 * x for x in u]\n"
+          "    def fail(self, u):\n        raise ValueError(\"fast boom\")\n");
+    write("broken.py", "x = 1\ny = no_such_name + x\n");
+  }
+  const auto error = [](RuntimeClient& client, const std::string& op, const json& args) {
+    try {
+      client.request(op, args);
+    } catch (const RuntimeError& e) {
+      return e;
+    }
+    return RuntimeError("", "no error");
+  };
+
+  rt.request("load", {{"path", jl ? "station.jl" : "station.py"}});
+  const int g = rt.request("new", {{"type", "gain"}})["instance"];
+  CHECK(rt.request("call", {{"instance", g}, {"method", "step"}, {"args", {{1.0, 2.0}}}}) == json::array({2.0, 4.0}));
+
+  const RuntimeError called = error(rt, "call", {{"instance", g}, {"method", "fail"}, {"args", {{1.0}}}});
+  CHECK_THAT(called.what(), ContainsSubstring("fast boom"));
+  CHECK_THAT(called.traceback, ContainsSubstring(jl ? "parts/steps.jl:2" : "parts/gain.py\", line 5"));
+
+  RuntimeClient other(rig.lease["ipc"].get<std::string>());
+  const RuntimeError loaded = error(other, "load", {{"path", jl ? "broken.jl" : "broken.py"}});
+  CHECK_THAT(loaded.what(), ContainsSubstring("no_such_name"));
+  CHECK_THAT(loaded.traceback, ContainsSubstring(jl ? "broken.jl:2" : "broken.py\", line 2"));
+
+  if (jl) {  // `include` stays in the station's folder, from its files as they load and from a method later
+    CHECK_THAT(error(rt, "call", {{"instance", g}, {"method", "away"}, {"args", json::array()}}).what(),
+               ContainsSubstring("leaves the station's folder"));
+    CHECK_THAT(error(other, "load", {{"path", "escape.jl"}}).what(), ContainsSubstring("leaves the station's folder"));
+  }
+
+  const int bad = rt.bind(g, "fail");
+  rt.open_fast(16);
+  CHECK_THROWS_WITH(rt.call_fast(bad, std::vector<double>{1.0}), ContainsSubstring(jl ? "ErrorException: fast boom (parts/steps.jl, line 2)"
+                                                                                      : "ValueError: fast boom (parts/gain.py, line 5)"));
+}
+
 // A window has the station open; its file is edited, and a run from the command line asks for a runtime of its own (#917).
 // In the window's, the module was read before the edit, and a second load registers its types over the window's.
 TEST_CASE("a station's own runtime has the files as they are now, and the open window's goes on with its own", "[runtime]") {
@@ -1313,6 +1375,103 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
     RuntimeClient rt(l["ipc"].get<std::string>(), std::chrono::seconds(180));
     CHECK(text(rt.request("eval", {{"code", "using TinyEvery; TinyEvery.hello()"}})) == "257");
   }
+}
+
+// An add that is killed changes nothing: Pkg works on a copy of @paperboat, swapped in once it is done. A package that is in
+// the Project.toml only, as an add killed between Pkg's two files left it before that, is said by doctor and taken out.
+TEST_CASE("julia: a killed add leaves every folder's packages as they were; one half in is said and taken out", "[runtime]") {
+  if (const auto why = unusable("julia", "podman"); !why.empty()) SKIP(why);
+  Daemon d;
+  d.start();
+  const fs::path depot = d.state / "deps" / "julia-1-11" / "shared", env = depot / "environments" / "paperboat", held = depot / "held";
+  const auto repo = [&](const std::string& name, const std::string& uuid, const std::string& code) {
+    const fs::path dir = depot / "src" / name;
+    fs::create_directories(dir / "src");
+    std::ofstream(dir / "Project.toml") << "name = \"" << name << "\"\nuuid = \"" << uuid << "\"\nversion = \"1.0.0\"\n";
+    std::ofstream(dir / "src" / (name + ".jl")) << "module " << name << "\n"
+                                                << code << "\nend\n";
+    for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q"}, {"add", "."}, {"commit", "-q", "-m", "x"}}) {
+      args.insert(args.begin(), {"git", "-C", dir.string(), "-c", "user.name=t", "-c", "user.email=t@t"});
+      REQUIRE(ProcessRunner::run_sync(args, {}, {}, 30s).ok());
+    }
+    return "file:///work/deps/src/" + name;
+  };
+  const std::string slow_uuid = "a1b2c3d4-0000-4000-8000-000000000702";
+  const std::string one = repo("PbOne", "a1b2c3d4-0000-4000-8000-000000000701", "v() = 1"), two = repo("PbTwo", "a1b2c3d4-0000-4000-8000-000000000703", "v() = 2"),
+                    // precompiling it, the last thing an add does, says so and waits
+      slow = repo("PbSlow", slow_uuid, "if ccall(:jl_generating_output, Cint, ()) == 1\n  write(joinpath(first(DEPOT_PATH), \"held\"), \"\")\n  sleep(600)\nend");
+  const auto argv = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+    args.insert(args.end(), {"--socket", d.socket.string()});
+    return args;
+  };
+  // its state is the daemon's, and no index is asked for
+  std::ofstream(d.root / "indexes.toml") << "";
+  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", d.root.string()}, {"PAPERBOAT_DATA_DIR", d.root.string()}};
+  const auto paperboat = [&](std::vector<std::string> args) { return ProcessRunner::run_sync(argv(std::move(args)), {}, home, 10min); };
+  const auto files = [&] {
+    std::string text;
+    for (const char* f : {"Project.toml", "Manifest.toml"}) {
+      std::stringstream ss;
+      ss << std::ifstream(env / f).rdbuf();
+      text += ss.str() + "\n";
+    }
+    return text;
+  };
+  const auto copies = [&] {
+    int n = 0;
+    for (const auto& e : fs::directory_iterator(env.parent_path())) n += e.path().filename().string().starts_with("jl_");
+    return n;
+  };
+  auto r = paperboat({"addon", "add", "julia-package", one, "--name", "PbOne"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const std::string before = files();
+  CHECK_THAT(before, ContainsSubstring("PbOne"));
+  CHECK(copies() == 0);
+
+  const pid_t add = ProcessRunner::run_detached(argv({"addon", "add", "julia-package", slow, "--name", "PbSlow"}), {}, home, d.root / "add.log");
+  for (int i = 0; i < 3000 && !fs::exists(held); ++i) std::this_thread::sleep_for(100ms);
+  REQUIRE(fs::exists(held));
+  ::kill(add, SIGKILL);
+  ::waitpid(add, nullptr, 0);
+  CHECK(files() == before);
+  for (int i = 0; i < 600 && !d.client()->call("ps").empty(); ++i) std::this_thread::sleep_for(100ms);  // its runtime goes with it
+  CHECK(files() == before);
+  r = paperboat({"addon", "add", "julia-package", two, "--name", "PbTwo"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(files(), ContainsSubstring("PbTwo"));
+  CHECK_THAT(files(), !ContainsSubstring("PbSlow"));
+  CHECK(copies() == 0);
+
+  const std::string whole = files();
+  const auto half = [&] {
+    std::stringstream ss;
+    ss << std::ifstream(env / "Project.toml").rdbuf();
+    std::string text = ss.str();
+    const auto deps = text.find("[deps]\n");
+    REQUIRE(deps != std::string::npos);
+    std::ofstream(env / "Project.toml") << text.insert(deps + 7, "PbSlow = \"" + slow_uuid + "\"\n");
+  };
+  half();
+  r = paperboat({"package", "doctor"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("PbSlow is half in among Julia's packages"));
+  r = paperboat({"package", "doctor", "--fix"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("PbSlow was half in among Julia's packages"));
+  CHECK(files() == whole);
+  CHECK(paperboat({"package", "doctor"}).ok());
+  half();
+  r = paperboat({"addon", "remove", "julia-package", "PbTwo"});  // any change takes it out too
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("PbSlow was half in"));
+  CHECK_THAT(files(), ContainsSubstring("PbOne"));
+  CHECK_THAT(files(), !ContainsSubstring("PbSlow"));
+  CHECK_THAT(files(), !ContainsSubstring("PbTwo"));
 }
 
 // The RFC's check (§7; the owner, 2026-12-05): a package for every folder whose dependency can't be had beside what

@@ -25,6 +25,8 @@ export type Hub = {
   articula?: Articula;
   launcher?: LauncherProvider;
   readCode: () => string | null;
+  /** Who shares it, by name (`author` below). */
+  author?: string;
 };
 type Session = {
   id: string;
@@ -57,6 +59,22 @@ const person = (s: Session) => ({
   'X-Paperboat-Person-Name': encodeURIComponent(s.name),
   'X-Paperboat-Person-Color': String(s.color),
 });
+// What the app servers of the user who shares pass on from their pages: the live editing, and nothing else.
+const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
+const passed = {
+  malachite: RegExp(`^(${post('/api/live/')}|GET /events|GET /api/live/socket)$`),
+  simplicial: /^POST \/__paperboat\/hub\/(live|presence)$/,
+  julix: RegExp(`^(${post('/')}|GET /events|GET /socket)$`),
+  articula: RegExp(`^(${post('/live/')}|GET /live/(events|socket))$`),
+};
+/** A name as typed, on one line, without what doesn't show or turns text around. */
+const plainName = (typed: string) =>
+  typed
+    .normalize('NFC')
+    .replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+const validName = (name: string) => /[\p{L}\p{N}]/u.test(name) && name.length <= 60;
 function redirect(res: ServerResponse, location: string) {
   res.writeHead(303, {location}).end();
 }
@@ -113,6 +131,20 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       login = base + '/auth/sign-in',
       cookie = 'pb_' + hub.id;
     const sessions = new Map<string, Session>();
+    // The windows of the user who shares, in the apps on this computer. They come through the share's own socket, which
+    // nobody else can open (main.ts), so they have no code. A guest's id is random: none is `host`.
+    const author: Session = {
+      id: random(),
+      actor: 'host',
+      name: [plainName(hub.author ?? '')].find(validName) ?? 'Host',
+      color: 5, // the last that a guest gets
+      windows: new Map(),
+      expires: Infinity,
+      code: Buffer.alloc(0),
+      visiblePackages: new Map(),
+      close: new Set(),
+    };
+    const everyone = () => [author, ...sessions.values()];
     const packageConnections = new Map<PackageStation, Set<() => void>>();
     const pendingRoutes = new Map<PackageStation, Map<string, number>>();
     const startingRoutes = new Map<string, number>();
@@ -172,7 +204,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         if (/\.jl$/i.test(p)) return scripts.includes(p);
         return true;
       };
-      for (const peer of sessions.values()) for (const [key, w] of peer.windows) if (now - w.seen > retain) peer.windows.delete(key);
+      for (const peer of everyone()) for (const [key, w] of peer.windows) if (now - w.seen > retain) peer.windows.delete(key);
       if (data.has('leave')) s.windows.delete(id);
       else {
         if (!s.windows.has(id) && s.windows.size >= 100) return;
@@ -180,7 +212,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       }
       const colors = new Map<string, number>();
       const participants = [];
-      for (const peer of sessions.values()) {
+      for (const peer of everyone()) {
         colors.set(peer.actor, peer.color);
         const live = [...peer.windows.values()].filter(w => now - w.seen <= alive);
         for (const w of live.length ? live : peer.windows.values())
@@ -188,6 +220,14 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       }
       const others = people({actor: s.actor, document: path}, participants, visible);
       return {id: hub.id, name: hub.name, apps, scripts, people: others.map(p => ({...p, color: colors.get(p.actor)}))};
+    }
+    async function tellWorkspace(req: IncomingMessage, res: ServerResponse, s: Session, signedIn: () => boolean) {
+      if (req.method !== 'POST') return deny(res, 405);
+      const data = await form(req);
+      if (!signedIn()) return deny(res, 401);
+      const reply = data && workspace(s, data);
+      if (!reply) return deny(res, 400);
+      sendJson(res, 200, reply);
     }
     const intents = new Map<string, {url: string; until: number}>();
     let color = 0,
@@ -244,7 +284,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     for (const app of Object.values(own))
       app?.bind(id => {
         sweep();
-        for (const s of sessions.values()) {
+        for (const s of everyone()) {
           if (s.id === id) return {session: s.id, actor: s.actor, name: s.name, color: s.color};
         }
       });
@@ -271,15 +311,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         const params = await form(req);
         if (!params) return deny(res, 400);
         const next = params.get('next') ?? '';
-        const name = (params.get('name') ?? '')
-          .normalize('NFC')
-          .replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+        const name = plainName(params.get('name') ?? '');
         const current = code(),
           wait = Math.ceil((retry - Date.now()) / 1000);
-        const validName = /[\p{L}\p{N}]/u.test(name) && name.length <= 60;
-        if (wait > 0 || !current || !validName || !timingSafeEqual(current, digest(params.get('code') ?? ''))) {
+        if (wait > 0 || !current || !validName(name) || !timingSafeEqual(current, digest(params.get('code') ?? ''))) {
           if (wait <= 0) retry = Date.now() + Math.min(30000, 250 * 2 ** Math.min(7, failures++));
           return sendSignInPage(res, {
             headers: {'referrer-policy': 'same-origin'},
@@ -290,8 +325,8 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
             displayName: name,
             status: wait > 0 ? 429 : 401,
             retryAfter: Math.max(wait, 0),
-            codeError: wait > 0 ? 'Please wait and try again.' : validName ? 'Check your developer code.' : undefined,
-            nameError: validName ? undefined : 'Enter your name.',
+            codeError: wait > 0 ? 'Please wait and try again.' : validName(name) ? 'Check your developer code.' : undefined,
+            nameError: validName(name) ? undefined : 'Enter your name.',
           });
         }
         failures = retry = 0;
@@ -327,13 +362,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         });
       }
       if (url.pathname === base + '/auth/workspace') {
-        if (req.method !== 'POST') return deny(res, 405);
-        const data = await form(req);
-        if (lookup(req).s !== s) return deny(res, 401);
-        const reply = data && workspace(s, data);
-        if (!reply) return deny(res, 400);
-        res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(reply));
-        return;
+        return tellWorkspace(req, res, s, () => lookup(req).s === s);
       }
       if (url.pathname === base + '/auth/session' && read) {
         sendJson(res, 200, {actor: s.actor, name: s.name, color: s.color});
@@ -395,6 +424,9 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         return deny(res, 404);
       }
       if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
+      await forward(req, res, url, s);
+    }
+    async function forward(req: IncomingMessage, res: ServerResponse, url: URL, s: Session) {
       const match = /^\/(malachite|simplicial|julix|articula)(\/.*)?$/.exec(url.pathname.slice(base.length));
       if (!match) return deny(res, 404);
       const app = match[1] as App | keyof typeof own,
@@ -538,7 +570,11 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     }
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const {s} = lookup(req);
-      if (!s || req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
+      if (!s) return socket.destroy();
+      forwardSocket(req, socket, head, s);
+    }
+    function forwardSocket(req: IncomingMessage, socket: Duplex, head: Buffer, s: Session) {
+      if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket') return socket.destroy();
       // The window already has an authenticated event stream. Malachite checks it
       // against this session before accepting the upgrade or delivering edits.
       const mount = base + '/malachite';
@@ -614,7 +650,28 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       });
       request.once('error', stop).once('response', stop).end();
     }
-    return {handle, sweep, upgrade};
+    // The share's own socket: a request there is for `/<app>/<route>`, as a guest's is under the hub's address.
+    const passes = (req: IncomingMessage) => {
+      const [, app, route] = /^\/([a-z]+)(\/[^?]*)/.exec(req.url ?? '') ?? [];
+      return Object.hasOwn(passed, app) && passed[app as keyof typeof passed].test(req.method + ' ' + route);
+    };
+    const door = {
+      request(req: IncomingMessage, res: ServerResponse) {
+        const answered =
+          req.url === '/auth/workspace'
+            ? tellWorkspace(req, res, author, () => true)
+            : passes(req)
+              ? forward(req, res, new URL(base + req.url, origin), author)
+              : deny(res, 404);
+        answered?.catch(() => deny(res, 400));
+      },
+      upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+        if (!passes(req)) return socket.destroy();
+        req.url = base + req.url;
+        forwardSocket(req, socket, head, author);
+      },
+    };
+    return {handle, sweep, upgrade, door};
   }
   function route(req: IncomingMessage) {
     if (req.headers.host !== expected.host || !req.url?.startsWith('/h/') || req.url.includes('\\')) return;
@@ -654,5 +711,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     for (const h of contexts.values()) h.sweep();
   }, 1000).unref();
   server.once('close', () => clearInterval(timer));
-  return server;
+  /** What `openDoor` (paperboat-collab's share.ts) hands on for a hub. */
+  const door = (id: string) => contexts.get(id)!.door;
+  return Object.assign(server, {door});
 }
