@@ -1,0 +1,19 @@
+# paperboat-organise-folder-menu: take it with shots/take.sh paperboat-organise-folder-menu
+version = 1
+app = "julix"
+name = "paperboat-organise-folder-menu"
+
+[shots.crop]
+on = [{ text = "Julix", nth = 1 }, { text = "plot.jl", nth = 1 }, { css = ".popover, [role=menu], .menu" }]
+pad = 36
+
+[open]
+launch = "julix"
+folder = "sets/organise/pendulum"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+eval = "[...document.querySelectorAll('header button, button')].find(e => e.getBoundingClientRect().top < 56 && /folder|Open|pendulum/i.test(e.getAttribute('aria-label') || '') && !e.getAttribute('aria-label').startsWith('Files')).click()"
+
+[[step]]
+sleep = 2

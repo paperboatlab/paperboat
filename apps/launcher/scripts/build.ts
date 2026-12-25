@@ -36,9 +36,13 @@ const pre = process.env.PAPERBOAT_PRERELEASE ?? 'dev';
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + (pre ? `-${pre}` : '');
 // the docs F1 and Learn more open (src/docs.ts): a release's own (no prerelease), else next, main's docs
 const docs = pre ? 'next' : JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-// the pages of the two manuals, for Ctrl K; not user/apps/, the outlines of what each app's own guide says, nor what the
-// docs leave out (docs/.paperboat/hub.toml)
-const guide = guidePages(path.join(root, '../../docs')).filter(p => /^(user\/(?!apps\/)|technical\/|concepts\/|reference\/)/.test(p.page));
+// the pages of the guide, for Ctrl K; not its start page nor apps/, a few lines on what each app's own guide says, nor what
+// the docs leave out (docs/.paperboat/hub.toml)
+const guide = guidePages(path.join(root, '../../docs')).filter(p =>
+  /^((guides|workflows|tutorials|concepts|reference|develop)\/|(getting-started|with-other-apps|troubleshooting|release-notes)$)/.test(
+    p.page,
+  ),
+);
 const define = {PAPERBOAT_VERSION: JSON.stringify(version), __DOCS__: JSON.stringify(docs), __GUIDE__: JSON.stringify(guide)};
 const node: esbuild.BuildOptions = {
   bundle: true,

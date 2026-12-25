@@ -1,0 +1,37 @@
+# paperboat-examples-cart-pole: take it with shots/take.sh paperboat-examples-cart-pole
+version = 1
+app = "simplicial"
+name = "paperboat-examples-cart-pole"
+
+[shots]
+query = "?station=ws://localhost:51302"
+
+[open]
+launch = "simplicial"
+folder = "sets/ex/cart-pole"
+wait = { css = "canvas" }
+
+[[step]]
+sleep = 15
+
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 6
+
+[[step]]
+click = { text = "Commander", nth = 1 }
+
+[[step]]
+sleep = 5
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+# nearer to the cart, so it reads in a small picture too
+[[step]]
+eval = "{ const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); for (let i = 0; i < 7; i++) c.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, deltaY: -100, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2})) }"
+
+[[step]]
+sleep = 3

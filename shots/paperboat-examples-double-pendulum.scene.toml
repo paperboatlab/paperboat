@@ -1,0 +1,41 @@
+# paperboat-examples-double-pendulum: take it with shots/take.sh paperboat-examples-double-pendulum
+version = 1
+app = "articula"
+name = "paperboat-examples-double-pendulum"
+
+[open]
+launch = "articula"
+folder = "sets/ex/double-pendulum"
+wait = { text = "M DoublePendulum" }
+
+[[step]]
+click = { text = "M DoublePendulum" }
+
+[[step]]
+sleep = 10
+
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 90
+
+[[step]]
+click = { text = "3D", nth = 1 }
+
+[[step]]
+sleep = 15
+
+# the angle between the two bodies in the plot, in place of the three constants it starts with, and the pendulum
+# stopped at one time, the same for light and dark
+[[step]]
+eval = "(async () => { const wait = () => new Promise(r => setTimeout(r, 700)); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const put = (i, v) => { set.call(i, v); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})) }; const filter = document.querySelector('input[placeholder^=Filter]'); const row = t => [...document.querySelectorAll('input[type=checkbox]')].find(b => b.closest('label, li, div').textContent.trim().startsWith(t)); put(filter, 'a_0'); await wait(); [...document.querySelectorAll('input[type=checkbox]:checked')].filter(b => !b.closest('label, li, div').textContent.includes('loop')).forEach(b => b.click()); await wait(); put(filter, 'phi_rel'); await wait(); row('phi_rel').click(); await wait(); put(filter, ''); })()"
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "(async () => { const wait = () => new Promise(r => setTimeout(r, 700)); const b = document.querySelector('button[aria-label=Pause], button[title^=Pause]'); if (b) b.click(); await wait(); const i = document.querySelector('input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '0.3'); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})) })()"
+
+[[step]]
+sleep = 3

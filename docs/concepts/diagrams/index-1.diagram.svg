@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 856 188" width="856" height="188">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"W","kind":"box","x":0,"y":0,"w":152,"h":44,"text":"An app's window"},
+{"id":"S","kind":"box","x":224,"y":0,"w":152,"h":44,"text":"Session"},
+{"id":"F","kind":"box","x":224,"y":112,"w":152,"h":44,"text":"Folder or hub"},
+{"id":"P","kind":"box","x":448,"y":0,"w":152,"h":44,"text":"paperboatd"},
+{"id":"R","kind":"box","x":672,"y":0,"w":152,"h":44,"text":"Runtime"},
+{"id":"K","kind":"box","x":672,"y":112,"w":152,"h":44,"text":"Packages"}
+],"arrows":[
+{"from":"W","to":"S","text":""},
+{"from":"S","to":"F","text":""},
+{"from":"S","to":"P","text":"asks"},
+{"from":"P","to":"R","text":"starts"},
+{"from":"K","to":"R","text":""}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 22H224" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M300 44V112" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M376 22H448" marker-end="url(#ah)"/><text class="wl" x="412" y="16">asks</text></g>
+<g><path class="w" d="M600 22H672" marker-end="url(#ah)"/><text class="wl" x="636" y="16">starts</text></g>
+<g><path class="w" d="M748 112V44" marker-end="url(#ah)"/></g>
+<g class="box"><rect class="s" x="0" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="76">An app's window</tspan></text></g>
+<g class="box"><rect class="s" x="224" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="300">Session</tspan></text></g>
+<g class="box"><rect class="s" x="224" y="112" width="152" height="44" rx="6"/><text y="138.5"><tspan x="300">Folder or hub</tspan></text></g>
+<g class="box"><rect class="s" x="448" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="524">paperboatd</tspan></text></g>
+<g class="box"><rect class="s" x="672" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="748">Runtime</tspan></text></g>
+<g class="box"><rect class="s" x="672" y="112" width="152" height="44" rx="6"/><text y="138.5"><tspan x="748">Packages</tspan></text></g>
+</svg>

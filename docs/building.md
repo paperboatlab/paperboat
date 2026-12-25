@@ -29,7 +29,7 @@ Optional, for one check each:
 | Chromium (`chromium`, `google-chrome`, the Flatpak, or `CHROME=<binary>`) | `simplicial`'s `npm run e2e`; skipped without one |
 | Xvfb (`xvfb-run`) | the Launcher's Electron e2e: its window opens in an Xvfb, never on your desktop |
 | Sphinx and the `shibuya` theme (`pip install sphinx shibuya`) | building an app's `docs/` the way the org site does |
-| OpenCV and Ipopt (development packages) | the optional toolkits `simplicial-toolkit-opencv` and `-optimization` |
+| OpenCV (development package) | the optional toolkit `simplicial-toolkit-opencv` |
 | Julia | the `native` backend's tests; skipped without it |
 
 ### Fedora

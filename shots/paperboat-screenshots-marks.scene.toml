@@ -1,0 +1,65 @@
+# paperboat-screenshots-marks: take it with shots/take.sh paperboat-screenshots-marks
+version = 1
+app = "julix"
+name = "paperboat-screenshots-marks"
+
+[open]
+launch = "julix"
+folder = "sets/ex/notebook"
+wait = { text = "main.jl", nth = 1 }
+
+[[step]]
+click = { text = "main.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 45
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+# one mark of every kind, in pixels, none over another. The focus goes first: it dims what is around the work
+[[mark]]
+kind = "focus"
+regions = [[252, 57, 887, 829]]
+
+[[mark]]
+kind = "number"
+n = 1
+at = [410, 90]
+
+[[mark]]
+kind = "letter"
+n = "A"
+at = [1070, 160]
+
+[[mark]]
+kind = "box"
+rect = [280, 718, 170, 96]
+area = true
+
+[[mark]]
+kind = "redact"
+rect = [334, 277, 400, 18]
+
+[[mark]]
+kind = "arrow"
+from = [1010, 420]
+to = [1046, 304]
+
+[[mark]]
+kind = "text"
+at = [930, 430]
+text = "the last fit"
+
+[[mark]]
+kind = "pen"
+points = [[338, 585], [360, 581], [384, 586], [410, 580], [436, 585], [462, 581], [490, 586], [520, 580]]

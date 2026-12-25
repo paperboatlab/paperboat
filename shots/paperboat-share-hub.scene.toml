@@ -1,0 +1,28 @@
+# paperboat-share-hub: take it with shots/take.sh paperboat-share-hub
+version = 1
+app = "malachite"
+name = "paperboat-share-hub"
+
+[shots]
+query = "http://127.0.0.1:30470/h/h_000000furutalab1/"
+
+[open]
+launch = "malachite"
+folder = "sets/share/Furuta Lab"
+wait = { text = "Continue" }
+
+# a guest comes in: the code that the setup wrote, and a name
+[[step]]
+eval = "{ const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const i = [...document.querySelectorAll('input:not([type=hidden])')]; const put = (e, v) => { set.call(e, v); e.dispatchEvent(new Event('input', {bubbles: true})) }; put(i[0], 'paper-party-grass-tanks-wheat'); put(i[1], 'Tomas') }"
+
+[[step]]
+click = { text = "Continue" }
+
+[[step]]
+sleep = 12
+
+[[step]]
+click = { text = "arm-motor.md", nth = 1 }
+
+[[step]]
+sleep = 10

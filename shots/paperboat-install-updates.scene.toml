@@ -1,0 +1,39 @@
+# paperboat-install-updates: take it with shots/take.sh paperboat-install-updates
+version = 1
+app = "paperboat"
+name = "paperboat-install-updates"
+
+[shots.crop]
+on = [{ css = ".launcher-version" }, { css = ".app-julix" }, { css = ".app-simplicial" }, { css = ".launcher-bar > :last-child" }]
+pad = 16
+
+[open]
+launch = "launcher"
+folder = "sets/updates/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+wait = { text = "Update", in = { css = ".app-julix" } }
+
+# a check, so that the version button knows of the newer Paperboat and is yellow
+[[step]]
+click = { css = ".launcher-check" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+eval = "document.activeElement.blur(); for (const t of ['pointerout','pointerleave','mouseout','mouseleave']) document.querySelector('.launcher-check').dispatchEvent(new PointerEvent(t,{bubbles:t.endsWith('out'),pointerType:'mouse'}))"
+
+# the pointer of the click is still on the button: take it away, then hover again
+[[step]]
+hover = { text = "Active sessions" }
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "for (const t of ['pointerover','pointerenter','mouseover','mouseenter']) document.querySelector('.launcher-check').dispatchEvent(new PointerEvent(t,{bubbles:t.endsWith('over'),pointerType:'mouse'}))"
+
+[[step]]
+sleep = 2

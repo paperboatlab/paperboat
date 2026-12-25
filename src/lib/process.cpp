@@ -541,7 +541,7 @@ std::vector<int> all_pids() {
 // macOS (27 and later): for Apple's own binaries (/bin/sh, /usr/bin/python3, /bin/sleep) KERN_PROCARGS2 gives the exec
 // path and argv only, no environment, so such a process is never found by its tag. A session's platform binary in a
 // process group of its own (setsid) is then not ended by session stop; one in the server's group still ends with the
-// group (docs/technical/architecture.md, paperboat#541).
+// group (docs/develop/architecture.md, paperboat#541).
 bool started_with_entry(int pid, std::string_view entry) {
 #ifdef __APPLE__
   const std::string buf = procargs(pid);

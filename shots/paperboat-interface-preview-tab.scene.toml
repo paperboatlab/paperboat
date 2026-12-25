@@ -1,0 +1,28 @@
+# paperboat-interface-preview-tab: take it with shots/take.sh paperboat-interface-preview-tab
+version = 1
+app = "julix"
+name = "paperboat-interface-preview-tab"
+
+[shots.crop]
+on = [{ label = "Open scripts" }, { lines = [1, 10] }]
+pad = 0
+
+[open]
+launch = "julix"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+dblclick = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { text = "ArmMotor.mo", nth = 1 }
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(() => { if (!/precompiling|starting/.test(document.body.innerText)) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3
