@@ -7357,6 +7357,59 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
 }
 }  // namespace
 
+TEST_CASE("package remove: a package the hub made leaves its [packages], and can be made again", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path hub = a_hub("hub-unmake"), mine = kHome / "my-work-unmake";
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  std::ofstream(mine / "b.kit") << "two\n";
+  const fs::path file = hub / ".paperboat" / "hub.toml", made = hub / "packages" / "tanks";
+  const auto make = [&](std::vector<std::string> more) {
+    std::vector<std::string> args = {"package", "make", "tanks", (mine / "a.kit").string(), (mine / "b.kit").string(), "--hub", hub.string(), "--license", "MIT"};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args);
+  };
+  const auto listed = [&] { return !!toml::parse(slurp(file))["packages"]["tanks"]; };
+  from_hub(hub, mine / "a.kit", "tanks");
+  auto r = cli({"package", "remove", "tanks"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("and from Pump study's [packages]"));
+  CHECK_FALSE(listed());
+  CHECK(fs::exists(made / "demo-kit" / "a.kit"));
+
+  // the next try, with one file more: what the folder holds is about to be written again
+  CHECK(json::parse(make({"--dry-run", "--json"}).stdout_text)["there"] == false);
+  r = make({});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(fs::exists(made / "demo-kit" / "b.kit"));
+  CHECK(listed());
+
+  // something of yours in the folder: it is there already, and nothing is written
+  REQUIRE(cli({"package", "install", "--from", made.string(), "--hub", hub.string()}).ok());
+  REQUIRE(cli({"package", "remove", "tanks"}).ok());
+  std::ofstream(made / "notes.txt") << "mine\n";
+  CHECK(json::parse(make({"--dry-run", "--json"}).stdout_text)["there"] == true);
+  r = make({});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is there already"));
+  CHECK_FALSE(listed());
+
+  // a package the hub didn't make (no line of make's in its manifest): its line is the hub's own, and stays
+  fs::remove_all(made);
+  REQUIRE(make({}).ok());
+  const std::string manifest = slurp(made / "paperboat-package.toml");
+  std::ofstream(made / "paperboat-package.toml") << manifest.substr(manifest.find('\n') + 1);
+  REQUIRE(cli({"package", "install", "--from", made.string(), "--hub", hub.string()}).ok());
+  r = cli({"package", "remove", "tanks"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("[packages]"));
+  CHECK(listed());
+  remove_app("demo");
+}
+
 TEST_CASE("hub remove: the packages only this hub brought go on a yes; what another hub or you asked for stays", "[cli][hub-packages]") {
   const fs::path log = handler_app("demo-kit"), mine = kHome / "my-work-remove";
   std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";

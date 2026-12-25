@@ -6542,6 +6542,27 @@ json package_row(const State& s, const toml::table& r) {
   return {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
 
+// how the manifest `package make` writes begins: a folder that says so is one Paperboat wrote
+constexpr std::string_view kMade = "# A Paperboat package made by `paperboat package make`";
+
+// Is `dir` a folder with nothing in it but what make is about to write, byte for byte?
+bool holds_only(const fs::path& dir, const std::vector<std::pair<fs::path, fs::path>>& copies, const std::string& manifest) {
+  std::error_code ec;
+  if (!fs::is_directory(fs::symlink_status(dir, ec))) return false;
+  for (const auto& e : fs::recursive_directory_iterator(dir)) {
+    if (!e.is_symlink() && e.is_directory()) continue;
+    if (e.is_symlink() || !e.is_regular_file()) return false;
+    const fs::path at = e.path().lexically_relative(dir);
+    if (at == "paperboat-package.toml") {
+      if (read_file(e.path()) != manifest) return false;
+      continue;
+    }
+    const auto c = std::ranges::find_if(copies, [&](const auto& x) { return x.second == at; });
+    if (c == copies.end() || read_file(c->first) != read_file(e.path())) return false;
+  }
+  return true;
+}
+
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
   std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
@@ -6609,11 +6630,11 @@ int package_make(Args& a) {
   const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
-  std::string text =
-      "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
-      "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
-      "paperboat-package = 1\n\n[package]\nname        = \"" +
-      name + "\"\nversion     = \"" + version + "\"\n";
+  std::string text = std::string(kMade) +
+                     " from your own files (the technical manual's Packages\n"
+                     "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
+                     "paperboat-package = 1\n\n[package]\nname        = \"" +
+                     name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
   std::vector<std::pair<fs::path, fs::path>> copies;  // from, to (inside the package)
   for (const auto& [kind, paths] : by_kind) {
@@ -6641,6 +6662,9 @@ int package_make(Args& a) {
   } catch (const PackageError& e) {
     throw say("paperboat.msg.package-not-made", {{"error", e.what()}}, 2);
   }
+  // a hub's folder that the hub doesn't list and that holds only what is about to be written: an earlier make's, whose
+  // package was removed. Making it again overwrites nothing.
+  const bool left = hub && holds_only(dir, copies, text);
   if (dry) {  // what it would make: nothing is written
     json addons = json::array();
     for (const auto& [kind, paths] : by_kind) {
@@ -6655,22 +6679,22 @@ int package_make(Args& a) {
     const State s = load_all();
     for (const auto& r : s.packages)
       if (r["name"].value_or(std::string()) == name) installed = package_row(s, r);
-    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}, {"installed", installed}};
+    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", !left && fs::exists(dir, ec)}, {"installed", installed}};
     if (a.json_out) return print_json(out), 0;
     for (const auto& f : file_list) std::cout << f["file"].get<std::string>() << ": " << (f["kind"].is_null() ? "nothing takes it" : f["kind"].get<std::string>()) << "\n";
     return 0;
   }
-  if (fs::exists(dir, ec)) throw say("paperboat.msg.folder-there", {{"folder", dir.string()}}, 2);
+  if (!left && fs::exists(dir, ec)) throw say("paperboat.msg.folder-there", {{"folder", dir.string()}}, 2);
   std::set<std::string> taken;  // checked before anything is written, so a refusal leaves no half-made folder
   for (const auto& [from, to] : copies)
     if (!taken.insert(to.generic_string()).second) throw say("paperboat.msg.named-twice", {{"file", to.filename().string()}}, 2);
   try {
     for (const auto& [from, to] : copies) {
       fs::create_directories((dir / to).parent_path());
-      fs::copy_file(from, dir / to);
+      fs::copy_file(from, dir / to, fs::copy_options::skip_existing);  // there only when `left`: the same bytes
     }
   } catch (const std::exception& e) {
-    fs::remove_all(dir, ec);
+    if (!left) fs::remove_all(dir, ec);
     throw say("paperboat.msg.cant-make", {{"path", dir.string()}, {"error", e.what()}});
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
@@ -8441,19 +8465,37 @@ void drop_pins(Args& a, const std::string& app, const json& keep) {
   }
 }
 
+// The line `package make --hub` wrote in the hub's [packages] goes with the package it made, or the next make is refused
+// as listed already. A line for a package the hub didn't make stays, and so does the folder. The hub's name, if it went.
+std::optional<std::string> unlist_made(const std::string& name, const std::string& source) {
+  const fs::path dir = folder_key(source);
+  if (dir.filename() != name || dir.parent_path().filename() != "packages" || !read_file(dir / "paperboat-package.toml").starts_with(kMade)) return std::nullopt;
+  const fs::path root = dir.parent_path().parent_path();
+  std::string text = read_file(hub_toml_path(root));
+  const std::string line = name + " = { path = \"packages/" + name + "\" }\n";
+  const auto at = text.find(line);
+  if (at == std::string::npos || (at > 0 && text[at - 1] != '\n')) return std::nullopt;
+  const HubInfo hub = read_hub(root.string());
+  write_hub_toml(hub, text.erase(at, line.size()));
+  return hub.name;
+}
+
 int package_remove(Args& a) {
   heal_updates(a, true);
   for (const auto& d : adopt_release_apps(a, true))  // apps installed from their releases, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
-  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
-    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*r))}}, 2);
+  const auto was = package_record(name);
+  if (was && !pinned_by(*was).empty())
+    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*was))}}, 2);
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(packages_root() / "src" / name, ec);
+  const auto unlisted = unlist_made(name, (*was)["source"].value_or(std::string()));  // remove_package refused if none
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
+  if (unlisted) std::cout << "  and from " << *unlisted << "'s [packages]; its folder stays in the hub's packages/\n";
   return 0;
 }
 
