@@ -1006,7 +1006,26 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     }
   }
   if (!spec.overlays.empty() && req.mode != "exec") tell_native_only(*m, spec, lease_id);
+  // last: the holder knows its lease before it can be told the lease ended
+  if (req.mode == "exec") watch(*backend, instance.name);
   return out;
+}
+
+void Manager::watch(Backend& b, const std::string& instance) {
+  auto wait = b.waiter(instance);
+  if (!wait) return;
+  std::thread([exits = exits_, wait = std::move(wait)] {
+    wait();
+    std::lock_guard lock(exits->mutex);
+    exits->seen = true;
+    exits->cv.notify_all();
+  }).detach();
+}
+
+bool Manager::wait_exit(std::chrono::milliseconds for_) {
+  std::unique_lock lock(exits_->mutex);
+  exits_->cv.wait_for(lock, for_, [&] { return exits_->seen; });
+  return std::exchange(exits_->seen, false);
 }
 
 namespace {

@@ -315,6 +315,14 @@ class OciBackend final : public Backend {
     return s;
   }
 
+  std::function<void()> waiter(const std::string& name) override {
+    std::vector<std::string> argv = {exe(), "wait"};
+    // podman looks every 250 ms unless told; docker is told of the end
+    if (engine_ == "podman") argv.insert(argv.end(), {"--interval", "50ms"});
+    argv.push_back(name);
+    return [argv] { ProcessRunner::run_sync(argv); };
+  }
+
   std::string logs(const std::string& name, int tail) override {
     const auto r = ProcessRunner::run_sync({exe(), "logs", "--tail", std::to_string(tail), name}, {}, {}, kQuick);
     return r.stdout_text + r.stderr_text;
