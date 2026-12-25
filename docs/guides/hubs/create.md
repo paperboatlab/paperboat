@@ -17,7 +17,7 @@ Malachite makes hubs too, with **New hub…** on its Start page. And so does a t
 
 ```text
 $ paperboat hub new "Furuta Lab"
-made Furuta Lab in /home/mei/Documents/paperboat/Furuta Lab · …
+made Furuta Lab in ~/Documents/paperboat/Furuta Lab · …
 ```
 
 ## Turn a folder into a hub
@@ -30,7 +30,7 @@ In a terminal, `--in` names the folder that becomes the hub:
 
 ```text
 $ paperboat hub new "Tank course" --in ~/tank-course
-made Tank course in /home/mei/tank-course · …
+made Tank course in ~/tank-course · …
 ```
 
 ## Add a hub you already have

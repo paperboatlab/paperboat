@@ -35,7 +35,7 @@ Save it with {kbd}`Ctrl S`. The words above the function are its help text, whic
 
 1. In **Files**, right-click `rise.jl` and choose **Make a package from these…**.
 2. Type `step-tools` as the **Name**. Under **It becomes** stands `StepTools`, the name for Julia.
-3. Under **Where**, press **Choose…** and pick a folder for your packages.
+3. Under **Where**, press **Choose…** and pick a folder for your packages, here `packages` in the home folder.
 4. Leave **Install it for me now** on, and press **Make package**.
 
 The notification says *Making step-tools* and, when it is done, that the package is installed. That takes up to a minute, because Julia prepares the package.
@@ -72,7 +72,7 @@ Add a second function to the copy in the package. Open `julia-package/rise.jl` i
 overshoot(y) = 100 * (maximum(y) / y[end] - 1)
 ```
 
-Then open `paperboat-package.toml` beside it and raise the version from `0.1.0` to `0.2.0`. In a terminal, bring it into your apps:
+Then open `paperboat-package.toml`, which lies in the folder of the package itself, and raise the version from `0.1.0` to `0.2.0`. In a terminal, bring it into your apps:
 
 ```text
 $ paperboat package update step-tools
@@ -85,8 +85,8 @@ A session that was open keeps the old version. Choose {menu}`Kernel > Restart th
 ## 5. Give it to a colleague
 
 ```text
-$ paperboat package pack ~/packages/step-tools
-packed step-tools 0.2.0 → /home/mei/packages/step-tools/step-tools-0.2.0.pbpkg
+$ paperboat package pack ~/packages/step-tools --to ~/packages
+packed step-tools 0.2.0 → /home/mei/packages/step-tools-0.2.0.pbpkg
 ```
 
 That one file is the package. Whoever gets it installs it on the **Packages** page of the Launcher: press the plus, choose **Install from…** and pick the file.

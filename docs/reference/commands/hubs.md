@@ -41,8 +41,10 @@ paperboat hub add <folder>
 ```
 
 ```text
+$ paperboat hub add ~/copied/tank-course
+added Tank course (~/copied/tank-course)
 $ paperboat hub add ~/plain
-paperboat: /home/mei/plain is not a hub · paperboat hub new <name> --in … makes it one
+paperboat: ~/plain is not a hub · paperboat hub new <name> --in ~/plain makes it one
 ```
 
 ## hub show
@@ -116,6 +118,8 @@ keep   always → 1y
 | `keep` | How long the hub's trash keeps files: `90d`, `1y` or `always` |
 | `ignore` | What gets no versions, as patterns with spaces between them |
 
+With a key and no value, the command prints that one setting.
+
 ## hub rename
 
 Changes the name that the apps show. The folder keeps its name.
@@ -137,9 +141,11 @@ Moves the folder of a hub. If you moved it yourself, tells Paperboat where it is
 paperboat hub move <hub> <folder>
 ```
 
+`<folder>` is the hub's own folder at the new place, not the one around it. For a move it mustn't be there yet, or must be empty.
+
 ```text
-$ paperboat hub move "Tank course" ~/teaching
-moved Tank course: /home/mei/courses → /home/mei/teaching
+$ paperboat hub move "Tank course" ~/teaching/tank-course
+moved Tank course: ~/Documents/paperboat/Tank study → ~/teaching/tank-course
 ```
 
 Close the hub in the apps first. The lists of recent folders follow the move.
@@ -156,12 +162,12 @@ If the hub brought packages that nothing else needs, you are asked whether they 
 
 ```text
 $ paperboat hub remove "Tank course"
-Tank course is off the list; its files stay in ~/tank
+Tank course is off the list; its files stay in ~/teaching/tank-course
 ```
 
 ## hub trust, hub untrust
 
-A hub that came from somebody else asks before it installs packages of its own. `hub trust` lets it do so without asking, and `hub untrust` takes that back. Your own hubs are trusted from the start.
+A hub that came from somebody else asks before it installs packages of its own. `hub trust` lets it do so without asking. Web pages in the hub, such as a plot saved as HTML, may then also read the hub's files. `hub untrust` takes both back. Your own hubs are trusted from the start.
 
 ```sh
 paperboat hub trust <hub>

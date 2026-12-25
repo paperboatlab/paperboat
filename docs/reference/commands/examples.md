@@ -41,7 +41,7 @@ julix/01-numerics            julix     01 Numerics         Scripts and cells: �
 modelica/05-double-pendulum  articula  05 Double pendulum  MSL MultiBody: two …
 ```
 
-With several words, an example must have all of them. `--index` searches the packages you don't have as well.
+With several words, an example must have all of them. `--app` looks only among the examples of one app, and `--index` searches the packages you don't have as well.
 
 ## example open
 
@@ -51,7 +51,7 @@ Opens an example in its app, where it lies. It is read-only there.
 paperboat example open <example> [--to <folder>] [--no-open]
 ```
 
-`--to` says in which folder the key **Copy to a folder…** puts its copy. If the example belongs to a package that you don't have, the command offers to install that.
+`--to` says in which folder the key **Copy to a folder…** puts its copy. With `--no-open` the app starts without a window, and the command only prints where the example lies. If the example belongs to a package that you don't have, the command offers to install that.
 
 ## example copy
 

@@ -11,7 +11,7 @@ Paperboat looks for newer versions in the indexes and shows them on the **Packag
 
 ```text
 $ paperboat package update
-julixplot 0.2.3 is the newest
+modelica-standard-library 4.0.0 is the newest
 lab-tools 0.1.0: a .pbpkg doesn't update · install the new file (…)
 ```
 

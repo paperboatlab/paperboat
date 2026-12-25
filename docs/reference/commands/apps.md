@@ -83,7 +83,7 @@ $ paperboat app uninstall julix
 removed julix; your projects stay
 ```
 
-Packages that came with the app, such as `julixplot` with Julix, go too.
+Packages that came with the app, such as `julixplot` with Julix, go too. `--all` removes every app.
 
 ## app stop
 
@@ -110,6 +110,8 @@ paperboat app check [<folder>]
 $ paperboat app check ~/pendulum
 paperboat: /home/mei/pendulum has no app.toml
 ```
+
+Without a folder it checks the one you are in.
 
 ## session list
 
@@ -149,7 +151,7 @@ restarted julix-30473 · http://127.0.0.1:30473/
 
 ## session stop
 
-Ends a session, with everything that it started.
+Ends a session with everything that it started, or all sessions with `--all`.
 
 ```sh
 paperboat session stop <session> | --all

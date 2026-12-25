@@ -14,7 +14,7 @@ Press **Move…** and choose the folder the hub should go into. Paperboat moves 
 
 ```text
 $ paperboat hub move "Tank course" ~/teaching/tank-course
-moved Tank course: /home/mei/tank-course → /home/mei/teaching/tank-course
+moved Tank course: ~/tank-course → ~/teaching/tank-course
 ```
 
 ## Use a hub on several computers
@@ -25,7 +25,7 @@ Work on one computer at a time and let the program finish copying before you cha
 
 ```text
 $ paperboat hub show "Tank study"
-Tank study   Local · /home/mei/Sync/Tank study
+Tank study   Local · ~/Sync/Tank study
 holds       2 notes · 0 runs · 0 models · 2 files · 352 B
 made        2026-12-23 by Mei · hub format 3
 trust       yours: its own packages install when it opens

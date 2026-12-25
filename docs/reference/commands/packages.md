@@ -23,8 +23,8 @@ With the name of a runtime, such as `paperboat package list julia`, it lists wha
 Searches the indexes: names, descriptions, and what is in the packages. Without a word it lists every package.
 
 ```sh
-paperboat package search [<text>] [--refresh]
-paperboat package search julia <name>
+paperboat package search [<text>]
+paperboat package search julia <name> [--refresh]
 ```
 
 ```text
@@ -33,7 +33,7 @@ PACKAGE  VERSION  INDEX         DESCRIPTION
 control  0.3.0    paperboatlab  Control blocks: filters, nonlinear and …
 ```
 
-The second form searches Julia's own list of packages, the *General* registry.
+The second form searches Julia's own list of packages, the *General* registry. Paperboat keeps a copy of that list for a day; `--refresh` fetches it again.
 
 ## package info
 
@@ -41,7 +41,7 @@ Shows what is in a package before you install it.
 
 ```sh
 paperboat package info --from <folder>
-paperboat package info julia <name>
+paperboat package info julia <name> [--refresh]
 ```
 
 ```text
@@ -53,7 +53,7 @@ app packages:
   modelica-library  LabTools          modelica-library
 ```
 
-The second form describes a package of Julia's General registry.
+The second form describes a package of Julia's General registry. That is kept for a day too, unless you add `--refresh`.
 
 ## package install
 
@@ -97,6 +97,8 @@ updated step-tools 0.1.0 → 0.2.0
 
 Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated. Packages that come with an app follow the app.
 
+`--dry-run` says what would change, and changes nothing. `--pre` also takes versions that are still being tested.
+
 ## package remove
 
 Removes a package, with everything it brought.
@@ -120,6 +122,8 @@ paperboat package status [--hub <hub folder>]
 ```
 
 *Loose* are the app packages that you added one by one, without a package.
+
+`--json` gives the whole list behind these numbers. With `--hub`, it also has the name, the number and the folder of that hub.
 
 ## package doctor
 
@@ -167,7 +171,7 @@ $ paperboat package make lab-tools ArmMotor.mo design.jl --to ~/made
 made /home/mei/made/lab-tools: julia-package (1 file), modelica-library (1 file)
 ```
 
-`--hub` makes it inside a hub, in its folder `packages`. The licence is a short name such as `MIT` or `CC-BY-4.0`.
+The package gets a folder of its own, made in the folder that `--to` names or else in the one you are in. `--hub` makes it inside a hub, in its folder `packages`. The licence is a short name such as `MIT` or `CC-BY-4.0`. `--dry-run` says what each file becomes, and writes nothing.
 
 ## package new
 
@@ -182,6 +186,8 @@ $ paperboat package new my-blocks --to ~/new
 made /home/mei/new/my-blocks/paperboat-package.toml
 ```
 
+Without `--to` its folder is made in the one you are in.
+
 ## package pack
 
 Checks a package and writes it into one file to send.
@@ -194,6 +200,8 @@ paperboat package pack [<folder>] [--to <folder>]
 $ paperboat package pack ~/made/lab-tools --to ~/made
 packed lab-tools 0.1.0 → /home/mei/made/lab-tools-0.1.0.pbpkg
 ```
+
+Both folders are the one you are in, unless you name them.
 
 ## package provides
 
@@ -261,7 +269,7 @@ julia-package     JulixBase  loose      runtime julia  https://github.com/…
 modelica-library  Modelica   loose      runtime omc    Modelica@4.1.0
 ```
 
-`--loose` lists only those that belong to no package.
+With a kind, such as `julia-package`, it lists only those. `--loose` lists only those that belong to no package.
 
 ## addon remove
 
@@ -331,7 +339,7 @@ paperboat index remove <name>
 
 ## index update
 
-Reads the indexes again now, instead of after an hour.
+Reads the indexes again now, all of them or the one you name, instead of after an hour.
 
 ```sh
 paperboat index update [<name>]
@@ -363,6 +371,8 @@ Shows the version, the licence and the blocks of a toolkit, read from its reposi
 ```sh
 paperboat toolkit info <toolkit> [--refresh]
 ```
+
+What it says is kept for an hour; `--refresh` reads the repository again.
 
 ## See also
 

@@ -43,7 +43,7 @@ It ends with exit code 1 if something is wrong.
 
 ## pbr find
 
-Lists the results files in a folder, the newest first.
+Lists the results files in a folder, the newest first. Without a folder it takes the one you are in.
 
 ```sh
 paperboat pbr find [<folder>] [options]
@@ -99,7 +99,7 @@ $ paperboat pbr convert data/step.csv --out runs/bench.pbr --title "0.5 V on the
 runs/bench.pbr: made of data/step.csv
 ```
 
-The first column of a CSV file is the time. `--init` names the `_init.xml` file that OpenModelica writes beside its results. It has the units and tells parameters from signals.
+The first column of a CSV file is the time. The results file gets the same name with the ending `.pbr` and lies beside the source, unless `--out` says otherwise. `--title` gives it another title than that name. `--init` names the `_init.xml` file that OpenModelica writes beside its results. It has the units and tells parameters from signals.
 
 ## pbr edit
 
