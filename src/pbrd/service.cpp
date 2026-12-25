@@ -435,10 +435,10 @@ std::string etag(const pbr::Container& c) { return "sha256:" + pbr::sha256_hex(c
 namespace {
 
 std::uint64_t bytes_on_disk(const fs::path& at) {
-  if (!fs::is_directory(at)) return fs::file_size(at);
+  const pbr::Beneath file = pbr::Beneath::to_read(at);
+  if (file.what() != pbr::Beneath::What::folder) return file.bytes();
   std::uint64_t n = 0;
-  for (const auto& e : fs::recursive_directory_iterator(at))
-    if (e.is_regular_file()) n += e.file_size();
+  for (const std::string& part : file.files()) n += file.in(part).bytes();
   return n;
 }
 
@@ -1130,6 +1130,7 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
                          " there. It reaches your home folder, /mnt, /media, /run/media, /srv, /tmp and the hubs "
                          "Paperboat knew when it started");
   }
+  pbr::no_links_in(real);  // others write there too: what resolve() found is held to when it is opened
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
