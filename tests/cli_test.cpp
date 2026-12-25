@@ -13340,6 +13340,26 @@ TEST_CASE("a package says what it needs, and an install from its file brings tha
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("tank2 needs package demo-suite ^1.0.0 · paperboat package install demo-suite"));
   CHECK(all_installed() == before);
+
+  // an index that rewrote an entry since it was installed here is never taken silently, as for an install by name
+  REQUIRE(cli({"package", "install", "demo-suite"}, data, env).ok());
+  for (const char* name : {"demo-suite", "demo-base"}) REQUIRE(cli({"package", "remove", name}).ok());
+  const auto now = all_installed();
+  std::ofstream(index / "packages" / "demo-suite" / "1.1.0.toml", std::ios::app) << "# not as it was\n";
+  r = cli({"package", "install", "--from", file}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index needs rewrote demo-suite 1.1.0 since it was installed here"));
+  r = cli({"package", "install", "--from", file, "--dry-run", "--json"}, data, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring("rewrote demo-suite 1.1.0"));
+  CHECK(packages_installed().empty());
+  CHECK(all_installed() == now);
+  r = cli({"package", "install", "--from", file, "--accept-rewrite"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(packages_installed().size() == 3);
+  for (const char* name : {"tank", "demo-suite", "demo-base"}) CHECK(cli({"package", "remove", name}).ok());
   remove_app("demo");
 }
 

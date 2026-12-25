@@ -8623,6 +8623,7 @@ std::vector<FoundPackage> needed_first(Args& a, const PackageManifest& p, const 
       throw say("paperboat.msg.needs-package-nowhere", {{"package", p.name}, {"dep", dep}, {"range", range}, {"why", unread.empty() ? std::string(e.what()) : unread + " can't be read now"}}, e.code);
     }
   }
+  check_found(a, order, indexes);
   return order;
 }
 

@@ -1584,12 +1584,14 @@ fix = "Check your connection, or install the package it needs from the folder or
 
 [[message]]
 id = "paperboat.msg.needs-first"
+level = "info"
 title = "{package} {version} needs {needed}: from the indexes, installed first"
 params = { package = "the package", version = "its version", needed = "the packages that come with it, each with its version" }
 meaning = "The package needs others that you don't have. They are installed first, and taken out again if one of them fails."
 
 [[message]]
 id = "paperboat.msg.needs-unpackaged"
+level = "warning"
 title = "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"
 params = { package = "the package you make", kind = "the kind of what it needs", name = "its name" }
 meaning = "Your files need something that you added by itself. A package can only bring what is in a package."

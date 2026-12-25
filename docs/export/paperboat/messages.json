@@ -2586,7 +2586,7 @@
     },
     {
       "id": "paperboat.msg.needs-first",
-      "level": "error",
+      "level": "info",
       "from": "server",
       "title": "{package} {version} needs {needed}: from the indexes, installed first",
       "params": {
@@ -2598,7 +2598,7 @@
     },
     {
       "id": "paperboat.msg.needs-unpackaged",
-      "level": "error",
+      "level": "warning",
       "from": "server",
       "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it",
       "params": {
