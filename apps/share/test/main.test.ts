@@ -14,6 +14,8 @@ import {fileURLToPath} from 'node:url';
 
 import {findShare} from '@paperboatlab/collab/share';
 
+// a stand-in's server says which process it is
+const pidTo = (file: string) => `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid));\n`;
 const listen = (status: number) =>
   `const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 require('node:http').createServer((q, r) => r.writeHead(${status}).end()).listen(port, '127.0.0.1');`;
@@ -79,13 +81,14 @@ function installed(julix: Julix, more: More) {
     `import fs from 'node:fs';
 import http from 'node:http';
 fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
+fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
 http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
 `,
   );
   // Simplicial's server writes down what it is told of running code
   const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
-  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + told + listen(403), 0o755);
-  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + listen(403), 0o755);
+  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
+  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
   put(
     'julix/server/gateway.ts',
     `import fs from 'node:fs';
@@ -145,7 +148,11 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     return (await ended)[0] as number | null;
   };
   const given = {grant: apps.said('grant'), cells: apps.said('cells'), engine: apps.said('engine')};
-  return {out, err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop};
+  const kill = async () => {
+    child.kill('SIGKILL');
+    await ended;
+  };
+  return {out, err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
 }
 
 /** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
@@ -207,6 +214,28 @@ async function inHub(origin: string, cookie: string, app: string, path: string) 
 const warning =
   'Running code is on: anyone who signs in can run any code on this computer, as your user.\n' +
   'Give the code only to people you trust with this computer.\nDeveloper code';
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Windows ends what a process started by its job object, not by this
+test('a share that is killed leaves none of the servers it started', {skip: process.platform === 'win32'}, async t => {
+  const s = await share(t);
+  const pids = ['malachite', 'engine', 'scratchpad'].map(name => Number(s.said(name + '.pid')));
+  t.after(() => {
+    for (const pid of pids.filter(alive)) process.kill(pid, 'SIGKILL');
+  });
+  assert.deepEqual(pids.map(alive), [true, true, true]);
+  await s.kill();
+  for (let i = 0; i < 100 && pids.some(alive); i++) await new Promise(done => setTimeout(done, 100));
+  assert.deepEqual(pids.map(alive), [false, false, false]);
+});
 
 test('without --run-code no app is given a way to run code', async t => {
   const s = await share(t);
