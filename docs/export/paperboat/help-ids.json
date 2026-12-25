@@ -829,6 +829,16 @@
       "title": "{by} could not install {kind} {name} (exit {code}): {error}"
     },
     {
+      "id": "paperboat.msg.addon-gone",
+      "kind": "message",
+      "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
+    },
+    {
+      "id": "paperboat.msg.addon-left-behind",
+      "kind": "message",
+      "title": "what {by} wrote of {kind} {name} couldn't be taken out again: {error}"
+    },
+    {
       "id": "paperboat.msg.addon-still-waits",
       "kind": "message",
       "title": "{package} is installed, but its {kind} {name} still waits · paperboat package doctor --fix installs it"

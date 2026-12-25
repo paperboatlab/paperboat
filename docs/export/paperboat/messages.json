@@ -1904,6 +1904,33 @@
       "fix": "Read what it said, and try again."
     },
     {
+      "id": "paperboat.msg.addon-gone",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back",
+      "params": {
+        "package": "the package",
+        "kind": "the app package kind",
+        "name": "the app package"
+      },
+      "meaning": "The app package came with this package and was taken out some other way, in its app for example. The package's own copy of it is still here.",
+      "fix": "Run paperboat package doctor --fix, or remove the package if you don't want it."
+    },
+    {
+      "id": "paperboat.msg.addon-left-behind",
+      "level": "error",
+      "from": "server",
+      "title": "what {by} wrote of {kind} {name} couldn't be taken out again: {error}",
+      "params": {
+        "by": "the app",
+        "kind": "the app package kind",
+        "name": "the app package",
+        "error": "what the app said"
+      },
+      "meaning": "The app package's install failed after it had written something, and the app couldn't remove that.",
+      "fix": "Do what the app says, then remove it there."
+    },
+    {
       "id": "paperboat.msg.addon-still-waits",
       "level": "error",
       "from": "server",

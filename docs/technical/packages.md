@@ -189,7 +189,7 @@ A checkout or a folder with a link that points outside it (`key -> ~/.ssh/id_ed2
 
 `package doctor` compares `installed.toml` with what each kind's handler says is installed: an app's `list`, the runtime folders in `<PAPERBOAT_HOME>/runtimes`, and the installed apps. It reports, one line each, with the command that fixes it:
 
-- an add-on recorded but not installed;
+- an add-on recorded but not installed. One that a package brought (a toolkit taken out in its app since): `--fix` puts it back from the package's kept source, and its record stays as it was, also when it can't go in now. `package install` of that package says the same instead of "is installed";
 - an add-on installed but not recorded (one `simplicial toolkit install` put there directly, or a runtime folder copied by hand);
 - a record whose kind nothing takes any more (not one waiting for its kind: that one is meant to wait, and installs when its kind comes, pb#322);
 - an add-on that still waits though an app or runtime takes its kind now: its install failed when the kind came (a toolkit whose plugin couldn't build on a computer without CMake), with why, kept on its record as `failed` (pb#444). Installing the package again is not the way (it is installed): `--fix` tries it again, once what it lacked is there;
@@ -200,7 +200,7 @@ A checkout or a folder with a link that points outside it (`key -> ~/.ssh/id_ed2
 - a package missing an add-on it asks for (read from its kept manifest, as an install plans it, so a paid, optional or skipped one isn't expected): "qa-crayons 0.2.0 asks for julia-package Crayons, which isn't recorded as its". When that add-on is loose at another version, it says so instead: "julia-package Crayons 4.1.1 is loose, but qa-crayons 0.2.0 asks for it at 4.1.0". Either way: remove the package, then install it again.
 - an app installed before 0.6.0 that its index package would adopt, one at a version no index has, and an index package's app whose `app.toml` isn't its index's (see "Apps from the index", below).
 
-`--fix` adopts what is installed but not recorded (as `loose`), drops loose records with nothing behind them, installs the add-ons still waiting for a kind that is taken now, and installs again the add-ons installed for another version of their app. It never deletes an add-on. It never drops a record a package brought (it says to install the package again), nor one whose app's `addons.toml` it had to skip: those kinds are unknown for now, not gone. It exits 1 while something is left to fix, so a script can check it. A runtime's kind isn't checked: each project's own files (Julia's `Project.toml`), and the user scope's environment, say what they have.
+`--fix` adopts what is installed but not recorded (as `loose`), drops loose records with nothing behind them, installs the add-ons still waiting for a kind that is taken now, installs again the add-ons installed for another version of their app, and puts back what a package brought that is gone. It never deletes an add-on. It never drops a record a package brought, nor one whose app's `addons.toml` it had to skip: those kinds are unknown for now, not gone. It exits 1 while something is left to fix, so a script can check it. A runtime's kind isn't checked: each project's own files (Julia's `Project.toml`), and the user scope's environment, say what they have.
 
 ## Telling the apps: `packages.changed` and `packages.failed`
 
