@@ -1,0 +1,47 @@
+# paperboat-files-tree: take it with shots/take.sh paperboat-files-tree
+version = 1
+app = "julix"
+name = "paperboat-files-tree"
+size = [900, 620]
+
+[shots.crop]
+on = [{ help = "julix.panel.files" }, { css = ".popover, [role=menu], .menu" }, { css = ".toast" }]
+pad = 8
+
+[open]
+launch = "julix"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(() => { if (!/precompiling|starting/.test(document.body.innerText)) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+eval = "{ const s = new CSSStyleSheet(); s.replaceSync('html .toasts.toasts{display:flex!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; document.documentElement.style.setProperty('--toast-stay','600000ms') }"
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.querySelectorAll('.toast button[aria-label=Dismiss]').forEach(b => b.click())"
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "data", nth = 1 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "(async () => { const row = n => [...document.querySelectorAll('[data-help=\\'julix.panel.files\\'] *')].find(e => e.childElementCount === 0 && e.textContent === n); const from = row('gains.toml').closest('[draggable=true]'), to = row('data').closest('[draggable=true]') || row('data'); const dt = new DataTransfer(); const ev = (el, t) => el.dispatchEvent(new DragEvent(t, {bubbles: true, cancelable: true, dataTransfer: dt})); const wait = () => new Promise(r => setTimeout(r, 200)); ev(from, 'dragstart'); await wait(); ev(to, 'dragenter'); ev(to, 'dragover'); await wait(); ev(to, 'drop'); ev(from, 'dragend'); })()"
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "{ const e = [...document.querySelectorAll('[data-help=\\'julix.panel.files\\'] *')].find(e => e.childElementCount === 0 && e.textContent === 'design.jl'); const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: r.left + 130, clientY: r.top + 8, button: 2})) }"
+
+[[step]]
+sleep = 2

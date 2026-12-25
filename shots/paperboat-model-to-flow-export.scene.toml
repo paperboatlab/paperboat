@@ -1,0 +1,31 @@
+# paperboat-model-to-flow-export: take it with shots/take.sh paperboat-model-to-flow-export
+version = 1
+app = "articula"
+name = "paperboat-model-to-flow-export"
+
+[shots.crop]
+on = { css = "dialog[open], [role=dialog]" }
+pad = 0
+
+[open]
+launch = "articula"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "M ArmMotor" }
+
+[[step]]
+click = { text = "M ArmMotor" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+press = "Control+e"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "Station", nth = 1 }
+
+[[step]]
+sleep = 3
