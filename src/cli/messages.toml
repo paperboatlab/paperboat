@@ -21,7 +21,7 @@ id = "paperboat.msg.no-command-in-group"
 title = "no command '{command}' · {group} has {commands}: paperboat help lists them"
 params = { command = "the words typed", group = "the words that start commands", commands = "the commands that follow them" }
 meaning = "The first words start commands, but none of them goes on as typed."
-fix = "Pick one of the commands it lists; paperboat help <group> says what each does."
+fix = "Pick one of the commands it lists; paperboat <group> says what each does."
 
 [[message]]
 id = "paperboat.msg.no-command-no-build"
@@ -1953,7 +1953,7 @@ fix = "Do it again: the client starts a new paperboatd."
 id = "paperboat.msg.no-backend"
 title = "{runtime} can't run here, as {why}"
 params = { runtime = "the runtime and the version its app pins", why = "what is missing, or installed but not running, and what to start or install" }
-meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't."
+meaning = "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. paperboatd's log says why each backend can't."
 fix = "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
 
 [[message]]

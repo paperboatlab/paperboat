@@ -10457,7 +10457,7 @@ void launch_tui() {
   std::string node = "node", path = script.string();
   char* argv[] = {node.data(), path.data(), nullptr};
   ::execvp("node", argv);
-  std::cerr << "paperboat: the terminal UI needs node (22 or newer) on PATH; the commands:\n\n";
+  std::cerr << "paperboat: the terminal UI needs node (22.18 or newer) on PATH; the commands:\n\n";
 }
 
 // ── what changed, told to paperboatd (pb#258): the CLI is the one that knows ──
