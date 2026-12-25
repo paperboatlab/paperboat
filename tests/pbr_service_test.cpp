@@ -683,7 +683,10 @@ TEST_CASE("pbr service: every read fixture through the service gives what the li
         const json h = json::parse(head.body);
         CHECK(h["kind"] == c.kind);
         CHECK(h["form"] == c.form);
-        CHECK(h["state"] == (c.stopped ? "stopped" : c.state));
+        if (fs::exists(src / ".writer"))  // another computer's mark: nobody here can tell, so it is left unsaid
+          CHECK_FALSE(h.contains("state"));
+        else
+          CHECK(h["state"] == (c.stopped ? "stopped" : c.state));
         CHECK(h["etag"] == "sha256:" + pbr::sha256_hex(c.read("manifest.toml")));
         CHECK(h["edited"] == pbr::edited(pbr::marks(c.manifest)));
         // the manifest, every key as the fixture says

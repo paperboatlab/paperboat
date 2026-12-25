@@ -111,6 +111,14 @@ open a table in a spreadsheet.
   reads every text part up to its last whole line (one that ends in `\n`), and shows it as stopped
   there. A hash or a size missing or wrong in a `writing` container is not an error. In a `complete`
   container a last line without a newline is a whole line.
+- In the folder of a run, `.<name>.writing/`, its writer MAY keep a file `.writer`: the computer's host
+  name (no newline), under an exclusive `flock` that the writer holds for as long as it writes. It is
+  no part of the container: the manifest never lists it, the writer takes it out before the folder
+  becomes the file, and a reader skips it. By it, who looks for runs tells one still being written
+  (the lock is held) from one that stopped (nobody holds it, and the name is this computer's). Another
+  computer's lock can't be asked from here, so a mark with its name, held by nobody here, says
+  neither. A writer without such a lock (Windows, a disk that has none) keeps no mark, and its run is
+  taken to have stopped unless who asks is writing it itself.
 
 ## 2. The manifest, manifest.toml
 
