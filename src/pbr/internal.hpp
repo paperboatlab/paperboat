@@ -63,11 +63,13 @@ int meta_mark(const Container& c, Value& manifest, const Value& was, const std::
 // ---- what a writer leaves out: what looks like a key, token or password (container.md 5.6; secrets.cpp) ----
 
 inline constexpr std::string_view kRemoved = "[removed]";
-// Replaces each in `text` with kRemoved and returns how many. `open`: a private key block has begun and not ended,
-// which goes on over the lines of a log.
+// Each replaces what it finds with kRemoved and returns how many. A JSON table or list is gone through string by string,
+// each as a setting of its key's name. `open`: a private key block has begun and not ended, over the lines of a log.
 int remove_secrets(std::string& text, bool& open);
 int remove_secrets(std::string& value, const std::string& name);  // of a setting, all of it when its name says so
-bool holds_key(std::string_view text);  // a private key or a token: a source that is then not copied
+int remove_secrets(Value& value, const std::string& name);        // of a manifest's, every text in it a setting
+int remove_secrets_of_part(std::string& text, bool& open);        // of a text part: whole lines, unless it is JSON
+bool holds_secret(std::string_view source, std::string_view path);  // a source that is then not copied
 
 // A value as a cell of its type; nullopt for missing (results.cpp).
 Cell to_cell(const Datum& d, const std::string& type);

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1546,8 +1547,8 @@ TEST_CASE("pbr: keys, tokens and passwords are left out, and the log says so", "
   CHECK(std::ranges::count(texts, "another block's output, in between") == 1);
   CHECK(std::ranges::count(texts, "after the key") == 1);
   REQUIRE(log.size() >= 2);
-  CHECK(log[log.size() - 3].text == "models/run.py not copied: it holds what looks like a key");
-  CHECK(log[log.size() - 2].text == "sources/models/up.py not copied: it holds what looks like a key");
+  CHECK(log[log.size() - 3].text == "models/run.py not copied: it holds what looks like a secret");
+  CHECK(log[log.size() - 2].text == "sources/models/up.py not copied: it holds what looks like a secret");
   CHECK(!fs::exists(file / "sources/models/up.py"));
   for (const auto& s : r.manifest().at("source").items())
     CHECK(s.contains("copied") == (s.at("path").as_string() == "models/clean.py"));
@@ -1562,6 +1563,154 @@ TEST_CASE("pbr: keys, tokens and passwords are left out, and the log says so", "
   // an edit leaves them out too
   pbr::edit_results(file, file, {.ops = {pbr::SetParameter{.name = "note", .value = token}}}, by("articula", "a@one", at(5)), pbr::Form::folder);
   CHECK(pbr::Results::open(file).parameters().at(1).value == pbr::Datum(std::string("[removed]")));
+}
+
+TEST_CASE("pbr: a password in a setting stays out of every part of a results file", "[pbr]") {
+  using V = pbr::Value;
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  const std::string secret = "hunter2-hunter2";
+  const std::string flow = "{\n  \"nodes\": [{\"id\": \"said\", \"params\": {\"value\": \"password=" + secret + "\"}}]\n}\n";
+  V origin, app, m;
+  origin.set("app", "app");
+  app.set("api_key", V(secret));
+  app.set("rows", V::array({V("user=me password=" + secret), V("plain")}));
+  m.set("title", "with password=" + secret);
+  m.set("origin", origin);
+  m.get_or_add("extensions", V::table()).set("app", app);
+  pbr::ResultsWriter w(file, m);
+
+  // an app's own part: each string by its key's name, or by the name beside it, however often one is in another
+  w.add("extensions/app/run.json",
+        "{\n  \"graph\": {\"value\": \"password=" + secret +
+            "\", \"k\": 1.50, \"é\": \"\\u00e9\\n\"},\n"
+            "  \"variables\": [{\"value\": \"" +
+            secret +
+            "\", \"name\": \"my_password\"}, {\"name\": \"k\", \"value\": \"2\"}],\n"
+            "  \"db.password\": {\"value\": [\"" +
+            secret +
+            "\"], \"unit\": \"1\"},\n"
+            "  \"within\": \"{\\\"secret\\\": \\\"" +
+            secret +
+            "\\\"}\",\n"
+            "  \"said\": \"a \\\"b\\\"\\tpassword=\\\"" +
+            secret + "\\\" é\"\n}\n",
+        "application/json", "extension");
+  w.add("extensions/app/lines.ndjson", "{\"password\":\"" + secret + "\"}\n{\"n\":1}\n", "application/x-ndjson", "extension");
+  w.append("extensions/app/notes.txt", "password=" + secret + " first\nnothing here\n");
+  w.append("extensions/app/notes.txt", "none\n");
+  // a text signal: counted as often as its text changes
+  auto& rows = w.open_table("main", {"t", "x"});
+  rows.append({0.0, 1.0});
+  auto& modes = w.manifest().find("results")->get_or_add("signal", V::array());
+  for (const char* id : {"said", "ctrl.token"}) {
+    V s;
+    s.set("id", id);
+    s.set("table", "texts");
+    s.set("type", "text");
+    modes.push_back(std::move(s));
+  }
+  auto& texts = w.open_table("texts", {"t", "said", "ctrl.token"});
+  for (int i = 0; i < 3; ++i) texts.append({i * 1.0, "password=" + secret, i ? pbr::Datum(secret) : pbr::Datum()});
+  texts.append({3.0, "password=[removed]", ""});
+  w.events({{.t = 1.0, .kind = "state", .name = "password", .value = secret, .note = "now password=" + secret}});
+  w.parameters({{.kind = "parameter", .name = "value", .value = "password=" + secret, .path = "said.value", .description = "= password=" + secret}});
+
+  // sources: a flow by its strings; in a program, a value that is written out
+  w.source("flows/a.psf", flow, {}, "flow");
+  w.source("flows/b.psf", "{\"variables\": [{\"name\": \"password\", \"value\": \"" + secret + "\"}]}", {}, "flow");
+  w.source("flows/c.psf", "{\"nodes\": [{\"id\": \"password\"}]}", {}, "flow");
+  w.source("notes.txt", "password = pw\n");
+  w.add("sources/copied.psf", flow, "text/plain", "source");
+  const std::vector<std::string> clean = {"password = input()", "password = getpass.getpass()", "f(user, password=pw)", "ask(\"password\")", "x = f\"password={pw}\"",
+                                          "url = \"postgres://me:$pw@host/x\"", "s = \"password=\" + pw", "if password == \"\"", "password = \"\""};
+  const std::vector<std::string> not_clean = {"password = \"" + secret + "\"", "f(user, password='" + secret + "')", "x = \"user=me;password=" + secret + "\"",
+                                              "password = 1234", "url = \"postgres://me:" + secret + "@host/x\""};
+  for (std::size_t i = 0; i < clean.size(); ++i) w.source("clean" + std::to_string(i) + ".py", "import x\n" + clean[i] + "\n");
+  for (std::size_t i = 0; i < not_clean.size(); ++i) w.source("not" + std::to_string(i) + ".jl", "x = 1\n" + not_clean[i] + "\n");
+  w.close(pbr::Form::folder);
+
+  for (const auto& [path, data] : files_of(file)) {
+    INFO(path);
+    CHECK(data.find(secret) == std::string::npos);
+  }
+  const auto r = pbr::Results::open(file);
+  CHECK(r.container.read("extensions/app/run.json") ==
+        "{\n  \"graph\": {\"value\": \"password=[removed]\", \"k\": 1.50, \"é\": \"\\u00e9\\n\"},\n"
+        "  \"variables\": [{\"value\": \"[removed]\", \"name\": \"my_password\"}, {\"name\": \"k\", \"value\": \"2\"}],\n"
+        "  \"db.password\": {\"value\": [\"[removed]\"], \"unit\": \"1\"},\n"
+        "  \"within\": \"{\\\"secret\\\": \\\"[removed]\\\"}\",\n"
+        "  \"said\": \"a \\\"b\\\"\\tpassword=\\\"[removed]\\\" é\"\n}\n");
+  CHECK(r.container.read("extensions/app/lines.ndjson") == "{\"password\":\"[removed]\"}\n{\"n\":1}\n");
+  CHECK(r.container.read("extensions/app/notes.txt") == "password=[removed] first\nnothing here\nnone\n");
+  CHECK(r.container.read("tables/texts.csv") ==
+        "t,said,ctrl.token\n0,password=[removed],\n1,password=[removed],[removed]\n2,password=[removed],[removed]\n3,password=[removed],\"\"\n");
+  CHECK(r.container.read("events.csv") == "t,kind,name,value,note\n1,state,password,[removed],now password=[removed]\n");
+  CHECK(r.container.read("parameters.csv") ==
+        "kind,name,value,type,unit,path,description\nparameter,value,password=[removed],text,,said.value,= password=[removed]\n");
+  CHECK(r.manifest().at("title").as_string() == "with password=[removed]");
+  CHECK(r.manifest().at("extensions").at("app").at("api_key").as_string() == "[removed]");
+  CHECK(r.manifest().at("extensions").at("app").at("rows").items()[0].as_string() == "user=me password=[removed]");
+
+  std::vector<std::string> kept, said, left;
+  for (const auto& s : r.manifest().at("source").items()) (s.contains("copied") ? kept : left).push_back(s.at("path").as_string());
+  std::vector<std::string> want = {"flows/c.psf"}, without = {"flows/a.psf", "flows/b.psf", "notes.txt"};
+  for (std::size_t i = 0; i < clean.size(); ++i) want.push_back("clean" + std::to_string(i) + ".py");
+  for (std::size_t i = 0; i < not_clean.size(); ++i) without.push_back("not" + std::to_string(i) + ".jl");
+  CHECK(kept == want);
+  CHECK(left == without);
+  without.insert(without.begin() + 3, "sources/copied.psf");
+  for (const auto& l : r.log()) said.push_back(l.text.value_or(""));
+  for (auto& path : without) path += " not copied: it holds what looks like a secret";
+  without.push_back("16 secrets removed");  // three of the manifest, five in run.json, two in other parts, two cells, two and two in the rows
+  CHECK(said == without);
+}
+
+TEST_CASE("pbr: an edit leaves a password out of what it writes", "[pbr]") {
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  const std::string secret = "hunter2-hunter2";
+  pbr::ResultsWriter w(file);
+  w.table("main", {{"t", {0.0, 1.0}}, {"said", {"a", "b"}}});
+  w.close();
+  pbr::Value added;
+  added.set("id", "more");
+  added.set("type", "text");
+  added.set("description", "password=" + secret);
+  pbr::Change change = by("app", "a@one", "2026-12-09T14:42:11Z");
+  change.note = "password=" + secret;
+  pbr::edit_results(file, file,
+                    {.ops = {pbr::SetCells{.table = "main", .column = "said", .at = {.rows = {0}}, .values = {}, .value = "password=" + secret},
+                             pbr::AddSignal{.table = "main", .signal = added, .values = {{"password=" + secret}, {"c"}}},
+                             pbr::SetSignal{.signal = "said", .description = "password=" + secret},
+                             pbr::PutPart{.path = "note.md", .type = "text/markdown", .role = "note", .text = "password=" + secret + "\n"}},
+                     .summary = {}},
+                    change);
+  pbr::Value extension;
+  extension.set("password", secret);
+  pbr::patch_results(file, file, {.title = "password=" + secret, .extensions = {{"app", extension}}}, change);
+  const auto r = pbr::Results::open(file);
+  for (const auto& [path, part] : r.container.parts) {
+    INFO(path);
+    CHECK(r.container.read(path).find(secret) == std::string::npos);
+  }
+  CHECK(r.container.read("tables/main.csv") == "t,said,more\n0,password=[removed],password=[removed]\n1,b,c\n");
+  CHECK(r.container.read("note.md") == "password=[removed]\n");
+  CHECK(r.manifest().at("title").as_string() == "password=[removed]");
+  CHECK(r.manifest().at("extensions").at("app").at("password").as_string() == "[removed]");
+}
+
+TEST_CASE("pbr: secrets are looked for in one pass, however many a part holds", "[pbr]") {
+  TempDir tmp;
+  pbr::ResultsWriter w(tmp.path / "a.pbr");
+  std::string text;
+  for (int i = 0; i < 30000; ++i) text += "password=a ://u:p@h bearer abcdefghijklmnop -eyJ-sk-";  // one line of 1.6 MB
+  const auto begun = std::chrono::steady_clock::now();
+  w.add("extensions/app/long.txt", text, "text/plain", "extension");
+  w.add("extensions/app/deep.json", std::string(1'000'000, '['), "application/json", "extension");
+  CHECK(std::chrono::steady_clock::now() - begun < std::chrono::seconds(20));
+  w.close();
+  CHECK(pbr::Results::open(tmp.path / "a.pbr").log().back().text == "90000 secrets removed");
 }
 
 namespace {
