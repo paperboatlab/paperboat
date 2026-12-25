@@ -31,6 +31,11 @@ target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_S
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
   PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 
+# The trash every app writes (src/trash), on folders of its own; remove.hpp is the library's own.
+add_executable(paperboat_trash_tests trash_test.cpp)
+target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash Catch2::Catch2WithMain paperboat_warnings)
+target_include_directories(paperboat_trash_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/trash)
+
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
 # paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.
 # "[large]" (a 300 MB file streamed with flat memory) and "[measure]" (a one-hour run's times, of a Release build) are
@@ -56,6 +61,7 @@ include(Catch)
 catch_discover_tests(paperboat_tests)
 catch_discover_tests(paperboat_files_tests)
 catch_discover_tests(paperboat_pbr_tests)
+catch_discover_tests(paperboat_trash_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
 catch_discover_tests(paperboat_container_tests PROPERTIES LABELS container)
 
