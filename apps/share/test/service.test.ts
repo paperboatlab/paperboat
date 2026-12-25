@@ -173,8 +173,7 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
     return [status, said, after];
   };
   // more often than a wrong code may be tried
-  for (let i = 0; i < 6; i++)
-    for (const path of ['/join/look', '/join']) assert.deepEqual(await tried(path, gone), [503, undefined, '10']);
+  for (let i = 0; i < 6; i++) for (const path of ['/join/look', '/join']) assert.deepEqual(await tried(path, gone), [503, undefined, '10']);
   // a code that no hub knows is wrong as ever: the tenth is the last one that is looked at
   for (let i = 0; i < 10; i++) assert.deepEqual(await tried('/join/look', 'AAAA-AAAA-AAAA'), [200, {state: 'off'}, null]);
   assert.equal((await tried('/join/look', 'AAAA-AAAA-AAAA'))[0], 429);

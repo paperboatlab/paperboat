@@ -52,12 +52,15 @@ await hold('h_furuta', ${JSON.stringify(folder)}).catch(error => console.log(err
     timeout: 10_000,
     killSignal: 'SIGKILL',
   });
-  assert.equal(other.stdout, `${file} is in the way: it is not a share's socket. Remove it.\n`);
+  assert.equal(other.stdout, `${file} is in the way: remove it.\n`);
 });
 
 test('what is wrong with the folder of the lock names that folder, not the short way to it', async t => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'held-')));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
   writeFileSync(join(folder, 'shares'), 'left over');
-  await assert.rejects(hold('h_furuta', folder), ({message}: Error) => message.includes(join(folder, 'shares')) && !message.includes('pb-lock-'));
+  await assert.rejects(
+    hold('h_furuta', folder),
+    ({message}: Error) => message.includes(join(folder, 'shares')) && !message.includes('pb-lock-'),
+  );
 });

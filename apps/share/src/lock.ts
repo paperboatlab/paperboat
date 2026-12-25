@@ -23,7 +23,7 @@ export function checkDoor(runtimeDir: string, root: string) {
     const at = join(folder, file);
     const found = lstatSync(at, {throwIfNoEntry: false});
     if (found && !(found.isSocket() && found.uid === process.geteuid?.() && !(found.mode & 0o077)))
-      throw Error(`${at} is in the way: it is not a share's socket. Remove it.`);
+      throw Error(`${at} is in the way: remove it.`);
   }
 }
 

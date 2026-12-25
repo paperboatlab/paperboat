@@ -411,7 +411,13 @@ test('a hub’s people are written by one share: not by one of a copy of its fol
   await signIn(s.origin, 'Ada');
 });
 
-async function refused(t: TestContext, home: string, root: string, run: string, why = /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./) {
+async function refused(
+  t: TestContext,
+  home: string,
+  root: string,
+  run: string,
+  why = /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./,
+) {
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const {port} = probe.address() as net.AddressInfo;
@@ -433,7 +439,7 @@ test('what is in the way of the hub folder’s socket is named, never waited on'
   const file = join(apps.run, 'shares', createHash('sha256').update(realpathSync(apps.root)).digest('hex').slice(0, 16) + '-1.sock');
   mkdirSync(dirname(file), {recursive: true, mode: 0o700});
   writeFileSync(file, 'left over');
-  await refused(t, apps.home, apps.root, apps.run, new RegExp(file + " is in the way: it is not a share's socket\\. Remove it\\."));
+  await refused(t, apps.home, apps.root, apps.run, new RegExp(file + ' is in the way: remove it\\.'));
 });
 
 /** A link for the host and one for a guest who may only edit, in the people of the hub before the share reads them. */
