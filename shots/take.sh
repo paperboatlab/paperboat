@@ -32,6 +32,15 @@ for n in "${names[@]}"; do
   # <name>.env, when there is one, sets what this scene alone needs (a pretend update, no network, another program)
   if (set -a; [ ! -f "$here/$n.env" ] || . "$here/$n.env"; nice -n 15 shots run "$here/$n.scene.toml") > /dev/null; then
     mv "$here/$n-light.webp" "$here/$n-dark.webp" "$here/../docs/shots/"
+    # what a scene asks for in its first comments: "# cut-top 1" and "# cut-bottom 20" drop rows the crop took too many,
+    # "# corners 14" clears what lies outside its rounded border (corners.sh)
+    pictures=("$here/../docs/shots/$n-light.webp" "$here/../docs/shots/$n-dark.webp")
+    top=$(sed -n 's/^# cut-top \([0-9]*\).*/\1/p' "$here/$n.scene.toml")
+    [ -z "$top" ] || for f in "${pictures[@]}"; do magick "$f" -chop "0x$top" -define webp:lossless=true "$f"; done
+    bottom=$(sed -n 's/^# cut-bottom \([0-9]*\).*/\1/p' "$here/$n.scene.toml")
+    [ -z "$bottom" ] || for f in "${pictures[@]}"; do magick "$f" -gravity south -chop "0x$bottom" -define webp:lossless=true "$f"; done
+    radius=$(sed -n 's/^# corners \([0-9]*\).*/\1/p' "$here/$n.scene.toml")
+    [ -z "$radius" ] || "$here/corners.sh" "$radius" "${pictures[@]}"
     echo "$n ${SECONDS}s  light $(du -k --apparent-size "$here/../docs/shots/$n-light.webp" | cut -f1) KB, dark $(du -k --apparent-size "$here/../docs/shots/$n-dark.webp" | cut -f1) KB"
   else
     failed+=("$n"); echo "$n FAILED after ${SECONDS}s"

@@ -1,5 +1,6 @@
 # paperboat-update-restart-dialog: take it with shots/take.sh paperboat-update-restart-dialog
 # corners 14
+# cut-top 1
 version = 1
 app = "paperboat"
 name = "paperboat-update-restart-dialog"

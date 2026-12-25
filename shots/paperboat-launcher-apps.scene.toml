@@ -32,8 +32,9 @@ place = "right"
 [[mark]]
 kind = "number"
 n = 3
-on = { text = "Version", in = { css = ".app-malachite" } }
+on = { text = "0.16.1", in = { css = ".app-malachite" } }
 place = "right"
+dx = 20
 
 [[mark]]
 kind = "number"

@@ -1,11 +1,12 @@
 # paperboat-interface-bar: take it with shots/take.sh paperboat-interface-bar
+# cut-bottom 78
 version = 1
 app = "julix"
 name = "paperboat-interface-bar"
 
 [shots.crop]
-on = [{ text = "Julix", nth = 1 }, { label = "Panels: show or hide" }]
-pad = 44
+on = [{ text = "Julix", nth = 1 }, { label = "Panels: show or hide" }, { text = "design.jl", nth = 2 }, { text = "Files" }, { text = "Debug" }]
+pad = 12
 
 [open]
 launch = "julix"
@@ -62,11 +63,11 @@ kind = "number"
 n = 6
 on = { label = "Board (Alt B)" }
 place = "bottom"
-dy = 8
+dy = 6
 
 [[mark]]
 kind = "number"
 n = 7
 on = { label = "Panels: show or hide" }
 place = "bottom"
-dy = 8
+dy = 6

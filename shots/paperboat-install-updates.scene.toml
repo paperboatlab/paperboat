@@ -4,7 +4,7 @@ app = "paperboat"
 name = "paperboat-install-updates"
 
 [shots.crop]
-on = [{ css = ".launcher-version" }, { css = ".app-julix" }, { css = ".app-simplicial" }]
+on = [{ css = ".launcher-version" }, { css = ".app-julix" }, { css = ".app-simplicial" }, { css = ".launcher-bar > :last-child" }]
 pad = 16
 
 [open]
