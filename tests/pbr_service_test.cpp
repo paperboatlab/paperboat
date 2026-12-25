@@ -2547,6 +2547,36 @@ TEST_CASE("pbr service: a file that its owner made read-only is changed by no ro
   CHECK(w.ok("GET", "head", {}, kept)["path"] == "kept.pbr");  // it is still read
 }
 
+TEST_CASE("pbr service: a folder that takes no file is said of the file that was asked for", "[pbr-service]") {
+  if (::geteuid() == 0) SKIP("root writes in a read-only folder");
+  Writing w;
+  straight(w, "a.pbr", 5);
+  const fs::path locked = w.root.path / "locked";
+  fs::create_directories(locked);
+  const auto lock = [](const fs::path& folder, bool on) {
+    fs::permissions(folder, fs::perms::owner_write, on ? fs::perm_options::remove : fs::perm_options::add);
+  };
+  lock(locked, true);
+  const auto subset = [](const std::string& to) { return R"({"app":"a","source":{"path":"a.pbr"},"to":{"path":")" + to + "\"}}"; };
+  CHECK(w.refused("POST", "subset", "locked/x.pbr: this folder is read-only", subset("locked/x.pbr")) == 403);
+  CHECK(w.refused("POST", "subset", "locked/new/x.pbr: this folder is read-only", subset("locked/new/x.pbr")) == 403);
+  CHECK(w.refused("POST", "subset", "a.pbr/x.pbr: Not a directory", subset("a.pbr/x.pbr")) == 500);
+  CHECK(w.refused("POST", "export", "locked/x.csv: this folder is read-only", R"({"path":"a.pbr","as":"csv","target":{"path":"locked/x.csv"}})") == 403);
+  CHECK(w.refused("POST", "import", "locked/x.pbr: this folder is read-only", "t,x\n0,1\n", {{"as", "csv"}, {"target", "locked/x.pbr"}}) == 403);
+  CHECK(w.refused("POST", "write", "locked/x.pbr: this folder is read-only",
+                  R"({"kind":"results","path":"locked/x.pbr","manifest":{"origin":{"app":"a"}}})") == 403);
+  CHECK(fs::is_empty(locked));
+  lock(locked, false);
+
+  const std::string before = slurp(w.root.path / "a.pbr");
+  lock(w.root.path, true);
+  CHECK(w.refused("PATCH", "file", "a.pbr: this folder is read-only", R"({"app":"a","title":"T"})", {{"path", "a.pbr"}}) == 403);
+  CHECK(w.refused("POST", "edit", "a.pbr: this folder is read-only",
+                  R"({"app":"a","ops":[{"op":"set","table":"main","column":"x","rows":[0],"value":9}]})", {{"path", "a.pbr"}}) == 403);
+  lock(w.root.path, false);
+  CHECK(slurp(w.root.path / "a.pbr") == before);
+}
+
 TEST_CASE("pbr service: a change over pbr.sock leaves its mark", "[pbr-service]") {
   Writing w;
   straight(w, "r.pbr", 2);

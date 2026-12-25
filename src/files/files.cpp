@@ -268,11 +268,25 @@ std::string Beneath::whole(std::uint64_t most) const {
   return text;
 }
 
+namespace {
+
+[[noreturn]] void failed(const char* what, const fs::path& at, const fs::path& to = {}) {
+  throw fs::filesystem_error(what, at, to, std::error_code(errno, std::generic_category()));
+}
+
+// Why a file could not be opened to write: what the disk says, or that its name is a pipe's or a device's.
+[[noreturn]] void not_opened(const fs::path& at) {
+  if (errno == ENXIO || errno == EINVAL) throw Error("cannot write " + at.string() + ": it is no plain file");
+  failed("cannot write", at);
+}
+
+}  // namespace
+
 std::ofstream Beneath::write(bool on) const {
   const Handle file = open(O_WRONLY | O_CREAT | (on ? O_APPEND : O_TRUNC));
   std::ofstream out;
   if (file) out.open(file.name(), std::ios::binary | (on ? std::ios::app : std::ios::trunc));
-  if (!out.is_open()) throw Error("cannot write " + at_.string());
+  if (!out.is_open()) not_opened(at_);
   return out;
 }
 
@@ -280,7 +294,7 @@ std::fstream Beneath::remake() const {
   const Handle file = open(O_RDWR | O_CREAT | O_TRUNC);
   std::fstream out;
   if (file) out.open(file.name(), std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
-  if (!out.is_open()) throw Error("cannot write " + at_.string());
+  if (!out.is_open()) not_opened(at_);
   return out;
 }
 
@@ -334,10 +348,6 @@ std::vector<std::string> Beneath::files() const {
 // ---- changing ----
 
 namespace {
-
-[[noreturn]] void failed(const char* what, const fs::path& at, const fs::path& to = {}) {
-  throw fs::filesystem_error(what, at, to, std::error_code(errno, std::generic_category()));
-}
 
 // 1: moved to where nothing was. 0: something is there. -1, and errno: it can't be.
 int move_new(int from, const char* name, int onto, const char* to) {

@@ -72,6 +72,7 @@ class Beneath {
   std::ifstream read() const;
   // Its bytes, at most `most` of them.
   std::string whole(std::uint64_t most = std::numeric_limits<std::uint64_t>::max()) const;
+  // To write: a filesystem_error with what the disk said when it can't be, an Error when it is no plain file.
   std::ofstream write(bool on = false) const;  // made or emptied; `on`: written on at its end
   std::fstream remake() const;                 // made or emptied, to go back in while it is written
   struct Entry {

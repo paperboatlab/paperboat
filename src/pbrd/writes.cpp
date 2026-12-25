@@ -472,7 +472,7 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
     if (other->folder == write->folder) throw ApiError(409, "conflict", path + " is being written");
   if (there(write->folder))
     throw ApiError(409, "conflict", path + ": a write that stopped left it: open it, or remove it first");
-  write->w = std::make_unique<pbr::ResultsWriter>(target, std::move(manifest));
+  write->w = writing_to(path, [&] { return std::make_unique<pbr::ResultsWriter>(target, std::move(manifest)); });
   write->fed = AwakeClock::now();
 
   std::random_device entropy;
@@ -602,8 +602,12 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   const std::lock_guard lock(write->mutex);
   if (!write->w) missing("no write " + id);
   if (under(write->path, root.readonly_paths)) throw ApiError(403, "refused", write->path + " is in a read-only path");
-  pbr::ResultsWriter& w = *write->w;
+  return writing_to(write->path, [&] { return feed(root, r, limits, id, what, write); });
+}
 
+Response Writes::feed(const Root& root, const Request& r, const Limits& limits, const std::string& id, const std::string& what,
+                      const std::shared_ptr<Write>& write) {
+  pbr::ResultsWriter& w = *write->w;
   if (r.method == "DELETE" && what.empty()) {
     w.abort();
     write->w.reset();
@@ -806,9 +810,9 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
         if (results.contains("signal"))
           redeclare(section, results["signal"], "signal", {"table", "type", "shape"}, [&](const Value& s) {
             const auto t = write->tables.find(s.string_or("table"));
-            const std::string id = s.string_or("id");
+            const std::string signal = s.string_or("id");
             return t == write->tables.end() || std::none_of(t->second.ids.begin(), t->second.ids.end(), [&](const std::string& column) {
-                     return column == id || column.starts_with(id + "[");
+                     return column == signal || column.starts_with(signal + "[");
                    });
           });
         results.erase("table"), results.erase("signal");

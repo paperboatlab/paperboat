@@ -16,6 +16,8 @@ std::pair<int, int> major_minor(const Value* v, const std::string& what);
 const Kind& results_kind();  // the registry's results kind (kinds.cpp)
 std::string compiler();       // "c++ gcc 14.2.0": what a library writer with no name of its own is (results.cpp)
 std::string now_utc();        // the time as a manifest holds it, to the second (results.cpp)
+// What the disk said of the write that has just failed, as a filesystem_error, like a folder that can't be made (writer.cpp).
+[[noreturn]] void cannot_write(const std::filesystem::path& file);
 // A date and time as a writer spells it (container.md 2.7): in UTC with Z, whole seconds without a fraction, else
 // milliseconds as three digits. A local one, and any other text, as it is (value.cpp).
 std::string spelt_time(std::string_view s);

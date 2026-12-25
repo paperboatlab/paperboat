@@ -103,7 +103,7 @@ libraries' reason codes and the status that fits:
 | `code` | Status | Means |
 | --- | --- | --- |
 | `path` | 400 | a path or name that breaks container.md 1.2, or outside the root |
-| `refused` | 403 | read-only root or `readonly_paths`; a file that is read-only on the disk; a route the caller's socket may not use; a missing `Paperboat-Pbr` |
+| `refused` | 403 | read-only root or `readonly_paths`; a file or a folder that is read-only on the disk (`<path>: this folder is read-only`); a route the caller's socket may not use; a missing `Paperboat-Pbr` |
 | `missing` | 404 | no such file, part, table, signal, edit, write or root |
 | `conflict` | 409 | the file is being written; an undo that is not allowed (container.md 2.8) |
 | `exists` | 409 | a file is there, and the request says not to write over one (`subset`'s `over: false`) |
@@ -111,7 +111,7 @@ libraries' reason codes and the status that fits:
 | `limit` | 413 | over a limit (`GET limits`) |
 | `version` | 422 | a newer container major; a kind route on a file of an unknown kind or a newer kind major (the message names the app that wrote it) |
 | `invalid` | 422 | a body that doesn't fit the route; an op that can't apply (a row that isn't there); a file a reader must refuse (container.md 1.2, 1.5) |
-| `io` | 500 | the disk |
+| `io` | 500 | what the disk said, of the path that was asked for: `<path>: the disk is full` |
 
 ## 2. The routes
 

@@ -4,6 +4,7 @@
 #include <paperboat/process.hpp>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <random>
 #include <set>
+#include <system_error>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -51,10 +53,11 @@ struct Service {
   TempDir dir;
   fs::path home = dir.path / "home", hub = dir.path / "hub", socket = dir.path / "pbr.sock";
   int pid = -1;
-  Service() {
+  // `from`: a program that starts it, given as its last arguments
+  explicit Service(std::vector<std::string> from = {}) {
     fs::create_directories(hub);
-    pid = paperboat::ProcessRunner::run_detached({(fs::path(PAPERBOAT_BIN_DIR) / "paperboat-pbr").string(), "--socket", socket.string()}, {},
-                                                 {{"PAPERBOAT_HOME", home.string()}}, dir.path / "pbr.log");
+    for (const std::string& arg : {(fs::path(PAPERBOAT_BIN_DIR) / "paperboat-pbr").string(), std::string("--socket"), socket.string()}) from.push_back(arg);
+    pid = paperboat::ProcessRunner::run_detached(from, {}, {{"PAPERBOAT_HOME", home.string()}}, dir.path / "pbr.log");
     REQUIRE(pid > 0);
     for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(50ms);
     REQUIRE(fs::exists(socket));
@@ -358,7 +361,10 @@ TEST_CASE("pbr writer: a run does not wait for the service to take its rows, and
   {
     pbr::ServiceWriter w(pbr::Client(socket), {.root = "r", .path = "a.pbr"}, begun());
     feed(w);  // it is back, and nothing has been taken
-    CHECK((std::lock_guard(mutex), took.empty()));
+    {
+      const std::lock_guard lock(mutex);
+      CHECK(took.empty());
+    }
     until(true, false);
     w.close();
     CHECK(took == std::vector<std::string>{"results/table", "1", "2", "3", "finish"});  // in their order
@@ -381,6 +387,26 @@ TEST_CASE("pbr writer: a run does not wait for the service to take its rows, and
   }
   server.stop();
   serving.join();
+}
+
+TEST_CASE("pbr writer: a disk that takes no more ends the run's file, and says so of the file", "[pbr-writer]") {
+  // files of 64 KiB at most stand in for a full disk
+  const Service service({"/bin/sh", "-c", "trap '' XFSZ; ulimit -f 64 || exit 1; [ \"$(ulimit -f)\" = 64 ] || exit 1; exec \"$@\"", "sh"});
+  pbr::ServiceWriter w(service.client(), {.spool = "app", .path = "run.pbr", .keep = 3}, begun());
+  auto& rows = w.open_table("main", {"t", "x"});
+  std::string why;
+  try {
+    for (int n = 0; n < 20000; ++n) {
+      rows.append({n * 1e-3, n / 7.0});
+      if (n % 1000 == 999) rows.flush();
+    }
+    w.close(pbr::Form::folder);
+  } catch (const pbr::ServiceError& e) {
+    why = e.code + " " + e.what();
+  }
+  CHECK(why == "io run.pbr: " + std::generic_category().message(EFBIG));
+  CHECK_FALSE(fs::exists(service.kept("run.pbr")));
+  CHECK(pbr::Results::open(service.kept(".run.pbr.writing")).columns("main").at(0).values.size() > 1000);
 }
 
 TEST_CASE("pbr writer: a run that makes nothing says that it is still there, until it ends", "[pbr-writer]") {
