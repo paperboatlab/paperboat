@@ -167,7 +167,7 @@ TEST_CASE("pbr lease: its socket reaches its project and its work folder, and no
     for (const char* route : {"head", "manifest", "parts", "check", "part", "edits", "find", "events", "export", "results/rows"})
       CHECK(r.call("GET", route, {}, {{"root", root}, {"path", "theirs.pbr"}, {"part", "log.txt"}, {"as", "csv"}}).status == 403);
     CHECK(r.saving("new.pbr", {{"root", root}}) == 403);
-    CHECK(r.call("PATCH", "file", R"({"title":"Mine"})", {{"root", root}, {"path", "theirs.pbr"}}).status == 403);
+    CHECK(r.call("PATCH", "file", R"({"app":"session","title":"Mine"})", {{"root", root}, {"path", "theirs.pbr"}}).status == 403);
     CHECK(r.call("POST", "heads", R"({"paths":["theirs.pbr"]})", {{"root", root}}).status == 403);
   }
   CHECK(r.call("GET", "roots").status == 403);
@@ -190,7 +190,7 @@ TEST_CASE("pbr lease: a read-only project is read, and never written, by any rou
   CHECK(r.ok("GET", "hello")["roots"][0]["write"] == false);
 
   CHECK(r.saving("new.pbr") == 403);
-  CHECK(r.call("PATCH", "file", R"({"title":"Other"})", {{"path", "kept.pbr"}}).status == 403);
+  CHECK(r.call("PATCH", "file", R"({"app":"session","title":"Other"})", {{"path", "kept.pbr"}}).status == 403);
   CHECK(r.call("POST", "edit", R"({"changes":[]})", {{"path", "kept.pbr"}}).status == 403);
   CHECK(r.call("POST", "undo", "{}", {{"path", "kept.pbr"}}).status == 403);
   CHECK(r.call("POST", "subset", R"({"app":"s","source":{"path":"kept.pbr"},"to":{"path":"new.pbr"}})").status == 403);
@@ -218,7 +218,7 @@ TEST_CASE("pbr lease: the project's read-only parts and an app's own folders are
     CHECK(r.saving(at) == 403);
     CHECK(r.call("POST", "subset", json{{"app", "s"}, {"source", {{"path", "runs/a.pbr"}}}, {"to", {{"path", at}}}}.dump()).status == 403);
   }
-  CHECK(r.call("PATCH", "file", R"({"title":"Other"})", {{"path", "Data/kept.pbr"}}).status == 403);
+  CHECK(r.call("PATCH", "file", R"({"app":"session","title":"Other"})", {{"path", "Data/kept.pbr"}}).status == 403);
   CHECK(r.call("POST", "write", json{{"kind", "results"}, {"manifest", manifest()}, {"name", "New"}, {"dir", "Data"}}.dump()).status == 403);
   CHECK(r.call("POST", "export", R"({"app":"s","path":"runs/a.pbr","as":"csv","target":{"path":"Data/new.csv"}})").status == 403);
   CHECK(r.call("POST", "export", R"({"app":"s","path":"runs/a.pbr","as":"csv","target":{"name":"New","dir":"Data"}})").status == 403);
@@ -253,7 +253,7 @@ TEST_CASE("pbr lease: no link in its folders leads out of them", "[pbr-service][
     for (const char* at : {"out/theirs.pbr", "linked.pbr"}) {
       CHECK(r.call("GET", "head", {}, {{"root", root}, {"path", at}}).status == 400);
       CHECK(r.saving(at, q) == 400);
-      CHECK(r.call("PATCH", "file", R"({"title":"Mine"})", {{"root", root}, {"path", at}}).status == 400);
+      CHECK(r.call("PATCH", "file", R"({"app":"session","title":"Mine"})", {{"root", root}, {"path", at}}).status == 400);
       CHECK(r.call("POST", "subset", json{{"app", "s"}, {"source", {{"path", at}}}, {"to", {{"path", "s.pbr"}}}}.dump(), q).status == 400);
     }
     CHECK(r.saving("out/new.pbr", q) == 400);
@@ -271,7 +271,7 @@ TEST_CASE("pbr lease: what it says of a person's name is not heard", "[pbr-servi
   Caller r = l.runtime();
   r.headers = {{"x-paperboat-person-name", "Ada"}};
   r.save("a.pbr");
-  r.ok("PATCH", "file", R"({"title":"Other"})", {{"path", "a.pbr"}});
+  r.ok("PATCH", "file", R"({"app":"session","title":"Other"})", {{"path", "a.pbr"}});
   const json edits = r.ok("GET", "edits", {}, {{"path", "a.pbr"}});
   INFO(edits.dump());
   CHECK(edits.dump().find("me@host") != std::string::npos);
@@ -505,7 +505,7 @@ TEST_CASE("pbr lease: a read-only session's socket reads its folder, and writes 
   CHECK(r.ok("GET", "hello")["roots"][0]["write"] == false);
   CHECK(r.ok("GET", "head", {}, {{"path", "run.pbr"}})["title"] == "Mine");
   CHECK(r.saving("new.pbr") == 403);
-  CHECK(r.call("PATCH", "file", R"({"title":"Changed"})", {{"path", "run.pbr"}}).status == 403);
+  CHECK(r.call("PATCH", "file", R"({"app":"session","title":"Changed"})", {{"path", "run.pbr"}}).status == 403);
   r.save("new.pbr", {{"root", "work"}});
   CHECK(std::distance(fs::directory_iterator(s.project.path), fs::directory_iterator()) == 1);
   CHECK(pbr::Container::open(s.project.path / "run.pbr").manifest.string_or("title") == "Mine");
