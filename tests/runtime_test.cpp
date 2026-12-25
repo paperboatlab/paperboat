@@ -538,6 +538,68 @@ TEST_CASE("station mode", "[runtime]") {
   }
 }
 
+TEST_CASE("a station's code includes the files beside it, and its errors name the file and line", "[runtime]") {
+  const auto runtime = GENERATE(std::string("python"), std::string("julia"));
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (const auto why = unusable(runtime, backend); !why.empty()) SKIP(why);
+  INFO(runtime << " on " << backend);
+  const bool jl = runtime == "julia";
+  Rig rig(runtime, backend, "station");
+  RuntimeClient& rt = *rig.rt;
+  const auto write = [&](const std::string& name, const std::string& code) { std::ofstream(rig.project / name) << code; };
+  fs::create_directories(rig.project / "parts");
+  if (jl) {
+    write("station.jl",
+          "include(\"parts/gain.jl\")\n"
+          "PaperboatRuntime.register(\"gain\", Gain; definition = Dict(\"inputs\" => [\"u\"], \"outputs\" => [\"y\"]))\n");
+    write("parts/gain.jl", "struct Gain end\ninclude(\"steps.jl\")\n");  // beside the file that calls it
+    write("parts/steps.jl", "step(::Gain, u) = 2 .* u\nfail(::Gain, u) = error(\"fast boom\")\naway(::Gain) = include(\"../outside.jl\")\n");
+    write("broken.jl", "x = 1\ny = no_such_name + x\n");
+    write("escape.jl", "include(\"parts/../../outside.jl\")\n");
+    std::ofstream(rig.project.parent_path() / "outside.jl") << "1\n";
+  } else {
+    write("station.py",
+          "import paperboat_runtime as pb\nfrom parts.gain import Gain\n"
+          "pb.register(\"gain\", Gain, definition={\"inputs\": [\"u\"], \"outputs\": [\"y\"]})\n");
+    write("parts/gain.py",
+          "class Gain:\n    def step(self, u):\n        return [2 * x for x in u]\n"
+          "    def fail(self, u):\n        raise ValueError(\"fast boom\")\n");
+    write("broken.py", "x = 1\ny = no_such_name + x\n");
+  }
+  const auto error = [](RuntimeClient& client, const std::string& op, const json& args) {
+    try {
+      client.request(op, args);
+    } catch (const RuntimeError& e) {
+      return e;
+    }
+    return RuntimeError("", "no error");
+  };
+
+  rt.request("load", {{"path", jl ? "station.jl" : "station.py"}});
+  const int g = rt.request("new", {{"type", "gain"}})["instance"];
+  CHECK(rt.request("call", {{"instance", g}, {"method", "step"}, {"args", {{1.0, 2.0}}}}) == json::array({2.0, 4.0}));
+
+  const RuntimeError called = error(rt, "call", {{"instance", g}, {"method", "fail"}, {"args", {{1.0}}}});
+  CHECK_THAT(called.what(), ContainsSubstring("fast boom"));
+  CHECK_THAT(called.traceback, ContainsSubstring(jl ? "parts/steps.jl:2" : "parts/gain.py\", line 5"));
+
+  RuntimeClient other(rig.lease["ipc"].get<std::string>());
+  const RuntimeError loaded = error(other, "load", {{"path", jl ? "broken.jl" : "broken.py"}});
+  CHECK_THAT(loaded.what(), ContainsSubstring("no_such_name"));
+  CHECK_THAT(loaded.traceback, ContainsSubstring(jl ? "broken.jl:2" : "broken.py\", line 2"));
+
+  if (jl) {  // `include` stays in the station's folder, from its files as they load and from a method later
+    CHECK_THAT(error(rt, "call", {{"instance", g}, {"method", "away"}, {"args", json::array()}}).what(),
+               ContainsSubstring("leaves the station's folder"));
+    CHECK_THAT(error(other, "load", {{"path", "escape.jl"}}).what(), ContainsSubstring("leaves the station's folder"));
+  }
+
+  const int bad = rt.bind(g, "fail");
+  rt.open_fast(16);
+  CHECK_THROWS_WITH(rt.call_fast(bad, std::vector<double>{1.0}), ContainsSubstring(jl ? "ErrorException: fast boom (parts/steps.jl, line 2)"
+                                                                                      : "ValueError: fast boom (parts/gain.py, line 5)"));
+}
+
 // A window has the station open; its file is edited, and a run from the command line asks for a runtime of its own (#917).
 // In the window's, the module was read before the edit, and a second load registers its types over the window's.
 TEST_CASE("a station's own runtime has the files as they are now, and the open window's goes on with its own", "[runtime]") {
