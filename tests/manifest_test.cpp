@@ -83,7 +83,17 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
               name + (version.empty() ? "" : "==" + version) + "\" || exit 1; ";
       policy = {{"network", true}};
     } else if (op == "remove") {
-      body += "if [ -x \"$V/bin/python\" ]; then \"$V/bin/python\" -m pip uninstall -y -q \"" + name + "\" || exit 1; fi; ";
+      // and one whose venv's Python can't be asked says where the files still are, and fails
+      std::string remove = R"sh(if [ -x "$V/bin/python" ] && "$V/bin/python" -m pip --version >/dev/null 2>&1; then "$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; fi
+n=$(echo "{name}" | tr 'A-Z_.' 'a-z--')
+for d in "$V"/lib/python*/site-packages/*.dist-info; do
+  b=${d##*/}; b=${b%.dist-info}; [ -d "$d" ] && [ "$(echo "${b%-*}" | tr 'A-Z_.' 'a-z--')" = "$n" ] || continue
+  left=; [ -f "$d/RECORD" ] || left=1
+  [ -n "$left" ] || while IFS=, read -r f rest; do case $f in ""|..*|*.pyc|*.dist-info/*) ;; *) [ ! -e "${d%/*}/$f" ] || left=1 ;; esac; done < "$d/RECORD"
+  [ -z "$left" ] || { echo "{name} still stands in $V, whose Python can't take it out: delete that folder (paperboat package doctor --fix installs the others again), then remove it again"; exit 1; }
+done; )sh";
+      for (auto at = remove.find("{name}"); at != std::string::npos; at = remove.find("{name}", at + name.size())) remove.replace(at, 6, name);
+      body += remove;
     }
     body += "[ -x \"$V/bin/python\" ] && \"$V/bin/python\" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0";
     cmd = {"sh", "-c", body};

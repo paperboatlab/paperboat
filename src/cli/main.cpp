@@ -6021,8 +6021,8 @@ int addon_add(Args& a) {
   // Paperboat put it on this computer itself, where the runtime keeps another place there (refuse_if_elsewhere): now, or
   // at this version before
   const bool natively = !h.runtime.empty() && (ran_natively(h.runtime) || std::ranges::any_of(rows, [&](const toml::table& r) {
-                          return same_addon(r, kind, name) && r["native"].value_or(false) && r["version"].value_or(std::string()) == version;
-                        }));
+                                                 return same_addon(r, kind, name) && r["native"].value_or(false) && r["version"].value_or(std::string()) == version;
+                                               }));
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   // an app's own kind: the version of the app it went in for (QA of 0.6.0, NB4). Another version may not load it (a
@@ -6131,8 +6131,7 @@ void refuse_if_elsewhere(const Args& a, const std::string& runtime, const toml::
     if (!fs::is_directory(at, ec)) continue;
     // one in this computer's own HOME beside the container's may be yours (OMEdit's): Paperboat's only where it put one
     if (!native && !record["native"].value_or(false) && std::ranges::any_of(listed, [&](const json& p) { return listed_as(p) == entry; })) continue;
-    throw say("paperboat.msg.stands-elsewhere", {{"name", name}, {"version", version}, {"folder", at.string()}, {"runtime", m.label},
-                                                 {"how", native ? "when it ran in a container" : "when it ran on this computer itself"}});
+    throw say("paperboat.msg.stands-elsewhere", {{"name", name}, {"version", version}, {"folder", at.string()}, {"runtime", m.label}, {"how", native ? "when it ran in a container" : "when it ran on this computer itself"}});
   }
 }
 

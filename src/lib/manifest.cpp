@@ -350,8 +350,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
         pk.folder = str(*p, key, source, true);
         if (pk.folder.starts_with('/') || pk.folder.find("{name}") == std::string::npos || pk.folder.find("{version}") == std::string::npos)
           fail(source, at, "a path under HOME with {name} and {version}");
-      }
-      else if (key == "run") pk.run = strings(&v, source, at);
+      } else if (key == "run") pk.run = strings(&v, source, at);
       else if (key == "make") {
         pk.make = strings(&v, source, at);
         for (const auto& e : pk.make)
