@@ -44,12 +44,14 @@ namespace pbrd = paperboat::pbrd;
 using json = nlohmann::json;
 using namespace std::chrono_literals;
 
+fs::path new_folder() {
+  std::string p = (fs::canonical(fs::temp_directory_path()) / "pbr-lease-XXXXXX").string();
+  REQUIRE(::mkdtemp(p.data()));
+  return p;
+}
+
 struct TempDir {
-  fs::path path = [] {
-    std::string p = (fs::canonical(fs::temp_directory_path()) / "pbr-lease-XXXXXX").string();
-    REQUIRE(::mkdtemp(p.data()));
-    return fs::path(p);
-  }();
+  fs::path path = new_folder();
   ~TempDir() {
     std::error_code ec;
     fs::remove_all(path, ec);
