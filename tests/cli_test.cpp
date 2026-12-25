@@ -5768,6 +5768,21 @@ TEST_CASE("package doctor --fix puts back an example and a runtime of a package 
   fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
+// OpenModelica as far as these tests need it: a folder per name and version, Modelica bringing Complex as the real one
+// does; asked for no version, it leaves a library that is there as it is
+fs::path stand_in_omc(const fs::path& bin) {
+  fs::create_directories(bin);
+  std::ofstream(bin / "omc") << "#!/bin/sh\n"
+                                "case $1 in *.mos) ;; *) echo 'OpenModelica 1.27.1'; exit 0 ;; esac\n"
+                                "set -- $(sed -n 's/^if not installPackage(\\([A-Za-z0-9_]*\\), \"\\([^\"]*\\)\".*/\\1 \\2/p' \"$1\")\n"
+                                "L=\"$HOME/.openmodelica/libraries\"; v=$2\n"
+                                "if [ -z \"$v\" ]; then ls -d \"$L/$1 \"* >/dev/null 2>&1 && exit 0; v=4.0.0; fi\n"
+                                "mkdir -p \"$L/$1 $v\"\n"
+                                "[ \"$1\" != Modelica ] || mkdir -p \"$L/Complex $v\"\n";
+  fs::permissions(bin / "omc", fs::perms::owner_all);
+  return bin;
+}
+
 // A runtime's package deleted by hand, with each runtime's own runtime.toml: doctor says which and whose, --fix puts it
 // back, and taking out what isn't there counts as done. OpenModelica here is a stand-in omc: a folder per name and
 // version, and Modelica bringing Complex, as the real one does.
@@ -5775,13 +5790,7 @@ TEST_CASE("a Modelica library deleted by hand: doctor says it, --fix puts it bac
   const fs::path home = kHome / "omc-home", bin = kHome / "omc-bin-stand-in", libs = home / ".openmodelica" / "libraries";
   fs::remove_all(home);
   fs::create_directories(home);
-  fs::create_directories(bin);
-  std::ofstream(bin / "omc") << "#!/bin/sh\n"
-                                "set -- $(sed -n 's/^if not installPackage(\\([A-Za-z0-9_]*\\), \"\\([^\"]*\\)\".*/\\1 \\2/p' \"$1\")\n"
-                                "v=${2:-4.0.0}\n"
-                                "mkdir -p \"$HOME/.openmodelica/libraries/$1 $v\"\n"
-                                "[ \"$1\" != Modelica ] || mkdir -p \"$HOME/.openmodelica/libraries/Complex $v\"\n";
-  fs::permissions(bin / "omc", fs::perms::owner_all);
+  stand_in_omc(bin);
   REQUIRE(cli({"daemon", "stop"}).ok());  // the next one has this HOME and PATH
   const auto run = [&](const std::vector<std::string>& args) {
     auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
@@ -5831,46 +5840,60 @@ TEST_CASE("a Modelica library deleted by hand: doctor says it, --fix puts it bac
   CHECK(run({"daemon", "stop"}).ok());
 }
 
-// pip goes on listing a package whose folder was deleted, and takes it for installed: the runtime says it is GONE.
-TEST_CASE("a Python package deleted by hand: doctor says it, --fix puts it back, and its package still removes", "[cli][package-install]") {
-  // a venv's own pip, with --dry-run (22.2), is what the check before an add needs; nothing is downloaded
-  if (!ProcessRunner::run_sync({"python3", "-c", "import ensurepip, venv; assert tuple(map(int, ensurepip.version().split('.')[:2])) >= (22, 2)"}, {}, {},
-                               std::chrono::seconds(20))
-           .ok())
-    SKIP("no python3 with venv and pip 22.2 here");
-  const fs::path home = kHome / "py-home", wheels = kHome / "wheels";
-  fs::remove_all(home);
-  fs::create_directories(home);
+// Python tests here need a venv's own pip with --dry-run (22.2), what the check before an add needs; nothing is downloaded
+bool python_with_pip() {
+  return ProcessRunner::run_sync({"python3", "-c", "import ensurepip, venv; assert tuple(map(int, ensurepip.version().split('.')[:2])) >= (22, 2)"}, {}, {},
+                                 std::chrono::seconds(20))
+      .ok();
+}
+// the package Pb-Probe as a wheel of one version; its module says which: V = <major>
+fs::path probe_wheel(const fs::path& wheels, const std::string& version) {
   fs::create_directories(wheels);
+  const fs::path wheel = wheels / ("pb_probe-" + version + "-py3-none-any.whl");
   REQUIRE(ProcessRunner::run_sync({"python3", "-c", R"py(
 import sys, zipfile
-di = "pb_probe-1.0.dist-info"
-files = {"pb_probe/__init__.py": "V = 1\n", di + "/METADATA": "Metadata-Version: 2.1\nName: Pb-Probe\nVersion: 1.0\n",
+v = sys.argv[2]
+di = f"pb_probe-{v}.dist-info"
+files = {"pb_probe/__init__.py": f"V = {v.split('.')[0]}\n", di + "/METADATA": f"Metadata-Version: 2.1\nName: Pb-Probe\nVersion: {v}\n",
          di + "/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
 files[di + "/RECORD"] = "".join(f + ",,\n" for f in [*files, di + "/RECORD"])
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     for f, text in files.items():
         z.writestr(f, text)
 )py",
-                                   (wheels / "pb_probe-1.0-py3-none-any.whl").string()},
+                                   wheel.string(), version},
                                   {}, {}, std::chrono::seconds(20))
               .ok());
+  return wheel;
+}
+// the module pip put in, somewhere in the runtime's volumes; "" when there is none
+fs::path probe_module() {
+  if (!fs::is_directory(kHome / "state" / "deps")) return {};
+  for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+    if (e.path().filename() == "__init__.py" && e.path().parent_path().filename() == "pb_probe") return e.path();
+  return {};
+}
+// paperboat with Python natively, its packages from a folder of wheels only, and a HOME of its own
+ProcessResult python_cli(const std::vector<std::string>& args, const fs::path& home, const fs::path& wheels) {
+  auto r = cli(args, {},
+               {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PIP_NO_INDEX", "1"}, {"PIP_FIND_LINKS", wheels.string()}, {"PIP_CONFIG_FILE", "/dev/null"}});
+  UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+  return r;
+}
+// pip goes on listing a package whose folder was deleted, and takes it for installed: the runtime says it is GONE.
+TEST_CASE("a Python package deleted by hand: doctor says it, --fix puts it back, and its package still removes", "[cli][package-install]") {
+  if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-home", wheels = kHome / "wheels";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  probe_wheel(wheels, "1.0");
   REQUIRE(cli({"daemon", "stop"}).ok());
-  const auto run = [&](const std::vector<std::string>& args) {
-    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PIP_NO_INDEX", "1"}, {"PIP_FIND_LINKS", wheels.string()}, {"PIP_CONFIG_FILE", "/dev/null"}});
-    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
-    return r;
-  };
+  const auto run = [&](const std::vector<std::string>& args) { return python_cli(args, home, wheels); };
   // the manifest's name is written another way than pip lists it (Pb-Probe)
   const fs::path dir = package_folder("py", "[[addon]]\nkind = \"python-package\"\nname = \"pb_probe\"\nsource = { registry = \"PyPI\", version = \"1.0\" }\n");
   REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
   CHECK(record("pb_probe")["version"] == "1.0");
-  const auto installed_file = [&] {
-    for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
-      if (e.path().filename() == "__init__.py" && e.path().parent_path().filename() == "pb_probe") return e.path();
-    return fs::path();
-  };
-  const fs::path module = installed_file();
+  const fs::path module = probe_module();
   REQUIRE_FALSE(module.empty());
 
   fs::remove_all(module.parent_path());
@@ -5890,6 +5913,157 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
   REQUIRE(run({"package", "remove", "py"}).ok());
   CHECK(record("pb_probe").is_null());
   CHECK(run({"daemon", "stop"}).ok());
+}
+
+// What --fix puts back is what was there, never what the runtime would install today.
+TEST_CASE("a Python package you added, deleted by hand: --fix puts back the version you had, or installs nothing", "[cli][package-install]") {
+  if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-kept-home", wheels = kHome / "wheels-kept";
+  fs::remove_all(home);
+  fs::remove_all(wheels);
+  fs::create_directories(home);
+  const fs::path old = probe_wheel(wheels, "1.0");
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) { return python_cli(args, home, wheels); };
+  REQUIRE(run({"addon", "add", "python-package", "pb_probe"}).ok());  // no version asked for
+  const json was = record("pb_probe");
+  CHECK(was["version"] == "1.0");
+  probe_wheel(wheels, "2.0");  // a newer one is out
+  const fs::path module = probe_module();
+  REQUIRE_FALSE(module.empty());
+  fs::remove_all(module.parent_path());
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back python-package pb_probe"));
+  CHECK(slurp(module) == "V = 1\n");
+  CHECK(record("pb_probe") == was);
+
+  fs::remove(old);  // 1.0 can't be had any more: nothing is installed, and what installs today's is said
+  fs::remove_all(module.parent_path());
+  const auto r = run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("put back python-package pb_probe"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat addon add python-package pb_probe"));
+  CHECK_FALSE(fs::exists(module));
+  CHECK(record("pb_probe") == was);
+  REQUIRE(run({"addon", "remove", "python-package", "pb_probe"}).ok());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+TEST_CASE("a Modelica library deleted by hand beside a newer one: --fix installs the recorded version", "[cli][package-install]") {
+  const fs::path home = kHome / "omc-newer-home", bin = stand_in_omc(kHome / "omc-newer-bin"), libs = home / ".openmodelica" / "libraries";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  REQUIRE(run({"addon", "add", "modelica-library", "Buildings"}).ok());
+  const json was = record("Buildings");
+  CHECK(was["version"] == "4.0.0");
+  fs::create_directories(libs / "Buildings 5.0.0");  // another's: OMEdit's, say
+  fs::remove_all(libs / "Buildings 4.0.0");
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Buildings"));
+  CHECK(fs::exists(libs / "Buildings 4.0.0"));
+  CHECK(record("Buildings") == was);  // not `there_before`, which would leave it behind
+  REQUIRE(run({"addon", "remove", "modelica-library", "Buildings"}).ok());
+  CHECK_FALSE(fs::exists(libs / "Buildings 4.0.0"));
+  CHECK(fs::exists(libs / "Buildings 5.0.0"));
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+TEST_CASE("a package from git deleted by hand: --fix takes the recorded commit, and nothing without one", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string url = "https://example.invalid/me/Pinned.jl.git", loose = "https://example.invalid/me/Loose.jl.git",
+                    commit = "0123456789abcdef0123456789abcdef01234567";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, kNative);
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const auto file = [](const std::string& name) {
+    for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+      if (e.path().filename() == name && e.path().parent_path().filename() == "libs") return e.path();
+    return fs::path();
+  };
+  REQUIRE(run({"addon", "add", "demo-lib", url + "@" + commit}).ok());
+  REQUIRE(run({"addon", "add", "demo-lib", loose}).ok());  // no tag or commit: nothing says which it was
+  const json pinned = record("Pinned.jl"), unpinned = record("Loose.jl");
+  CHECK(pinned["commit"] == commit);
+  CHECK(unpinned.value("commit", "") == "");
+  const fs::path at = file("Pinned.jl"), without = file("Loose.jl");
+  REQUIRE_FALSE(at.empty());
+  REQUIRE_FALSE(without.empty());
+  fs::remove(at);
+  fs::remove(without);
+  const auto r = run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back demo-lib Pinned.jl"));
+  CHECK_THAT(slurp(at), ContainsSubstring(url + " " + commit));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("put back demo-lib Loose.jl"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat addon add demo-lib " + loose));
+  CHECK_FALSE(fs::exists(without));
+  CHECK(record("Pinned.jl") == pinned);
+  CHECK(record("Loose.jl") == unpinned);
+  REQUIRE(run({"addon", "remove", "demo-lib", "Pinned.jl"}).ok());
+  REQUIRE(run({"addon", "remove", "demo-lib", "Loose.jl"}).ok());
+  REQUIRE(run({"addon", "remove", "runtime", "libsrt"}).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+
+// A runtime that pins what was asked for by version, as Julia does: putting back one asked for by name pins nothing.
+// With a file `.other` beside its packages, it installs another version than the one it is asked for.
+TEST_CASE("a package deleted by hand comes back pinned only if it was, and at no other version", "[cli][package-install]") {
+  const fs::path manifest = kHome / "src" / "pins.runtime.toml";
+  fs::create_directories(manifest.parent_path());
+  std::ofstream(manifest) << "name = \"pinrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                             "[native]\nrequires = \"sh\"\n[packages]\nkind = \"pin-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                             "start = 'L=\"$PAPERBOAT_DEPS/pins\"; mkdir -p \"$L\"; '\n"
+                             "user_start = 'L=\"$PAPERBOAT_DEPS/pins\"; mkdir -p \"$L\"; '\n"
+                             "add = 'echo 2 > \"$L/{name}\"; '\n"
+                             "add_version = 'if [ -e \"$L/.other\" ]; then echo 3 > \"$L/{name}\"; else echo \"{version} pinned\" > \"$L/{name}\"; fi; '\n"
+                             "restore_version = 'if [ -e \"$L/.other\" ]; then echo 3 > \"$L/{name}\"; else echo \"{version}\" > \"$L/{name}\"; fi; '\n"
+                             "remove = 'rm -f \"$L/{name}\"; '\n"
+                             "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && read v rest < \"$f\" && echo \"PKG ${f##*/} $v\"; done; true'\n";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, kNative);
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  REQUIRE(run({"addon", "add", "runtime", manifest.string()}).ok());
+  REQUIRE(run({"addon", "add", "pin-lib", "Free"}).ok());
+  REQUIRE(run({"addon", "add", "pin-lib", "Held@1"}).ok());
+  const json free = record("Free"), held = record("Held");
+  CHECK(free["version"] == "2");
+  CHECK(held["version"] == "1");
+  fs::path pins;
+  for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+    if (e.path().filename() == "Free") pins = e.path().parent_path();
+  REQUIRE_FALSE(pins.empty());
+  fs::remove(pins / "Free");
+  fs::remove(pins / "Held");
+  auto r = run({"package", "doctor", "--fix"});
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back pin-lib Free"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back pin-lib Held"));
+  CHECK(slurp(pins / "Free") == "2\n");
+  CHECK(slurp(pins / "Held") == "1 pinned\n");
+  CHECK(record("Free") == free);
+  CHECK(record("Held") == held);
+
+  // another version than the recorded one is not what was there: taken out again, and not said to be back
+  fs::remove(pins / "Held");
+  std::ofstream(pins / ".other") << "";
+  r = run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("put back pin-lib Held"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat addon add pin-lib Held"));
+  CHECK_FALSE(fs::exists(pins / "Held"));
+  CHECK(record("Held") == held);
+  fs::remove(pins / ".other");
+  REQUIRE(run({"addon", "remove", "pin-lib", "Free"}).ok());
+  REQUIRE(run({"addon", "remove", "pin-lib", "Held"}).ok());
+  REQUIRE(run({"addon", "remove", "runtime", "pinrt"}).ok());
+  CHECK(cli({"daemon", "stop"}).ok());
 }
 
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.

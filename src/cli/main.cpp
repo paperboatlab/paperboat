@@ -4612,8 +4612,11 @@ int packages(Args& a, const std::string& op) {
   }
   std::vector<std::string> cmd;
   json policy;
+  // put back as it was asked for (doctor --fix): at its version, without the pin a version asked for gets
+  const bool restore = op == "add" && a.has("unpinned") && !path && !url && !version.empty() &&
+                       (pk.scripts.contains("restore_version") || pk.scripts.contains("user_restore_version"));
   try {
-    std::tie(cmd, policy) = package_command(pk, op, name, version, url, true, path);
+    std::tie(cmd, policy) = package_command(pk, restore ? "restore" : op, name, version, url, true, path);
   } catch (const std::runtime_error& e) {
     throw say("paperboat.msg.runtime-refused", {{"runtime", m.name}, {"error", e.what()}}, 2);
   }
@@ -5589,6 +5592,12 @@ bool same_package(std::string_view a, std::string_view b) {
   return std::ranges::equal(a, b, {}, plain, plain);
 }
 
+// The version a record has: the one its add put in, else the one it found there. "" where it noted neither.
+std::string recorded_version(const toml::table& r) {
+  const std::string v = r["version"].value_or(std::string());
+  return v.empty() ? r["there_before"].value_or(std::string()) : v;
+}
+
 // What came with a runtime's add, on its record as "name@version" (pb#477: omc installs a library's dependencies, and
 // keeps a folder per version, so only the record says what to take out with it).
 std::vector<std::string> brought_of(const toml::table& r) {
@@ -6214,8 +6223,7 @@ std::vector<Lost> lost_packages(const Args& a, const std::string& only_package, 
   for (const auto& r : load_state()) {
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
     // only a record that noted what the runtime listed can say that it is gone: a venv's own pip and setuptools are on no list
-    std::string noted = r["version"].value_or(std::string());
-    if (noted.empty()) noted = r["there_before"].value_or(std::string());
+    const std::string noted = recorded_version(r);
     const auto owners = owners_of(r);
     if (noted.empty() || r["state"].value_or(std::string()) == "pending" || r.contains("pending_owner") ||
         (!only_package.empty() && std::ranges::find(owners, only_package) == owners.end()))
@@ -6256,6 +6264,89 @@ std::vector<Lost> lost_packages(const Args& a, const std::string& only_package, 
       if (const auto at = entry.rfind('@'); !there(entry.substr(0, at), entry.substr(at + 1))) out.push_back({r, h->runtime, entry, false});
   }
   return out;
+}
+
+// The record's source taken apart: a folder, a git repository (the url without its tag), or else the registry's.
+struct Source {
+  std::string at;  // the folder, or the repository's url
+  bool folder = false, git = false;
+};
+Source source_of(const toml::table& r) {
+  const std::string source = r["source"].value_or(r["name"].value_or(std::string()));
+  const auto [url, tag] = git_tag(source);
+  if (fs::path(source).is_absolute()) return {source, true, false};
+  if (valid_git_url(url) || url.starts_with("file:///")) return {url, false, true};
+  return {source, false, false};
+}
+
+// The command that installs today's version of an add-on of yours, for where the recorded one can't be had.
+std::string todays_command(const toml::table& r) {
+  const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+  const Source from = source_of(r);
+  // one a package has too: an `addon add` of it would be taken for done; removing yours puts the package's there
+  if (!owners_of(r).empty() && !from.git) return "paperboat addon remove " + kind + " " + shell_word(name);
+  std::string out = "paperboat addon add " + kind + " " + shell_word(from.folder || from.git ? from.at : name);
+  if (from.folder || from.git) {
+    const std::string last = from.at.substr(from.at.find_last_of("/:") + 1);
+    if (last != name && last.substr(0, last.find('.')) != name) out += " --name " + shell_word(name);
+  }
+  return out;
+}
+
+// --fix for an add-on of yours that is gone: what was there, at the recorded version (from git, the recorded commit), or
+// nothing. Not `addon add`, which takes today's version, takes one a package has too for done, and writes the record
+// anew: the record stays as it is, its owners with it. `listed`: the runtime still lists it, its files gone.
+struct NotThere : std::runtime_error {  // nothing was installed, and doing it again won't change that
+  using std::runtime_error::runtime_error;
+};
+void put_back_yours(const Args& a, const std::string& runtime, const toml::table& record, bool listed) {
+  const std::string kind = record["kind"].value_or(std::string()), name = record["name"].value_or(std::string()),
+                    commit = record["commit"].value_or(std::string()), noted = recorded_version(record);
+  const Source from = source_of(record);
+  // said before anything is touched
+  std::error_code ec;
+  if (from.git && commit.empty()) throw NotThere("its record has no commit, so nothing says which " + from.at + " it was");
+  if (from.folder && !fs::is_directory(from.at, ec)) throw NotThere(from.at + " isn't there any more");
+
+  Args cmd = as_command(a, "package.list", {});
+  if (a.has("--backend")) cmd.opt["--backend"] = a.get("--backend");
+  const bool by_version = with_packages(runtime).packages->scripts.contains("remove_version");
+  const auto take_out = [&](const std::string& n, const std::string& v) { packages_quietly(cmd, "remove", {runtime, by_version ? n + "@" + v : n}); };
+  if (listed) take_out(name, noted);  // still on its list, its files gone: an add would take it for there
+  const json before = packages_quietly(cmd, "list", {runtime});
+  Args add = cmd;
+  std::string what = name + "@" + noted;
+  if (from.git) what = from.at, add.opt["rev"] = commit;
+  else if (from.folder) what = from.at, add.opt["--name"] = name, add.opt["made-version"] = noted;
+  // asked for by name alone: pinned no more than it was, where the runtime tells the two apart
+  else if (record["source"].value_or(name).find('@') == std::string::npos) add.opt["unpinned"] = "1";
+  const json after = packages_quietly(add, "add", {runtime, what});
+
+  const auto had = [&](const json& p) { return std::ranges::any_of(before, [&](const json& q) { return q == p; }); };
+  if (std::ranges::none_of(after, [&](const json& p) { return same_package(p["name"].get<std::string>(), name) && p["version"] == noted; })) {
+    std::string got;  // another version, or none: what this add put in comes out again
+    for (const auto& p : after)
+      if (!had(p)) {
+        if (same_package(p["name"].get<std::string>(), name)) got = p["version"].get<std::string>();
+        take_out(p["name"].get<std::string>(), p["version"].get<std::string>());
+      }
+    throw NotThere(got.empty() ? "the runtime doesn't list " + name + " " + noted + " after installing it"
+                               : "the runtime installed " + name + " " + got + " rather than " + noted);
+  }
+  if (!by_version) return;
+  // what came with it this time, which a later remove takes out with it
+  auto rows = load_state();
+  for (auto& r : rows) {
+    if (!same_addon(r, kind, name)) continue;
+    for (const auto& p : after) {
+      if (had(p) || p["name"] == name || p["version"].get<std::string>().empty()) continue;
+      const std::string entry = listed_as(p);
+      if (std::ranges::count(brought_of(r), entry)) continue;
+      if (!r.contains("brought")) r.insert("brought", toml::array{});
+      r["brought"].as_array()->push_back(entry);
+      save_state(rows);
+    }
+  }
 }
 
 // Package `name`, installed, isn't whole while one of its add-ons still waits though its kind is taken now (pb#444: its
@@ -6631,10 +6722,16 @@ int package_doctor(Args& a) {
         if (std::ranges::none_of(now, [&](const json& p) { return listed_as(p) == l.with; }))
           throw std::runtime_error("the runtime still doesn't list it");
       } else {
-        if (l.listed) packages_quietly(cmd, "remove", {l.runtime, name});  // still on its list: a new add would find it there
+        // still on its list: a new add would find it there
+        if (l.listed && !owner.empty()) packages_quietly(cmd, "remove", {l.runtime, name});
         if (!owner.empty() && !l.record["yours"].value_or(false)) {
           wait_again(l.record);  // goes in with what waits, below, from the package's kept source
           put_back.push_back(l.record);
+          continue;
+        }
+        if (owner.empty()) {
+          put_back_yours(a, l.runtime, l.record, l.listed);
+          fixed.push_back(said::words("paperboat.msg.put-back", {{"kind", kind}, {"name", part}}));
           continue;
         }
         // yours: added again from where it came, at the commit it had
@@ -6656,7 +6753,12 @@ int package_doctor(Args& a) {
       }
       fixed.push_back(said::words("paperboat.msg.put-back", {{"kind", kind}, {"name", part}}));
     } catch (const std::exception& e) {
-      problem(said::words("paperboat.msg.not-put-back", {{"what", what}, {"error", e.what()}}), "fix what it says, then paperboat package doctor --fix puts it back");
+      std::string how = "fix what it says, then paperboat package doctor --fix puts it back";
+      if (owner.empty() || l.record["yours"].value_or(false)) {  // yours: there is another way, at another version
+        const std::string today = !l.with.empty() ? "paperboat addon add " + kind + " " + shell_word(part) : todays_command(l.record);
+        how = (dynamic_cast<const NotThere*>(&e) ? "" : how + "; or ") + today + " installs today's version";
+      }
+      problem(said::words("paperboat.msg.not-put-back", {{"what", what}, {"error", e.what()}}), how);
     }
   }
   for (const auto& [runtime, why] : unasked)

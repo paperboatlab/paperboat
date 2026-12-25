@@ -67,6 +67,7 @@ start          = '''import Pkg; Pkg.activate(ENV["PAPERBOAT_PROJECT"]; io=devnul
 # Adding it again frees it first: Pkg leaves a pinned package as it is, and says nothing
 add            = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}")); '''
 add_version    = '''any(p -> p.name == "{name}" && p.is_pinned, values(Pkg.dependencies())) && Pkg.free("{name}"); Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); Pkg.pin("{name}"); '''
+restore_version = '''Pkg.add(Pkg.PackageSpec(name="{name}", version="{version}")); '''  # doctor --fix: one never pinned stays so
 # its repository, Name.jl or Name
 add_url        = '''let n = replace(basename(rstrip("{name}", '/')), r"(\.jl)?(\.git)?$" => ""); any(p -> p.name == n && p.is_pinned, values(Pkg.dependencies())) && Pkg.free(n); end; Pkg.add(url="{name}"); '''
 # a package's git source (pb#260): the repository at the commit its manifest pins, never wherever its tag is now
