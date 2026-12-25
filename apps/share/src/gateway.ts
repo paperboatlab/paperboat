@@ -876,6 +876,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     }
     const door = {
       request(req: IncomingMessage, res: ServerResponse) {
+        // some answers carry codes
+        res.setHeader('Cache-Control', 'no-store');
         const answered =
           req.url === '/auth/workspace'
             ? tellWorkspace(req, res, author, () => true)

@@ -10,6 +10,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -207,12 +208,18 @@ export class PeopleStore {
     this.#now = now;
   }
 
-  /** The people of the hub `hub`, in `<home>/shared/<hub>/`. Throws `PeopleUnreadable`; nothing is written here. */
+  /**
+   * The people of the hub `hub`, in `<home>/shared/<hub>/`, for the one process that writes them. Throws
+   * `PeopleUnreadable`; nothing is written here.
+   */
   static open(home: string, hub: string, now: () => number = Date.now) {
     if (!/^[a-zA-Z0-9_-]+$/.test(hub)) throw Error('Invalid hub');
     mkdirSync(home, {recursive: true});
     const folders = [join(home, 'shared'), join(home, 'shared', hub)];
     for (const path of folders) folder(path);
+    // what a crash left of a write: the codes are in it in clear
+    for (const name of readdirSync(folders[1]))
+      if (/^people\.json\.[0-9a-f]{16}$/.test(name)) rmSync(join(folders[1], name), {force: true});
     const data = read(join(folders[1], 'people.json')) ?? {version: 1, people: [], invitations: [], hostLinks: []};
     return new PeopleStore(folders, data, now);
   }

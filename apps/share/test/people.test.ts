@@ -333,3 +333,13 @@ test('a joiner between two characters stays in a name, and a name with nothing t
   // what else doesn't show, or turns text around, still goes
   assert.equal(personName('Ada\u200B\u202ELind'), 'Ada Lind');
 });
+
+test('what a crash left beside the file is removed at the start: it has the codes in clear', t => {
+  const {people, dir, again} = store(t);
+  const invitation = invite(people);
+  const folder = join(dir, 'shared', 'h_furuta');
+  writeFileSync(join(folder, 'people.json.0123456789abcdef'), JSON.stringify({codes: [invitation.code]}));
+  writeFileSync(join(folder, 'people.json.bak'), 'mine');
+  assert.equal(again().invitations()[0].code, invitation.code);
+  assert.deepEqual(readdirSync(folder).sort(), ['people.json', 'people.json.bak']);
+});

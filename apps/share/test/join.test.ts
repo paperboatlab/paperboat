@@ -635,12 +635,13 @@ test("the host's own window has the host's requests through the share's socket",
   const own = (path: string, how: Ask = {}) => ask(path, {...how, socketPath: door.socket, headers: {origin: undefined, ...how.headers}});
   const listed = await own('/auth/people');
   assert.deepEqual([listed.body.me, listed.body.invitations], ['host', []]);
+  assert.equal(listed.headers['cache-control'], 'no-store');
   assert.deepEqual(
     listed.body.people.map((p: any) => [p.id, p.name, p.role, p.may, p.color]),
     [['host', 'Mara Lind', 'host', 'run', 1]],
   );
   const made = await own('/auth/invitations', {json: {many: false, may: 'edit', days: 30}});
-  assert.equal(made.status, 200);
+  assert.deepEqual([made.status, made.headers['cache-control']], [200, 'no-store']);
   const ada = await comeIn(made.body.link.split('#')[1], 'Ada');
   const adaId = a.people.people()[0].id;
   assert.equal((await own('/auth/people/' + adaId, {method: 'PATCH', json: {may: 'run'}})).body.may, 'run');
