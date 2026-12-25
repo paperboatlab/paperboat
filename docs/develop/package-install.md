@@ -9,7 +9,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | State | What it means |
 | --- | --- |
 | `install` | It goes to the app or runtime that takes its kind |
-| `adopt` | You had added it by itself. It isn't installed again, and stays when the package goes. If an app builds it, as Simplicial does a toolkit, the package's next update builds its own |
+| `adopt` | You had added it by itself. It isn't installed again, and stays yours when the package goes |
 | `share` | Another package brought it. It goes with the last package that needs it |
 | `replace` | With `--replace`: the package's version takes the place of one that you added |
 | `pending` | Nothing takes its kind yet. It waits, and is installed when an app or runtime comes that does |
@@ -21,6 +21,8 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `unlicensed` | A paid part |
 
 With one of the last five, the package is refused, unless the part is `optional`. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
+
+A part that you had added and that an app builds, such as a toolkit, is built from the package at its next update.
 
 A conflict names the way out, for example:
 
