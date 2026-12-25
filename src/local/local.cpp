@@ -13,7 +13,6 @@
 
 #include <array>
 #include <cstring>
-#include <optional>
 #endif
 #ifdef __APPLE__
 #include <libproc.h>
@@ -58,11 +57,10 @@ End end_of(std::string_view address, std::uint16_t port) {
 }
 
 #ifdef __APPLE__
-// This user when one of its programs has the client's end, else nobody: another's files aren't shown.
-std::optional<uid_t> user_of(const End& client, const End& server) {
-  const uid_t me = geteuid();
-  std::vector<pid_t> pids(static_cast<std::size_t>(std::max(0, proc_listpids(PROC_UID_ONLY, me, nullptr, 0))) / sizeof(pid_t) + 64);
-  const int listed = proc_listpids(PROC_UID_ONLY, me, pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+// `user` when one of its programs has the client's end, else nobody: another's files are shown to root alone.
+std::optional<uid_t> has(uid_t user, const End& client, const End& server) {
+  std::vector<pid_t> pids(static_cast<std::size_t>(std::max(0, proc_listpids(PROC_UID_ONLY, user, nullptr, 0))) / sizeof(pid_t) + 64);
+  const int listed = proc_listpids(PROC_UID_ONLY, user, pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
   if (listed <= 0) throw std::system_error(errno, std::generic_category(), "proc_listpids");
   pids.resize(static_cast<std::size_t>(listed) / sizeof(pid_t));
   // a page asks many times in a row, and its browser is looked at first
@@ -87,10 +85,15 @@ std::optional<uid_t> user_of(const End& client, const End& server) {
       const in_sockinfo& in = s.psi.soi_proto.pri_tcp.tcpsi_ini;
       if (!is(in.insi_laddr, in.insi_lport, client) || !is(in.insi_faddr, in.insi_fport, server)) continue;
       last = pid;
-      return me;
+      return user;
     }
   }
   return std::nullopt;
+}
+
+std::optional<uid_t> user_of(const End& client, const End& server, std::optional<std::uint32_t> also) {
+  const auto mine = has(geteuid(), client, server);
+  return mine || !also ? mine : has(*also, client, server);
 }
 #else
 // `end` as the kernel's table writes it: each word as this machine reads it, in hex. `six`: in the table of IPv6.
@@ -131,7 +134,7 @@ std::optional<uid_t> look(const End& client, const End& server) {
 }
 
 // The table can move under its reader, past the one row: only a second look without it says it isn't there.
-std::optional<uid_t> user_of(const End& client, const End& server) {
+std::optional<uid_t> user_of(const End& client, const End& server, std::optional<std::uint32_t>) {
   const auto user = look(client, server);
   return user ? user : look(client, server);
 }
@@ -140,13 +143,13 @@ std::optional<uid_t> user_of(const End& client, const End& server) {
 }  // namespace
 
 bool own_connection(const std::string& client, std::uint16_t client_port, const std::string& server,
-                    std::uint16_t server_port) {
-  const auto user = user_of(end_of(client, client_port), end_of(server, server_port));
-  return user && (*user == geteuid() || *user == 0);
+                    std::uint16_t server_port, std::optional<std::uint32_t> also) {
+  const auto user = user_of(end_of(client, client_port), end_of(server, server_port), also);
+  return user && (*user == geteuid() || *user == 0 || *user == also);
 }
 
 std::string refusal(const std::string& app, const std::string& client, std::uint16_t client_port, const std::string& server,
-                    std::uint16_t server_port) {
+                    std::uint16_t server_port, std::optional<std::uint32_t> also) {
   const auto log = [&](const std::string& why) {
     static std::mutex mutex;
     static std::set<std::string> said;
@@ -154,7 +157,7 @@ std::string refusal(const std::string& app, const std::string& client, std::uint
     if (said.insert(app + why).second) std::cerr << app << " refused a connection: " << why << std::endl;
   };
   try {
-    if (own_connection(client, client_port, server, server_port)) return {};
+    if (own_connection(client, client_port, server, server_port, also)) return {};
   } catch (const std::exception& e) {
     log(std::string("the system doesn't say whose it is (") + e.what() + ")");
     return app + " can't tell whose connection this is, so it doesn't answer. Its log says why.\n";
@@ -163,10 +166,13 @@ std::string refusal(const std::string& app, const std::string& client, std::uint
   return "This " + app + " belongs to another user of this computer.\n";
 }
 #else
-bool own_connection(const std::string&, std::uint16_t, const std::string&, std::uint16_t) {
+bool own_connection(const std::string&, std::uint16_t, const std::string&, std::uint16_t, std::optional<std::uint32_t>) {
   throw std::runtime_error("not known on Windows");
 }
-std::string refusal(const std::string&, const std::string&, std::uint16_t, const std::string&, std::uint16_t) { return {}; }
+std::string refusal(const std::string&, const std::string&, std::uint16_t, const std::string&, std::uint16_t,
+                    std::optional<std::uint32_t>) {
+  return {};
+}
 #endif
 
 }  // namespace paperboat::local

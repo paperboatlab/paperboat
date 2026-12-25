@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -13,10 +15,12 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "paperboat/local/local.hpp"
 
+namespace fs = std::filesystem;
 using paperboat::local::own_connection;
 using paperboat::local::refusal;
 
@@ -115,15 +119,27 @@ TEST_CASE("another user's connection is refused in one sentence, and the log say
     if (somebody.empty() && std::system((std::string(as) + " true > /dev/null 2>&1").c_str()) == 0) somebody = as;
   if (somebody.empty()) SKIP("neither sudo nor podman lets this be another user");
   const Server server;
-  // it holds the connection until this closes its end
-  const std::string held = "exec 3<>/dev/tcp/127.0.0.1/" + std::to_string(server.port) + "; read -r _ <&3";
-  REQUIRE(std::system((somebody + " bash -c '" + held + "' &").c_str()) == 0);
+  // it says its process, and holds the connection until this closes its end
+  const fs::path started = fs::temp_directory_path() / ("local_test_" + std::to_string(::getpid()));
+  const std::string held = "echo $$; exec 3<>/dev/tcp/127.0.0.1/" + std::to_string(server.port) + "; read -r _ <&3";
+  REQUIRE(std::system((somebody + " bash -c '" + held + "' > '" + started.string() + "' &").c_str()) == 0);
   const auto [met, from] = server.next();
   CHECK_FALSE(own_connection("127.0.0.1", from, "127.0.0.1", server.port));
   const auto [said, log] = answer("127.0.0.1", from, server.port);
   CHECK(said == "This Example belongs to another user of this computer.\n");
   CHECK(log == "Example refused a connection: no program of this user has its other end\n");
   CHECK(answer("127.0.0.1", from, server.port).second.empty());
+#ifdef __linux__  // macOS says it of another user to root alone
+  // a server that names this user, by its number here, answers it too, and still no other
+  struct stat its{};
+  long pid = 0;
+  std::ifstream(started) >> pid;
+  REQUIRE(::stat(("/proc/" + std::to_string(pid)).c_str(), &its) == 0);
+  CHECK(own_connection("127.0.0.1", from, "127.0.0.1", server.port, its.st_uid));
+  CHECK(refusal("Example", "127.0.0.1", from, "127.0.0.1", server.port, its.st_uid).empty());
+  CHECK_FALSE(own_connection("127.0.0.1", from, "127.0.0.1", server.port, its.st_uid + 1));
+#endif
+  fs::remove(started);
 }
 
 TEST_CASE("when the system gives no answer nobody is let in, and the log says why") {
