@@ -61,6 +61,7 @@ if(NOT DEFINED PAPERBOAT_LIB_TYPE)
   set(PAPERBOAT_LIB_TYPE STATIC)
 endif()
 add_library(paperboat_pbr ${PAPERBOAT_LIB_TYPE}
+  beneath.cpp
   container.cpp
   convert.cpp
   dsres.cpp

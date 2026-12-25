@@ -137,6 +137,13 @@ export function Packages({
     const myEpoch = scopeEpoch;
     setReading(true);
     let rows: IndexRow[] = [];
+    // what the copies here have shows before the indexes are fetched (#994); an older command line has no --kept
+    await client.query('package search --kept', {signal}).then(
+      j => {
+        if (!signal?.aborted && epochRef.current === myEpoch) setIndex(j as IndexPackage[]);
+      },
+      () => {},
+    );
     await Promise.allSettled([
       client.query('package search', {signal}).then(
         j => {

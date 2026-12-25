@@ -69,9 +69,10 @@ test.beforeAll(async () => {
     'runtime list': '{"runtimes": [], "errors": [], "backends": []}',
   };
   const answers = Object.entries(empty).map(([c, j]) => `  "${c}") echo '${j}' ;;\n`);
+  // the list that is kept answers at once; one that asks the network hangs (paperboat#994)
   writeFileSync(
     cli,
-    `#!/bin/sh\ncase "$1 $2" in\n  "app list") cat '${list}' ;;\n  "app open") echo "$*" >> '${calls}'; echo '{"url": "${page()}"}' ;;\n${answers.join('')}` +
+    `#!/bin/sh\ncase "$1 $2" in\n  "app list") case "$*" in *--kept*) cat '${list}' ;; *) exec sleep 20 ;; esac ;;\n  "app open") echo "$*" >> '${calls}'; echo '{"url": "${page()}"}' ;;\n${answers.join('')}` +
       `  "about "*) echo '{"paperboat": "0.0.0", "channel": "stable", "home": "${home}", "daemon": null, "apps": [], "toolkits": []}' ;;\n` +
       `  *) echo '{}' ;;\nesac\n`,
   );
