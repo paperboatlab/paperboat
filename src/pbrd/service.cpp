@@ -340,6 +340,7 @@ namespace {
 
 void map_library_error(const std::exception& e) {
   if (dynamic_cast<const pbr::Conflict*>(&e)) throw ApiError(409, "conflict", e.what());
+  if (dynamic_cast<const pbr::Exists*>(&e)) throw ApiError(409, "exists", e.what());
   if (const auto* r = dynamic_cast<const pbr::Refused*>(&e)) {
     if (r->reason == "version") throw ApiError(422, "version", r->what());
     throw ApiError(422, "invalid", r->reason + ": " + r->what(), r->path);

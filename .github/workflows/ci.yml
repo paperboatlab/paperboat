@@ -10,8 +10,10 @@ on:
   workflow_dispatch:
 
 # A pull request and the merge queue run the quick jobs and `ready`, at most 10 minutes; main, a tag and Run workflow run
-# the slow jobs too (those with an `if:` on the event; Run workflow on a branch is how to run them before a merge). The
-# macOS jobs run for a tag and Run workflow alone: GitHub rarely has a Mac, and a run waiting for one holds up the next.
+# the slow jobs too (those with an `if:` on the event), and so does a pull request that puts several together, from a
+# branch named together/…: one run for all of them, before the merge. A run started by hand never counts for a pull
+# request's `ready`. The macOS jobs run for a tag and Run workflow alone: GitHub rarely has a Mac, and a run waiting for
+# one holds up the next.
 
 # A pull request's newer push cancels its older run. A running run of main is never cancelled: GitHub keeps one more
 # waiting, and a newer one takes its place, so several merges get one full run. A tag's and a queue entry's run is its
@@ -120,7 +122,7 @@ jobs:
   # The .pbr readers fuzzed (docs/pbr/api.md 6, paperboat#587): the zip, the manifest and the CSV dialect, each with
   # libFuzzer, ASan and UBSan for a minute, seeded with the conformance fixtures. A crash fails it; its input is uploaded.
   pbr-fuzz:
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -168,7 +170,7 @@ jobs:
   # It also builds simplicial main's test station: a pin older than what main's stations use (domain/*.c, simplicial#347,
   # which the 0.2.0 image dropped: pb#385) fails here, not in a user's pack.
   wasm-build-pinned:
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -259,7 +261,7 @@ jobs:
   # Simplicial runs it, live and headless, on Simplicial's test station's module, one that outgrows its memory, one
   # with NaNs and one that reads and writes the station's files; on Linux under ASan too
   station-host:
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60  # 5 to 25; 40 when Simplicial's SDK is built again (a new pin)
     env:
@@ -470,7 +472,7 @@ jobs:
   # the container tests in two halves of about the same time (20 minutes together)
   linux-container:
     name: linux containers (${{ matrix.shard }}/2)
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50  # 13; past the tests' own step limit
     strategy:
@@ -532,7 +534,7 @@ jobs:
   # What runs against the build and is too long for a pull request.
   linux-slow:
     name: linux slow
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

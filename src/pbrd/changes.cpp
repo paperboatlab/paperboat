@@ -7,8 +7,11 @@
 #include <paperboat/pbr/results.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <limits>
 #include <map>
+
+#include <unistd.h>
 
 #include "../pbr/internal.hpp"  // now_utc
 
@@ -201,6 +204,19 @@ void check_not_written(const Root& root, const std::string& path, const Writes& 
     throw ApiError(409, "conflict", path + " is being written");
 }
 
+void check_may_change(const Root& root, const std::string& path) {
+  const fs::path file = root.dir / fs::path(path);  // a change goes in by a rename, which asks only the folder
+  if (is_there(file) && ::access(file.c_str(), W_OK) != 0 && errno == EACCES)
+    throw ApiError(403, "refused", path + " is read-only");
+}
+
+void not_written(const std::string& path, const std::error_code& why) {
+  if (why == std::errc::permission_denied || why == std::errc::operation_not_permitted || why == std::errc::read_only_file_system)
+    throw ApiError(403, "refused", path + ": this folder is read-only");
+  if (why == std::errc::no_space_on_device || why.value() == EDQUOT) throw ApiError(500, "io", path + ": the disk is full");
+  throw ApiError(500, "io", path + ": " + why.message());
+}
+
 File results_file(const Root& root, const std::string& path, const Limits& limits) {
   File f = open_file(root, path, limits);
   if (f.c->opens != pbr::Opens::kind || f.c->kind != "results") not_kind(*f.c);
@@ -239,6 +255,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
   check_not_written(root, path, writes);
   if (f.c->stopped) throw ApiError(409, "conflict", path + ": a write that stopped left it, which is not changed");
   check_match(r, f);
+  check_may_change(root, path);
   if (before_) before_(root, path, false);
   const pbr::Form form = f.c->form == "folder" ? pbr::Form::folder : pbr::Form::zip;
 
@@ -261,7 +278,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
         patch.extensions[app] = from_json(table);
       }
     }
-    return changed(root, path, limits, pbr::patch_results(f.at, f.at, patch, change, form));
+    return changed(root, path, limits, writing_to(path, [&] { return pbr::patch_results(f.at, f.at, patch, change, form); }));
   }
 
   if (r.route == "edit") {
@@ -269,7 +286,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
     edit.summary = text_of(body, "summary");
     const pbr::Results res = pbr::Results::open(f.at);
     for (const auto& op : list_of(body, "ops")) edit.ops.push_back(op_of(op, res));
-    return changed(root, path, limits, pbr::edit_results(f.at, f.at, edit, change, form));
+    return changed(root, path, limits, writing_to(path, [&] { return pbr::edit_results(f.at, f.at, edit, change, form); }));
   }
 
   int mark = 0;
@@ -278,7 +295,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
       if (std::to_string(m.n) == n) mark = m.n;
     if (mark == 0) missing("no edit " + n + " in " + path);
   }
-  return changed(root, path, limits, pbr::undo_results(f.at, f.at, mark, change, form));
+  return changed(root, path, limits, writing_to(path, [&] { return pbr::undo_results(f.at, f.at, mark, change, form); }));
 }
 
 Response Changes::subset(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
@@ -304,10 +321,12 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
   const Root& in = spool ? *spool : root;
   subset.from = from;
   if (!body.contains("to") || !body["to"].is_object()) invalid("subset takes to: { path } or { name, dir }");
-  only(body["to"], {"path", "name", "dir"}, "to");
+  only(body["to"], {"path", "name", "dir", "over"}, "to");
   std::string to = text_of(body["to"], "path");
   const std::string name = text_of(body["to"], "name");
   if (to.empty() == name.empty()) invalid("to is a path, or a name");
+  if (const ojson over = body["to"].value("over", ojson(true)); over.is_boolean()) subset.over = over.get<bool>();
+  else invalid("over is true or false");
 
   if (body.contains("range")) {
     const ojson& range = body["range"];
@@ -360,8 +379,14 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
     if (!is_there(target)) throw ApiError(412, "hash", to + " is not there");
     check_match(r, open_file(root, to, limits));
   }
+  check_may_change(root, to);
+  if (!subset.over && is_there(target)) throw ApiError(409, "exists", to + " is there already");
   if (before_) before_(root, to, false);
-  pbr::subset_results(source.at, target, subset);
+  try {
+    writing_to(to, [&] { pbr::subset_results(source.at, target, subset); });
+  } catch (const pbr::Exists&) {  // it came since
+    throw ApiError(409, "exists", to + " is there already");
+  }
 
   const File made = open_file(root, to, limits);
   Response out = json_answer(head_json(made));

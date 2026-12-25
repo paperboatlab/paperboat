@@ -552,8 +552,106 @@ end
 function complete(s::Session, code::String, pos::Int)
     pos = clamp(pos, 0, ncodeunits(code))
     comps, range, _ = REPL.REPLCompletions.completions(code, prevind(code, pos + 1), s.mod)
-    matches = unique!(sort!([completion_text(c) for c in comps]))
-    Dict("matches" => matches, "start" => first(range) - 1, "end" => pos)
+    found = Dict{String,Any}()
+    for c in comps
+        get!(found, completion_text(c), c)
+    end
+    matches = sort!(collect(keys(found)))
+    # in the latest world: a name the last cell made is there
+    said = Base.invokelatest(() -> Tuple{String,String}[about(found[m], i <= DESCRIBED) for (i, m) in enumerate(matches)])
+    Dict("matches" => matches, "kinds" => first.(said), "details" => last.(said), "start" => first(range) - 1, "end" => pos)
+end
+
+const DESCRIBED = 300  # how many names of a long list get their line; every one gets its kind
+
+# What a match is: its kind ("function", "type", "module", "constant", "variable", "keyword", or "") and, when `line`, a
+# line about it from its docstring or its type. It reads bindings, types and docstrings, and runs none of the person's
+# code (no getproperty, no show). A name it can't read says nothing.
+function about(c, line::Bool)
+    try
+        which = nameof(typeof(c))  # by name: the set of them differs between Julia's versions
+        if which === :ModuleCompletion
+            sym = Symbol(c.mod)
+            isdefined(c.parent, sym) && !Base.isdeprecated(c.parent, sym) || return ("", "")
+            v = getglobal(c.parent, sym)
+            kind = v isa Module ? "module" : v isa Type ? "type" : v isa Function ? "function" :
+                   isconst(c.parent, sym) ? "constant" : "variable"
+            line || return (kind, "")
+            kind in ("constant", "variable") && return (kind, type_name(type_names(), typeof(v)))
+            doc = docline(Base.Docs.Binding(c.parent, sym))
+            doc == "" && kind == "function" && (n = length(methods(v)); doc = n == 1 ? "1 method" : "$n methods")
+            doc == "" && kind == "type" && (doc = declared(Base.unwrap_unionall(v)))
+            return (kind, doc)
+        elseif which === :KeywordCompletion
+            text = get(Base.Docs.keywords, Symbol(c.keyword), nothing)
+            return ("keyword", line && text !== nothing ? first_sentence(doctext(text)) : "")
+        elseif which === :PackageCompletion
+            return ("module", line ? "package" : "")
+        elseif which === :MethodCompletion
+            return ("function", "")
+        elseif which === :FieldCompletion
+            return ("variable", line ? fieldline(c.typ, c.field) : "")
+        elseif which === :PropertyCompletion
+            return ("variable", line ? fieldline(typeof(c.value), c.property) : "")
+        elseif which === :BslashCompletion  # what `\name` turns into
+            name = completion_text(c)
+            return ("", line ? get(REPL.REPLCompletions.latex_symbols, name, get(REPL.REPLCompletions.emoji_symbols, name, "")) : "")
+        end
+    catch
+    end
+    ("", "")
+end
+
+fieldline(@nospecialize(T), name) =
+    T isa DataType && name isa Symbol && hasfield(T, name) ? type_name(type_names(), fieldtype(T, name)) : ""
+
+# A type without a docstring, as it is declared: "mutable struct <: AbstractVector{Int64}"
+function declared(@nospecialize(T))
+    T isa DataType || return ""
+    what = isabstracttype(T) ? "abstract type" : isprimitivetype(T) ? "primitive type" : ismutabletype(T) ? "mutable struct" : "struct"
+    supertype(T) === Any ? what : "$what <: $(type_name(type_names(), supertype(T)))"
+end
+
+# A docstring as it was written, with the values it interpolates (Int64's says "$(Sys.WORD_SIZE)-bit")
+doctext(d::Base.Docs.DocStr) = join(t isa Union{AbstractString,Number,Symbol} ? string(t) : "" for t in d.text)
+
+# The first sentence of a binding's docstring: its own module's first, then another's that documents it. From the raw
+# text, as building the Markdown of hundreds of names would be slow.
+function docline(b::Base.Docs.Binding)
+    for m in Iterators.flatten(((b.mod,), Base.Docs.modules))
+        docs = get(Base.Docs.meta(m), b, nothing)
+        docs === nothing && continue
+        for sig in docs.order
+            line = first_sentence(doctext(docs.docs[sig]))
+            line == "" || return line
+        end
+    end
+    ""
+end
+
+# A docstring's ``math`` as text: \sqrt{x} is √x, \operatorname{sinc} is sinc
+function plain_math(math::AbstractString)
+    m = replace(strip(math, '`'), r"\\(?:operatorname|mathrm|mathbf|text)\{([^{}]*)\}" => s"\1")
+    m = replace(m, r"\\[A-Za-z]+" => c -> get(REPL.REPLCompletions.latex_symbols, String(c), String(SubString(c, 2))))
+    replace(m, r"[{}]" => "", "\\" => "")
+end
+
+# A docstring's first sentence, past the signature it starts with (indented or fenced), without Markdown's marks.
+function first_sentence(doc::AbstractString)
+    words, fenced = String[], false
+    for raw in eachline(IOBuffer(doc))
+        startswith(raw, "```") && (fenced = !fenced; isempty(words) ? continue : break)
+        isempty(words) && (fenced || startswith(raw, "    ") || startswith(raw, '#')) && continue
+        l = String(strip(raw))
+        isempty(l) && (isempty(words) ? continue : break)
+        push!(words, l)
+        endswith(l, '.') && break
+    end
+    text = replace(join(words, ' '), r"\[`?([^\]`]*)`?\]\([^)]*\)" => s"\1", r"``[^`]*``" => plain_math)
+    text = replace(text, r"\*\*|`" => "")
+    m = match(r"^.*?(?<!e\.g)(?<!i\.e)(?<!vs)[.!?](?=\s|$)", text)
+    m === nothing || (text = String(m.match))
+    length(text) > 100 ? first(text, 99) * "…" : text
 end
 
 # A type's name is what `string` prints, which looks for aliases (`Vector{Float64}`) through the modules
