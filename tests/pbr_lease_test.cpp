@@ -572,11 +572,13 @@ TEST_CASE("pbr lease: paperboatd gives a session's project and work folder a soc
   CHECK(app.call("POST", "write", "{}").status == 422);
   for (const int fd : held) ::close(fd);
   CHECK(Daemon::eventually([&] { return r.call("POST", "write", "{}").status == 422; }));
-  const int get = announce("GET /pbr/0/hello HTTP/1.1\r\n");  // which has no body to wait for
-  std::string said(12, ' ');
-  CHECK(::read(get, said.data(), said.size()) == 12);
-  CHECK(said == "HTTP/1.1 400");
-  ::close(get);
+  for (const char* method : {"GET", "HEAD"}) {  // which have no body to wait for
+    const int fd = announce(std::string(method) + " /pbr/0/hello HTTP/1.1\r\n");
+    std::string said(12, ' ');
+    CHECK(::read(fd, said.data(), said.size()) == 12);
+    CHECK(said == "HTTP/1.1 400");
+    ::close(fd);
+  }
 
   // a helper started again serves the same socket
   REQUIRE(Daemon::eventually([&] { return r.call("GET", "hello").status == 200; }));
