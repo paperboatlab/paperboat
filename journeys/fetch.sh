@@ -25,11 +25,12 @@ for repo in paperboat simplicial julix malachite articula; do
   rm -f "$dir"/$old
   pat=$old
   # an app's release has an archive per machine (pb#415): <app>-<version>.tar.gz or its -linux-x86_64 name is the one
-  # the journeys install, never <app>-<version>-darwin-arm64.tar.gz (a second release of the app to setup.ts)
+  # the journeys install, never <app>-<version>-darwin-arm64.tar.gz (a second release of the app to setup.ts), nor
+  # <app>-<version>-app.tar.gz, the app's package for the package index (Malachite's, from 0.16.0)
   if [ "$repo" != paperboat ]; then
     names=$(ask release view "$tag" -R "paperboatlab/$repo" --json assets -q '.assets[].name')  # no pipe: a failure ends here
     pat=$(printf '%s\n' "$names" | awk -v r="$repo" '
-      $0 ~ "^" r "-[0-9][^/]*\\.tar\\.gz$" && (/-linux-x86_64\.tar\.gz$/ || !/-(linux|darwin|windows)-[a-z0-9_]+\.tar\.gz$/)')
+      $0 ~ "^" r "-[0-9][^/]*\\.tar\\.gz$" && (/-linux-x86_64\.tar\.gz$/ || !/-(linux|darwin|windows)-[a-z0-9_]+\.tar\.gz$/) && !/-app\.tar\.gz$/')
     [ "$(printf '%s\n' "$pat" | grep -c .)" = 1 ] || { echo "fetch.sh: $repo $tag has no single Linux archive: $pat" >&2; exit 1; }
   fi
   ask release download "$tag" -R "paperboatlab/$repo" -p "$pat" -D "$dir" --clobber  # a try cut short left some

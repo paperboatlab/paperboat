@@ -632,7 +632,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   // 2. Stations page: shows Pump Study's `.pst` (`pump`) + rename/delete `.pst` file-wise.
   await page.keyboard.press('Alt+2');
-  const stationsList = page.getByRole('listbox', {name: 'Stations'});
+  const stationsList = page.getByRole('region', {name: 'Stations'});
   await expect(stationsList).toContainText('pump');
   // Reveal folder opens the folder a station file is in, with openPath: showItemInFolder can take 25 s on a cold Linux
   await stationsList.getByRole('option', {name: /pump/}).click();
@@ -683,7 +683,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   // 4. Runtimes page: its list has no head of its own (the hub's name stands in the top bar).
   await page.keyboard.press('Alt+4');
-  await expect(page.getByRole('listbox', {name: 'Runtimes'})).toBeVisible();
+  await expect(page.getByRole('region', {name: 'Runtimes'}).locator('.item-row').first()).toBeVisible();
   await expect(page.locator('.phead')).toHaveCount(0);
 
   // 5. Console page: no head of its own (the hub's name stands in the top bar), and commands run in the hub.
@@ -767,9 +767,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
 
   // Stations page shows remote built-in + remote `.pst` station (`remote-rig`).
   await page.keyboard.press('Alt+2');
-  await expect(page.getByRole('listbox', {name: 'Stations'})).toContainText('remote-rig');
+  await expect(page.getByRole('region', {name: 'Stations'})).toContainText('remote-rig');
   // a built-in station of the server's: no folder of its own to name, and no address on the server's loopback
-  await page.getByRole('listbox', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
+  await page.getByRole('region', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
   await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
   await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
 
