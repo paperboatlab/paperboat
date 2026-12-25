@@ -6,6 +6,7 @@ set -e
 
 # every scene starts with no hub, no trust, no history and nothing recent
 reset() {
+  for p in lab-tools optimization; do paperboat package remove "$p" >/dev/null 2>&1 || true; done
   rm -rf "$PAPERBOAT_HOME/hubs" "$PAPERBOAT_HOME/hubs.toml" "$PAPERBOAT_HOME/recent.json" \
     "$HOME/Documents/paperboat" "$PAPERBOAT_HOME/trusted-hubs.json"
 }
@@ -128,4 +129,10 @@ fi
 exec "\$b" "\$@"
 SH
   chmod +x "$HOME/pretend/installer" "$HOME/pretend/paperboat"
+}
+
+# The package lab-tools of "Make a package", made in the hub of the folder we are in and installed from there
+lab_tools() {
+  paperboat package make lab-tools design.jl ArmMotor.mo --hub "$PWD" >/dev/null
+  paperboat package install --from packages/lab-tools --hub "$PWD" >/dev/null
 }
