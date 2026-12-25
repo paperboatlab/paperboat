@@ -982,6 +982,18 @@
       "fix": "Nothing to do. To have it twice, pin the card there and drop it again."
     },
     {
+      "id": "kit.msg.board-cards-there",
+      "level": "done",
+      "from": "kit",
+      "title": "{card} are on {board} already",
+      "params": {
+        "card": "what was dragged, several things",
+        "board": "the Board's name"
+      },
+      "meaning": "The several things dragged to the Board have a card there already that shows the same, so no second one is added. Show goes to the card there.",
+      "fix": "Nothing to do. To have it twice, pin the card there and drop it again."
+    },
+    {
       "id": "kit.msg.board-card-removed",
       "level": "done",
       "from": "kit",
@@ -1001,7 +1013,7 @@
       "params": {
         "board": "the Board's name"
       },
-      "meaning": "The Board was removed (its ⋯ › Remove board), and its file with it.",
+      "meaning": "The Board was removed (its ⋮ › Remove board), and its file with it.",
       "fix": "Undo brings the Board back, with every card on it."
     },
     {
@@ -1052,6 +1064,79 @@
       },
       "meaning": "A file where the folder's Boards are kept doesn't read as a Board (it was edited by hand, or by another version). It isn't changed or replaced, so nothing in it is lost.",
       "fix": "Correct the file, or remove it; the Board's file is a plain TOML file."
+    },
+    {
+      "id": "kit.msg.hub-joined",
+      "level": "done",
+      "from": "kit",
+      "title": "{name} has joined",
+      "params": {
+        "name": "the name they gave"
+      },
+      "meaning": "Somebody new is in this hub: they opened the link of an invitation and joined.",
+      "fix": "Nothing to do. People, in the hub's window, lists who is here, and the host can remove somebody there."
+    },
+    {
+      "id": "kit.msg.hub-invitation-not-made",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't make the invitation",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "Invite… got no link from the hub, so nobody was invited.",
+      "fix": "Read the reason, then try again."
+    },
+    {
+      "id": "kit.msg.hub-invitation-not-changed",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't change the invitation",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "The invitation is as it was: for how many people, what they may do and until when.",
+      "fix": "Read the reason, then choose again."
+    },
+    {
+      "id": "kit.msg.hub-invitation-not-taken-back",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't take the invitation back",
+      "detail": "{error}",
+      "params": {
+        "error": "why"
+      },
+      "meaning": "The invitation's link still works.",
+      "fix": "Read the reason, then use Take back under People, in Invitations."
+    },
+    {
+      "id": "kit.msg.hub-access-not-changed",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't change what {name} may do",
+      "detail": "{error}",
+      "params": {
+        "name": "who",
+        "error": "why"
+      },
+      "meaning": "That person may do what they could before.",
+      "fix": "Read the reason, then choose again under People."
+    },
+    {
+      "id": "kit.msg.hub-not-removed",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't remove {name}",
+      "detail": "{error}",
+      "params": {
+        "name": "who",
+        "error": "why"
+      },
+      "meaning": "That person is still in the hub.",
+      "fix": "Read the reason, then use Remove… under People again."
     },
     {
       "id": "kit.msg.engine-starting",

@@ -1,10 +1,11 @@
 // The requests about who belongs to a hub: the page of a link and its two questions (`/join`), and what the People tab
 // asks (`…/auth/people`, `…/auth/invitations`, `…/auth/leave`). Who is asking is the gateway's to say; what is kept is
 // the store's (people.ts).
+import {randomBytes} from 'node:crypto';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {isIPv6} from 'node:net';
-import {linkCode, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
-import {sendJoinPage} from './join-page.ts';
+import {sendJoinPage} from '@paperboatlab/ui/join-server';
+import {linkCode, personName, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
 
 export function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));
@@ -117,9 +118,42 @@ export type LinkHub = {
   end: (hash: string) => void;
 };
 
+/** A ticket is good once, and this long. */
+const TICKET_MS = 60_000;
+/** The most tickets at a time: who has a good link may ask for as many as they like. */
+const TICKETS = 1000;
+
 /**
- * `GET /join`, `POST /join/look` and `POST /join`: anybody's, and the same whatever hubs there are. `away`: whether the
- * code is good for a hub that is shared and not served just now.
+ * What an app is handed in place of a code, in `paperboat://join/…#<ticket>`: a link that the system gives a program as
+ * an argument is every user's to read. Kept in memory only, with the name typed on the page.
+ */
+function ticketStore() {
+  const kept = new Map<string, {code: string; name?: string; until: number}>();
+  return {
+    give(code: string, typed: unknown) {
+      // they are in the order they end
+      for (const [old, {until}] of kept) {
+        if (until > Date.now() && kept.size < TICKETS) break;
+        kept.delete(old);
+      }
+      const ticket = randomBytes(16).toString('base64url');
+      kept.set(ticket, {code, name: personName(typed), until: Date.now() + TICKET_MS});
+      return ticket;
+    },
+    take(ticket: unknown) {
+      const found = kept.get(ticket as string);
+      kept.delete(ticket as string);
+      if (found && found.until > Date.now()) return {code: found.code, name: found.name};
+    },
+  };
+}
+
+/** The requests about a link. */
+export const LINKS = new Set(['/join', '/join/look', '/join/ticket', '/join/code']);
+
+/**
+ * `GET /join`, `POST /join/look`, `POST /join`, and the app's `POST /join/ticket` and `POST /join/code`: anybody's, and
+ * the same whatever hubs there are. `away`: whether the code is good for a hub that is shared and not served just now.
  */
 export function linkRequests(
   hubs: () => Iterable<LinkHub>,
@@ -136,21 +170,28 @@ export function linkRequests(
     }
     if (away(code)) return 'away';
   }
+  const tickets = ticketStore();
   return async (req: IncomingMessage, res: ServerResponse, path: string) => {
     if (path === '/join' && (req.method === 'GET' || req.method === 'HEAD')) return sendJoinPage(res);
     if (req.method !== 'POST') return void res.writeHead(405).end();
-    const look = path === '/join/look';
-    const body = await change(req, res, look ? {code: string} : {code: string, name: string});
+    const fields: Fields = path === '/join/code' ? {ticket: string} : path === '/join/look' ? {code: string} : {code: string, name: string};
+    const body = await change(req, res, fields);
     if (!body) return;
     const from = address(req);
     const wait = wrong.wait(from);
     if (wait) return void res.writeHead(429, {'retry-after': String(wait)}).end();
+    if (path === '/join/code') {
+      const taken = tickets.take(body.ticket);
+      if (taken) return sendJson(res, 200, taken);
+      wrong.wrong(from);
+      return sendJson(res, 410, {state: 'off'});
+    }
     const found = find(linkCode(body.code));
     // the link is good: it is not counted as a wrong code, and can be tried again
     if (found === 'away') return void res.writeHead(503, {'retry-after': '10'}).end();
     if (!found) {
       wrong.wrong(from);
-      return sendJson(res, look ? 200 : 409, {state: 'off'});
+      return sendJson(res, path === '/join' ? 409 : 200, {state: 'off'});
     }
     const {hub, link, code} = found;
     const mine = hub.signedIn(req);
@@ -159,9 +200,10 @@ export function linkRequests(
     const url = hub.base + '/';
     const of = {for: link.kind, hub: {name: hub.name}, by: hub.by()};
     const may = hub.may(link.may);
-    if (look) {
+    if (path !== '/join') {
+      if (!here && link.state === 'used') return sendJson(res, 200, {state: 'used', ...of});
+      if (path === '/join/ticket') return sendJson(res, 200, {ticket: tickets.give(code, body.name)});
       if (here) return sendJson(res, 200, {state: 'open', ...of, may, here, url});
-      if (link.state === 'used') return sendJson(res, 200, {state: 'used', ...of});
       if (link.kind === 'guest') hub.looked(code);
       return sendJson(res, 200, {state: 'open', ...of, may, here});
     }

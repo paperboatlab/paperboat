@@ -54,8 +54,8 @@ interface HubInfo {
   id: string;
   path: string;
   shown: string;
-  /** On this computer, a cloud folder's too: a remote hub is never in the list. */
-  place: Exclude<HubPlace, 'remote'>;
+  /** On this computer, a cloud folder's too: a hub reached over the network is never in the list. */
+  place: Exclude<HubPlace, 'remote' | 'server'>;
   name: string;
   /** The hub can't be used (what every app reads): its folder is gone, or it is there and `notHub` or `problem` say why. */
   missing?: boolean;
