@@ -8253,6 +8253,74 @@ TEST_CASE("hub history and restore: versions read, and a file or the hub put bac
   for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id / "git")) CHECK(e.path().filename().string().find("restore-") != 0);
 }
 
+// The notes of tests/data/sealed were sealed by Malachite itself: one with line feeds, one whose text has CR LF, one without a last
+// line break. What came back over them proves their hashes are worked out as Malachite does it.
+TEST_CASE("hub restore: a sealed note stays as it is; only the text that was sealed comes back", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("sealed");
+  const fs::path fixtures = fs::path(PAPERBOAT_SOURCE_DIR) / "tests" / "data" / "sealed";
+  const std::vector<std::string> notes = {"encoder.md", "gains.md", "motor.md"};
+  const auto sealed_as = [&](const std::string& n) { return slurp(fixtures / n); };
+  for (const auto& n : notes) put(h.dir / n, "a draft of " + n + "\n");
+  put(h.dir / "plan.md", "plan\n");
+  const std::string drafts = save_version(h, "Drafts");
+  for (const auto& n : notes) put(h.dir / n, sealed_as(n));
+  const std::string sealed = save_version(h, "Sealed");
+  put(h.dir / "gains.md", sealed_as("gains.md") + "added to a sealed note\n");
+  const std::string tampered = save_version(h, "Another program");
+
+  // another program writes over the sealed notes, one with a byte order mark and CR LF in its front matter
+  for (const auto& n : notes) put(h.dir / n, sealed_as(n) + "more\n");
+  std::string windows = "\xEF\xBB\xBF" + sealed_as("motor.md");
+  for (std::size_t at = 0; (at = windows.find('\n', at)) != std::string::npos; at += 2) windows.insert(at, "\r");
+  put(h.dir / "motor.md", windows);
+  put(h.dir / "plan.md", "plan, edited\n");
+  const auto written = [&] { return std::vector<std::string>{slurp(h.dir / "encoder.md"), slurp(h.dir / "gains.md"), slurp(h.dir / "motor.md")}; };
+  const auto before = written();
+
+  // the drafts' version: every sealed note stays and is named, the rest comes back
+  auto r = cli({"hub", "restore", h.id, drafts, "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["stays"] == json(notes));
+  CHECK_FALSE(json::parse(r.stdout_text)["version"].get<std::string>().empty());
+  CHECK(slurp(h.dir / "plan.md") == "plan\n");
+  CHECK(written() == before);
+
+  // one of them asked for: refused, and nothing is written or made a version of
+  put(h.dir / "plan.md", "plan, again\n");
+  const std::size_t count = versions_of(h).size();
+  r = cli({"hub", "restore", h.id, drafts, "gains.md"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("gains.md is sealed: it stays as it is"));
+  CHECK(written() == before);
+  CHECK(versions_of(h).size() == count);
+  // and where nothing else differs, nothing is restored and no version is made
+  put(h.dir / "plan.md", "plan\n");
+  r = cli({"hub", "restore", h.id, drafts});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing restored from " + drafts) && ContainsSubstring("motor.md is sealed: it stays as it is"));
+  CHECK(written() == before);
+  CHECK(versions_of(h).size() == count);
+
+  // a version whose text isn't the one its hash is of doesn't come back either
+  r = cli({"hub", "restore", h.id, tampered, "gains.md"});
+  CHECK(r.exit_code == 2);
+  CHECK(written() == before);
+
+  // the text that was sealed comes back over what was made of it
+  r = cli({"hub", "restore", h.id, sealed, "gains.md"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(h.dir / "gains.md") == sealed_as("gains.md"));
+  r = cli({"hub", "restore", h.id, sealed, "--json"});
+  INFO(r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["stays"].empty());
+  for (const auto& n : notes) CHECK(slurp(h.dir / n) == sealed_as(n));
+}
+
 TEST_CASE("hub history and restore: a path is a name, never a pattern", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("literal");

@@ -2111,12 +2111,14 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (ec || (real != root && !real.starts_with(root + "/"))) throw HubError("outside the hub", 2);
     }
     History history(h.path, cfg, false);
-    const std::string made = history.restore(ver, rel);
+    const History::Restored done = history.restore(ver, rel);
     if (json_out) {
-      std::cout << dump_json(json{{"restored", rel.empty() ? "." : rel}, {"from", ver}, {"version", made}}) << "\n";
+      std::cout << dump_json(json{{"restored", rel.empty() ? "." : rel}, {"from", ver}, {"version", done.version}, {"stays", done.stays}}) << "\n";
       return 0;
     }
-    std::cout << "restored " << (rel.empty() ? h.name : rel) << " from " << ver << "; the version before is kept\n";
+    if (done.nothing) std::cout << "nothing restored from " << ver << "\n";
+    else std::cout << "restored " << (rel.empty() ? h.name : rel) << " from " << ver << "; the version before is kept\n";
+    for (const auto& note : done.stays) std::cout << note << " is sealed: it stays as it is\n";
     return 0;
   }
 
