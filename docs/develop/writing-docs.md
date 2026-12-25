@@ -12,7 +12,7 @@ This guide is a folder of notes in the repository, `docs/`, and every app has on
    $ paperboat hub site docs out --check
    …
    exported Paperboat docs: 104 pages to ~/paperboat/out
-   the check: 0 errors, 85 warnings
+   the check: 0 errors, 86 warnings
    ```
 
 4. Start a small web server for it, then open `http://localhost:8000` in a browser and read your page. {kbd}`Ctrl C` ends the server:
