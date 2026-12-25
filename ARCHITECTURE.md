@@ -63,6 +63,7 @@ flowchart LR
 | `include/paperboat/` | the library's public headers (installed by `paperboat-devel`) | `tests/*_test.cpp` |
 | `src/lib/` | the library: manifests, catalog, backends, the lease manager, packages, indexes | `tests/*_test.cpp` |
 | `src/files/` | `paperboat::files` (header in `include/paperboat/files/`): files opened beneath a folder and never through a link, and put in place whole, in C++, as the kit's `write-server.js` does for the servers in Node; `src/pbr/` opens its files with it, and Simplicial and Articula build it at a paperboat commit | `tests/files_test.cpp` |
+| `src/local/` | `paperboat::local` (header in `include/paperboat/local/`): whose a connection within this computer is, for a server in C++ that answers its own user's programs, as the kit's `app-server.js` asks it for the servers in Node; an app builds it at a paperboat commit | `tests/local_test.cpp` |
 | `src/pbr/` | `paperboat::pbr` (headers in `include/paperboat/pbr/`): the `.pbr` container and its results kind in C++, its kinds from `docs/pbr/kinds/`; Simplicial builds it at a paperboat commit | `tests/pbr_test.cpp` |
 | `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit | `tests/manager_test.cpp`, `tests/container_test.cpp` |
 | `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions), `channel.cpp` (what each update channel offers) | `tests/cli_test.cpp`, `tests/update_test.cpp`, `tests/channel_test.cpp` |
