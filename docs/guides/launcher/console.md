@@ -34,10 +34,12 @@ You don't have to know what a command is called. Press {kbd}`Ctrl K` anywhere in
 | `memory` | `runtime stats` |
 | `old versions` | `hub history` |
 | `print screen` | **Screenshot the window to the clipboard** |
+| `nightly` | The setting **Update channel** |
+| `kalman` | The package `control`, which has a block of this name |
 
 It forgives a typo too. The sentence below the list says what the chosen row does, and the line at the foot what {kbd}`Enter` does with it: **run**, or **fill in** for a command that needs a name or a folder. That one goes to the Console's line, where you type the rest.
 
-Before you type anything, the list offers what you used lately.
+Before you type anything, the list offers a few first steps and what you used lately. [[reference/commands#in-the-launcher|In the Launcher]] says what else the search finds, among it your apps, their examples and the pages of this guide.
 
 ## See also
 

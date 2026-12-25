@@ -1,5 +1,5 @@
 ---
-help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
+help: ["launcher.panel.rail#the-window", "launcher.dialog.about#about-paperboat", "launcher.page.apps#apps", "launcher.dialog.logs#an-app-s-logs", "launcher.dialog.unsaved#closing-an-app-with-unsaved-changes", "launcher.page.stations#stations", "launcher.dialog.rename-station#rename-a-station", "launcher.dialog.uninstall-station#uninstall-a-station", "launcher.page.packages#packages", "launcher.dialog.install-from#install-from-git-or-disk", "launcher.dialog.make-package#make-a-package", "launcher.page.runtimes#runtimes", "launcher.dialog.hubs#hubs", "launcher.dialog.new-hub#new-hub", "launcher.dialog.connect-remote#connect-to-remote-hub", "launcher.dialog.rename-hub#rename-a-hub", "launcher.dialog.remove-hub#take-a-hub-off-the-list", "launcher.dialog.restore-version#restore-a-hub-s-version", "launcher.page.console#console", "launcher.dialog.restart#restart-for-an-update"]
 ---
 
 # The Launcher
@@ -22,7 +22,7 @@ The rail at the left:
 | Part | Keys | What it does |
 | --- | --- | --- |
 | **Apps**, **Stations**, **Packages**, **Runtimes**, **Console** | {kbd}`Alt 1` to {kbd}`Alt 5` | The pages below. **Stations** is there when Simplicial is installed or a hub is in use |
-| **Commands** | {kbd}`Ctrl K` | Searches pages and commands by your own words. [[reference/commands#in-the-launcher\|What it finds]] |
+| **Commands** | {kbd}`Ctrl K` | Finds commands, settings, examples, packages and pages by your own words. [[reference/commands#in-the-launcher\|What it finds]] |
 | **Settings** | {kbd}`Ctrl ,` | [[reference/settings\|Settings]] |
 | **Help** | {kbd}`F1` | This documentation, in your browser. On a page or in a dialog, {kbd}`F1` opens what it says about it |
 | **About** | | [Versions and credits](#about-paperboat) |
@@ -66,6 +66,18 @@ Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|S
 ## An app's logs
 
 The last 200 lines that a session wrote. **Refresh** reads them again.
+
+## Closing an app with unsaved changes
+
+When you close the window of an app and files in it aren't saved, a question names them: *Save changes to controller.jl?* For several files it says how many there are, and lists them.
+
+| Key | What it does |
+| --- | --- |
+| **Save** | Saves them and closes the window. If a file can't be saved, the window stays open and the question says why |
+| **Don't save** | Closes the window. Your changes are lost |
+| **Cancel** | Keeps the window open |
+
+The question also comes when you quit the Launcher. An app that doesn't tell the Launcher the names of its files is asked about in other words: *… is still working*. **Close anyway** then loses what isn't saved, and **Keep open** goes back to the app.
 
 ## Stations
 
