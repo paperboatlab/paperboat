@@ -7,6 +7,7 @@ import http from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {runInNewContext} from 'node:vm';
 import {openDoor} from '@paperboatlab/collab/share';
 import {digest, PeopleStore} from '../src/people.ts';
 import {code, listen, shared, until, type Answer, type Ask} from './shared-hub.ts';
@@ -20,7 +21,6 @@ test('the page of a link is one page for every code, and says nothing of any hub
   assert.equal(page.headers['cache-control'], 'no-store');
   assert.match(String(page.headers['content-security-policy']), /default-src 'none'.*script-src 'sha256-/);
   assert.doesNotMatch(page.text, /Furuta|Rig|Mara/);
-  assert.match(page.text, /history\.replaceState\(null, '', '\/join'\)/);
   assert.equal((await ask('/join?code=anything')).text, page.text);
   assert.equal((await ask('/join', {method: 'HEAD'})).status, 200);
   assert.equal((await ask('/join', {headers: {origin: 'https://other.invalid'}})).status, 403);
@@ -279,6 +279,57 @@ test('ten wrong developer codes are counted with the links, and a right one neve
   for (let i = 0; i < 10; i++) assert.equal((await signIn('198.51.100.1', 'WRONG')).status, 401);
   assert.equal((await signIn('198.51.100.1', code)).status, 429);
   assert.equal((await signIn('198.51.100.2', code)).status, 303);
+});
+
+test('the page of a link keeps the code through a reload, out of the address bar', async t => {
+  const script = /<script>([\s\S]*)<\/script>/.exec((await (await shared(t)).ask('/join')).text)![1];
+  // what stays of a tab through a reload: its history entry
+  const tab = {state: null as unknown, address: ''};
+  let reply = {status: 200, said: {state: 'off'} as object};
+  async function open(hash: string) {
+    const asked: unknown[] = [];
+    const elements = new Map<string, any>();
+    const el = (id: string) => elements.get(id) ?? elements.set(id, {focus() {}}).get(id);
+    const location = {hash, replace() {}, assign() {}, reload() {}};
+    runInNewContext(script, {
+      location,
+      history: {
+        get state() {
+          return tab.state;
+        },
+        replaceState(state: unknown, _: string, address: string) {
+          tab.state = structuredClone(state);
+          tab.address = address;
+          location.hash = '';
+        },
+      },
+      addEventListener() {},
+      document: {getElementById: el},
+      fetch: async (path: string, how: {body: string}) => {
+        asked.push([path, JSON.parse(how.body).code]);
+        return {status: reply.status, json: async () => reply.said};
+      },
+    });
+    await delay(0);
+    return {asked, el};
+  }
+  assert.deepEqual((await open('#ABCD-EFGH-JKMN')).asked, [['/join/look', 'ABCD-EFGH-JKMN']]);
+  assert.equal(tab.address, '/join');
+  assert.deepEqual((await open('')).asked, [['/join/look', 'ABCD-EFGH-JKMN']]);
+  // a sign-in the hub can't keep has its own sentence on the page, and only a name that isn't one asks for a name
+  const {el} = await open('');
+  for (const [status, said, sentence] of [
+    [500, {error: 'unwritten'}, "This hub can't keep your sign-in right now. Tell the person who shares it."],
+    [400, {error: 'name'}, 'Enter your name.'],
+    [400, {}, 'That did not work. Try again.'],
+  ] as const) {
+    reply = {status, said};
+    await el('form').onsubmit({preventDefault() {}});
+    assert.equal(el('more').textContent, sentence);
+  }
+  // a tab that never had a code asks nothing
+  tab.state = null;
+  assert.deepEqual((await open('')).asked, []);
 });
 
 test('a name with the letters of a script tag is only text everywhere', async t => {

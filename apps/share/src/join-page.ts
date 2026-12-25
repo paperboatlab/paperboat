@@ -1,6 +1,7 @@
 // The page a link opens, and what somebody who was taken out reads. Plain pages with the requests of a finished one: the
 // kit's page of a link takes this one's place. The code comes after the `#`, which no server sees; the page takes it out
-// of the address bar at once. What a hub or a person is called is only ever put in as text.
+// of the address bar at once and keeps it in the tab's own history entry, where a reload finds it. What a hub or a person
+// is called is only ever put in as text.
 import {createHash} from 'node:crypto';
 import type {ServerResponse} from 'node:http';
 
@@ -13,8 +14,8 @@ input,button{font:inherit;padding:8px}
 [hidden]{display:none}`;
 
 const SCRIPT = `
-const code = location.hash.slice(1);
-history.replaceState(null, '', '/join');
+const code = location.hash.slice(1) || history.state?.code || '';
+history.replaceState({code}, '', '/join');
 addEventListener('hashchange', () => location.reload());
 const el = id => document.getElementById(id);
 const form = el('form'), again = el('again'), more = el('more');
