@@ -188,7 +188,7 @@ the lease, acquire a new one).
 | op | args | result |
 | --- | --- | --- |
 | `eval` | `code`, `cell?` (a label for tracebacks), `debug?`, `breakpoints?` (Julia; see Debugging) | `{"data": {mime: text}}` or `{"data": null}` (no value / `nothing` / `None`); output arrives as `stream` and `display` notifications |
-| `complete` | `code`, `pos` (the cursor: bytes of UTF-8 before it) | `{"matches": [...], "start": n, "end": n}` |
+| `complete` | `code`, `pos` (the cursor: bytes of UTF-8 before it) | `{"matches": [...], "start": n, "end": n}`; Julia also `"kinds"` and `"details"`, one of each per match: `function`, `type`, `module`, `constant`, `variable`, `keyword` or `""`, and a line about it (its docstring's first sentence, else its type; the first 300 matches) or `""` |
 | `lint` | `code` | `{"problems": [{"from", "to", "severity", "message"}]}`: byte offsets; `severity` `error`, `warning` or `info`. From the language's own parser (Julia: JuliaSyntax; Python: `compile`, with its `SyntaxWarning`s). It only parses, so it answers at once, even while a cell runs; offered in both modes |
 | `variables` | – | `[{"name", "type", "summary", "size"?}]`: `summary` is the value's first 120 characters as `repr` with `:limit` would print them (only those are printed); Julia lists at most the first 5000 by name |
 | `reset` | – | `{}`: a fresh namespace |

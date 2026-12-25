@@ -176,8 +176,8 @@ struct StandIn {
 struct App {
   std::optional<pbr::Relay::Open> open = pbr::Relay::Open{"/home/me/hub", true};
   pbr::Relay relay;
-  explicit App(const fs::path& socket, const std::string& spool = {}, std::function<void()> start = {})
-      : relay(pbr::Client(socket, std::move(start)), {.open = [this] { return open; }, .spool = spool}) {}
+  explicit App(const fs::path& socket, const std::string& spool = {}, std::function<void()> start = {}, bool runs_by_name = false)
+      : relay(pbr::Client(socket, std::move(start)), {.open = [this] { return open; }, .spool = spool, .runs_by_name = runs_by_name}) {}
 
   static pbr::Relay::Request request(const std::string& target, const std::string& method = "GET", pbr::Headers headers = {}, const std::string& body = {}) {
     headers.try_emplace("host", "127.0.0.1:4321");
@@ -305,6 +305,32 @@ TEST_CASE("pbr relay: of the kept runs only this app's are reached, by query or 
   CHECK(url_of(none.ask("find?root=spool%3Asimplicial")) == "/pbr/0/find?root=r2");
   CHECK(url_of(none.ask("find?root=spool%3A")) == "/pbr/0/find?root=r2");
   CHECK(refusal(none.ask("write", "POST", {}, R"({"spool":""})")).first == 403);
+}
+
+TEST_CASE("pbr relay: with runs by name alone, a kept run is read and saved by its name and nothing else", "[pbr-relay]") {
+  StandIn service;
+  App app(service.socket, "simplicial-lab", {}, true);
+  const std::string run = "path=a.pbr&root=spool%3Asimplicial-lab";
+  const auto post = [&](const std::string& route, const std::string& body) { return app.ask(route, "POST", {{"paperboat-pbr", "0"}}, body); };
+  CHECK(url_of(app.ask("results/signals?" + run)) == "/pbr/0/results/signals?" + run);
+  CHECK(url_of(post("subset", R"({"source":{"spool":"simplicial-lab","run":"a.pbr"},"to":{"path":"b.pbr"}})")) == "/pbr/0/subset?root=r1");
+
+  const auto n = service.asked().size();
+  const std::pair refused{403, std::string("refused")};
+  for (const char* list : {"find?root=spool%3Asimplicial-lab", "events?root=spool%3Asimplicial-lab", "find?dir=a&path=a&root=spool%3Asimplicial-lab",
+                           "events?path=a.pbr&root=spool%3Asimplicial-lab", "head?path=&root=spool%3Asimplicial-lab", "compare?a=a&b=b&root=spool%3Asimplicial-lab"}) {
+    INFO(list);
+    CHECK(refusal(app.ask(list)) == refused);
+  }
+  CHECK(refusal(app.ask("runs?" + run, "DELETE", {{"paperboat-pbr", "0"}})) == refused);
+  CHECK(refusal(app.ask("file?" + run, "PATCH", {{"paperboat-pbr", "0"}}, R"({"app":"a","title":"T"})")) == refused);
+  CHECK(refusal(post("heads?root=spool%3Asimplicial-lab", R"({"paths":["a.pbr"]})")) == refused);
+  CHECK(refusal(post("write/w1/finish?" + run, "{}")) == refused);
+  CHECK(refusal(post("write", R"({"spool":"simplicial-lab","keep":3})")) == refused);
+  CHECK(service.asked().size() == n);
+  // its folder is as before
+  CHECK(url_of(app.ask("find")) == "/pbr/0/find?root=r1");
+  CHECK(url_of(post("write", R"({"path":"a.pbr"})")) == "/pbr/0/write?root=r1");
 }
 
 TEST_CASE("pbr relay: only the server's own word names a person, and only the page's that it writes", "[pbr-relay]") {

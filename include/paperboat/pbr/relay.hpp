@@ -31,6 +31,9 @@ class Relay {
     std::function<std::optional<Open>()> open;                // what the server has open now; none: every route is 404
     std::vector<std::string> readonly_paths = {".paperboat"};  // never written, whatever `write` says
     std::string spool = {};                                   // the app whose kept runs its pages may reach; empty: none
+    // A page only reads and saves a kept run that it names: a shared hub's guest, who has the name from the app. It is
+    // told of no other, and none is written, changed or removed.
+    bool runs_by_name = false;
   };
   struct Request {
     std::string method;
