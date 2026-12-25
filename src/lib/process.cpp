@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <csignal>
 #include <cstring>
@@ -43,32 +44,40 @@ void signal_handler(int sig) {
   }
 }
 
+// The handlers are the process's: taken by the first SignalsTo that lives, put back by the last.
+std::mutex g_forwarding;
+int g_forwarders = 0;
+struct sigaction g_was_int{}, g_was_term{};
+
 // This process's SIGINT and SIGTERM passed to a child's group while this lives; the handlers it found are put back.
-// The handlers are the process's: one at a time.
+// Several may live at once (several children run beside each other): each call that waits ends its own child.
 class SignalsTo {
  public:
   explicit SignalsTo(pid_t pgid = 0) {
-    g_signal.store(0);
+    const std::lock_guard lock(g_forwarding);
+    if (g_forwarders++ == 0) {
+      g_signal.store(0);
+      struct sigaction forward{};
+      forward.sa_handler = signal_handler;
+      sigemptyset(&forward.sa_mask);
+      sigaction(SIGINT, &forward, &g_was_int);
+      sigaction(SIGTERM, &forward, &g_was_term);
+    }
     to(pgid);
-    struct sigaction forward{};
-    forward.sa_handler = signal_handler;
-    sigemptyset(&forward.sa_mask);
-    sigaction(SIGINT, &forward, &int_);
-    sigaction(SIGTERM, &forward, &term_);
   }
   ~SignalsTo() {
+    const std::lock_guard lock(g_forwarding);
     g_active_child_pgid.store(0);
-    sigaction(SIGINT, &int_, nullptr);
-    sigaction(SIGTERM, &term_, nullptr);
+    if (--g_forwarders == 0) {
+      sigaction(SIGINT, &g_was_int, nullptr);
+      sigaction(SIGTERM, &g_was_term, nullptr);
+    }
   }
   // the child, once it is started: a signal that came before is in got()
   void to(pid_t pgid) { g_active_child_pgid.store(pgid); }
   int got() const { return g_signal.load(); }
   SignalsTo(const SignalsTo&) = delete;
   SignalsTo& operator=(const SignalsTo&) = delete;
-
- private:
-  struct sigaction int_{}, term_{};
 };
 
 using Env = std::vector<std::pair<std::string, std::string>>;

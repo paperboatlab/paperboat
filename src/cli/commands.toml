@@ -18,7 +18,7 @@
 id = "app.list"
 name = "app list"
 alias = ["apps"]
-also = ["--refresh"]
+also = ["--refresh", "--kept"]
 desc = "The apps: installed, running and available"
 group = "Apps"
 
@@ -256,6 +256,7 @@ group = "Packages"
 id = "package.search"
 name = "package search"
 args = "[<text>] | <runtime> <name> [--refresh]"
+also = ["--kept"]
 desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
 group = "Packages"
 

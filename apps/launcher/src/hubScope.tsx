@@ -99,7 +99,8 @@ export function HubScopeProvider({
 }) {
   const b: HubScopeBridge = hubBridge ?? bridge();
   const localTransport = useMemo(() => baseTransport ?? bridgeTransport(), [baseTransport]);
-  const localClient = useMemo(() => createClient(localTransport), [localTransport]);
+  const localClient = useMemo(() => createClient(localTransport, {computer: true}), [localTransport]);
+  const lastHere = useRef(localClient); // the client of this computer made last: its lists are the newest read
   const remoteFetchFor = useCallback(
     (hubId: string): RemoteFetchFn =>
       remoteFetchFactory ? remoteFetchFactory(hubId) : partitionRemoteFetch(hubId, b as unknown as Bridge),
@@ -139,7 +140,14 @@ export function HubScopeProvider({
         setStatus(next);
       },
     });
-    const c = scope.kind === 'none' ? localClient : createClient(sc.transport);
+    const computer = scope.kind !== 'remote';
+    // another hub of this computer starts with the lists it has, not with none (paperboat#994); a remote one lists its own
+    const known = computer ? lastHere.current.getState() : undefined;
+    const c =
+      scope.kind === 'none'
+        ? localClient
+        : createClient(sc.transport, {computer, from: known && {apps: known.apps, commands: known.commands, runtimes: known.runtimes}});
+    if (computer) lastHere.current = c;
     return {scopedClient: sc, client: c, signal: ac.signal, epoch: myEpoch};
   }, [scopeKey, remoteConnect, scope.kind, localClient, localTransport, remoteFetchFor, b]);
   const scopedBundleRef = useRef(scopedBundle);
