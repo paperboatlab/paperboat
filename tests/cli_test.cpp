@@ -12967,6 +12967,7 @@ TEST_CASE("an install killed at any step: a command that only reads says so, the
         REQUIRE(h.run({"package", "remove", "base"}).ok());
         REQUIRE(h.run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
         REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
+        fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
         break;
       }
       ++kills;
