@@ -39,7 +39,8 @@ export async function mountShared(root, grant, authenticate) {
 }
 `;
 
-export type More = {articula?: number; example?: boolean};
+// `before`: told the share's home before the share starts, to put people in its hub.
+export type More = {articula?: number; example?: boolean; before?: (home: string) => void};
 // 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
 export type Julix = 'leaves' | 'new' | 'old';
 export function installed(julix: Julix, more: More) {
@@ -97,5 +98,6 @@ export async function mountShared(root: string, grant: unknown) {
 `,
   );
   const said = (file: string) => (existsSync(join(seen, file)) ? readFileSync(join(seen, file), 'utf8') : undefined);
+  more.before?.(home);
   return {dir, home, root, run: join(dir, 'run'), said, remove};
 }

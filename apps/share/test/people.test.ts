@@ -310,13 +310,10 @@ test('a session is written as seen once a day, and is over after 400 days withou
   assert.deepEqual(again().people(), []);
 });
 
-test("the developer code's guests leave with their code, and only edit where running is off", t => {
+test("the developer code's guests leave with their code", t => {
   const {people} = store(t);
   const ada = joined(people.guest('Ada', 'run', 'browser', 'first'));
-  const jonas = joined(people.take(invite(people, {may: 'run'}).code, 'Jonas', 'browser'));
-  people.codeGuestsMayOnlyEdit();
-  assert.equal(people.person(ada.person.id)?.may, 'edit');
-  assert.equal(people.person(jonas.person.id)?.may, 'run');
+  people.take(invite(people, {may: 'run'}).code, 'Jonas', 'browser');
   people.prune(s => s.code !== undefined && s.code !== 'second');
   assert.equal(people.session(digest(ada.token)), undefined);
   assert.deepEqual(

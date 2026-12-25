@@ -22,7 +22,7 @@ export type May = 'edit' | 'run';
 export type Via = 'app' | 'browser';
 /** For how many days an invitation works; null: until it is taken back. */
 export type Days = 1 | 7 | 30 | null;
-/** `hash`: of the token the browser keeps. `code`: of the developer code it was made with, when it was. */
+/** `hash`: of the token the browser keeps. `code`: the gateway's mark of the developer code it was made with, when it was. */
 export type Session = {hash: string; made: string; seen: string; via: Via; code?: string};
 export type Person = {
   id: string;
@@ -471,15 +471,6 @@ export class PeopleStore {
   /** Signs one session out. */
   end(hash: string) {
     this.#end(s => s.hash === hash);
-  }
-
-  /** The developer code's guests may only edit: what a share started without the leave to run code gives them. */
-  codeGuestsMayOnlyEdit() {
-    const fromCode = (p: Person) => p.role === 'guest' && p.may === 'run' && p.sessions.some(s => s.code !== undefined);
-    if (!this.#data.people.some(fromCode)) return;
-    this.#change(data => {
-      for (const p of data.people) if (fromCode(p)) p.may = 'edit';
-    });
   }
 
   /** Lets go of what ran out: links, sessions nobody used for 400 days, and the sessions that `over` says are over. */

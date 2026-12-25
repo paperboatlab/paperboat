@@ -10,7 +10,8 @@ import type {Julix} from './julix.ts';
 import type {Articula} from './articula.ts';
 import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
-import {digest, IDLE, personName, type PeopleStore} from './people.ts';
+import {digest, IDLE, personName, type May, type Person, type PeopleStore} from './people.ts';
+import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
 import {sendTakenOutPage} from './join-page.ts';
 
@@ -36,8 +37,15 @@ export type Hub = {
   author?: string;
   /** Who belongs to the hub. */
   people: PeopleStore;
-  /** The share runs code for who comes with the developer code (`--run-code`). */
+  /**
+   * The share may give the right to run code. Without it nobody has it, whatever People says: a read-only example, or
+   * today's share without `--run-code`.
+   */
   runCode?: boolean;
+  /** Who comes in with the developer code has that right from the start (`--run-code`); links say their own. */
+  codeRuns?: boolean;
+  /** The apps that don't know each person's right. */
+  older?: Older[];
   /** True while nobody may come in: the folder is not this hub any more. */
   locked?: () => boolean;
 };
@@ -49,8 +57,10 @@ type Session = {
   windows: Map<string, {app: string; path: string | null; seen: number}>;
   visiblePackages: Map<string, StationMetadata>;
   close: Set<() => void>;
+  /** The right that what it has open was opened under. */
+  may: May;
 };
-type Who = {actor: string; name: string; color: number};
+type Who = {actor: string; name: string; color: number; role: Person['role']; may: May};
 const random = () => randomBytes(32).toString('hex');
 const codeBytes = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
 const host = '127.0.0.1';
@@ -135,16 +145,24 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       cookie = 'pb_' + hub.id;
     // the sessions in use, by the hash of their token; the store has them all
     const sessions = new Map<string, Session>();
+    const mayOf = (may: May): May => (hub.runCode ? may : 'edit');
     // The windows of the user who shares, in the apps on this computer. They come through the share's own socket, which
     // nobody else can open (main.ts), so they have no code. A guest's id is random: none is `host`.
-    const author: Session = {id: random(), hash: '', windows: new Map(), visiblePackages: new Map(), close: new Set()};
+    const author: Session = {
+      id: random(),
+      hash: '',
+      may: mayOf('run'),
+      windows: new Map(),
+      visiblePackages: new Map(),
+      close: new Set(),
+    };
     const ownName = personName(hub.author) ?? 'Host';
     const everyone = () => [author, ...sessions.values()];
     /** Who a session is now. The host's own window is the host, under their own name once a link has made them one. */
     function who(s: Session): Who | undefined {
       const p = s === author ? hub.people.host() : hub.people.session(s.hash)?.person;
-      if (p) return {actor: p.id, name: p.name, color: p.color};
-      if (s === author) return {actor: 'host', name: ownName, color: 1};
+      if (p) return {actor: p.id, name: p.name, color: p.color, role: p.role, may: mayOf(p.may)};
+      if (s === author) return {actor: 'host', name: ownName, color: 1, role: 'host', may: author.may};
     }
     // Whose request or socket this is, as the servers behind the gateway hear it; a browser's own such headers never pass.
     function person(s: Session) {
@@ -155,6 +173,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         'X-Paperboat-Person-Id': them.actor,
         'X-Paperboat-Person-Name': encodeURIComponent(them.name),
         'X-Paperboat-Person-Color': String(them.color),
+        'X-Paperboat-Person-Role': them.role,
+        'X-Paperboat-Person-May': them.may,
       };
     }
     // a write that fails must not end the share; it is said once
@@ -168,8 +188,27 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         said = why;
       }
     }
-    // without the leave to run code, nobody who came with the developer code has it
-    if (!hub.runCode) hub.people.codeGuestsMayOnlyEdit();
+    // what is open to each app, to be ended when the app is stopped
+    const appConnections = new Map<AppName, Set<() => void>>();
+    /** `stop` ends something a session has open, to `app` when it is one. Returns what to call once it is over. */
+    function holds(s: Session, app: AppName | undefined, stop: () => void) {
+      let to: Set<() => void> | undefined;
+      if (app) appConnections.set(app, (to = appConnections.get(app) ?? new Set()));
+      s.close.add(stop);
+      to?.add(stop);
+      return () => {
+        s.close.delete(stop);
+        to?.delete(stop);
+      };
+    }
+    const older = olderApps(hub.older ?? [], {
+      shared: !!hub.runCode,
+      wanted: () => !!hub.runCode && hub.people.everyGuestMayRun(),
+      cut(app) {
+        for (const stop of [...(appConnections.get(app) ?? [])]) stop();
+      },
+      back: app => bind(app),
+    });
     const packageConnections = new Map<PackageStation, Set<() => void>>();
     const pendingRoutes = new Map<PackageStation, Map<string, number>>();
     const startingRoutes = new Map<string, number>();
@@ -296,13 +335,24 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         /* A missing code signs out whoever came with it. */
       }
     }
+    // what a developer code's session is kept with: it is over when the code changes, or what the code lets one do
+    const codeMark = (bytes: Buffer) => bytes.toString('base64url') + (hub.codeRuns ? '.run' : '');
     function sweep() {
       const now = Date.now(),
-        current = code()?.toString('base64url');
+        bytes = code(),
+        current = bytes && codeMark(bytes);
       // who came with the developer code goes with it, and after a week at the latest
       keep(() => hub.people.prune(s => s.code !== undefined && (s.code !== current || Date.parse(s.made) + lifetime <= now)));
-      // what the store no longer has is signed out
-      for (const s of sessions.values()) if (!hub.people.session(s.hash)) end(s);
+      // what the store no longer has is signed out, and what was opened under another right is closed
+      for (const s of sessions.values()) {
+        const person = hub.people.session(s.hash)?.person;
+        if (!person) end(s);
+        else if (s.may !== mayOf(person.may)) {
+          s.may = mayOf(person.may);
+          for (const stop of [...s.close]) stop();
+        }
+      }
+      older.settle();
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
       hub.stations?.sweep();
       for (const [station, pending] of pendingRoutes) {
@@ -320,15 +370,20 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     }
     // The apps that bring their own server. The same lookup guards their private listeners and each request they queue.
     const own = {julix: hub.julix, articula: hub.articula};
-    for (const app of Object.values(own))
-      app?.bind(id => {
+    function bind(app: AppName) {
+      if (app !== 'julix' && app !== 'articula') return;
+      own[app]?.bind(id => {
         sweep();
+        if (!older.open(app)) return;
         for (const s of everyone()) {
           if (s.id !== id) continue;
           const them = who(s);
           return them && {session: s.id, ...them};
         }
       });
+    }
+    bind('julix');
+    bind('articula');
     function lookup(req: IncomingMessage) {
       sweep();
       const token =
@@ -338,8 +393,16 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           ?.slice(cookie.length + 1) ?? '';
       const hash = token ? digest(token) : '';
       let s: Session | undefined;
-      if (hash && !hub.locked?.() && hub.people.session(hash)) {
-        s = sessions.get(hash) ?? {id: random(), hash, windows: new Map(), visiblePackages: new Map(), close: new Set()};
+      const person = hash && !hub.locked?.() ? hub.people.session(hash)?.person : undefined;
+      if (person) {
+        s = sessions.get(hash) ?? {
+          id: random(),
+          hash,
+          may: mayOf(person.may),
+          windows: new Map(),
+          visiblePackages: new Map(),
+          close: new Set(),
+        };
         sessions.set(hash, s);
       }
       return {token, hash, s};
@@ -367,12 +430,15 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         return found && {person: found.person, hash: s.hash};
       },
       cookies,
+      may: mayOf,
+      settle: sweep,
       end: leave,
     };
     const member: MemberHub = {
       people: hub.people,
       origin,
       here,
+      may: mayOf,
       ownWindow: () => ({name: ownName, color: 1}),
       settle: sweep,
       takeOut(id) {
@@ -398,7 +464,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       if (!wait && !right) wrong.wrong(from);
       else if (!wait && name) {
         if (s) leave(s.hash);
-        joined = hub.people.guest(name, hub.runCode ? 'run' : 'edit', via(req), current!.toString('base64url'));
+        joined = hub.people.guest(name, hub.codeRuns ? 'run' : 'edit', via(req), codeMark(current!));
+        sweep();
       }
       if (typeof joined !== 'object')
         return sendSignInPage(res, {
@@ -459,12 +526,12 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           nameMaxLength: 30,
         });
       }
-      const {actor, name, color} = who(s)!;
+      const {actor, name, color, role, may} = who(s)!;
       if (url.pathname === base + '/auth/workspace') {
         return tellWorkspace(req, res, s, () => lookup(req).s === s);
       }
       if (url.pathname === base + '/auth/session' && read) {
-        sendJson(res, 200, {actor, name, color});
+        sendJson(res, 200, {actor, name, color, role, may});
         return;
       }
       if (url.pathname.startsWith(base + '/auth/')) {
@@ -629,6 +696,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         headers['X-Paperboat-Gateway'] = mounted.token;
         headers.Origin = 'http://' + host + ':' + port;
       }
+      if (!older.open(app)) return deny(res, 503);
       const upstream = http.request({agent, host, port, method: req.method, path: path + url.search, headers}, r => {
         if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
           void listPackages(r, res, packages, hub.stations)
@@ -670,9 +738,9 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         upstream.destroy();
         res.destroy();
       };
-      s.close.add(stop);
+      const over = holds(s, app, stop);
       res.once('close', () => {
-        s.close.delete(stop);
+        over();
         upstream.destroy();
       });
       upstream.on('error', () => deny(res, 502));
@@ -705,6 +773,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
       if (!note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      const app: AppName | undefined = note ? 'malachite' : mounted ? (mounted === own.julix ? 'julix' : 'articula') : undefined;
+      if (app && !older.open(app)) return socket.destroy();
       if (packaged) {
         clearPendingRoute(packaged, s.id);
         hub.stations?.touch(packaged);
@@ -719,9 +789,10 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           Connection: 'Upgrade',
           Upgrade: 'websocket',
           ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+          ...person(s),
           ...(note || mounted
-            ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id, 'X-Paperboat-Session-Id': s.id}
-            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, ...person(s), Origin: 'http://127.0.0.1:' + station}),
+            ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id}
+            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
         },
       });
       let stopped = false;
@@ -736,14 +807,14 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           if (!close?.size) packageConnections.delete(packaged);
         }
       };
-      s.close.add(stop);
+      const over = holds(s, app, stop);
       if (packaged) {
         const close = packageConnections.get(packaged) ?? new Set<() => void>();
         close.add(stop);
         packageConnections.set(packaged, close);
       }
       socket.on('error', stop).once('close', () => {
-        s.close.delete(stop);
+        over();
         stop();
       });
       request.once('upgrade', (r, up, extra) => {

@@ -9,10 +9,12 @@ import http from 'node:http';
 import net from 'node:net';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {findShare} from '@paperboatlab/collab/share';
 
+import {PeopleStore, type Invitation} from '../src/people.ts';
 import {installed, type Julix, type More} from './installed.ts';
 
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
@@ -394,4 +396,85 @@ test('a hub is shared also where the socket cannot be made', async t => {
   const s = await share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'});
   assert.match(s.err, /^Your own windows don't join the live editing: /);
   await signIn(s.origin, 'Ada');
+});
+
+/** A link for the host and one for a guest who may only edit, in the people of the hub before the share reads them. */
+function links() {
+  const codes = {host: '', edit: ''};
+  const before = (home: string) => {
+    const people = PeopleStore.open(home, 'h_test');
+    codes.host = people.hostLink().code;
+    codes.edit = (people.invite({many: false, may: 'edit', days: 1}) as Invitation).code;
+  };
+  return {codes, before};
+}
+async function comeIn(origin: string, code: string, name: string) {
+  const reply = await fetch(origin + '/join', {
+    method: 'POST',
+    headers: {origin, 'content-type': 'application/json'},
+    body: JSON.stringify({code, name}),
+  });
+  assert.equal(reply.status, 200);
+  return reply.headers.get('set-cookie')!.split(';')[0];
+}
+/** What a request to each app is answered with: a stand-in's own status once it is reached, 503 while it is not. */
+const reached = async (origin: string, cookie: string) =>
+  Promise.all(
+    ['malachite', 'simplicial', 'julix', 'articula'].map(async app => {
+      const reply = await fetch(origin + '/h/h_test/' + app + '/', {headers: {cookie}});
+      await reply.body?.cancel();
+      return reply.status;
+    }),
+  );
+const soon = async (done: () => Promise<boolean>) => {
+  for (let i = 0; i < 200 && !(await done()); i++) await delay(50);
+  assert.ok(await done());
+};
+
+test('apps that do not know who may run code are started again without the right, and with it again', async t => {
+  const {codes, before} = links();
+  const s = await share(t, ['--run-code'], {}, 'leaves', {articula: 401, before});
+  const given = () => [
+    s.said('cells') === 'none' ? false : JSON.parse(s.said('cells')!).execute === 'julia',
+    s.said('engine') === '1',
+    JSON.parse(s.said('grant')!).execute,
+    JSON.parse(s.said('articula')!).grant.execute,
+  ];
+  const up = async (cookie: string) => (await reached(s.origin, cookie)).join() === '403,403,401,200';
+  const mika = await comeIn(s.origin, codes.host, 'Mika');
+  assert.deepEqual(given(), [true, true, true, true]);
+  const first = Number(s.said('malachite.pid'));
+  assert.ok(await up(mika));
+  const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
+  await soon(() => up(jonas));
+  assert.deepEqual(given(), [false, false, false, false]);
+  const second = Number(s.said('malachite.pid'));
+  assert.deepEqual([second !== first, alive(first)], [true, false]);
+  const listed = await (await fetch(s.origin + '/h/h_test/auth/people', {headers: {cookie: mika}})).json();
+  const {id} = (listed as {people: {id: string; name: string}[]}).people.find(p => p.name === 'Jonas')!;
+  const changed = await fetch(s.origin + '/h/h_test/auth/people/' + id, {
+    method: 'PATCH',
+    headers: {cookie: mika, origin: s.origin, 'content-type': 'application/json'},
+    body: '{"may":"run"}',
+  });
+  assert.equal(changed.status, 200);
+  await soon(() => up(jonas));
+  assert.deepEqual(given(), [true, true, true, true]);
+  // the module in this process is asked again who is there, and hears what they may
+  const told = await (await fetch(s.origin + '/h/h_test/articula/', {headers: {cookie: jonas}})).json();
+  assert.equal((told as {person: {may: string}}).person.may, 'run');
+  // what was started again ends with the share
+  const last = Number(s.said('malachite.pid'));
+  assert.equal(await s.stop(), 0);
+  await soon(async () => !alive(second) && !alive(last));
+});
+
+test('without --run-code nothing is started again, whoever comes', async t => {
+  const {codes, before} = links();
+  const s = await share(t, [], {}, 'leaves', {articula: 401, before});
+  const first = s.said('malachite.pid');
+  await comeIn(s.origin, codes.host, 'Mika');
+  const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
+  assert.deepEqual(await reached(s.origin, jonas), [403, 403, 401, 200]);
+  assert.deepEqual([s.said('malachite.pid'), s.said('cells'), s.err], [first, 'none', '']);
 });

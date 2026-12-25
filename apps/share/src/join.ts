@@ -86,6 +86,10 @@ export type LinkHub = {
   signedIn: (req: IncomingMessage) => {person: Person; hash: string} | undefined;
   /** The session's cookie, for the hub and for this page. */
   cookies: (token: string) => string[];
+  /** The right a person has on this share, of the one People gives them. */
+  may: (may: May) => May;
+  /** Told once somebody has come in. */
+  settle: () => void;
   /** Ends a session, and what it has open. */
   end: (hash: string) => void;
 };
@@ -119,11 +123,12 @@ export function linkRequests(hubs: () => Iterable<LinkHub>, wrong: WrongCodes, a
     const here = !!mine && (link.kind === 'guest' || mine.person.role === 'host');
     const url = hub.base + '/';
     const of = {for: link.kind, hub: {name: hub.name}, by: hub.by()};
+    const may = hub.may(link.may);
     if (look) {
-      if (here) return sendJson(res, 200, {state: 'open', ...of, may: link.may, here, url});
+      if (here) return sendJson(res, 200, {state: 'open', ...of, may, here, url});
       if (link.state === 'used') return sendJson(res, 200, {state: 'used', ...of});
       if (link.kind === 'guest') hub.people.lookedAt(code);
-      return sendJson(res, 200, {state: 'open', ...of, may: link.may, here});
+      return sendJson(res, 200, {state: 'open', ...of, may, here});
     }
     if (here) return sendJson(res, 200, {url});
     const joined = hub.people.take(code, body.name, via(req));
@@ -131,6 +136,7 @@ export function linkRequests(hubs: () => Iterable<LinkHub>, wrong: WrongCodes, a
     if (joined === 'used') return sendJson(res, 409, {state: 'used', ...of});
     if (typeof joined === 'string') return sendJson(res, 409, {state: joined});
     if (mine) hub.end(mine.hash);
+    hub.settle();
     res.setHeader('Set-Cookie', hub.cookies(joined.token));
     sendJson(res, 200, {url});
   };
@@ -146,6 +152,8 @@ export type MemberHub = {
   origin: string;
   /** Where a person is, by their id; `host`: the host's own window while nobody is the host by a link. */
   here: (id: string) => Place[];
+  /** The right a person has on this share, of the one People gives them. */
+  may: (may: May) => May;
   /** The host's own window as a person, while nobody is the host by a link. */
   ownWindow: () => {name: string; color: number};
   /** Signs out what the store no longer has, and ends what it has open. */
@@ -159,8 +167,8 @@ export type Asker = {id: string; host: boolean; leave?: () => void};
 /** A person as the People tab gets them. */
 function row(hub: MemberHub, p: Person) {
   const last = [...p.sessions].sort((a, b) => a.seen.localeCompare(b.seen)).at(-1);
-  const {id, name, color, role, may} = p;
-  return {id, name, color, role, may, here: hub.here(id), seen: hub.people.seen(p), via: last?.via ?? 'app'};
+  const {id, name, color, role} = p;
+  return {id, name, color, role, may: hub.may(p.may), here: hub.here(id), seen: hub.people.seen(p), via: last?.via ?? 'app'};
 }
 const invitation = (hub: MemberHub, {id, code, many, may, until, used, looked}: Invitation) => ({
   id,
@@ -192,7 +200,7 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
       id: 'host',
       ...hub.ownWindow(),
       role: 'host',
-      may: 'run',
+      may: hub.may('run'),
       here: hub.here('host'),
       seen: new Date().toISOString(),
       via: 'app',

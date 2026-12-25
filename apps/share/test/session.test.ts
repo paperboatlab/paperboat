@@ -123,6 +123,7 @@ async function start(
         scripts: () => ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
+        rights: true,
         bind: fn => {
           lookup = fn;
         },
@@ -269,7 +270,7 @@ test('the windows of the user who shares are one more person, who comes in by a 
   assert.equal(heard[0]['x-paperboat-gateway'], a.token);
   assert.equal(heard[0]['x-paperboat-base'], '/h/a/malachite');
   const session = heard[0]['x-paperboat-session-id'];
-  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 1});
+  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 1, role: 'host', may: 'edit'});
   // the live editing and nothing else
   for (const [path, method] of [
     ['/malachite/', 'GET'],

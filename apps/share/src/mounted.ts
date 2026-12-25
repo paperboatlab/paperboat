@@ -3,9 +3,24 @@
 import {randomBytes} from 'node:crypto';
 import type {IncomingMessage} from 'node:http';
 
-type Person = {session: string; actor: string; name: string; color: number};
+type Person = {
+  session: string;
+  actor: string;
+  name: string;
+  color: number;
+  role: 'host' | 'guest';
+  /** `edit`: read and write everything in the hub. `run`: that, and run code. */
+  may: 'edit' | 'run';
+};
 type Lookup = (session: string) => Person | undefined;
-export type Mounted = {port: number; token: string; bind: (lookup: Lookup) => void; close: () => void};
+export type Mounted = {
+  port: number;
+  token: string;
+  /** Its server decides by each person's right. One that doesn't has what `grant` says for everybody. */
+  rights: boolean;
+  bind: (lookup: Lookup) => void;
+  close: () => void;
+};
 // What the host lets people do there. `home` is the share's own folder: what guests run is kept there, not among the
 // host's runs. `leave`: the file types whose live text is another app's.
 export type Grant = {execute: boolean; home: string; leave?: string[]};
@@ -32,6 +47,7 @@ export async function mount<Backend extends {port: number; close(): void}>(
   const mounted: Mounted = {
     port: backend.port,
     token,
+    rights: false,
     bind: fn => {
       lookup = fn;
     },
@@ -50,6 +66,7 @@ export async function mount<Backend extends {port: number; close(): void}>(
     signal: AbortSignal.timeout(1000),
   });
   await response.body?.cancel();
+  mounted.rights = response.headers.get('x-paperboat-rights') === '1';
   if (response.status !== 401) {
     mounted.close();
     throw Error('Installed ' + app + ' must require shared hub sign-in.');

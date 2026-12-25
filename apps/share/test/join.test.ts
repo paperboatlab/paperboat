@@ -1,156 +1,17 @@
 // A hub shared with links, through the gateway: the page of a link, who may ask what about the people, and what nobody
 // learns or gets. The hubs are made up.
-import {test, type TestContext} from 'node:test';
+import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {once} from 'node:events';
 import {mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync} from 'node:fs';
-import http, {type IncomingHttpHeaders} from 'node:http';
-import type {AddressInfo} from 'node:net';
+import http from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {openDoor} from '@paperboatlab/collab/share';
-import {gateway, type Hub} from '../src/gateway.ts';
-import {digest, PeopleStore, type Invitation} from '../src/people.ts';
+import {digest, PeopleStore} from '../src/people.ts';
+import {code, listen, shared, until, type Answer, type Ask} from './shared-hub.ts';
 
 const host = '127.0.0.1';
-const code = 'j'.repeat(25);
-
-type Answer = {status: number; headers: IncomingHttpHeaders; text: string; body: any; cookies: string[]};
-type Ask = {
-  method?: string;
-  headers?: http.OutgoingHttpHeaders;
-  cookie?: string;
-  json?: unknown;
-  body?: string;
-  port?: number;
-  socketPath?: string;
-};
-
-async function listen(t: TestContext, server: http.Server) {
-  server.listen(0, host);
-  await once(server, 'listening');
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  return (server.address() as AddressInfo).port;
-}
-
-/** `a`: shared with a developer code and with links; `b`: with links alone. */
-async function shared(t: TestContext, more: {home?: string; runCode?: boolean; code?: () => string; origin?: string} = {}) {
-  const home = more.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'join-')));
-  if (!more.home) t.after(() => rmSync(home, {recursive: true, force: true}));
-  const revoked: {hub: string; session: string}[] = [];
-  let clock = Date.now();
-  const hub = async (id: string, name: string): Promise<Hub> => {
-    const app = () =>
-      http.createServer(async (req, res) => {
-        if (req.url === '/_paperboat/revoke') {
-          let text = '';
-          for await (const part of req) text += part;
-          revoked.push({hub: id, session: JSON.parse(text).sessionId});
-          return void res.end();
-        }
-        if (req.url === '/events') return void res.writeHead(200).write('hello');
-        res.end(JSON.stringify(req.headers));
-      });
-    return {
-      id,
-      name,
-      author: 'Mara Lind',
-      token: id.repeat(32),
-      ports: {malachite: await listen(t, app()), simplicial: await listen(t, app())},
-      people: PeopleStore.open(home, id, () => clock),
-    };
-  };
-  const a: Hub = {...(await hub('a', 'Furuta Lab')), readCode: more.code ?? (() => code), runCode: more.runCode};
-  const b = await hub('b', 'Rig <Bench>');
-  // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
-  const held = http.createServer().listen(0, host);
-  await once(held, 'listening');
-  const {port} = held.address() as AddressInfo;
-  const origin = more.origin ?? `http://${host}:${port}`;
-  const server = gateway([a, b], origin);
-  server.listen(held);
-  await once(server, 'listening');
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-
-  const ask = (path: string, how: Ask = {}) =>
-    new Promise<Answer>((resolve, reject) => {
-      const method = how.method ?? (how.json !== undefined || how.body !== undefined ? 'POST' : 'GET');
-      const text = how.json === undefined ? how.body : JSON.stringify(how.json);
-      const headers: http.OutgoingHttpHeaders = {
-        host: new URL(origin).host,
-        ...(method === 'GET' || method === 'HEAD' ? {} : {origin}),
-        ...(how.json === undefined ? {} : {'content-type': 'application/json'}),
-        ...(how.cookie ? {cookie: how.cookie} : {}),
-        ...(text === undefined ? {} : {'content-length': Buffer.byteLength(text)}),
-        ...how.headers,
-      };
-      for (const name in headers) if (headers[name] === undefined) delete headers[name];
-      const where = how.socketPath ? {socketPath: how.socketPath} : {host, port: how.port ?? port};
-      http
-        .request({...where, path, method, headers, agent: false}, res => {
-          let all = '';
-          res.on('data', part => (all += part));
-          res.on('end', () => {
-            let body: unknown;
-            try {
-              body = JSON.parse(all);
-            } catch {}
-            const cookies = res.headers['set-cookie'] ?? [];
-            resolve({status: res.statusCode!, headers: res.headers, text: all, body, cookies});
-          });
-          res.on('error', reject);
-        })
-        .on('error', reject)
-        .end(text);
-    });
-  const cookieOf = (answer: Answer) => answer.cookies[0].split(';')[0];
-  /** Comes in with a link's code, as the page does. */
-  const comeIn = async (linkCode: string, name: string) => {
-    const answer = await ask('/join', {json: {code: linkCode, name}});
-    assert.equal(answer.status, 200, answer.text);
-    return cookieOf(answer);
-  };
-  const hostOf = (at: Hub, name = 'Mika') => comeIn(at.people.hostLink().code, name);
-  const invite = async (cookie: string, of: Partial<{many: boolean; may: string; days: number | null}> = {}, id = 'a') => {
-    const answer = await ask(`/h/${id}/auth/invitations`, {cookie, json: {many: false, may: 'edit', days: 7, ...of}});
-    assert.equal(answer.status, 200, answer.text);
-    return {...(answer.body as Omit<Invitation, 'used'> & {link: string; used: number}), code: answer.body.link.split('#')[1]};
-  };
-  const people = async (cookie: string, id = 'a') => (await ask(`/h/${id}/auth/people`, {cookie})).body;
-  const signIn = async (name: string) => {
-    const body = String(new URLSearchParams({name, code}));
-    const answer = await ask('/h/a/auth/sign-in', {body, headers: {'content-type': 'application/x-www-form-urlencoded'}});
-    assert.equal(answer.status, 303, answer.text);
-    return cookieOf(answer);
-  };
-  /** An event stream, held open; `ended` is true once it is cut. */
-  const stream = async (cookie: string, id = 'a') => {
-    const state = {ended: false};
-    await new Promise<void>((resolve, reject) => {
-      const req = http.get({host, port, path: `/h/${id}/malachite/events`, headers: {cookie, host: new URL(origin).host}}, res => {
-        assert.equal(res.statusCode, 200);
-        res.once('data', () => resolve());
-        res.on('error', () => {}).once('close', () => (state.ended = true));
-      });
-      req.on('error', reject);
-      t.after(() => void req.destroy());
-    });
-    return state;
-  };
-  const later = (ms: number) => (clock += ms);
-  return {home, origin, port, server, a, b, ask, comeIn, hostOf, invite, people, signIn, stream, cookieOf, later, revoked};
-}
-const until = async (done: () => boolean) => {
-  for (let i = 0; i < 200 && !done(); i++) await delay(10);
-  assert.ok(done());
-};
 
 test('the page of a link is one page for every code, and says nothing of any hub', async t => {
   const {ask} = await shared(t);
@@ -168,7 +29,7 @@ test('the page of a link is one page for every code, and says nothing of any hub
 });
 
 test('a host link makes the host and an invitation a guest, each with a cookie for the hub and for the page', async t => {
-  const {a, ask, comeIn, invite, people, origin} = await shared(t);
+  const {a, ask, comeIn, invite, people, origin} = await shared(t, {runCode: true});
   const first = a.people.hostLink().code;
   assert.deepEqual((await ask('/join/look', {json: {code: first}})).body, {
     state: 'open',
@@ -187,7 +48,13 @@ test('a host link makes the host and an invitation a guest, each with a cookie f
     ['/h/a/', '/join'].map(path => `pb_a=${token}; Max-Age=34560000; HttpOnly; SameSite=Lax; Path=${path}`),
   );
   const mika = 'pb_a=' + token;
-  assert.deepEqual((await ask('/h/a/auth/session', {cookie: mika})).body, {actor: a.people.host()!.id, name: 'Mika', color: 1});
+  assert.deepEqual((await ask('/h/a/auth/session', {cookie: mika})).body, {
+    actor: a.people.host()!.id,
+    name: 'Mika',
+    color: 1,
+    role: 'host',
+    may: 'run',
+  });
 
   const invitation = await invite(mika, {may: 'run'});
   assert.equal(invitation.link, `${origin}/join#${invitation.code}`);
@@ -237,7 +104,7 @@ test('whoever is in goes to the hub and the link stays unused; a host link makes
   const one = await invite(mika);
   const ada = await comeIn(one.code, 'Ada');
   const other = await invite(mika);
-  // her own used link, and one that is still open
+  // their own used link, and one that is still open
   for (const linkCode of [one.code, other.code]) {
     const look = await ask('/join/look', {json: {code: linkCode}, cookie: ada});
     assert.deepEqual([look.body.state, look.body.here, look.body.url], ['open', true, '/h/a/']);
@@ -540,26 +407,23 @@ test('who came with the developer code is a person, leaves by signing out, and r
   assert.equal(plain.a.people.people()[0].may, 'edit');
 });
 
-test('a restart keeps everybody signed in; who came with a code goes when it has changed', async t => {
+test('a restart keeps everybody signed in; who came with a code goes when it or what it lets one do has changed', async t => {
   const first = await shared(t, {runCode: true});
   const mika = await first.hostOf(first.a);
   const ada = await first.comeIn((await first.invite(mika)).code, 'Ada');
   const jonas = await first.signIn('Jonas');
+  const signedIn = async (at: typeof first, cookie: string) => (await at.ask('/h/a/auth/session', {cookie})).body?.name;
   first.server.close();
-  const again = await shared(t, {home: first.home});
-  for (const [cookie, name] of [
-    [mika, 'Mika'],
-    [ada, 'Ada'],
-    [jonas, 'Jonas'],
-  ]) {
-    const session = await again.ask('/h/a/auth/session', {cookie});
-    assert.deepEqual([session.status, session.body.name], [200, name]);
-  }
-  // shared without --run-code this time
-  assert.equal(again.a.people.people().find(p => p.name === 'Jonas')!.may, 'edit');
+  const again = await shared(t, {home: first.home, runCode: true});
+  assert.deepEqual(await Promise.all([mika, ada, jonas].map(cookie => signedIn(again, cookie))), ['Mika', 'Ada', 'Jonas']);
+  // shared without --run-code this time: who came with the code signs in again, and is given what it gives now
+  const without = await shared(t, {home: first.home});
+  assert.deepEqual(await Promise.all([mika, ada, jonas].map(cookie => signedIn(without, cookie))), ['Mika', 'Ada', undefined]);
+  const back = await without.signIn('Jonas');
+  assert.equal(without.a.people.people().find(p => p.name === 'Jonas')!.may, 'edit');
   const changed = await shared(t, {home: first.home, code: () => 'k'.repeat(25)});
-  assert.equal((await changed.ask('/h/a/auth/session', {cookie: jonas})).status, 401);
-  assert.equal((await changed.ask('/h/a/auth/session', {cookie: ada})).status, 200);
+  assert.equal(await signedIn(changed, back), undefined);
+  assert.equal(await signedIn(changed, ada), 'Ada');
   assert.deepEqual(
     changed.a.people.people().map(p => p.name),
     ['Mika', 'Ada'],
@@ -567,7 +431,7 @@ test('a restart keeps everybody signed in; who came with a code goes when it has
 });
 
 test("the host's own window has the host's requests through the share's socket", async t => {
-  const {a, ask, comeIn, hostOf, server} = await shared(t);
+  const {a, ask, comeIn, hostOf, server} = await shared(t, {runCode: true});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const door = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
