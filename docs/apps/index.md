@@ -11,7 +11,7 @@ You need only the ones you use, and you can add another at any time from the Lau
 [[apps/malachite]]
 ```
 
-|  | ![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp) |
+| ![Simplicial with the cart-pole: the cart and pole in 3D, the flow that drives them, and plots of the angle and the position.](../shots/paperboat-examples-cart-pole-light.webp) | ![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp) |
 | --- | --- |
 | **[[apps/simplicial\|Simplicial]]** | **[[apps/articula\|Articula]]** |
 | Block diagrams that run, on a simulated clock or in real time. | Models of physical systems, in the Modelica language. |

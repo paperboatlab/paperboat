@@ -20,7 +20,7 @@ A tutorial takes you from an empty folder to a result, with everything you type 
 
 Paperboat fetches these by itself. Press {kbd}`Ctrl K` in the app that the table names, and type the name of the example. Packages can bring more.
 
-|  | ![Julix with a script and its figure: measured points with the fitted curve, and a surface in 3D.](../shots/paperboat-examples-julixplot-light.webp) | ![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp) |
+| ![Simplicial with the cart-pole: the cart and pole in 3D, the flow that drives them, and plots of the angle and the position.](../shots/paperboat-examples-cart-pole-light.webp) | ![Julix with a script and its figure: measured points with the fitted curve, and a surface in 3D.](../shots/paperboat-examples-julixplot-light.webp) | ![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp) |
 | --- | --- | --- |
 | **02 Cart-Pole** | **03 JulixPlot** | **05 Double pendulum** |
 | Simplicial. A controller written in C++ keeps a pole upright on a cart. | Julix. A fit with its residual and its cost surface, in 2D and 3D. | Articula. Two bodies on two joints, falling, drawn in 3D. |
