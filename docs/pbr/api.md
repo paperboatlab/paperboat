@@ -45,7 +45,7 @@ runtime's library then works alone, with the runtime's own rights. A socket that
 | Caller | Path to the service | Root it may use |
 | --- | --- | --- |
 | A page (any app, any computer) | the app server's `/__paperboat/pbr/…`, relayed to `pbr.sock` by `pbrRelay` (Node, the kit) or `paperboat::pbr::Relay` (C++) | the folder or hub the server has open, read-only when it is an example; never another |
-| An app server (Simplicial's engine, Articula's server) | `pbr.sock` with `paperboat::pbr::Client` | the roots it registers, and its own run spool |
+| An app server (Simplicial's engine, Articula's server) | `pbr.sock` with `paperboat::pbr::Client`, a run with `paperboat::pbr::ServiceWriter`, which has the library's writer's calls | the roots it registers, and its own run spool |
 | A Julia or Python session (container or native) | `PAPERBOAT_PBR`, the lease's socket | the lease's project with the lease's rights (`readonly`, `writable_project`, `readonly_paths`), and its `work` folder |
 | The CLI, `paperboat pbr …` | `pbr.sock` when paperboatd runs; else the library alone | the current folder |
 | A browser on another computer | the server install's front (HTTPS, sign-in) → the app server's relay → `pbr.sock` | as a page |
@@ -103,14 +103,15 @@ libraries' reason codes and the status that fits:
 | `code` | Status | Means |
 | --- | --- | --- |
 | `path` | 400 | a path or name that breaks container.md 1.2, or outside the root |
-| `refused` | 403 | read-only root or `readonly_paths`; a route the caller's socket may not use; a missing `Paperboat-Pbr` |
+| `refused` | 403 | read-only root or `readonly_paths`; a file or a folder that is read-only on the disk (`<path>: this folder is read-only`); a route the caller's socket may not use; a missing `Paperboat-Pbr` |
 | `missing` | 404 | no such file, part, table, signal, edit, write or root |
 | `conflict` | 409 | the file is being written; an undo that is not allowed (container.md 2.8) |
+| `exists` | 409 | a file is there, and the request says not to write over one (`subset`'s `over: false`) |
 | `hash` | 412 | `If-Match` doesn't name the manifest's hash: the file changed since it was read; a part whose hash doesn't match is `hash` with 422 |
 | `limit` | 413 | over a limit (`GET limits`) |
 | `version` | 422 | a newer container major; a kind route on a file of an unknown kind or a newer kind major (the message names the app that wrote it) |
 | `invalid` | 422 | a body that doesn't fit the route; an op that can't apply (a row that isn't there); a file a reader must refuse (container.md 1.2, 1.5) |
-| `io` | 500 | the disk |
+| `io` | 500 | what the disk said, of the path that was asked for: `<path>: the disk is full` |
 
 ## 2. The routes
 
@@ -153,11 +154,11 @@ Views, the title, the solver and the run come with `manifest`.
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
-| `POST write/{id}/source?path=&copied=&role=` | the same for a kept run, whose sources are not in the spool: the body is the source's bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
-| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
+| `POST write/{id}/source?path=&copied=&role=` | the same of a source that is not in the root, as a kept run's never is: the body is its bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
+| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer. `results/table` takes `manifest` too, what the run knows by then that it did not at its start (its seeds, a file it read), as `finish` does, so that a run that stops has it |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
-| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
+| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), and `POST write/{id}` alone, which changes nothing: a writer whose run makes nothing through a long step sends it in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
 
 A write and its id belong to the root it was started in.
 
@@ -169,8 +170,9 @@ A write and its id belong to the root it was started in.
 - `source` answers `{ path, sha256, bytes, copied }`, `results/table` `{ table, columns }` (the columns `rows`
   takes, in order) and `results/rows` `{ table, rows }`, the rows written so far. A batch of rows is written whole or
   not at all; a columns frame holds every column of its table.
-- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path`, and
-  everything else is replaced. Its `results.table` and `results.signal`, when given, are every one that was declared,
+- In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path` (not one
+  with another `sha256`: a file read twice and changed between is two sources), in the order given, and everything else
+  is replaced. Its `results.table` and `results.signal`, when given, are every one that was declared,
   in the order the file is to have them and with their last keys (a unit, a name), and may name more that got no
   rows; a table's `kind` and a signal's `table`, `type` and `shape` stay as they were declared (422 `invalid`).
 
@@ -197,7 +199,9 @@ written never. A finished run stays in the folder form, so it is there at once, 
   from its start or `<name>` after, for as long as it shows it. The number of runs passes a held one over and does not
   count it; it goes when it is let go and the next run comes. `DELETE runs` asks nobody.
 - **A share's runs are its own:** the server of a shared hub has a spool of another name, `<app>-<the share's name>`, so
-  its guests reach none of the host's. `paperboat share` removes them when it ends.
+  its guests reach none of the host's. A guest has a run's name from the app: the relay lets them read that run and save
+  it, and neither lists the runs, nor changes or removes one (`Relay::Options::runs_by_name`). `paperboat share` removes
+  them when it ends.
 
 ### 2.4 Edit
 
@@ -215,15 +219,17 @@ characters and 60 characters at most; a header with nothing usable is as none.
 
 A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
 silently. Changes to one file made through the service are made one after another, each to what the last one left.
-A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` that changes nothing answers
-`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source, and a
-`to.name` is made a file name as a write's is.
+A file a stopped write left answers 409 `conflict` too. A file that its owner made read-only is not changed, nor
+written over by any route: 403 `refused`. A `PATCH` or an `edit` that changes nothing answers
+`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source; with
+`to.over: false` only where nothing is, else 409 `exists` and the file there as it was, so a page can ask before it
+replaces one. A `to.name` is made a file name as a write's is.
 
 | Route | Does |
 | --- | --- |
 | `PATCH file?path=` | `{ app, app_version, title, description, views, extensions: { <app>: {…} }, note }`: any of them; `views` and an `extensions` entry replace what was, an empty title or description removes it. A `meta` mark; a change that changes nothing writes nothing. Answers `{ edit: n, mark }` |
 | `POST edit?path=` | data edits in one step: `{ app, app_version, note, summary, ops }`; the ops are in results.md ("Edits"): `set`, `clear`, `delete_rows`, `add_signal`, `remove_signal`, `set_signal`, `set_parameter`, `put_part`, `remove_part`. All or none: one rewrite, every part and key it doesn't touch kept byte for byte (container.md 5.1), one mark, the file replaced in one rename. Answers `{ edit: n, mark }`; 422 `invalid` for an op that can't apply, and nothing is written |
-| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path } \| { name, dir }, signals, range: [from, to], parameters, drop_parameters, saved }`: a new file from some signals, a time range, with or without the parameters, or without those of some kinds (`drop_parameters`, a list); the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
+| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path, over } \| { name, dir }, signals, range: [from, to], parameters, drop_parameters, saved }`: a new file from some signals, a time range, with or without the parameters, or without those of some kinds (`drop_parameters`, a list); the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
 | `POST undo?path=&edit=` | puts back what edit `edit` replaced (container.md 2.8); without `edit`, the newest edit in force that is not an undo. It is a mark itself (`undo`), so `undo` of that mark is a redo. 409 `conflict` when it is not allowed or a part no longer has the hash `after` says. Answers `{ edit: n, mark }` |
 | `GET edits?path=` | `{ edits: [mark + { n, in_force, undoable }] }`, newest first, `spans` as given |
 

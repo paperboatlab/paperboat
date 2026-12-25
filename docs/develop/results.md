@@ -188,7 +188,7 @@ target_link_libraries(read PRIVATE paperboat::pbr)
 501 rows, 23.5669 rad/s after 50 s
 ```
 
-`ResultsWriter` writes in C++ as it does in Python.
+`ResultsWriter` writes in C++ as it does in Python. An app that runs beside `paperboatd` can take `ServiceWriter` in its place. It has the same calls, but Paperboat's service writes the file, and the other apps hear of the run while it goes on.
 
 ## Files of another kind
 

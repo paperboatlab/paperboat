@@ -8,9 +8,11 @@ A Paperboat package adds something to your apps: blocks for Simplicial, a Modeli
 
 ## Install from the index
 
-1. Open **Packages** in the Launcher, then the tab **Available**.
-2. Type a word into *Search packages and examples…*, for example `control`, and choose a package.
-3. Read its page. **App packages** lists the parts and the app each part is for. **Needs** names other packages, which are installed with it.
+The numbers are those in the picture.
+
+1. Open **Packages** in the Launcher, then the tab **Available**, and type a word into *Search packages and examples…*, for example `control`.
+2. Choose a package. Its page opens at the right.
+3. See what it brings. **App packages** lists the parts and the app each part is for. **Needs** names other packages, which are installed with it.
 4. Press **Install**.
 
 {kbd}`Ctrl K` is a shorter way. Type the package, or something in it, such as the block `kalman`: what you don't have stands under **Not installed**, and {kbd}`Enter` asks before it installs the package.

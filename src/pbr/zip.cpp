@@ -400,7 +400,7 @@ void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std
   put16(end, 0);
   out.write(end.data(), static_cast<std::streamsize>(end.size()));
   out.close();
-  if (!out) throw Error("cannot write " + target.at().string());
+  if (!out) cannot_write(target.at());
 }
 
 }  // namespace paperboat::pbr

@@ -21,13 +21,13 @@ The picture opens in a window of its own.
 
 > [!note] Picture: paperboat-screenshot-annotate-window
 > **Shows:** the annotate window with a few marks.
-> **State:** the hub **Furuta Lab** open in Julix with `design.jl` run; the window captured; a number on the key that runs the script, a number on the figure, and an arrow with a text at the curve of the controller.
-> **Labels:** 1 the tools, 2 the list of marks, 3 Retake, 4 Copy, 5 Save….
+> **State:** the hub **Furuta Lab** open in Julix with `design.jl` run; the window captured; a letter on the key that runs the script, a letter on the figure, and an arrow with a text at the curve of the controller. Letters, so that nobody takes them for the labels below.
+> **Labels:** 1 the tools, 2 the list of marks, 3 Retake, 4 Copy, 5 Save…. The text of the page has these numbers: if the picture is left out, (1) to (5) go out of the text.
 > **Crop:** the whole window.
-> **Alt:** The annotate window with a picture of Julix, two numbers and an arrow with a text.
-> **Caption:** Choose a tool and draw on the picture. The list at the right has every mark.
+> **Alt:** The annotate window with a picture of Julix, two letters and an arrow with a text.
+> **Caption:** Two letters and an arrow with a few words are drawn on a picture of Julix.
 
-Pick a tool by its key or its letter, then click or drag on the picture:
+Pick a tool (1) by its key or its letter, then click or drag on the picture:
 
 | Tool | What it does |
 | --- | --- |
@@ -40,17 +40,17 @@ Pick a tool by its key or its letter, then click or drag on the picture:
 | **Pen** {kbd}`P` | Draws by hand |
 | **Crop** {kbd}`C` | Cuts the picture |
 
-{kbd}`V` selects a mark, to move it or to delete it with {kbd}`Del`. {kbd}`Ctrl Z` takes back the last change.
+**Marks** at the right (2) lists what you have drawn. {kbd}`V` selects a mark, to move it or to delete it with {kbd}`Del`. {kbd}`Ctrl Z` takes back the last change.
 
 Boxes, focus areas, redactions and the crop can hold on to a part of the window. Hold {kbd}`Ctrl` and point at the picture: the part under the pointer shows its outline, and a click takes it, with exact edges.
 
 ## Copy or save it
 
-**Copy** ({kbd}`Ctrl C`) puts the picture with its marks on the clipboard. **Save…** ({kbd}`Ctrl S`) writes it into the folder `screenshots` of your project, as WebP or PNG. Beside it goes a small text file, the *scene*, which remembers the marks.
+**Copy** (4), or {kbd}`Ctrl C`, puts the picture with its marks on the clipboard. **Save…** (5), or {kbd}`Ctrl S`, writes it into the folder `screenshots` of your project, as WebP or PNG. Beside it goes a small text file, the *scene*, which remembers the marks.
 
 ## Take it again
 
-When the window has changed, choose **Retake the last screenshot** in the **View** menu, or press **Retake**. The window is captured anew with the same choices, and every mark that holds on to a part follows it, also when the part has moved. A mark whose part is gone waits with a dashed outline until you place it again.
+When the window has changed, choose **Retake the last screenshot** in the **View** menu, or press **Retake** (3) if the picture is still open. The window is captured anew with the same choices, and every mark that holds on to a part follows it, also when the part has moved. A mark whose part is gone waits with a dashed outline until you place it again.
 
 ## Troubleshooting
 

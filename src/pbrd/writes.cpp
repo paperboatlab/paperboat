@@ -150,13 +150,23 @@ void merge(Value& into, const Value& from) {
 void merge_manifest(Value& into, Value from) {
   Value* sources = into.find("source");
   if (const Value* given = from.find("source"); given && given->is_array() && sources && sources->is_array()) {
+    Value now = Value::array();  // those given, in their order, then the others
+    std::vector<Value>& had = sources->items();
     for (const auto& s : given->items()) {
-      const std::string path = s.is_table() ? s.string_or("path") : std::string();
-      auto it = std::find_if(sources->items().begin(), sources->items().end(),
-                             [&](const Value& x) { return x.is_table() && x.string_or("path") == path; });
-      if (it != sources->items().end() && s.is_table()) merge(*it, s);
-      else sources->push_back(s);
+      const auto it = std::find_if(had.begin(), had.end(), [&](const Value& x) {  // a file read twice, changed between, is two
+        return x.is_table() && s.is_table() && x.string_or("path") == s.string_or("path") &&
+               (!x.contains("sha256") || !s.contains("sha256") || x.string_or("sha256") == s.string_or("sha256"));
+      });
+      if (it == had.end()) {
+        now.push_back(s);
+        continue;
+      }
+      merge(*it, s);
+      now.push_back(std::move(*it));
+      had.erase(it);
     }
+    for (auto& left : had) now.push_back(std::move(left));
+    *sources = std::move(now);
     from.erase("source");
   }
   merge(into, from);
@@ -455,13 +465,14 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
+  check_may_change(root, path);
   if (!root.lease.empty() && std::count_if(writes_.begin(), writes_.end(), [&](const auto& w) { return w.second->lease == root.lease; }) >= kOfALease)
     throw ApiError(413, "limit", "a session writes " + std::to_string(kOfALease) + " files at once: finish one first");
   for (const auto& [id, other] : writes_)
     if (other->folder == write->folder) throw ApiError(409, "conflict", path + " is being written");
   if (there(write->folder))
     throw ApiError(409, "conflict", path + ": a write that stopped left it: open it, or remove it first");
-  write->w = std::make_unique<pbr::ResultsWriter>(target, std::move(manifest));
+  write->w = writing_to(path, [&] { return std::make_unique<pbr::ResultsWriter>(target, std::move(manifest)); });
   write->fed = AwakeClock::now();
 
   std::random_device entropy;
@@ -591,8 +602,12 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   const std::lock_guard lock(write->mutex);
   if (!write->w) missing("no write " + id);
   if (under(write->path, root.readonly_paths)) throw ApiError(403, "refused", write->path + " is in a read-only path");
-  pbr::ResultsWriter& w = *write->w;
+  return writing_to(write->path, [&] { return feed(root, r, limits, id, what, write); });
+}
 
+Response Writes::feed(const Root& root, const Request& r, const Limits& limits, const std::string& id, const std::string& what,
+                      const std::shared_ptr<Write>& write) {
+  pbr::ResultsWriter& w = *write->w;
   if (r.method == "DELETE" && what.empty()) {
     w.abort();
     write->w.reset();
@@ -612,6 +627,7 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     return json_answer({{"part", part}});
   }
   if (r.method != "POST") missing("no route " + r.method + " " + r.route);
+  if (what.empty()) return json_answer({{"path", write->path}});  // its writer is still there
 
   if (what == "append") {
     const std::string part = given_part(r);
@@ -621,8 +637,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   }
 
   if (what == "source") {
-    // a kept run's sources are not in the spool: their bytes come with the request, by their own path
-    const bool sent = root.kept();
+    // by its own path with its bytes, or one of the root by its path there; a kept run's are not in the spool
+    const bool sent = root.kept() || r.query.contains("path");
     const std::string from = required(r, sent ? "path" : "from");
     if (sent) {
       if (const std::string copied = query(r, "copied"); !copied.empty() && !copied.starts_with("sources/"))
@@ -657,9 +673,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     if (given.contains("part") || given.contains("rows")) invalid("a table's part and rows are the service's to write");
     if (given.contains("dt") && !given["dt"].is_number()) invalid("dt is a number");
 
-    Value& section = *w.manifest().find("results");
     std::set<std::string> taken = {"t"};
-    for (const auto& s : section.at("signal").items()) taken.insert(s.string_or("id"));
+    for (const auto& s : w.manifest().at("results").at("signal").items()) taken.insert(s.string_or("id"));
     std::vector<Value> signals;
     Write::Table t;
     t.ids = {"t"};
@@ -708,8 +723,10 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     }
     Value declared = from_json(given);
     declared.set("kind", kind);
-    section.find("table")->push_back(std::move(declared));
-    for (auto& s : signals) section.find("signal")->push_back(std::move(s));
+    if (body.contains("manifest")) merge_manifest(w.manifest(), given_manifest(body["manifest"]));
+    Value& results = *w.manifest().find("results");  // looked for again: a key before it may have come
+    results.find("table")->push_back(std::move(declared));
+    for (auto& s : signals) results.find("signal")->push_back(std::move(s));
     pbr::make_doubles(w.manifest());
     t.rows = &w.open_table(table, t.ids);
     const ojson columns = t.ids;
@@ -793,9 +810,9 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
         if (results.contains("signal"))
           redeclare(section, results["signal"], "signal", {"table", "type", "shape"}, [&](const Value& s) {
             const auto t = write->tables.find(s.string_or("table"));
-            const std::string id = s.string_or("id");
+            const std::string signal = s.string_or("id");
             return t == write->tables.end() || std::none_of(t->second.ids.begin(), t->second.ids.end(), [&](const std::string& column) {
-                     return column == id || column.starts_with(id + "[");
+                     return column == signal || column.starts_with(signal + "[");
                    });
           });
         results.erase("table"), results.erase("signal");

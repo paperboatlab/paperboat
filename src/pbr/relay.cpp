@@ -164,19 +164,23 @@ ServiceAnswer Relay::answer(const Request& request) try {
     if (names && names->contains("spool")) {
       if (options_.spool.empty() || (*names)["spool"] != options_.spool) return said(403, "refused", "those kept runs are not this app's");
       kept = route == "write";
+      if (kept && options_.runs_by_name) return said(403, "refused", "a kept run is only read and saved here");
     }
   }
 
   ServiceCall call{request.method, std::string(route), {}, {}, request.body};
   const std::string own = options_.spool.empty() ? std::string() : "spool:" + options_.spool;
-  bool in_spool = false, named = false;
+  bool in_spool = false, named = false, of_file = false;
   for (auto& [k, v] : query_of(target.substr(std::min(mark + 1, target.size())))) {
     if (k != "root") {
+      of_file = of_file || (k == "path" && !v.empty());
       call.query.emplace_back(std::move(k), std::move(v));
     } else if (!std::exchange(named, true)) {  // the first of each is what a query says
       in_spool = !own.empty() && v == own;
     }
   }
+  if (in_spool && options_.runs_by_name && ((request.method != "GET" && request.method != "HEAD") || !of_file || route == "find" || route == "events"))
+    return said(403, "refused", "a kept run is only read and saved here, by its name");
   std::string root;  // the folder's registered one, when this request is on it
   if (!kept) call.query.emplace_back("root", in_spool ? own : (root = root_of(*open)));
 

@@ -43,6 +43,8 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const work = (page: Page) => page.locator('.board-layer-work');
 const board = (page: Page) => page.locator('.board-layer-board');
 const workspace = (page: Page) => work(page).locator('.panel[aria-label="Workspace"]');
+/** The cards of the Figures tab: the kit's own from Julix 0.11.1, Julix's `.frow` before. */
+const figureCards = (page: Page) => workspace(page).locator('.pb-picture-card-face, .frow');
 /** The Board's own cards, by the name in their caption. */
 const cardOn = (page: Page, name: string) =>
   board(page).locator('.board-cell', {
@@ -179,7 +181,7 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   await workspace(page)
     .getByRole('tab', {name: /Figures/})
     .click();
-  const figureCard = workspace(page).locator('.frow', {hasText: 'Figure 1'}).first();
+  const figureCard = figureCards(page).filter({hasText: 'Figure 1'}).first();
   await figureCard.waitFor();
   await carryOut(page, figureCard);
   await letGoAt(page, await cell(page, 2, 0));
@@ -252,7 +254,7 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   await workspace(page)
     .getByRole('tab', {name: /Figures/})
     .click();
-  await expect(workspace(page).locator('.frow', {hasText: 'Figure 1'}), 'the second run plotted too').toHaveCount(2, {timeout: 300_000});
+  await expect(figureCards(page).filter({hasText: 'Figure 1'}), 'the second run plotted too').toHaveCount(2, {timeout: 300_000});
   await page.keyboard.press('Alt+B');
   await expect.poll(() => onBoard(page)).toBe(true);
   // the plots follow the newest run, the pinned θ keeps the one it was pinned in
@@ -296,12 +298,12 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   await page.keyboard.press('Alt+B');
   await expect.poll(() => onBoard(page)).toBe(false);
   await expect(figure, 'the second run left its figure shown').toBeVisible();
-  const on = workspace(page).locator('.frow.on');
+  const on = workspace(page).locator('.pb-picture-card-face.on, .frow.on');
   await expect(on).toHaveCount(1);
   await on.click();
   await expect(figure, 'the Figure pane closes').toHaveCount(0);
-  await expect(workspace(page).locator('.frow.on')).toHaveCount(0);
+  await expect(on).toHaveCount(0);
   await shot(page, info, 'figure-off');
-  await workspace(page).locator('.frow', {hasText: 'Figure 1'}).first().click();
+  await figureCards(page).filter({hasText: 'Figure 1'}).first().click();
   await expect(figure, 'a card opens it again').toBeVisible();
 });

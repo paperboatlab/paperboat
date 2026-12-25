@@ -6,18 +6,19 @@ On a Mac, press {kbd}`⌘` where this page says {kbd}`Ctrl`, and {kbd}`Option` f
 
 ## The bar
 
-![The bar of Julix.](../shots/paperboat-interface-bar-light.webp)
+![The bar of Julix: its name, the menus, the hub Furuta Lab, and the keys for runtimes, notifications, the Board and the panels.](../shots/paperboat-interface-bar-light.webp)
 
-*The bar of an app's window.*
+*The bar of Julix (1) in a browser tab, with the hub Furuta Lab open.*
 
 | Part | What it does |
 | --- | --- |
-| **Menus** | **File**, **Edit**, **View**, a menu of the app's own, and **Help**. An item that you can't use now is grey and says why |
-| **Folder or hub**, the mark | For a folder, a menu: **Open folder…**, **Open recent**, **Connect to a hub…**, **Reveal in file manager** and **Close folder**. For a hub, the window [[reference/launcher#hubs\|Hubs]] |
+| **Menus** (2) | **File**, **Edit**, **View**, a menu of the app's own, and **Help**. An item that you can't use now is grey and says why |
+| **Folder or hub**, the mark (3) | For a folder, a menu: **Open folder…**, **Open recent**, **Connect to a hub…**, **Reveal in file manager** and **Close folder**. For a hub, the window [[reference/launcher#hubs\|Hubs]] |
 | **Folder or hub**, the name | Shows the files, as {kbd}`Ctrl Shift E` does |
-| **Runtimes** | In Julix, Malachite and Articula: what runs for this window, with keys to interrupt or restart it |
-| **Notifications** | What happened, the newest first, with the keys each message had. A red dot means that something failed |
-| **Panels** | Shows and hides the panels of the app |
+| **Runtimes** (4) | In Julix, Malachite and Articula: what runs for this window, with keys to interrupt or restart it |
+| **Notifications** (5) | What happened, the newest first, with the keys each message had. A red dot means that something failed |
+| The app's own keys (6) | **Board** in Julix, **New note** in Malachite, **Check** in Articula, the three views in Simplicial |
+| **Panels** (7) | Shows and hides the panels of the app |
 | **Window keys** | Minimise, maximise and close. A browser tab has none |
 
 In a shared hub, the bar also has a disc for each person who is in it. A click lists them with the file that each has open, and says since when somebody is disconnected.

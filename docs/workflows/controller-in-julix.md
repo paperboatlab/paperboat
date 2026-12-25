@@ -96,7 +96,7 @@ While Julix is open, Simplicial sees the variables of its session. Open `speed.p
 > **Labels:** 1 the settings that name a variable, 2 the values from Julix.
 > **Crop:** the Flow from the Sum to the right, with the Variables card.
 > **Alt:** Simplicial with the card of the PID open, its gains named kp and ki, and the list From Julix with their values.
-> **Caption:** The PID names the variables. Their values come from the script's last run.
+> **Caption:** The PID names the variables (1). Their values come from the script's last run (2).
 
 Now the design and the flow go together. Change `ω` to `8.0` in the script, press {kbd}`F5`, and run the flow again: the PID has the new gains, 0.694 and 2.94, and the arm is steady after two thirds of a second. It also starts with 7 V instead of 4 V, which a real supply has to give.
 

@@ -31,6 +31,7 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 | A computation doesn't end | Choose **Interrupt** in the app, or on the page **Runtimes**. Your variables stay. |
 | A script can't find a file | It may lie outside the folder that is open. The container sees only that folder. Copy the file there, or open the folder above. |
 | On a Mac, a folder can't be used | Podman's machine sees your home folder only. Move the project there. |
+| *…: the disk is full* or *…: this folder is read-only* | A file couldn't be written, for example the results of a run. The message names it. Make room on the disk, or save into another folder. |
 | A plot from Python doesn't show | A Python cell returns text only. Save the figure to a file and put that into the note, or draw it in Julia with JulixPlot. |
 | A C++ station can't be built | It needs Podman or Docker, which bring the compiler. |
 

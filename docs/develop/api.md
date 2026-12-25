@@ -130,7 +130,7 @@ The package `paperboat-devel` has the C++ libraries that Paperboat and its apps 
 | `paperboat::local` | Whether a connection to your server comes from the same user's programs |
 | `paperboat::runtime` | Asking `paperboatd` for a runtime, and running code in it |
 
-The first four have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. In `paperboat/pbr/`, `client.hpp` asks the service that writes results files, and `relay.hpp` lets the page of an app do so. The headers of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`. They speak the first two protocols of this page.
+The first four have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. In `paperboat/pbr/`, `client.hpp` asks the service that writes results files, `service_writer.hpp` writes a run through it, and `relay.hpp` lets the page of an app ask it. The headers of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`. They speak the first two protocols of this page.
 
 This program adds a line to a note in a hub:
 
