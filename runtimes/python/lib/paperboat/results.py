@@ -13,10 +13,14 @@
     rows.append([0.0, 1.0])
     w.close()
 
+    results.rewrite("out.pbr", "out.pbr", title="Pole-placed gain")   # the change leaves a mark, which r.edits lists
+
 Every double is written in the container's one spelling (container.md 3.3) and read back bit for bit; what a newer
 minor adds is kept on rewrite and counted in `unknown`. The standard library only (pandas only for to_pandas).
 """
 
+import builtins
+import collections
 import copy
 import datetime
 import hashlib
@@ -24,7 +28,7 @@ import itertools
 import os
 import platform
 
-from . import pbr
+from . import _secrets, pbr
 
 KIND_VERSION = '1.1'
 TABLE_KINDS = {'variable', 'fixed', 'changes'}
@@ -34,6 +38,7 @@ EVENTS_HEADER = ['t', 'kind', 'name', 'value', 'note']
 PARAMETERS_HEADER = ['kind', 'name', 'value', 'type', 'unit', 'path', 'description']
 LOG_HEADER = ['wall', 't', 'level', 'source', 'text']
 COPY_LIMIT = 8 << 20  # the plain-text sources copied in, in all (container.md 4.1)
+LOG_FIRST, LOG_LAST = 10_000, 1_000  # the log's lines that are kept (container.md 4.5)
 
 KEYS = {
     ('results',): ['model', 'guaranteed', 'reference', 'tolerance', 'run', 'solver', 'table', 'signal', 'view'],
@@ -150,6 +155,7 @@ class Results:
         self.tables = {t['id']: t for t in _items(m, 'table')}
         self.signals = {s['id']: s for s in _items(m, 'signal') if s.get('type', 'f64') in TYPES}
         self.state, self.stopped, self.unknown = c.state, c.stopped, c.unknown
+        self.edits, self.edited = c.edits, c.edited  # the marks changes left, oldest first; whether its data was changed
         self._columns, self._cache = {}, {}
 
     @property
@@ -385,7 +391,18 @@ class ResultsWriter:
         _doubles(m)
         self.manifest, self.copy_limit, self._copied = m, copy_limit, 0
         self._tables = {}
-        self._w = pbr.Writer(target, m, RESULTS)
+        self._removed, self._removed_wall, self._key_open, self._not_copied = 0, None, False, []
+        self._log = None  # log.csv's file, when it has begun
+        self._w = pbr.Writer(target, self._to_write(), RESULTS)
+
+    def _to_write(self):
+        """The manifest, its solver's settings without secrets: a program's own values go into it there."""
+        solver = self.manifest['results'].get('solver')
+        for key, value in solver.items() if isinstance(solver, dict) else ():
+            if isinstance(value, str):
+                solver[key], n = _secrets.remove_value(value, key)
+                self._removed += n
+        return self.manifest
 
     def _set_version(self, manifest):
         needs_1_1 = self._event_signals or _uses_1_1(manifest)
@@ -434,7 +451,7 @@ class ResultsWriter:
         entry['part'] = path
         rows = TableRows(self, entry, list(ids), types, self._w.append(path, 'text/csv', 'table'))
         self._tables[table_id] = rows
-        self._w.manifest = self.manifest
+        self._w.manifest = self._to_write()
         self._w.write_manifest()
         return rows
 
@@ -472,7 +489,11 @@ class ResultsWriter:
             text = True
         except UnicodeDecodeError:
             text = False
-        if text and self._copied + len(data) <= self.copy_limit:
+        fits = text and self._copied + len(data) <= self.copy_limit
+        if fits and _secrets.holds_key(data):
+            self._not_copied.append(path)
+            fits = False
+        if fits:
             entry['copied'] = copied or _source_copy(path)
             self._copied += len(data)
             self._w.add(entry['copied'], data, type=pbr.media_type(path), role='source')
@@ -480,28 +501,38 @@ class ResultsWriter:
             entry.pop('copied', None)
 
     def _part(self, path, role, header, rows, cell):
+        begun = path in self._w._open
         f = self._w.append(path, 'text/csv', role)
-        f.write(pbr.format_row(header))
+        if not begun:
+            f.write(pbr.format_row(header))
         for row in rows:
             f.write(pbr.format_row([cell(h, row.get(h)) for h in header]))
+        f.flush()
 
     def events(self, rows):
-        """events.csv: rows of t, kind, name, value, note, and optional signal (1.1)."""
+        """events.csv: rows of t, kind, name, value, note, and optional signal (1.1); more may follow."""
         # A generator can only be read once. Replay the prefix consumed to choose the header.
         probe, rows = itertools.tee(map(dict, rows))  # Snapshot generators that reuse a row dictionary.
-        self._event_signals = any(row.get('signal') is not None for row in probe)
+        added = not self._event_signals and any(row.get('signal') is not None for row in probe)
         del probe
-        self._set_version(self.manifest)
-        if self._event_signals:
-            self._w.manifest = self.manifest
+        if added:
+            self._event_signals = True
+            self._set_version(self.manifest)
+            self._w.manifest = self._to_write()
             self._w.write_manifest()  # A stopped run must declare 1.1 before the signal column appears.
+            if f := self._w._open.get('events.csv'):  # the column comes to the rows written before it
+                with builtins.open(f.name, encoding='utf-8', newline='') as was:
+                    before = list(pbr.iter_csv(was))[1:]
+                f.seek(0)
+                f.truncate()
+                f.writelines(pbr.format_row(row) for row in [EVENTS_HEADER + ['signal'], *(r + [None] for r in before)])
         header = EVENTS_HEADER + (['signal'] if self._event_signals else [])
         self._part('events.csv', 'events', header, rows,
                    lambda h, v: _cell(v, 'f64') if h == 't' else None if v is None else str(v))
 
     def parameters(self, rows):
-        """parameters.csv: rows of kind, name, value, type, unit, path, description. A value that isn't text is
-        spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool)."""
+        """parameters.csv: rows of kind, name, value, type, unit, path, description; more may follow. A value that isn't
+        text is spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool); a secret is removed."""
         out = []
         for row in rows:
             row = dict(row)
@@ -510,26 +541,81 @@ class ResultsWriter:
                 ty = row.get('type') or ('bool' if isinstance(v, bool) else 'i64' if isinstance(v, int) else 'f64')
                 row['type'], row['value'] = ty, _cell(v, ty)
             row.setdefault('type', 'text')
+            if row['type'] == 'text' and v is not None:
+                row['value'], n = _secrets.remove_value(str(v), str(row.get('name') or ''))
+                self._removed += n
             out.append(row)
         self._part('parameters.csv', 'parameters', PARAMETERS_HEADER, out,
                    lambda h, v: None if v is None else str(v))
 
     def log(self, rows):
-        """log.csv: rows of wall (a datetime, or its RFC 3339 text), t, level, source, text."""
-        def cell(h, v):
-            if v is None:
-                return None
-            if h == 'wall':
-                return pbr.format_time(v)
-            return _cell(v, 'f64') if h == 't' else str(v)
+        """log.csv: rows of wall (a datetime, or its RFC 3339 text), t, level, source, text; more may follow. Secrets
+        are removed, and past 11 000 lines the first 10 000 and the last 1 000 are kept (container.md 4.5, 5.6)."""
+        self._begin_log()
+        for row in rows:
+            wall, t, level, source, text = (row.get(h) for h in LOG_HEADER)
+            wall, n = None if wall is None else pbr.format_time(wall), 0
+            if source is not None:
+                source, n, _ = _secrets.remove(str(source))
+            if text is not None:
+                text, k, self._key_open = _secrets.remove(str(text), self._key_open)
+                n += k
+            if n and not self._removed_wall:
+                self._removed_wall = wall
+            self._removed += n
+            self._log_line(wall, [wall, _cell(t, 'f64'), None if level is None else str(level), source, text])
+        self._log.flush()
 
-        self._part('log.csv', 'log', LOG_HEADER, rows, cell)
+    def _begin_log(self):
+        if self._log is None:
+            self._log = self._w.append('log.csv', 'text/csv', 'log')
+            self._log.write(pbr.format_row(LOG_HEADER))
+            self._lines, self._after, self._left_out, self._left_out_wall = 0, 0, 0, None
+            self._last = collections.deque()  # the last lines past the first LOG_FIRST, each with its wall
+
+    def _log_line(self, wall, row):
+        line = pbr.format_row(row)
+        self._log.write(line)
+        self._lines += 1
+        if self._lines == LOG_FIRST:
+            self._head = self._log.tell()
+        if self._lines <= LOG_FIRST:
+            return
+        self._after += 1
+        self._last.append((wall, line))
+        if len(self._last) > LOG_LAST:
+            if not self._left_out:
+                self._left_out_wall = self._last[0][0]
+            self._left_out += 1
+            self._last.popleft()
+        if self._after > 2 * LOG_LAST:  # the file stays near its final size while a program goes on writing
+            self._cut_log()
+
+    def _log_own(self, wall, text):
+        self._log.write(pbr.format_row([wall, None, 'info', 'log', text]))
+
+    def _cut_log(self):
+        self._log.seek(self._head)
+        self._log.truncate()
+        self._log_own(self._left_out_wall, f'{self._left_out} lines left out')
+        self._log.writelines(line for _, line in self._last)
+        self._after = len(self._last) + 1
 
     def close(self, form='zip'):
         for table_id, rows in self._tables.items():
             rows.entry['rows'] = rows.rows
         self._set_version(self.manifest)
-        self._w.manifest = self.manifest
+        self._w.manifest = self._to_write()
+        if self._removed or self._not_copied:
+            self._begin_log()
+        if self._log is not None and self._left_out:
+            self._cut_log()
+        created = pbr.format_time(self.manifest['created'])
+        for path in self._not_copied:
+            self._log_own(created, f'{path} not copied: it holds what looks like a key')
+        if self._removed:
+            self._log_own(self._removed_wall or created,
+                          f'{self._removed} secret{"" if self._removed == 1 else "s"} removed')
         self._w.close(form)
 
     def abort(self):
@@ -569,20 +655,47 @@ def save(path, tables, manifest=None, *, units=None, sources=(), events=None, pa
         raise
 
 
-def rewrite(source, target, *, title=None, description=None, views=None, add_view=None, form='zip'):
+def rewrite(source, target, *, title=None, description=None, views=None, add_view=None, form='zip', app='script',
+            app_version=None, note=None):
     """Write a results file again with its title, description or views changed, keeping every part, key and column
-    it doesn't know as it was (container.md 5.1). `views` replaces them all; `add_view` appends one."""
+    it doesn't know as it was (container.md 5.1). `views` replaces them all; `add_view` appends one; an empty title,
+    description or list of views removes it. The change leaves a mark in the file (container.md 2.8): `app` made it, and
+    `note` is the person's own words. Where nothing changes, nothing is written."""
+    with pbr.open(source) as c:
+        if c.opens != 'kind' or c.kind != 'results':
+            raise pbr.PbrError(f'{source}: a {c.kind} {c.kind_version} file, not results {KIND_VERSION}')
+        if c.stopped:
+            raise pbr.PbrError(f"{source} is still being written, or stopped: it can't be changed")
+        changed, parts = [], {}
 
-    def edit(m):
-        if title is not None:
-            m['title'] = title
-        if description is not None:
-            m['description'] = description
-        section = m.setdefault('results', {})
-        if views is not None:
-            section['view'] = copy.deepcopy(list(views))
+        def put(m, keys, value, word):
+            """One key set, or removed when `value` is empty; a change only when the manifest then differs."""
+            before, at = copy.deepcopy(m), m if len(keys) == 1 else m.setdefault(keys[0], {})
+            at[keys[-1]] = value
+            _doubles(m)
+            if not value:
+                del at[keys[-1]]
+                if not at:
+                    del m[keys[0]]
+            if m != before:
+                changed.append((keys, word))
+
+        m = copy.deepcopy(c.manifest)
+        for key, text in (('title', title), ('description', description)):
+            if text is not None:
+                put(m, (key,), text, key)
+        shown = _items(m, 'view') if views is None else list(views)
         if add_view is not None:
-            section.setdefault('view', []).append(copy.deepcopy(add_view))
-        _doubles(m)
+            shown = [*shown, add_view]
+        if views is not None or add_view is not None:
+            put(m, ('results', 'view'), copy.deepcopy(shown), 'views')
+        if changed:
+            parts = pbr.mark_meta(c, m, c.manifest, changed, app, app_version, note)
+        elif os.path.exists(target) and os.path.samefile(source, target):
+            return
 
-    pbr.rewrite(source, target, edit=edit, form=form)
+    def edit(manifest):
+        manifest.clear()
+        manifest.update((k, v) for k, v in m.items() if k not in ('format', 'state', 'part'))
+
+    pbr.rewrite(source, target, edit=edit, form=form, add=parts)
