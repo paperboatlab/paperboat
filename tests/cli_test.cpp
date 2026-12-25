@@ -6009,6 +6009,41 @@ TEST_CASE("a Modelica library deleted by hand beside a newer one: --fix installs
   CHECK(run({"daemon", "stop"}).ok());
 }
 
+TEST_CASE("a folder library of yours that a package took over, deleted by hand: --fix puts it back, still the package's", "[cli][package-install]") {
+  const fs::path home = kHome / "omc-folder-home", bin = stand_in_omc(kHome / "omc-folder-bin"), libs = home / ".openmodelica" / "libraries",
+                 tanks = kHome / "src" / "Tanks";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  fs::create_directories(tanks);
+  std::ofstream(tanks / "package.mo") << "package Tanks\nend Tanks;\n";
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const auto there = [&] {
+    return fs::is_directory(libs) && std::ranges::any_of(fs::directory_iterator(libs), [](const auto& e) { return e.path().filename().string().starts_with("Tanks "); });
+  };
+  REQUIRE(run({"addon", "add", "modelica-library", tanks.string()}).ok());
+  const fs::path dir = package_folder("tanks-pkg", "[[addon]]\nkind = \"modelica-library\"\nname = \"Tanks\"\nsource = { path = \"lib/Tanks\" }\n");
+  fs::create_directories(dir / "lib");
+  fs::copy(tanks, dir / "lib" / "Tanks");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  const json was = record("Tanks");
+  REQUIRE(was["owner"] == "tanks-pkg");
+  REQUIRE(recorded_yours("Tanks"));
+  REQUIRE(there());
+  for (const auto& e : fs::directory_iterator(libs)) fs::remove_all(e.path());
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Tanks"));
+  CHECK(there());
+  CHECK(record("Tanks") == was);
+  CHECK(recorded_yours("Tanks"));
+  REQUIRE(run({"package", "remove", "tanks-pkg"}).ok());
+  REQUIRE(run({"addon", "remove", "modelica-library", "Tanks"}).ok());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
 TEST_CASE("a package from git deleted by hand: --fix takes the recorded commit, and nothing without one", "[cli][package-install]") {
   libs_runtime(true, kNative);
   const std::string url = "https://example.invalid/me/Pinned.jl.git", loose = "https://example.invalid/me/Loose.jl.git",
@@ -6097,6 +6132,24 @@ TEST_CASE("a package deleted by hand comes back pinned only if it was, and at no
   CHECK_FALSE(fs::exists(pins / "Held"));
   CHECK(record("Held") == held);
   fs::remove(pins / ".other");
+
+  // a package's own goes in as the package installs it: said to be back only once the runtime lists it, at that version
+  const fs::path dir = package_folder("owns", "[[addon]]\nkind = \"pin-lib\"\nname = \"Owned\"\nsource = { registry = \"Pins\", version = \"1\" }\n");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  const json owned = record("Owned");
+  REQUIRE(owned["version"] == "1");
+  fs::remove(pins / "Owned");
+  std::ofstream(pins / ".other") << "";
+  r = run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("put back pin-lib Owned"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("rather than 1"));
+  CHECK_FALSE(fs::exists(pins / "Owned"));
+  CHECK(record("Owned") == owned);
+  fs::remove(pins / ".other");
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back pin-lib Owned of package owns"));
+  CHECK(slurp(pins / "Owned") == "1 pinned\n");
+  REQUIRE(run({"package", "remove", "owns"}).ok());
   REQUIRE(run({"addon", "remove", "pin-lib", "Free"}).ok());
   REQUIRE(run({"addon", "remove", "pin-lib", "Held"}).ok());
   REQUIRE(run({"addon", "remove", "runtime", "pinrt"}).ok());

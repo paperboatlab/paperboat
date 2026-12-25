@@ -6293,6 +6293,23 @@ std::string todays_command(const toml::table& r) {
   return out;
 }
 
+// After an add that was to bring `name` back at `noted`: "" when the runtime lists it so. Else why not, and what the add
+// put in, that wasn't there `before`, comes out again: of `name` alone, or all of it (`all`, when nothing else was added
+// since `before` was read).
+std::string not_back(const Args& cmd, const std::string& runtime, const std::string& name, const std::string& noted, const json& before, const json& after, bool all) {
+  if (std::ranges::any_of(after, [&](const json& p) { return same_package(p["name"].get<std::string>(), name) && p["version"] == noted; })) return "";
+  const bool by_version = with_packages(runtime).packages->scripts.contains("remove_version");
+  std::string got;
+  for (const auto& p : after) {
+    const std::string n = p["name"].get<std::string>(), v = p["version"].get<std::string>();
+    const bool it = same_package(n, name);
+    if ((!it && !all) || std::ranges::any_of(before, [&](const json& q) { return q == p; })) continue;
+    if (it) got = v;
+    packages_quietly(cmd, "remove", {runtime, by_version ? n + "@" + v : n});
+  }
+  return got.empty() ? "the runtime doesn't list " + name + " " + noted + " after installing it" : "the runtime installed " + name + " " + got + " rather than " + noted;
+}
+
 // --fix for an add-on of yours that is gone: what was there, at the recorded version (from git, the recorded commit), or
 // nothing. Not `addon add`, which takes today's version, takes one a package has too for done, and writes the record
 // anew: the record stays as it is, its owners with it. `listed`: the runtime still lists it, its files gone.
@@ -6311,8 +6328,8 @@ void put_back_yours(const Args& a, const std::string& runtime, const toml::table
   Args cmd = as_command(a, "package.list", {});
   if (a.has("--backend")) cmd.opt["--backend"] = a.get("--backend");
   const bool by_version = with_packages(runtime).packages->scripts.contains("remove_version");
-  const auto take_out = [&](const std::string& n, const std::string& v) { packages_quietly(cmd, "remove", {runtime, by_version ? n + "@" + v : n}); };
-  if (listed) take_out(name, noted);  // still on its list, its files gone: an add would take it for there
+  // still on its list, its files gone: an add would take it for there
+  if (listed) packages_quietly(cmd, "remove", {runtime, by_version ? name + "@" + noted : name});
   const json before = packages_quietly(cmd, "list", {runtime});
   Args add = cmd;
   std::string what = name + "@" + noted;
@@ -6322,17 +6339,8 @@ void put_back_yours(const Args& a, const std::string& runtime, const toml::table
   else if (record["source"].value_or(name).find('@') == std::string::npos) add.opt["unpinned"] = "1";
   const json after = packages_quietly(add, "add", {runtime, what});
 
+  if (const std::string why = not_back(cmd, runtime, name, noted, before, after, true); !why.empty()) throw NotThere(why);
   const auto had = [&](const json& p) { return std::ranges::any_of(before, [&](const json& q) { return q == p; }); };
-  if (std::ranges::none_of(after, [&](const json& p) { return same_package(p["name"].get<std::string>(), name) && p["version"] == noted; })) {
-    std::string got;  // another version, or none: what this add put in comes out again
-    for (const auto& p : after)
-      if (!had(p)) {
-        if (same_package(p["name"].get<std::string>(), name)) got = p["version"].get<std::string>();
-        take_out(p["name"].get<std::string>(), p["version"].get<std::string>());
-      }
-    throw NotThere(got.empty() ? "the runtime doesn't list " + name + " " + noted + " after installing it"
-                               : "the runtime installed " + name + " " + got + " rather than " + noted);
-  }
   if (!by_version) return;
   // what came with it this time, which a later remove takes out with it
   auto rows = load_state();
@@ -6699,6 +6707,7 @@ int package_doctor(Args& a) {
 
   // A runtime's package deleted by hand, whether a package brought it or you added it: --fix puts it back
   std::map<std::string, std::string> unasked;
+  std::map<std::string, std::pair<std::string, json>> listed_before;  // a runtime's part waiting to go in again: its runtime's list
   for (const auto& l : lost_packages(a, "", unasked)) {
     const std::string kind = l.record["kind"].value_or(std::string()), name = l.record["name"].value_or(std::string());
     std::string owner = l.record["owner"].value_or(std::string("loose"));
@@ -6728,6 +6737,7 @@ int package_doctor(Args& a) {
           put_back_yours(a, l.runtime, l.record, l.listed);
         else {
           if (l.listed) packages_quietly(cmd, "remove", {l.runtime, name});  // still on its list: a new add would find it there
+          listed_before[kind + " " + name] = {l.runtime, packages_quietly(cmd, "list", {l.runtime})};
           wait_again(l.record);  // goes in with what waits, below, from the package's kept source
           put_back.push_back(l.record);
           continue;
@@ -6758,11 +6768,23 @@ int package_doctor(Args& a) {
     if (fix && !due.empty()) {
       for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
         const auto was = std::ranges::find_if(put_back, [&](const toml::table& r) { return same_addon(r, w.kind, w.name); });
+        std::string error = w.error;
         if (was != put_back.end()) {  // its record says where it came from as before, and all of it when it isn't back
+          // a runtime's is back only once the runtime lists it again, at the version the record has
+          if (const auto part = listed_before.find(w.kind + " " + w.name); error.empty() && part != listed_before.end()) {
+            const auto& [runtime, had] = part->second;
+            try {
+              Args cmd = as_command(a, "package.list", {});
+              if (a.has("--backend")) cmd.opt["--backend"] = a.get("--backend");
+              error = not_back(cmd, runtime, w.name, recorded_version(*was), had, packages_quietly(cmd, "list", {runtime}), false);
+            } catch (const std::exception& e) {
+              error = e.what();
+            }
+          }
           State now = load_all();
           for (auto& r : now.addons)
             if (!same_addon(r, w.kind, w.name)) continue;
-            else if (!w.error.empty()) r = *was;
+            else if (!error.empty()) r = *was;
             else {
               const auto restore = [&](const char* key) {
                 if (const auto* v = was->get(key)) r.insert_or_assign(key, *v);
@@ -6778,9 +6800,9 @@ int package_doctor(Args& a) {
                 }
             }
           save_all(now);
-          if (w.error.empty()) fixed.push_back("put back " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
+          if (error.empty()) fixed.push_back("put back " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
           else
-            problem(w.kind + " " + w.name + " came with package " + w.owner + " but is not installed, and couldn't be put back: " + w.error,
+            problem(w.kind + " " + w.name + " came with package " + w.owner + " but is not installed, and couldn't be put back: " + error,
                     "fix what it says, then paperboat package doctor --fix puts it back");
         } else if (w.error.empty()) fixed.push_back("installed the waiting app package " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
         else problem(w.kind + " " + w.name + " of package " + w.owner + " still waits: " + w.error,
