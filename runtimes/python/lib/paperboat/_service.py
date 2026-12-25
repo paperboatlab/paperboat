@@ -143,15 +143,17 @@ class Unsaid(ValueError):
 
 def said(v, times=(), path=()):
     """A manifest's values as JSON, each double one that reads back to its bits. `times`: the keys whose text the
-    service makes a time of; a time anywhere else would come out as text there."""
+    service makes a time of; a time anywhere else would come out as text there, and text there as a time."""
     from datetime import datetime  # noqa: PLC0415
 
     if isinstance(v, dict):
         return {k: said(x, times, (*path, k)) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
         return [said(x, times, path) for x in v]
-    if isinstance(v, datetime) and path in times and v.tzinfo is not None:
-        return pbr.format_time(v)
+    if path in times:
+        if isinstance(v, datetime) and v.tzinfo is not None:
+            return pbr.format_time(v)
+        raise Unsaid('.'.join(path))
     if isinstance(v, (bool, str)) or isinstance(v, int) and pbr.I64_MIN <= v <= pbr.I64_MAX:
         return v
     if isinstance(v, float) and v == v and abs(v) != float('inf'):

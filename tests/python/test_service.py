@@ -257,7 +257,7 @@ class InOne(InSession):
 
     def test_what_json_can_not_carry_is_written_alone(self):
         for more in ({'x_when': datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)}, {'x_bound': float('inf')},
-                     {'kind_version': '1.0'}):
+                     {'kind_version': '1.0'}, {'created': 'some day'}):
             del self.asked[:]
             results.save(self.path('a.pbr'), {'t': [0.0], 'x': [1.0]}, {**test_library.MANIFEST, **more})
             self.assertNotIn('POST write', self.asked)
