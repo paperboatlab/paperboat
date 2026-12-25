@@ -83,12 +83,21 @@ export function linkCode(typed: unknown) {
   return CODE.test(letters) ? grouped(letters) : undefined;
 }
 
-/** A name on one line, without what doesn't show or turns text around; nothing when no name of 1 to 30 characters is left. */
+/**
+ * What doesn't show or turns text around, and the letters that are blank. Not the zero-width joiner and non-joiner:
+ * Persian words and joined emoji are written with them.
+ */
+const UNSEEN = /(?![\u200C\u200D])[\p{C}\p{Zl}\p{Zp}<>\u115F\u1160\u3164\uFFA0]/gu;
+
+/** A name on one line, without what doesn't show; nothing when no name of 1 to 30 characters is left. */
 export function personName(typed: unknown) {
   if (typeof typed !== 'string' || typed.length > 1000) return;
   const name = typed
     .normalize('NFC')
-    .replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, ' ')
+    .replace(UNSEEN, ' ')
+    // a joiner stays between two characters, and one of them is enough
+    .replace(/([\u200C\u200D])[\u200C\u200D]+/g, '$1')
+    .replace(/(?<=^|\s)[\u200C\u200D]|[\u200C\u200D](?=\s|$)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   return /[\p{L}\p{N}]/u.test(name) && [...name].length <= MOST.name ? name : undefined;

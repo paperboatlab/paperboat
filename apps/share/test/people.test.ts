@@ -321,3 +321,15 @@ test("the developer code's guests leave with their code", t => {
     ['Jonas'],
   );
 });
+
+test('a joiner between two characters stays in a name, and a name with nothing to see is none', () => {
+  // Persian, and emoji that are joined to one
+  for (const name of ['می\u200Cخواهم', 'Ada 👨\u200D💻', 'Ada ❤️\u200D🔥']) assert.equal(personName(name), name);
+  assert.equal(personName('\u200CAda\u200D'), 'Ada');
+  assert.equal(personName('Ada \u200D Lind'), 'Ada Lind');
+  assert.equal(personName('A\u200D\u200D\u200Cda'), 'A\u200Dda');
+  for (const blank of ['\u3164', '\u3164\u115F\u1160\uFFA0', '\u200D', ' \u200C ']) assert.equal(personName(blank), undefined);
+  assert.equal(personName('Ada\u3164Lind'), 'Ada Lind');
+  // what else doesn't show, or turns text around, still goes
+  assert.equal(personName('Ada\u200B\u202ELind'), 'Ada Lind');
+});
