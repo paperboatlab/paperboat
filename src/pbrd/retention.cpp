@@ -47,18 +47,21 @@ void remove_past(std::vector<Run> runs, std::size_t keep, const Going& going,
     const std::lock_guard held(*one);
     if (spare && spare(runs[i].at)) continue;
     going(runs[i].path);
-    std::error_code ec;
-    fs::remove_all(runs[i].at, ec);
+    try {
+      pbr::Beneath::to_write(runs[i].at).remove();
+    } catch (const std::exception&) {  // it stays, and is asked for again next time
+    }
   }
 }
 
 // A folder's files and folders: no link, and nothing that would hold a reader for ever.
 std::vector<fs::path> entries(const fs::path& folder) {
+  using What = pbr::Beneath::What;
   std::vector<fs::path> out;
-  std::error_code ec;
-  for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code no;
-    if (!it->is_symlink(no) && (it->is_regular_file(no) || it->is_directory(no))) out.push_back(it->path());
+  try {
+    for (const auto& [name, what] : pbr::Beneath::to_read(folder).list())
+      if (what == What::file || what == What::folder) out.push_back(folder / fs::path(name));
+  } catch (const std::exception&) {  // gone, or a link by now
   }
   return out;
 }

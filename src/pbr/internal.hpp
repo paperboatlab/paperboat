@@ -118,11 +118,14 @@ struct ZipEntry {
 };
 
 // Every entry of a zip, in the central directory's order; Refused("not-container") when it is not a zip.
-std::vector<ZipEntry> read_zip_directory(const std::filesystem::path& zip);
+std::vector<ZipEntry> read_zip_directory(const Beneath& zip);
 // An entry's bytes, inflated when deflated, its CRC checked at the end.
-std::unique_ptr<Stream> open_zip_entry(const std::filesystem::path& zip, const ZipEntry& e);
+std::unique_ptr<Stream> open_zip_entry(const Beneath& zip, const ZipEntry& e);
+void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types);
 // A file's bytes, from `offset`, `length` of them (all when nullopt).
 std::unique_ptr<Stream> open_file(const std::filesystem::path& file, std::uint64_t offset = 0,
+                                  std::optional<std::uint64_t> length = std::nullopt);
+std::unique_ptr<Stream> open_file(const Beneath& file, std::uint64_t offset = 0,
                                   std::optional<std::uint64_t> length = std::nullopt);
 
 bool is_utf8(std::string_view s);

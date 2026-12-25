@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.16.0 LANGUAGES CXX)
+project(paperboat VERSION 0.16.1 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -135,9 +135,11 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
   # The host reads .pbr files with the SDK's library, so with its headers: an imported target's include path is a
   # system one, which Paperboat's newer include/paperboat/pbr would otherwise come before.
   set(PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/station-sdk-pbr-headers")
-  foreach(header pbr.hpp results.hpp)
-    configure_file("${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/pbr/${header}"
-                   "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/pbr/${header}" COPYONLY)
+  foreach(header pbr/pbr.hpp pbr/results.hpp files/files.hpp)
+    set(_sdk_header "${PAPERBOAT_SIMPLICIAL_SDK}/${CMAKE_INSTALL_INCLUDEDIR}/paperboat/${header}")
+    if(EXISTS "${_sdk_header}" OR NOT header STREQUAL "files/files.hpp")  # an SDK of before paperboat::files has none
+      configure_file("${_sdk_header}" "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}/paperboat/${header}" COPYONLY)
+    endif()
   endforeach()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
   target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
@@ -153,6 +155,9 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
           COMPONENT cli)
 endif()
 
+# Files opened beneath a folder and never through a link (src/files; paperboat::files in paperboat-devel), for the library
+# below and for the apps whose server is C++.
+add_subdirectory(src/files)
 # The .pbr container and its results kind (src/pbr, include/paperboat/pbr; paperboat::pbr in paperboat-devel), its
 # kinds from the registry in docs/pbr/kinds. After the station host's find_package: Simplicial's SDK of before the move
 # carries a paperboat::pbr of its own, which paperboat-station keeps.
@@ -229,7 +234,7 @@ install(DIRECTORY apps/share/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboa
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
-install(TARGETS paperboat_runtime paperboat_pbr paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(TARGETS paperboat_runtime paperboat_files paperboat_pbr paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
 install(DIRECTORY docs/pbr/kinds/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/pbr/kinds COMPONENT devel FILES_MATCHING PATTERN "*.toml")
 install(DIRECTORY include/paperboat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 install(EXPORT paperboatTargets NAMESPACE paperboat:: DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
@@ -261,7 +266,7 @@ set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
 set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
-set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr and paperboat::trash")
+set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files and paperboat::trash")
 # rpm: paperboat-cli and paperboat-devel; installing the CLI brings devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)

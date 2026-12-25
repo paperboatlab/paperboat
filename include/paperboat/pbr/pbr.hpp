@@ -22,10 +22,11 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "paperboat/files/files.hpp"
 
 namespace paperboat::pbr {
 
@@ -35,19 +36,10 @@ inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
 inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
 
-// A container, a part or a value that breaks the container's rules.
-class Error : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
-
-// A reader refuses the file. `reason`: not-container, path, link, method or version (with `needs`).
-class Refused : public Error {
- public:
-  Refused(std::string reason_, const std::string& message, std::string path_ = {}, std::string needs_ = {})
-      : Error(message), reason(std::move(reason_)), path(std::move(path_)), needs(std::move(needs_)) {}
-  std::string reason, path, needs;
-};
+using files::Beneath;
+using files::Error;        // a container, a part or a value that breaks the container's rules
+using files::no_links_in;  // for a program that works in a folder others write in too, a project or a hub
+using files::Refused;      // a reader refuses the file. `reason`: not-container, path, link, method or version (with `needs`)
 
 // A change that can't be made to this file: a row or a column that isn't there, a value that isn't the column's type.
 struct Invalid : Error {
@@ -242,7 +234,7 @@ struct ZipEntry;  // zip.cpp's
 enum class Opens { kind,
                    container };
 
-// A container opened for reading, from a zip or a folder. Nothing stays open between reads.
+// A container opened for reading, from a zip or a folder. Between reads only the folder it is in stays open.
 class Container {
  public:
   static Container open(const std::filesystem::path& source);  // Refused when a reader must refuse it
@@ -275,7 +267,8 @@ class Container {
   void open_zip();
   void read_manifest();
   std::vector<std::string> find_unknown() const;
-  std::map<std::string, std::filesystem::path> files_;   // the folder form's
+  std::unique_ptr<const Beneath> at_;
+  std::set<std::string> files_;                                // the folder form's
   std::map<std::string, std::unique_ptr<ZipEntry>> entries_;  // the zip form's
 };
 
@@ -342,17 +335,20 @@ class Writer {
                         const Value& extra = {});
   // A part kept as it was, by a rewrite: its bytes, and its [[part]] entry as it was (nullopt: not listed).
   void keep(const std::string& path, std::string_view data, const std::optional<Value>& entry);
+  // A part begun with append(), written anew: `make` gets what it was and where it goes now, which append() goes on with.
+  void again(const std::string& path, const std::function<void(std::unique_ptr<Stream> was, std::ostream& out)>& make);
   void close(Form form = Form::zip);
   void abort();  // stop without a file: the folder is removed
   const std::filesystem::path& folder() const { return folder_; }
 
  private:
-  std::filesystem::path file(const std::string& path);
+  Beneath file(const std::string& path);
   void entry(const std::string& path, const std::string& type, const std::string& role, const Value& extra);
   void write_manifest(const std::string& state, const Value& parts);
   Value full(const std::string& state, const Value& parts) const;
   void place(Form form, const std::map<std::string, std::string>& types);  // the written folder, to the target
-  std::filesystem::path target_, folder_;
+  std::filesystem::path target_, folder_;             // to say them
+  std::unique_ptr<const Beneath> target_at_, folder_at_;  // to open them
   const Kind* kind_;
   Writing writing_;
   std::map<std::string, Value> parts_;      // path -> its [[part]] entry, without bytes and sha256

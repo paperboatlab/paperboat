@@ -84,7 +84,12 @@ void read_on(const fs::path& file, Table& t) {
   const There at = there(file);
   if (!at.file) return;
   if (static_cast<std::uint64_t>(at.stamp[1]) < t.read) t = {t.id, t.part};  // written anew
-  std::ifstream in(file, std::ios::binary);
+  std::ifstream in;
+  try {
+    in = pbr::Beneath::to_read(file).read();
+  } catch (const std::exception&) {
+    return;
+  }
   in.seekg(static_cast<std::streamoff>(t.read));
   char chunk[65536];
   while (in) {

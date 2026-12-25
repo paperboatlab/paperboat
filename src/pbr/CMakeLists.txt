@@ -1,7 +1,7 @@
 # paperboat_pbr (paperboat::pbr): the Paperboat container, .pbr, and its results kind (docs/pbr/), held byte for byte
-# to the conformance fixtures (tests/pbr_test.cpp). It ships in paperboat-devel; it needs nothing else of paperboat, so
-# another project builds it alone from this folder (Simplicial: FetchContent at a paperboat commit with SOURCE_SUBDIR
-# src/pbr). toml++ reads the manifest and the kinds registry; nlohmann_json the undo records; miniz deflates and
+# to the conformance fixtures (tests/pbr_test.cpp). It ships in paperboat-devel; it needs nothing else of paperboat but
+# paperboat::files, which it brings, so another project builds it alone from this folder (Simplicial: FetchContent at a
+# paperboat commit with SOURCE_SUBDIR src/pbr). toml++ reads the manifest and the kinds registry; nlohmann_json the undo records; miniz deflates and
 # inflates; the zip is its own.
 cmake_minimum_required(VERSION 3.25)
 project(paperboat_pbr LANGUAGES C CXX)
@@ -26,6 +26,9 @@ if(NOT TARGET nlohmann_json::nlohmann_json)  # the same, for the undo records' J
     URL_HASH SHA256=${PAPERBOAT_JSON_SHA256}
     FIND_PACKAGE_ARGS 3.11)
   FetchContent_MakeAvailable(nlohmann_json)
+endif()
+if(NOT TARGET paperboat_files)  # its files are opened beneath their folder (src/files)
+  add_subdirectory("${_pbr_root}/src/files" "${CMAKE_CURRENT_BINARY_DIR}/files")
 endif()
 # miniz (MIT): its single-file release, compiled into the library; only its deflate and inflate are used.
 paperboat_url(miniz_url MINIZ)
@@ -88,7 +91,7 @@ target_include_directories(paperboat_pbr PUBLIC $<BUILD_INTERFACE:${CMAKE_CURREN
 target_include_directories(paperboat_pbr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(paperboat_pbr SYSTEM PRIVATE "${paperboat_miniz_SOURCE_DIR}")
 target_compile_definitions(paperboat_pbr PRIVATE ${_pbr_miniz_options})
-target_link_libraries(paperboat_pbr PRIVATE $<BUILD_INTERFACE:tomlplusplus::tomlplusplus>
+target_link_libraries(paperboat_pbr PUBLIC paperboat_files PRIVATE $<BUILD_INTERFACE:tomlplusplus::tomlplusplus>
   $<BUILD_INTERFACE:nlohmann_json::nlohmann_json>)
 if(TARGET paperboat_warnings)
   target_link_libraries(paperboat_pbr PRIVATE $<BUILD_INTERFACE:paperboat_warnings>)

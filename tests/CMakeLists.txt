@@ -19,6 +19,10 @@ add_dependencies(paperboat_tests paperboat_test_sleeper)
 target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
   PAPERBOAT_TEST_SLEEPER="$<TARGET_FILE:paperboat_test_sleeper>")
 
+# Files opened beneath a folder (src/files), in folders of its own.
+add_executable(paperboat_files_tests files_test.cpp)
+target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catch2WithMain paperboat_warnings)
+
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
 add_executable(paperboat_pbr_tests pbr_test.cpp)
@@ -55,6 +59,7 @@ add_dependencies(paperboat_container_tests paperboatd paperboat)
 
 include(Catch)
 catch_discover_tests(paperboat_tests)
+catch_discover_tests(paperboat_files_tests)
 catch_discover_tests(paperboat_pbr_tests)
 catch_discover_tests(paperboat_trash_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
