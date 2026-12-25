@@ -280,6 +280,23 @@ test('wrong codes from one IPv6 network are counted together', async t => {
   assert.equal(await wrong('::ffff:198.51.100.8'), 200);
 });
 
+test('a websocket as the first use of a day leaves the cookie its days for the next answer', async t => {
+  const at = await shared(t);
+  const mika = await at.hostOf(at.a);
+  at.later(86_400_000 + 1000);
+  await new Promise<void>(resolve => {
+    const headers = {cookie: mika, host: new URL(at.origin).host, origin: at.origin, connection: 'Upgrade', upgrade: 'websocket'};
+    http
+      .get({host, port: at.port, path: '/h/a/malachite/api/live/socket?window=abcdefgh', headers, agent: false})
+      .on('error', () => {})
+      .once('close', () => resolve());
+  });
+  const next = await at.ask('/h/a/auth/session', {cookie: mika});
+  assert.equal(next.status, 200);
+  assert.match(next.cookies[0] ?? '', /Max-Age=34560000/);
+  assert.deepEqual((await at.ask('/h/a/auth/session', {cookie: mika})).cookies, []);
+});
+
 test('ten wrong developer codes are counted with the links, and a right one never waits for another', async t => {
   const {ask, server} = await shared(t);
   const proxy = await listen(t, server.proxied());

@@ -303,13 +303,16 @@ export class PeopleStore {
     return this.#iso(Math.max(Date.parse(person.seen), ...person.sessions.map(s => this.#used.get(s.hash) ?? 0)));
   }
 
-  /** A session is used now. True once a day, when that is written: the time to give the cookie its days again. */
-  touch(hash: string) {
+  /**
+   * A session is used now. True once a day, when that is written: the time to give the cookie its days again. `answered`
+   * false: no cookie can go with what is asked, so the day is left for a request that can take it.
+   */
+  touch(hash: string, answered = true) {
     const found = this.session(hash);
     if (!found) return false;
     const now = this.#now();
     this.#used.set(hash, now);
-    if (now - Date.parse(found.session.seen) < DAY) return false;
+    if (!answered || now - Date.parse(found.session.seen) < DAY) return false;
     this.#change(data => {
       for (const person of data.people) for (const s of person.sessions) if (s.hash === hash) person.seen = s.seen = this.#iso(now);
     });

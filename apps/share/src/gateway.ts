@@ -781,7 +781,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const {s} = lookup(req);
       if (!s) return socket.destroy();
-      keep(() => hub.people.touch(s.hash));
+      hub.people.touch(s.hash, false);
       forwardSocket(req, socket, head, s);
     }
     function forwardSocket(req: IncomingMessage, socket: Duplex, head: Buffer, s: Session) {
