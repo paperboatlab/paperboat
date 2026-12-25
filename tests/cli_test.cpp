@@ -153,6 +153,211 @@ TEST_CASE("share says what --run-code gives", "[cli]") {
   CHECK(cli({"share"}).exit_code == 2);
 }
 
+namespace {
+
+// `paperboat share --open` from a folder of its own, whose share server, Node, systemctl and loginctl are stand-ins (a
+// test never reaches this computer's systemd). The server answers on the service's socket and writes down what it was
+// asked; a file of that folder changes how the stand-ins answer. It ends itself after a minute, whatever happens.
+struct ShareStandIn {
+  const fs::path own = kHome / "s", hub = own / "Furuta Lab";
+
+  ShareStandIn() {
+    for (const auto& dir : {own / "bin", own / "stubs", own / "share/paperboat/share", own / "home", hub}) fs::create_directories(dir);
+    fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboat", own / "bin" / "paperboat", fs::copy_options::overwrite_existing);
+    std::ofstream(own / "share/paperboat/share/main.mjs") << "";
+    std::ofstream(own / "server.py") << R"py(import http.server, json, os, signal, socketserver, sys
+own = os.environ['FAKE_OWN']
+run = os.environ['PAPERBOAT_RUNTIME_DIR']
+sock = os.path.join(run, 'share.sock')
+signal.alarm(60)
+hubs = []
+def has(name): return os.path.exists(os.path.join(own, name))
+def asked(line):
+    with open(os.path.join(own, 'asked'), 'a') as f: f.write(line + '\n')
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def answer(self, status, body=None):
+        data = b'' if body is None else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        self.answer(200, {'version': 1, 'paperboat': '0.0.0' if has('old') else os.environ['PAPERBOAT_SHARE_VERSION'], 'hubs': hubs})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        asked('POST %s %s %s' % (self.path, body['open'], body['folder']))
+        hub = 'h_%d' % len(hubs)
+        hubs.append({'id': hub, 'name': os.path.basename(body['folder']), 'folder': body['folder']})
+        self.answer(200, {'id': hub, 'name': hubs[-1]['name'], 'address': 'https://example.test', 'code': 'ABCD-EFGH', 'codeFile': '/nowhere/code'})
+        if has('once'): self.server.done = True
+    def do_DELETE(self):
+        asked('DELETE ' + self.path)
+        gone = self.path.split('/')[2:]
+        hubs[:] = [h for h in hubs if gone and h['id'] != gone[0]]
+        self.answer(204)
+        if not hubs: self.server.done = True
+os.makedirs(run, exist_ok=True)
+if os.path.exists(sock): os.unlink(sock)
+server = socketserver.UnixStreamServer(sock, H)
+server.done = False
+with open(os.path.join(own, 'pid'), 'w') as f: f.write(str(os.getpid()))
+asked('serve ' + sys.argv[-1])
+while not server.done: server.handle_request()
+os.unlink(sock)
+)py";
+    stub("node", "exec python3 \"$FAKE_OWN/server.py\" \"$@\"\n");
+    // `restart` runs what the unit's ExecStart does, apart from the caller, after ending the one that ran
+    stub("systemctl",
+         "echo \"$*\" >> \"$FAKE_OWN/systemctl\"\nshift\ncase \"$1\" in\n"
+         "  show|cat) [ ! -e \"$FAKE_OWN/no-systemd\" ] ;;\n"
+         "  is-active) [ -S \"$PAPERBOAT_RUNTIME_DIR/share.sock\" ] ;;\n"
+         "  is-failed) exit 1 ;;\n"
+         "  restart) [ -f \"$FAKE_OWN/old\" ] && kill \"$(cat \"$FAKE_OWN/pid\")\"; rm -f \"$FAKE_OWN/old\"\n"
+         "    setsid \"$FAKE_OWN/bin/paperboat\" share --serve </dev/null >/dev/null 2>&1 & ;;\n"
+         "  *) exit 0 ;;\nesac\n");
+    stub("loginctl", "echo \"$*\" >> \"$FAKE_OWN/loginctl\"\n[ ! -e \"$FAKE_OWN/no-linger\" ]\n");
+  }
+
+  ~ShareStandIn() { fs::remove_all(own); }
+
+  void stub(const std::string& name, const std::string& body) const {
+    std::ofstream(own / "stubs" / name) << "#!/bin/sh\n"
+                                        << body;
+    fs::permissions(own / "stubs" / name, fs::perms::owner_all);
+  }
+
+  void flag(const std::string& name) const { std::ofstream(own / name) << ""; }
+
+  ProcessResult run(std::vector<std::string> args) const {
+    args.insert(args.begin(), (own / "bin" / "paperboat").string());
+    return ProcessRunner::run_sync(args, {},
+                                   {{"PATH", (own / "stubs").string() + ":" + std::getenv("PATH")},
+                                    {"FAKE_OWN", own.string()},
+                                    {"HOME", (own / "home").string()},
+                                    {"XDG_CONFIG_HOME", (own / "config").string()},
+                                    {"XDG_DATA_HOME", (own / "xdg").string()},
+                                    {"PAPERBOAT_HOME", (own / "paperboat").string()},
+                                    {"PAPERBOAT_RUNTIME_DIR", (own / "run").string()},
+                                    {"PAPERBOAT_DATA_DIR", data_dir()}},
+                                   std::chrono::seconds(45));
+  }
+
+  // what a stand-in wrote down, "" when it was never asked
+  std::string of(const std::string& name) const {
+    std::ifstream in(own / name);
+    return {std::istreambuf_iterator<char>(in), {}};
+  }
+};
+
+}  // namespace
+
+TEST_CASE("share --open runs in the terminal where the computer has no systemd for the user", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  share.flag("once");  // the server ends once it has answered: this command waits for it
+  const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK(r.stdout_text ==
+        "✓ Furuta Lab is running while this terminal stays open (Ctrl C ends it): this computer has no systemd for your user.\n"
+        "\n  https://example.test/h/h_0/\n  Developer code in /nowhere/code\n");
+  CHECK(share.of("asked") == "serve --serve\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\n");
+  CHECK(share.of("loginctl").empty());
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable"));
+}
+
+TEST_CASE("share --open refuses what it can't share", "[cli]") {
+  const ShareStandIn share;
+  const std::string hub = share.hub.string();
+  const auto network = share.run({"share", hub, "--open", "network"});
+  CHECK(network.exit_code == 1);
+  CHECK_THAT(network.stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not network"));
+  CHECK(share.run({"share", (share.own / "nowhere").string(), "--open", "anywhere"}).exit_code == 1);
+  for (const auto& args : std::vector<std::vector<std::string>>{{"share", hub, "--open"},
+                                                                {"share", hub, "--open", "anywhere", "--run-code"},
+                                                                {"share", hub, "--json"},
+                                                                {"share", "--open", "anywhere"},
+                                                                {"share", "--stop", "--serve"},
+                                                                {"share", "--stop", hub, hub},
+                                                                {"share", hub, "--serve"}})
+    CHECK(share.run(args).exit_code == 2);
+  CHECK(share.of("asked").empty());  // nothing was started
+}
+
+#ifdef __linux__
+TEST_CASE("share --open switches the user's service on, and --stop switches it off", "[cli]") {
+  const ShareStandIn share;
+  const fs::path second = share.own / "Pendulum";
+  fs::create_directories(second);
+  const auto first = share.run({"share", share.hub.string(), "--open", "tailscale"});
+  INFO(first.stderr_text);
+  REQUIRE(first.exit_code == 0);
+  CHECK(first.stdout_text ==
+        "✓ Furuta Lab is running, and starts again with this computer.\n\n  https://example.test/h/h_0/\n"
+        "  Developer code in /nowhere/code\n");
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user daemon-reload\n--user enable paperboat-share.service\n--user restart paperboat-share.service\n"));
+  CHECK_THAT(share.of("loginctl"), ContainsSubstring("--no-ask-password enable-linger "));
+  const std::string drop_in = share.of("config/systemd/user/paperboat-share.service.d/environment.conf");
+  CHECK_THAT(drop_in, ContainsSubstring("[Service]\nEnvironment=\"PATH=" + (share.own / "stubs").string() + ":"));
+  CHECK_THAT(drop_in, ContainsSubstring("Environment=\"PAPERBOAT_HOME=" + (share.own / "paperboat").string() + "\"\n"));
+
+  // a second hub joins the service that runs, which isn't started again
+  share.flag("no-linger");
+  const auto again = share.run({"share", second.string(), "--open", "anywhere", "--json"});
+  INFO(again.stderr_text);
+  REQUIRE(again.exit_code == 0);
+  CHECK(json::parse(again.stdout_text) ==
+        json{{"id", "h_1"}, {"name", "Pendulum"}, {"url", "https://example.test/h/h_1/"}, {"service", "systemd"}, {"codeFile", "/nowhere/code"}});
+  const std::string calls = share.of("systemctl");
+  CHECK(calls.find("--user restart") == calls.rfind("--user restart"));
+
+  // one that an upgrade left running is started again; where lingering is refused, the command says what that means
+  share.flag("old");
+  const auto upgraded = share.run({"share", second.string(), "--open", "anywhere"});
+  INFO(upgraded.stderr_text);
+  REQUIRE(upgraded.exit_code == 0);
+  CHECK_THAT(upgraded.stdout_text, ContainsSubstring("It runs while you are signed in here: an administrator keeps it running with loginctl enable-linger "));
+  CHECK(share.of("systemctl").find("--user restart") != share.of("systemctl").rfind("--user restart"));
+
+  REQUIRE(share.run({"share", share.hub.string(), "--open", "anywhere"}).exit_code == 0);  // the new one holds nothing yet
+  const auto unknown = share.run({"share", "--stop", share.own.string()});
+  CHECK(unknown.exit_code == 1);
+  CHECK_THAT(unknown.stderr_text, ContainsSubstring(share.own.filename().string() + " is not shared"));
+  const auto one = share.run({"share", "--stop", second.string()});
+  INFO(one.stderr_text);
+  CHECK(one.stdout_text == "✓ Pendulum is no longer shared.\n");
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
+  const auto all = share.run({"share", "--stop", "--json"});
+  INFO(all.stderr_text);
+  CHECK(json::parse(all.stdout_text) == json{{"stopped", {"Furuta Lab"}}});
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+}
+#endif
+
+TEST_CASE("share --stop with no service takes the hub out of the list itself", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  const auto none = share.run({"share", "--stop"});
+  CHECK(none.exit_code == 0);
+  CHECK(none.stdout_text == "Nothing was shared.\n");
+  const fs::path list = share.own / "paperboat" / "shared" / "hubs.json", second = share.own / "Pendulum";
+  fs::create_directories(list.parent_path());
+  fs::create_directories(second);
+  const auto row = [](const std::string& id, const fs::path& folder) { return json{{"id", id}, {"folder", fs::weakly_canonical(folder).string()}, {"open", "anywhere"}, {"address", ""}}; };
+  std::ofstream(list) << json{{"version", 1}, {"hubs", {row("h_0", share.hub), row("h_1", second)}}}.dump();
+  const auto one = share.run({"share", "--stop", second.string()});
+  INFO(one.stderr_text);
+  CHECK(one.stdout_text == "✓ Pendulum is no longer shared.\n");
+  CHECK(json::parse(share.of("paperboat/shared/hubs.json")) == json{{"version", 1}, {"hubs", {row("h_0", share.hub)}}});
+  CHECK(fs::status(list).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+  std::ofstream(list) << "not json";
+  const auto broken = share.run({"share", "--stop"});
+  CHECK(broken.exit_code == 1);
+  CHECK_THAT(broken.stderr_text, ContainsSubstring("isn't a list of shared hubs, so nothing was changed"));
+  CHECK(share.of("paperboat/shared/hubs.json") == "not json");
+}
+
 TEST_CASE("aliases are the same command", "[cli]") {
   CHECK(cli({"apps", "--json"}).stdout_text == cli({"app", "list", "--json"}).stdout_text);
   CHECK(cli({"toolkits", "--json"}).stdout_text == cli({"toolkit", "list", "--json"}).stdout_text);
@@ -3883,9 +4088,11 @@ TEST_CASE("removing the package runs the CLI with each user's runtime dir", "[cl
   std::ifstream in(said);
   std::vector<std::string> lines;
   for (std::string line; std::getline(in, line);) lines.push_back(line);
-  REQUIRE(lines.size() == 4);  // app uninstall --all, daemon stop; for each
-  for (std::size_t i : {0u, 1u}) CHECK_THAT(lines[i], ContainsSubstring("-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string() + " /usr/bin/paperboat"));
-  for (std::size_t i : {2u, 3u}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
+  REQUIRE(lines.size() == 5);  // the share service (who is logged in), app uninstall --all, daemon stop; for each
+  const std::string someone = "-u someone -- env HOME=" + home.string() + " XDG_RUNTIME_DIR=" + (run / "1234").string();
+  CHECK(lines[0] == someone + " systemctl --user disable --now paperboat-share.service");
+  for (std::size_t i : {1u, 2u}) CHECK_THAT(lines[i], ContainsSubstring(someone + " /usr/bin/paperboat"));
+  for (std::size_t i : {3u, 4u}) CHECK_THAT(lines[i], ContainsSubstring("-u other -- env HOME=" + home.string() + " /usr/bin/paperboat"));
   fs::remove_all(kHome);
 }
 

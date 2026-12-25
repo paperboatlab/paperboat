@@ -1,0 +1,12 @@
+# The hubs this computer shares (`paperboat share`): a service of the user's systemd, which the command switches on.
+[Unit]
+Description=Paperboat: the hubs this computer shares
+
+[Service]
+ExecStart=@CMAKE_INSTALL_PREFIX@/@CMAKE_INSTALL_BINDIR@/paperboat share --serve
+Restart=on-failure
+# five quick failures would end the restarts for good; this never gets there
+RestartSec=5
+
+[Install]
+WantedBy=default.target
