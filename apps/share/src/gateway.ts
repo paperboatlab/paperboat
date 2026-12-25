@@ -12,7 +12,7 @@ import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
-import {linkRequests, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
+import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
 import {sendTakenOutPage} from './join-page.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -941,8 +941,7 @@ export function gateway(
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       const url = route(req);
-      if (url?.pathname === '/join' || url?.pathname === '/join/look')
-        return void links(req, res, url.pathname).catch(error => failed(res, error));
+      if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
       const hub = hubAt(url);
       if (!hub) return deny(res);
       hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
