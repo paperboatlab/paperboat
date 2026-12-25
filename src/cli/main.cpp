@@ -165,6 +165,7 @@ struct Args {
   std::vector<std::string> pos;              // after the command's words
   std::map<std::string, std::string> opt;    // --flag value, or "1"
   bool json_out = false;
+  std::chrono::milliseconds within{0};  // how long a runtime has to answer (run_in); 0: as long as it takes
   fs::path socket_path;  // --socket, else paths::control_socket() when a command needs it: that can refuse (pb#176)
   const fs::path& socket() {
     if (socket_path.empty()) socket_path = paths::control_socket();
@@ -517,7 +518,15 @@ void say_engine(const json& e, const Args& a) {
 
 // Run a command in a short-lived exec runtime and wait for it: {exit code, output}.
 std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = nullptr) {
-  ControlClient& c = daemon(a);
+  // one with a time limit has a connection of its own: closing it lets the lease go, and paperboatd ends what still runs
+  std::unique_ptr<ControlClient> limited;
+  if (a.within.count() > 0) limited = current_daemon(a);
+  ControlClient& c = limited ? *limited : daemon(a);
+  if (limited) c.deadline(std::chrono::steady_clock::now() + a.within);
+  const auto silent = [&] {
+    return Failure("it didn't answer in " + network::time_words(std::chrono::duration_cast<std::chrono::seconds>(a.within)), 1);
+  };
+  try {
   c.call("subscribe");
   std::string lease;
   int code = -1;
@@ -539,10 +548,20 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   lease = got["id"].get<std::string>();
   if (acquired) *acquired = got;
   c.listen();
-  if (!ended) throw say("paperboat.msg.daemon-gone");
+  if (!ended) throw c.late() ? silent() : say("paperboat.msg.daemon-gone");
   const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
   c.call("release", {{"lease", lease}});
   return {code, out};
+  } catch (const ControlError&) {
+    if (c.late()) throw silent();
+    throw;
+  }
+}
+
+// How long doctor waits for a runtime to say what it has; the tests' PAPERBOAT_TEST_ANSWER_MS shortens it.
+std::chrono::milliseconds answer_wait() {
+  const char* v = std::getenv("PAPERBOAT_TEST_ANSWER_MS");
+  return std::chrono::milliseconds(v && *v ? std::stoll(v) : 60'000);
 }
 
 // ── handlers ──
@@ -6286,7 +6305,9 @@ std::vector<Lost> lost_packages(const Args& a, const std::string& only_package, 
         label = m.label;
         Args quiet = as_command(a, "package.list", {m.name});
         if (a.has("--backend")) quiet.opt["--backend"] = a.get("--backend");
-        if (starts_at_once(quiet, listed, m)) {
+        quiet.within = answer_wait();
+        if (unasked.contains(label)) {  // asked already, and it couldn't say: not waited for twice
+        } else if (starts_at_once(quiet, listed, m)) {
           const json packages = packages_quietly(quiet, "list", {m.name});
           rt->second = Has{packages, last_gone, m.packages->scripts.contains("remove_version")};
         } else {
@@ -6551,7 +6572,9 @@ std::vector<std::pair<std::string, std::string>> half_changes(const Args& a, boo
     try {
       Args quiet = as_command(a, "package.list", {m.name});
       if (!starts_at_once(quiet, listed, m)) continue;
-      packages_quietly(quiet, "list", {m.name});
+      Args ask = quiet;
+      ask.within = answer_wait();
+      packages_quietly(ask, "list", {m.name});
       const auto half = last_half;
       if (fix && !half.empty()) packages_quietly(quiet, "mend", {m.name});
       for (const auto& n : half) out.emplace_back(m.label, n);
@@ -6806,7 +6829,8 @@ int package_doctor(Args& a) {
   }
   for (const auto& [runtime, why] : unasked)
     notes.push_back({{"what", said::words("paperboat.msg.packages-unchecked", {{"runtime", runtime}, {"why", why}})},
-                     {"fix", "get it ready (paperboat runtime list says what it lacks), then run paperboat package doctor again"}});
+                     {"fix", why.starts_with("it didn't answer") ? "run paperboat package doctor again once it answers"
+                                                                 : "get it ready (paperboat runtime list says what it lacks), then run paperboat package doctor again"}});
 
   // An add-on still waiting, though its kind is taken now (pb#444): its install failed when its kind came (a toolkit
   // whose plugin couldn't build: no CMake), and nothing tries it again by itself. --fix tries it, as the app's install

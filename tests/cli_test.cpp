@@ -6340,6 +6340,48 @@ TEST_CASE("doctor: a runtime that couldn't be asked is said, and nothing to fix 
   fs::remove_all(kHome);
 }
 
+// A runtime that hangs holds nothing up: doctor goes on after a while, says which one, and ends what it was running.
+TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and ended", "[cli][package-install]") {
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+  const fs::path manifest = kHome / "src" / "hangs.runtime.toml";
+  fs::create_directories(manifest.parent_path());
+  std::ofstream(manifest) << "name = \"hangrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                             "[native]\nrequires = \"sh\"\n[packages]\nkind = \"hang-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                             "start = 'L=\"$PAPERBOAT_DEPS/hangs\"; mkdir -p \"$L\"; '\n"
+                             "user_start = 'L=\"$PAPERBOAT_DEPS/hangs\"; mkdir -p \"$L\"; '\n"
+                             "user_change = 'true; '\nuser_change_end = 'true; '\n"
+                             "add = 'touch \"$L/{name}\"; '\nremove = 'rm -f \"$L/{name}\"; '\n"
+                             "list = 'if [ -e \"$L/.hang\" ]; then echo $$ > \"$L/.pid\"; exec sleep 300; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_TEST_ANSWER_MS", "5000"}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  REQUIRE(run({"addon", "add", "runtime", manifest.string()}).ok());
+  REQUIRE(run({"addon", "add", "hang-lib", "Thing"}).ok());
+  fs::path hangs;
+  for (const auto& x : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+    if (x.path().filename() == "Thing") hangs = x.path().parent_path();
+  REQUIRE_FALSE(hangs.empty());
+  std::ofstream(hangs / ".hang") << "";
+  // asked for what a change left half in, and for what a record names: waited for once
+  const auto from = std::chrono::steady_clock::now();
+  const auto r = run({"package", "doctor"});
+  CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(10));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("hangrt's packages weren't checked: it didn't answer in 5 seconds"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
+  pid_t pid = 0;
+  std::ifstream(hangs / ".pid") >> pid;
+  REQUIRE(pid > 0);
+  for (int i = 0; i < 100 && ::kill(pid, 0) == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  CHECK(::kill(pid, 0) != 0);
+  fs::remove(hangs / ".hang");
+  REQUIRE(run({"addon", "remove", "hang-lib", "Thing"}).ok());
+  CHECK(run({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("package remove of a version that isn't there, with no record, says so", "[cli][package-install]") {
   REQUIRE(cli({"daemon", "stop"}).ok());
   fs::remove_all(kHome);
