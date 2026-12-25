@@ -864,6 +864,16 @@
       "title": "{what}, and couldn't be put back: {error}"
     },
     {
+      "id": "paperboat.msg.none-installed",
+      "kind": "message",
+      "title": "no {name} {version} installed"
+    },
+    {
+      "id": "paperboat.msg.stands-elsewhere",
+      "kind": "message",
+      "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+    },
+    {
       "id": "paperboat.msg.packages-unchecked",
       "kind": "message",
       "title": "{runtime}'s packages weren't checked: {why}"

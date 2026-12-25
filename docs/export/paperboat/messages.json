@@ -1991,6 +1991,33 @@
       "fix": "Fix what it says, then run paperboat package doctor --fix again."
     },
     {
+      "id": "paperboat.msg.none-installed",
+      "level": "error",
+      "from": "server",
+      "title": "no {name} {version} installed",
+      "params": {
+        "name": "the package",
+        "version": "the version named"
+      },
+      "meaning": "The runtime has the package in another version than the one named, so there is nothing to remove.",
+      "fix": "paperboat package list <runtime> says which versions it has."
+    },
+    {
+      "id": "paperboat.msg.stands-elsewhere",
+      "level": "error",
+      "from": "server",
+      "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again",
+      "params": {
+        "name": "the package",
+        "version": "its version",
+        "folder": "the folder it is in",
+        "runtime": "the runtime",
+        "how": "natively or in a container"
+      },
+      "meaning": "The runtime ran another way when this was installed (natively, or in a container), and keeps its packages elsewhere there. Nothing was removed.",
+      "fix": "Delete the folder it names, then remove it again."
+    },
+    {
       "id": "paperboat.msg.packages-unchecked",
       "level": "info",
       "from": "server",
