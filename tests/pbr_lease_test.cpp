@@ -34,6 +34,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -596,8 +597,19 @@ TEST_CASE("pbr lease: paperboatd gives a session's project and work folder a soc
     return fd;
   };
   REQUIRE(Daemon::eventually([&] { return r.call("GET", "hello").status == 200; }));
+  // One that comes while another request is being answered is turned away, and one of which nothing comes is given up
+  // after some seconds: either is announced again, so that two are held when the third is asked.
+  const auto both = [&] {
+    for (int& fd : held) {
+      pollfd answered{fd, POLLIN, 0};
+      if (::poll(&answered, 1, 0) == 0) continue;
+      ::close(fd);
+      fd = announce("POST /pbr/0/write HTTP/1.1\r\n");
+    }
+  };
   held = {announce("POST /pbr/0/write HTTP/1.1\r\n"), announce("POST /pbr/0/write HTTP/1.1\r\n")};
   CHECK(Daemon::eventually([&] {
+    both();
     const Answer full = r.call("POST", "write", "{}");
     return full.status == 413 && full.parsed()["error"]["code"] == "limit";
   }));
