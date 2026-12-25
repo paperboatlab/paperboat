@@ -7,6 +7,8 @@ import {existsSync, realpathSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {findShare, openDoor, type Door} from '@paperboatlab/collab/share';
+import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {articulaShares, startArticula, type Articula} from './articula.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {makeShareHome} from './share-home.ts';
@@ -20,10 +22,13 @@ const children = new Set<ChildProcess>();
 let julix: Julix | undefined;
 let articula: Articula | undefined;
 let stations: StationLifecycle | undefined;
+// The share's own socket, for the apps of the user who shares: their windows join the guests in an open file.
+let door: Door | undefined;
 let stopping = false;
 function stop(status: number) {
   if (stopping) return;
   stopping = true;
+  door?.close();
   julix?.close();
   articula?.close();
   const pending = [...children].map(child => {
@@ -54,6 +59,9 @@ async function start() {
   const {ensureCode, readCode, spoken, codeFile} = await moduleAt('shareCode');
   const hub = peek(root);
   if (!hub?.id || !hub.name) throw Error('Choose a registered hub folder.');
+  // two shares would have two live copies of a file
+  const running = await findShare(runtimeDir(), root);
+  if (running) throw Error('This hub is shared already. Stop that share first.');
   const packages = await provision(takeBindings(process.env), root, hub.id);
   const shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!);
   // on the way out, however the share ends; what can't be removed now goes at a later share's start
@@ -129,6 +137,7 @@ async function start() {
           bin: process.env.PAPERBOAT_BIN,
           scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
         },
+        author: hub.author,
         readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
       },
     ],
@@ -179,6 +188,12 @@ async function start() {
   const code = ensureCode(root);
   server.listen(port, host);
   await once(server, 'listening');
+  const live = {malachite: ['md'], simplicial: ['psf'], ...(articula ? {articula: ['mo']} : {}), ...(julix ? {julix: ['*']} : {})};
+  try {
+    door = await openDoor({runtimeDir: runtimeDir(), hub: hub.id, root, live, ...server.door(hub.id)});
+  } catch (error) {
+    console.error("Your own windows don't join the live editing:", (error as Error).message);
+  }
   console.log('Shared hub', origin + '/h/' + hub.id + '/');
   if (runCode) {
     console.log('Running code is on: anyone who signs in can run any code on this computer, as your user.');
