@@ -527,31 +527,31 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
     return Failure("it didn't answer in " + network::time_words(std::chrono::duration_cast<std::chrono::seconds>(a.within)), 1);
   };
   try {
-  c.call("subscribe");
-  std::string lease;
-  int code = -1;
-  bool ended = false;
-  c.on_event = [&](const json& e) {
-    if (e["event"] == "runtime.pulling" && !a.json_out) std::cerr << "pulling " << e["runtime"].get<std::string>() << "…\n";
-    say_engine(e, a);
-    if (e["event"] == "runtime.exited" && e["lease"] == lease) {
-      code = e["exit_code"].get<int>();
-      ended = true;
-      return false;
-    }
-    return true;
-  };
-  json req = args;
-  req["mode"] = "exec";
-  req["owner"] = "cli";
-  const json got = c.call("acquire", req);
-  lease = got["id"].get<std::string>();
-  if (acquired) *acquired = got;
-  c.listen();
-  if (!ended) throw c.late() ? silent() : say("paperboat.msg.daemon-gone");
-  const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
-  c.call("release", {{"lease", lease}});
-  return {code, out};
+    c.call("subscribe");
+    std::string lease;
+    int code = -1;
+    bool ended = false;
+    c.on_event = [&](const json& e) {
+      if (e["event"] == "runtime.pulling" && !a.json_out) std::cerr << "pulling " << e["runtime"].get<std::string>() << "…\n";
+      say_engine(e, a);
+      if (e["event"] == "runtime.exited" && e["lease"] == lease) {
+        code = e["exit_code"].get<int>();
+        ended = true;
+        return false;
+      }
+      return true;
+    };
+    json req = args;
+    req["mode"] = "exec";
+    req["owner"] = "cli";
+    const json got = c.call("acquire", req);
+    lease = got["id"].get<std::string>();
+    if (acquired) *acquired = got;
+    c.listen();
+    if (!ended) throw c.late() ? silent() : say("paperboat.msg.daemon-gone");
+    const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
+    c.call("release", {{"lease", lease}});
+    return {code, out};
   } catch (const ControlError&) {
     if (c.late()) throw silent();
     throw;
@@ -7039,7 +7039,8 @@ int package_old_form(Args& a, const std::string& op) {
       // added before records, or never: the runtime's own list says which, so a name it doesn't have is said plainly
       // and not left to the remove script's trace (QA of 0.6.0, NB7)
       if (const auto listed = listed_by(a, runtime)) {
-        const auto [name, version] = spec(a.arg(1));
+        const std::pair<std::string, std::string> asked = spec(a.arg(1));
+        const std::string &name = asked.first, &version = asked.second;
         const auto named = [&](const json& p) { return p.value("name", std::string()) == name; };
         if (std::ranges::none_of(*listed, named)) throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", name}}, 2);
         // a runtime that keeps a folder per version (omc's): another one of that name is not it, and nothing would go
