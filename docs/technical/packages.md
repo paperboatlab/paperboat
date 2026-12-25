@@ -609,7 +609,7 @@ Which hubs install their packages without asking (yours, or ones you trust) is M
 - every `path` source is in the folder;
 - no link leaves the folder.
 
-It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.git` and without any `.pbpkg` in it. The archive is written outside the folder first, so `package pack` with its defaults works from inside the package's folder. A version is packed once, so a change is a new version (`package.version`).
+It then writes `<name>-<version>.pbpkg`, a gzip tarball of the folder without `.git`, without any `.pbpkg` in it and without a file that is still being written (`.<name>.writing`, beside the file it becomes). The archive is written outside the folder first, so `package pack` with its defaults works from inside the package's folder. A version is packed once, so a change is a new version (`package.version`).
 
 `package install --from <file>.pbpkg` checks the archive before anything is unpacked. Names and kinds come from tar's own listing. The size is counted, never read: every member's bytes are streamed out of the archive and counted as they pass, without being kept, and the count stops at the limit. Nothing in the archive (an owner's or a group's name, say) can make it smaller than it is. It refuses:
 
