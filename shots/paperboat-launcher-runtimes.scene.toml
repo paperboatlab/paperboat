@@ -1,0 +1,54 @@
+# paperboat-launcher-runtimes: take it with shots/take.sh paperboat-launcher-runtimes
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-runtimes"
+
+[open]
+launch = "launcher"
+folder = "sets/julix-ran/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+4"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "Image" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "wasm-build" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Events" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "Reference" }
+place = "top"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Sandbox" }
+place = "top"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "Where runtimes run" }
+place = "right"

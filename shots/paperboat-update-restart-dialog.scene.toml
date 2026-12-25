@@ -1,0 +1,45 @@
+# paperboat-update-restart-dialog: take it with shots/take.sh paperboat-update-restart-dialog
+# corners 14
+# cut-top 1
+version = 1
+app = "paperboat"
+name = "paperboat-update-restart-dialog"
+
+[shots.crop]
+on = { help = "launcher.dialog.restart" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/restart/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "Open", in = { css = ".app-julix" } }
+
+[[step]]
+sleep = 15
+
+[[step]]
+click = { css = ".launcher-check" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "Update to 0.17.0" }
+
+[[step]]
+wait = { text = "Restart" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { text = "Restart" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "document.activeElement.blur()"

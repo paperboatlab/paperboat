@@ -2298,7 +2298,7 @@ TEST_CASE("a paperboatd that ends leaves the sockets of the one that serves in i
       if (!gone) ::kill(pid, SIGKILL), ::waitpid(pid, nullptr, 0);
       return gone;
     };
-    const int first = start(bin, "first.log", how == "idle" ? "1" : "0");
+    const int first = start(bin, "first.log", how == "idle" ? "5" : "0");  // on a busy Mac its pbr service takes more than 1 s
     auto client = std::make_unique<ControlClient>(sock, false);  // it doesn't go idle before the second one serves
     REQUIRE(client->call("hello")["pid"] == first);
     fs::remove_all(run);
@@ -4030,14 +4030,12 @@ fs::path handler_app(const std::string& kind) {
                                       << "[ \"$2\" = fail ] && exit 3\n[ \"$2\" = install ] && [ \"$3\" = breaks ] && exit 3\nexit 0\n";
   fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
   fs::remove(log);
+  fs::remove(kHome / "demo-list.json");  // what an earlier test's app said it has: the tests run in any order
   return log;
 }
 // What an earlier test can leave in the shared home (pb#395): an app named demo that declares a kind, and whose list
 // prints nothing (its demo-list.json is gone). doctor asks it, can't read its answer, and says so: exit 1.
-void leftover_demo() {
-  handler_app("demo-kit");
-  fs::remove(kHome / "demo-list.json");
-}
+void leftover_demo() { handler_app("demo-kit"); }
 std::string slurp(const fs::path& f) {
   std::ifstream in(f);
   std::stringstream ss;
@@ -4411,6 +4409,7 @@ TEST_CASE("package doctor --fix never drops what a skipped addons.toml or a pack
 
   // the handler is back, and doesn't list the package's add-on: reported, never dropped
   handler_app("demo-kit");
+  std::ofstream(kHome / "demo-list.json") << R"([{"name":"kept"}])";
   j = json::parse(cli({"package", "doctor", "--fix", "--json"}).stdout_text);
   all.clear();
   for (const auto& p : j["problems"]) all += p["what"].get<std::string>() + "\n";

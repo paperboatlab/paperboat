@@ -1,0 +1,6 @@
+*.raw.png
+*.marks.json
+*.anchors.json
+*-light.webp
+*-dark.webp
+terminal/node_modules/

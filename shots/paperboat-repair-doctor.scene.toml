@@ -1,0 +1,31 @@
+# paperboat-repair-doctor: take it with shots/take.sh paperboat-repair-doctor
+version = 1
+app = "paperboat"
+name = "paperboat-repair-doctor"
+
+[shots.crop]
+on = { help = "launcher.page.packages" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/broken/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+3"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "Developer", in = { help = "launcher.page.packages" } }
+
+[[step]]
+sleep = 8
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 736 172" width="736" height="172">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"S","kind":"box","x":0,"y":0,"w":152,"h":44,"text":"Your folder"},
+{"id":"P","kind":"box","x":0,"y":96,"w":152,"h":44,"text":"Your packages"},
+{"id":"C","kind":"box","x":256,"y":48,"w":184,"h":44,"text":"Container with Julia"},
+{"id":"A","kind":"box","x":552,"y":48,"w":152,"h":44,"text":"App"}
+],"arrows":[
+{"from":"S","to":"C","text":""},
+{"from":"P","to":"C","text":""},
+{"from":"C","to":"A","text":"output"}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 22H204V70H256" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M152 118H204V70H256" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M440 70H552" marker-end="url(#ah)"/><text class="wl" x="496" y="64">output</text></g>
+<g class="box"><rect class="s" x="0" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="76">Your folder</tspan></text></g>
+<g class="box"><rect class="s" x="0" y="96" width="152" height="44" rx="6"/><text y="122.5"><tspan x="76">Your packages</tspan></text></g>
+<g class="box"><rect class="s" x="256" y="48" width="184" height="44" rx="6"/><text y="74.5"><tspan x="348">Container with Julia</tspan></text></g>
+<g class="box"><rect class="s" x="552" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="628">App</tspan></text></g>
+</svg>

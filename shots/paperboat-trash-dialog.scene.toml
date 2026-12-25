@@ -1,0 +1,50 @@
+# paperboat-trash-dialog: take it with shots/take.sh paperboat-trash-dialog
+# corners 14
+version = 1
+app = "julix"
+name = "paperboat-trash-dialog"
+
+[shots.crop]
+on = { css = "dialog[open], [role=dialog]" }
+pad = 0
+
+[open]
+launch = "julix"
+folder = "sets/trash/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "old-fit.jl", nth = 1 }
+
+[[step]]
+press = "Delete"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "data", nth = 1 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "noise.csv", nth = 1 }
+
+[[step]]
+press = "Delete"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { label = "More in Files" }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "Trash (2)…" }
+
+[[step]]
+sleep = 3
