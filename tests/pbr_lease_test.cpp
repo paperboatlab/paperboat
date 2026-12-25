@@ -569,7 +569,7 @@ TEST_CASE("pbr lease: paperboatd gives a session's project and work folder a soc
     return full.status == 413 && full.parsed()["error"]["code"] == "limit";
   }));
   CHECK(r.call("GET", "hello").status == 200);
-  CHECK(app.call("POST", "write", "{}").status == 422);
+  CHECK(app.call("POST", "write", "{}", {{"root", rid}}).status == 422);
   for (const int fd : held) ::close(fd);
   CHECK(Daemon::eventually([&] { return r.call("POST", "write", "{}").status == 422; }));
   for (const char* method : {"GET", "HEAD"}) {  // which have no body to wait for
