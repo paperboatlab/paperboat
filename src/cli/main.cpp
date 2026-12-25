@@ -6925,7 +6925,12 @@ std::string hub_toml_with(const HubInfo& h, const std::string& name) {
   const fs::path file = hub_toml_path(h.root);
   std::string text = read_file(file);
   const toml::table t = toml::parse(text);
-  if (const auto* pk = t["packages"].as_table(); pk && pk->contains(name)) throw say("paperboat.msg.hub-has-package", {{"hub", h.name}, {"package", name}}, 2);
+  if (const auto* pk = t["packages"].as_table(); pk && pk->contains(name)) {
+    // the very entry make writes: it stays as it is, and the folder decides whether the package is made again
+    const auto* own = (*pk)[name].as_table();
+    if (own && own->size() == 1 && (*own)["path"].value_or(std::string()) == "packages/" + name) return text;
+    throw say("paperboat.msg.hub-has-package", {{"hub", h.name}, {"package", name}}, 2);
+  }
   const std::string line = name + " = { path = \"packages/" + name + "\" }\n";
   static const std::regex header(R"((^|\n)\[packages\][ \t]*(#[^\n]*)?\n)");
   std::smatch m;
@@ -6978,9 +6983,6 @@ json package_row(const State& s, const toml::table& r) {
   }
   return {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
-
-// how the manifest `package make` writes begins: a folder that says so is one Paperboat wrote
-constexpr std::string_view kMade = "# A Paperboat package made by `paperboat package make`";
 
 // Is `dir` a folder with nothing in it but what make is about to write, byte for byte?
 bool holds_only(const fs::path& dir, const std::vector<std::pair<fs::path, fs::path>>& copies, const std::string& manifest) {
@@ -7077,11 +7079,11 @@ int package_make(Args& a) {
   const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
-  std::string text = std::string(kMade) +
-                     " from your own files (the technical manual's Packages\n"
-                     "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
-                     "paperboat-package = 1\n\n[package]\nname        = \"" +
-                     name + "\"\nversion     = \"" + version + "\"\n";
+  std::string text =
+      "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
+      "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
+      "paperboat-package = 1\n\n[package]\nname        = \"" +
+      name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
   if (!needs.packages.empty()) text += "\n[dependencies]\n";
   for (const auto& [dep, range] : needs.packages) text += dep + " = \"" + range + "\"\n";
@@ -7112,8 +7114,7 @@ int package_make(Args& a) {
   } catch (const PackageError& e) {
     throw say("paperboat.msg.package-not-made", {{"error", e.what()}}, 2);
   }
-  // a hub's folder that the hub doesn't list and that holds only what is about to be written: an earlier make's, whose
-  // package was removed. Making it again overwrites nothing.
+  // a hub's folder that holds only what is about to be written: an earlier make's. Making it again overwrites nothing.
   const bool left = hub && holds_only(dir, copies, text);
   if (dry) {  // what it would make: nothing is written
     json addons = json::array();
@@ -9124,37 +9125,19 @@ void drop_pins(Args& a, const std::string& app, const json& keep) {
   }
 }
 
-// The line `package make --hub` wrote in the hub's [packages] goes with the package it made, or the next make is refused
-// as listed already. A line for a package the hub didn't make stays, and so does the folder. The hub's name, if it went.
-std::optional<std::string> unlist_made(const std::string& name, const std::string& source) {
-  const fs::path dir = folder_key(source);
-  if (dir.filename() != name || dir.parent_path().filename() != "packages" || !read_file(dir / "paperboat-package.toml").starts_with(kMade)) return std::nullopt;
-  const fs::path root = dir.parent_path().parent_path();
-  std::string text = read_file(hub_toml_path(root));
-  const std::string line = name + " = { path = \"packages/" + name + "\" }\n";
-  const auto at = text.find(line);
-  if (at == std::string::npos || (at > 0 && text[at - 1] != '\n')) return std::nullopt;
-  const HubInfo hub = read_hub(root.string());
-  write_hub_toml(hub, text.erase(at, line.size()));
-  return hub.name;
-}
-
 int package_remove(Args& a) {
   heal_updates(a, true);
   for (const auto& d : adopt_release_apps(a, true))  // apps installed from their releases, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
-  const auto was = package_record(name);
-  if (was && !pinned_by(*was).empty())
-    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*was))}}, 2);
+  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
+    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*r))}}, 2);
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(packages_root() / "src" / name, ec);
-  const auto unlisted = unlist_made(name, (*was)["source"].value_or(std::string()));  // remove_package refused if none
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
-  if (unlisted) std::cout << "  and from " << *unlisted << "'s [packages]; its folder stays in the hub's packages/\n";
   return 0;
 }
 
