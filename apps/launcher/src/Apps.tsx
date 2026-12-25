@@ -12,6 +12,7 @@ import {
   type App,
   type Client,
   type IndexPackage,
+  type Job,
   type PackageStatusItem,
   type Runtime,
   type Session,
@@ -50,16 +51,51 @@ const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.lab
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
-export async function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
+export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
+  const line = s.example
+    ? `example open ${s.example} --no-open`
+    : s.project
+      ? `app open ${s.app} ${q(s.project)} --no-open`
+      : `app open ${s.app} --start --no-open`;
   // the window opens as the job ends, not after the lists it re-reads: `app list` may wait on GitHub for a minute (pb#648)
-  return client.run(
-    s.example
-      ? `example open ${s.example} --no-open`
-      : s.project
-        ? `app open ${s.app} ${q(s.project)} --no-open`
-        : `app open ${s.app} --start --no-open`,
-    {onDone: job => job.state === 'done' && bridge().openWindow((job.result as {url: string}).url, title)},
-  );
+  return new Promise<Job>(ended => {
+    const onDone = (job: Job) => {
+      if (job.state === 'done') bridge().openWindow((job.result as {url: string}).url, title);
+      ended(job);
+    };
+    void client.run(line, {onDone});
+  });
+}
+
+/** `reopen`, with a toast from its start to its end. */
+export async function start(client: Client, show: Show, s: Parameters<typeof reopen>[1], label: string, title = label) {
+  const id = show({...toast('launcher.msg.app-starting', {app: label}), state: 'working'});
+  const job = await reopen(client, s, title);
+  if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: label})});
+  else show({id, ...toast('launcher.msg.app-started', {app: label, url: (job.result as Session).url})});
+}
+
+/** An app opened, from its card and from Ctrl K: on the active hub, else its Start page; a remote hub's at its address. */
+export async function openApp(
+  a: Pick<App, 'name' | 'label' | 'launchUrl'>,
+  {client, scope, localHubMissing, show}: Pick<ReturnType<typeof useHubScope>, 'client' | 'scope' | 'localHubMissing'> & {show: Show},
+) {
+  if (scope.kind === 'remote') {
+    if (!a.launchUrl) {
+      show({...toast('launcher.msg.remote-open-failed', {app: a.label, error: `${a.label} is not mounted on this remote hub`})});
+      return;
+    }
+    const target = new URL(a.launchUrl, new URL(scope.hub.url).origin).href;
+    bridge().openWindow(target, `${a.label} · ${scope.hub.name}`);
+    return;
+  }
+  if (scope.kind === 'local' && localHubMissing) {
+    show({...toast('launcher.msg.app-not-started', {app: a.label, error: `Hub folder not found: ${scope.hub.path}`})});
+    return;
+  }
+  // on the active hub's folder; with none, the Start page
+  const hub = scope.kind === 'local' ? scope.hub : undefined;
+  await start(client, show, {app: a.name, project: hub?.path ?? ''}, a.label, hub ? `${a.label} · ${hub.name}` : a.label);
 }
 
 export function Apps({
@@ -124,28 +160,6 @@ export function Apps({
   };
   const working = (app: string) => jobs.find(j => j.state === 'running' && j.line.split(' ').includes(app));
 
-  async function open(a: App) {
-    if (scope.kind === 'remote') {
-      if (!a.launchUrl) {
-        show({...toast('launcher.msg.remote-open-failed', {app: a.label, error: `${a.label} is not mounted on this remote hub`})});
-        return;
-      }
-      const target = new URL(a.launchUrl, new URL(scope.hub.url).origin).href;
-      bridge().openWindow(target, `${a.label} · ${scope.hub.name}`);
-      return;
-    }
-    if (scope.kind === 'local' && localHubMissing) {
-      show({...toast('launcher.msg.app-not-started', {app: a.label, error: `Hub folder not found: ${scope.hub.path}`})});
-      return;
-    }
-    // In local hub scope: launch directly on the active hub folder; in user scope: open Start page.
-    const id = show({...toast('launcher.msg.app-starting', {app: a.label}), state: 'working'});
-    const targetProject = scope.kind === 'local' ? scope.hub.path : '';
-    const title = scope.kind === 'local' ? `${a.label} · ${scope.hub.name}` : a.label;
-    const job = await reopen(client, {app: a.name, project: targetProject}, title);
-    if (job.state === 'failed') return show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: a.label})});
-    show({id, ...toast('launcher.msg.app-started', {app: a.label, url: (job.result as Session).url})});
-  }
   async function again(s: Session) {
     if (scope.kind === 'remote') {
       const target = new URL(s.url, new URL(scope.hub.url).origin).href;
@@ -186,7 +200,7 @@ export function Apps({
                   job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
                   onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)}
                   onFrom={() => void from(a)}
-                  onOpen={() => void open(a)}
+                  onOpen={() => void openApp(a, {client, scope, localHubMissing, show})}
                   onStop={() => void act(`app stop ${a.name}`, `Stopping ${a.label}`)}
                   onUpdate={() => void act(`app update ${a.name}`, `Updating ${a.label}`)}
                   onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)}

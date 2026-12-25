@@ -5,11 +5,11 @@ name: install-test
 on:
   workflow_dispatch:
     inputs:
-      tag: { description: "release tag (default: the newest beta)", required: false }
+      tag: { description: "release tag (default: the newest release with packages)", required: false }
   workflow_run:
     workflows: [package]
     types: [completed]
-  pull_request:  # a change to the test or the guide: against the newest beta
+  pull_request:  # a change to the test or the guide: against the newest release
     paths: [scripts/install-test*.sh, .github/workflows/install-test.yml, docs/user/install.md]
 
 permissions:
