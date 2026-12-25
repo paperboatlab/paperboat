@@ -11,6 +11,7 @@ import {openDoor, SharedAlready, type Door} from '@paperboatlab/collab/share';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {articulaShares, startArticula, type Articula} from './articula.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
+import {keep} from './keeper.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
@@ -163,6 +164,7 @@ async function start() {
       stdio: ['ignore', 'ignore', 'inherit'],
     });
     children.add(child);
+    keep(child);
     child.on('error', () => {
       children.delete(child);
       console.error('Could not start', program);

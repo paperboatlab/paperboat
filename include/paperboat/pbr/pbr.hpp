@@ -316,6 +316,13 @@ void zip_folder(const std::filesystem::path& folder, const std::filesystem::path
 enum class Writing { file,
                      again };
 
+// A run's folder `.<name>.writing/` holds this while a Writer writes into it: a file the writer keeps a lock on (flock)
+// for as long as it writes, with its computer's name. It is no part of the container.
+inline constexpr std::string_view kWriterMark = ".writer";
+// What is known of the folder a run is written in: "writing" while its writer holds the mark; "stopped" when nobody does and
+// this computer wrote it, or it has no mark (an earlier writer's); "" for another computer's, of which nobody here can tell.
+std::string writer_state(const std::filesystem::path& folder);
+
 // Writes a container: the folder form beside the target while it writes, its
 // manifest first with state = "writing", then at close() the manifest complete, the zip made and renamed to the target
 // in one step (or the folder renamed, with Form::folder). `manifest` is every manifest key but `format`, `state` and
@@ -352,6 +359,8 @@ class Writer {
   void write_manifest(const std::string& state, const Value& parts);
   Value full(const std::string& state, const Value& parts) const;
   void place(Form form, const std::map<std::string, std::string>& types);  // the written folder, to the target
+  void unlock();                                                           // of kWriterMark, if it is held
+  int mark_ = -1;                                                          // its descriptor, while it is
   std::filesystem::path target_, folder_;             // to say them
   std::unique_ptr<const Beneath> target_at_, folder_at_;  // to open them
   const Kind* kind_;

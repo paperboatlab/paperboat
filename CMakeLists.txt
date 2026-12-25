@@ -167,6 +167,12 @@ add_subdirectory(src/local)
 add_subdirectory(src/pbr)
 # The trash every app writes, for the apps whose server is C++ (src/trash; paperboat::trash in paperboat-devel).
 add_subdirectory(src/trash)
+# nlohmann_json puts its release in the name of its namespace, so a library built with one doesn't link into a program that
+# has another, though paperboat-devel takes 3.11 or newer (built with 3.11.3, linked on Fedora 45 with 3.12.0). The two
+# libraries with its json in their headers leave the release out of the name, and their targets tell who links them to.
+foreach(target paperboat_runtime paperboat_trash)
+  target_compile_definitions(${target} PUBLIC NLOHMANN_JSON_NAMESPACE_NO_VERSION=1)
+endforeach()
 
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
 # service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's

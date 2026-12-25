@@ -5,6 +5,7 @@
 #include <miniz.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <charconv>
@@ -352,14 +353,32 @@ struct Heading {
   std::string name, unit;
 };
 
-// `motor.w (rad/s)` is motor.w in rad/s; a header without `(…)` at its end has no unit.
+// The units Paperboat knows by name: those a plot converts between (the kit's src/plot/resultsplot/units.ts, whose
+// CSV reader has this rule too).
+constexpr std::string_view kUnits[] = {"rad/s", "rpm", "deg/s", "Hz", "rad", "deg", "m/s", "km/h", "m", "mm", "km", "s",
+                                       "ms", "min", "h", "K", "degC", "Pa", "kPa", "bar", "W", "kW", "J", "kJ", "Wh",
+                                       "A", "mA", "V", "mV", "kV", "N", "kN", "N.m", "kN.m", "kg", "g", "%"};
+
+// Whether `in` of a heading's `[in]` is a unit: it has a letter, %, ° or Ω (so `x[1]` and `T [1]` are names), and it
+// stands after a space or is one Paperboat knows (so `x[i]` is a name too).
+bool bracket_unit(std::string_view in, bool spaced) {
+  const bool worded = std::any_of(in.begin(), in.end(), [](unsigned char c) { return std::isalpha(c) || c == '%'; }) ||
+                      std::ranges::any_of(std::array<std::string_view, 3>{"\u00B0", "\u03A9", "\u2126"},  // ° Ω and the ohm sign
+                                          [&](std::string_view sign) { return in.find(sign) != std::string_view::npos; });
+  return worded && (spaced || std::ranges::find(kUnits, in) != std::end(kUnits));
+}
+
+// `motor.w (rad/s)` and `motor.w [rad/s]` are motor.w in rad/s; a header with neither at its end has no unit.
 Heading heading(const std::string& cell) {
   const std::string text = trimmed(cell);
-  if (text.ends_with(')'))
-    if (const auto open = text.rfind('('); open != std::string::npos) {
-      const std::string inside = text.substr(open + 1, text.size() - open - 2);
+  const bool square = text.ends_with(']');
+  if (square || text.ends_with(')'))
+    if (const auto open = text.rfind(square ? '[' : '('); open != std::string::npos) {
+      const std::string inside = text.substr(open + 1, text.size() - open - 2), unit = trimmed(inside);
       const std::string name = trimmed(std::string_view(text).substr(0, open));
-      if (inside.find(')') == std::string::npos && !name.empty()) return {name, trimmed(inside)};
+      if (inside.find(square ? ']' : ')') == std::string::npos && !name.empty() &&
+          (!square || bracket_unit(unit, name.size() < open)))
+        return {name, unit};
     }
   return {text, {}};
 }

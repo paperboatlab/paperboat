@@ -5,13 +5,14 @@ import datetime
 import math
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'runtimes', 'python', 'lib'))
 
-from paperboat import pbr, results  # noqa: E402
+from paperboat import _secrets, pbr, results  # noqa: E402
 
 MANIFEST = {'created': datetime.datetime(2026, 12, 9, 14, 42, 9, tzinfo=datetime.timezone.utc),
             'origin': {'app': 'script', 'engine_version': 'python 3.12'}}
@@ -86,6 +87,21 @@ class Library(unittest.TestCase):
         self.assertEqual(r.run['start'], 0.0)
         self.assertFalse(os.path.exists(target))
         w.abort()
+
+    @unittest.skipUnless(os.name == 'posix', 'flock')
+    def test_a_writer_holds_its_mark_while_it_writes(self):
+        import fcntl
+        w = results.ResultsWriter(self.path('live.pbr'), dict(MANIFEST))
+        with open(self.path('.live.pbr.writing/.writer')) as f:
+            self.assertEqual(f.read(), socket.gethostname())
+            with self.assertRaises(BlockingIOError):  # what tells find that the run is being written (container.md 1.6)
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with pbr.open(self.path('.live.pbr.writing')) as container:
+            self.assertNotIn('.writer', container.parts)
+        w.close()
+        self.assertEqual(os.listdir(self.tmp), ['live.pbr'])
+        with pbr.open(self.path('live.pbr')) as container:
+            self.assertNotIn('.writer', container.parts)
 
     def test_live_then_closed(self):
         target = self.path('live.pbr')
@@ -260,6 +276,26 @@ class Library(unittest.TestCase):
         self.assertEqual([p['value'] for p in r.parameters], ['[removed]', 'use [removed]', '2'])
         self.assertEqual(r.solver['options'], 'password=[removed] verbose')
         self.assertEqual([s.get('copied') for s in r.sources], [None, 'sources/models/clean.py'])
+
+    def test_a_value_removed_for_its_name_is_followed(self):
+        key, path = 'k3y-' + '7f2a9c1e4b', self.path('a.pbr')
+        w = results.ResultsWriter(path, {'results': {'table': [{'id': 'main', 'kind': 'changes'}], 'signal': [
+            {'id': i, 'table': 'main', 'type': 'text'} for i in ('state', 'api_token')]}})
+        # a cell looked at before the value was known is looked at again, though it is the same
+        w.table('main', {'t': [0.0, 1.0, 2.0], 'state': [f'x {key}'] * 3, 'api_token': ['letters-only', key, key]})
+        w.close()
+        with pbr.Container(path) as c:
+            self.assertEqual(c.read('tables/main.csv').decode().split('\n'),
+                             ['t,state,api_token', f'0,x {key},[removed]', f'1,x {key},[removed]',
+                              '2,x [removed],[removed]', ''])
+
+        followed = _secrets.Followed()
+        for value in [f'tok-{i:04d}-abc' for i in range(40)] + ['abc12345', 'abc12345xyz', 'letters-only', '12345678',
+                                                                 'a1b2c3']:
+            followed.note(value)
+        self.assertEqual(followed.count, 42)  # from 8 characters, with a letter and a digit
+        self.assertEqual(followed.take(b'x abc12345xyz abc12345 tok-0031-abc letters-only 12345678 a1b2c3'),
+                         (b'x [removed] [removed] [removed] letters-only 12345678 a1b2c3', 3))  # the longest first
 
     def test_events_that_name_a_signal_after_some_that_do_not(self):
         path = self.path('a.pbr')

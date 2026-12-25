@@ -65,11 +65,17 @@ int meta_mark(const Container& c, Value& manifest, const Value& was, const std::
 inline constexpr std::string_view kRemoved = "[removed]";
 // Each replaces what it finds with kRemoved and returns how many. A JSON table or list is gone through string by string,
 // each as a setting of its key's name. `open`: a private key block has begun and not ended, over the lines of a log.
-int remove_secrets(std::string& text, bool& open);
-int remove_secrets(std::string& value, const std::string& name);  // of a setting, all of it when its name says so
-int remove_secrets(Value& value, const std::string& name);        // of a manifest's, every text in it a setting
-int remove_secrets_of_part(std::string& text, bool& open);        // of a text part: whole lines, unless it is JSON
-bool holds_secret(std::string_view source, std::string_view path);  // a source that is then not copied
+// `followed`: the values removed for their names, which come out of the texts after them too; a writer of a run has it.
+int remove_secrets(std::string& text, bool& open, Followed* followed = nullptr);
+// of a setting, all of it when its name says so
+int remove_secrets(std::string& value, const std::string& name, Followed* followed = nullptr);
+int remove_secrets(Value& value, const std::string& name, Followed* followed = nullptr);  // of a manifest's
+// of a text part: whole lines, unless it is JSON
+int remove_secrets_of_part(std::string& text, bool& open, Followed* followed = nullptr);
+// a source that is then not copied
+bool holds_secret(std::string_view source, std::string_view path, Followed* followed = nullptr);
+// the name a parameter's row goes by: its own, or a part of its path that says it is a secret
+std::string secret_by(const std::string& name, const std::optional<std::string>& path);
 
 // A value as a cell of its type; nullopt for missing (results.cpp).
 Cell to_cell(const Datum& d, const std::string& type);

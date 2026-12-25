@@ -876,7 +876,7 @@ test('a registered folder with no hub settings says it is not a hub, never that 
   const pill = page.locator('header.bar .pb-hub-pill');
   await pill.click();
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
-  const row = dialog.locator('.item-row', {hasText: 'hub-old-name'});
+  const row = dialog.locator('.item-row', {hasText: 'Old Lab'}); // the name it had, kept with the list
   await expect(row).toContainText("isn't a hub");
   await expect(row).not.toContainText("can't find");
   await row.click();

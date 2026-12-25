@@ -111,7 +111,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
   (`extra`: keys the kind adds to the part). The writer adds the rest: the versions, `state =
   "complete"`, and each part's `bytes` and `sha256`, in path order.
 - **A results writer** (`minimal`, `two-rates`, `changes`, `events`, `numbers`, `types`, `blanks`,
-  `made-of`, `secrets`, `series`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`,
+  `made-of`, `secrets`, `secrets-again`, `series`): `manifest` is what the caller gives (no `format`, `kind`, versions, `state`,
   `[[part]]`; no `part` or `rows` in a table; no `sha256`, `bytes` or `copied` for a copied source);
   `sources` the sources (`{path, copied, text}`, `copied` for one that is); `tables` each table's columns by id, `t` first,
   in the column order to write; `events`, `parameters`, `log` the rows. The writer adds the parts
@@ -170,12 +170,14 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/results/gaps` | cells missing in the middle of a signal: a line drawn of it breaks there |
 | `read/results/made-of` | sources (a flow, a station's text files, its module not copied), components, seeds (one past i64), the environment, `parameters.csv`, `log.csv`, two views, a title and a multi-line description, an extension |
 | `read/results/crashed` | the folder form, `writing`, `running`, a last row cut short |
+| `read/results/crashed-marked` | that folder with its writer's `.writer` (container.md 1.6): no part, and a reader skips it |
 | `read/results/series` | results 1.1: a held series with per-signal events (`events.csv`'s `signal` column, plus a run-wide event), a vector with `labels`, and a signal with `start_date` |
 | `read/results/newer-minor` | results 1.2: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
 | `read/container/edited` | container 1.1: a data mark and a meta mark, in force, the undo part and its fragment: shows as Edited |
 | `read/container/undone` | the edit and its undo: the first mark is not in force, the undo can be undone (a redo), not Edited, the table's hash is the original's |
 | `write/*` | as above; `series` writes results 1.1; `rewrite` keeps every unknown key and part of a 1.2 file |
 | `write/secrets` | passwords in each text a writer is given (container.md 5.6): a flow's strings, a program's text, a text column, events, parameters (one a JSON text), the log and the manifest; five sources, of which three are not copied |
+| `write/secrets-again` | values removed for their names, followed (container.md 5.6) into a text column, events, settings, the log, the manifest and two sources; a row removed by its path; and what stays: ordinary words, a short password, names, ids and paths |
 | `write/times` | dates and times given with an offset, a short or a fine fraction, or none: each in UTC, whole seconds without a fraction, else milliseconds as three digits |
 | `write/edit-data` | `set`, `clear` and `delete_rows` on one table (5 of its 12 cells, so the replaced values are kept); the mark, its spans, `edits/1.ndjson` and the manifest fragment |
 | `write/edit-whole` | an edit that replaces 7 of 12 cells: more than half, so the table is kept whole, the first time, in `edits/1/tables/main.csv` |

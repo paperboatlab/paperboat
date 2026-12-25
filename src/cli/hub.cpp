@@ -584,6 +584,34 @@ std::vector<KnownHub> load_known() {
   return out;
 }
 
+// The name each hub of the list goes by, by its id, so a hub whose folder is gone is still listed by it. A file of its own:
+// the apps write hubs.toml with each hub's id, folder and place alone.
+fs::path names_file() { return paths::home() / "hub-names.json"; }
+
+json load_names() {
+  std::ifstream in(names_file(), std::ios::binary);
+  json j = json::parse(std::string(std::istreambuf_iterator<char>(in), {}), nullptr, false);
+  return j.is_object() ? j : json::object();
+}
+
+// `change` to the kept names. A name that can't be kept fails no command.
+void change_names(const std::function<void(json&)>& change) {
+  try {
+    json names = load_names();
+    change(names);
+    if (names == load_names()) return;  // nothing to write: no lock taken
+    const DirLock lock(lists_lock());
+    names = load_names();
+    change(names);
+    write_file(names_file(), dump_json(names, 2) + "\n");
+  } catch (const std::exception&) {
+  }
+}
+
+void keep_name(const std::string& id, const std::string& name) {
+  if (!name.empty()) change_names([&](json& names) { names[id] = name; });
+}
+
 void save_known(const std::vector<KnownHub>& list, const std::function<void()>& before = {}) {
   std::ostringstream oss;
   oss << "# The hubs this machine knows: written by paperboat hub, read by every app and the Launcher.\n";
@@ -614,6 +642,10 @@ void remember_hub(const std::string& id, const fs::path& root, const std::functi
   next.push_back({id, path_str, place_of(path_str)});
   std::ranges::sort(next, [](const KnownHub& a, const KnownHub& b) { return a.path < b.path; });
   save_known(next, before);
+  try {
+    if (const auto cfg = peek_hub(path_str)) keep_name(id, cfg->name);
+  } catch (const HubError&) {  // a hub.toml that can't be read keeps the name it had
+  }
 }
 
 void forget_hub(const std::string& id) {
@@ -622,6 +654,7 @@ void forget_hub(const std::string& id) {
   for (auto& k : load_known())
     if (k.id != id) next.push_back(std::move(k));
   save_known(next);
+  change_names([&](json& names) { names.erase(id); });
 }
 
 // ── trust ($PAPERBOAT_HOME/trusted-hubs.json) ──
@@ -878,13 +911,17 @@ void count_files(HubInfo& h) {
 
 std::vector<HubInfo> list_infos() {
   std::vector<HubInfo> out;
+  const json names = load_names();
+  std::map<std::string, std::string> renamed;  // hubs read here whose name isn't the one kept
   for (const auto& k : load_known()) {
     HubInfo h;
     h.id = k.id;
     h.path = k.path;
     h.shown = tilde(k.path);
     h.place = place_of(k.path);
-    h.name = fs::path(k.path).filename().string();
+    const auto kept = names.find(k.id);
+    const std::string was = kept != names.end() && kept->is_string() ? kept->get<std::string>() : "";
+    h.name = was.empty() ? fs::path(k.path).filename().string() : was;  // its own, until its hub.toml is read
     std::error_code ec;
     if (!fs::is_directory(k.path, ec)) {
       h.missing = true;
@@ -911,11 +948,13 @@ std::vector<HubInfo> list_infos() {
       out.push_back(std::move(h));
       continue;
     }
-    h.name = cfg->name.empty() ? h.name : cfg->name;
+    h.name = cfg->name.empty() ? fs::path(k.path).filename().string() : cfg->name;
+    if (!cfg->name.empty() && cfg->name != was) renamed[k.id] = cfg->name;
     h.notice = cfg->notice;
     h.trusted = !cfg->id.empty() && is_trusted(cfg->id, k.path);  // with no id in hub.toml it is no hub to the apps either
     out.push_back(std::move(h));
   }
+  for (const auto& [id, name] : renamed) keep_name(id, name);
   return out;
 }
 
@@ -963,6 +1002,10 @@ HubInfo find_hub(const std::string& word) {
   if (hits.empty()) {
     for (const auto& h : all)
       if (h.name == word) hits.push_back(h);
+  }
+  if (hits.empty()) {  // one that can't be read is also found by its folder's name, as before its own was kept
+    for (const auto& h : all)
+      if ((h.missing || h.not_hub || !h.problem.empty()) && fs::path(h.path).filename().string() == word) hits.push_back(h);
   }
   if (hits.size() == 1) return hits[0];
   if (hits.size() > 1) {
@@ -1025,7 +1068,7 @@ void need_hub(const HubInfo& h) {
     throw HubError("can't find " + h.name + "'s folder (" + h.shown + ") · paperboat hub move " + typed(h.name) + " <folder> points to where it is now", 2,
                    json{{"missing", true}});
   if (h.not_hub)
-    throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + h.name + " --in " + h.shown +
+    throw HubError(h.shown + " is not a hub (it has no " + std::string(kMetaDir) + "/" + kConfigFile + ") · paperboat hub new " + typed(h.name) + " --in " + h.shown +
                        " makes it one",
                    2, json{{"missing", true}, {"notHub", true}});
   if (!h.problem.empty()) throw HubError("can't read " + h.name + "'s hub.toml: " + h.problem, 2, json{{"missing", true}, {"problem", h.problem}});
@@ -1693,6 +1736,46 @@ void log_event(const fs::path& root, const HubConfig& cfg, const std::string& ac
   }
 }
 
+// What was thrown away in a folder before it was a hub stays there to put back: each entry of its apps' own trash goes into the hub's,
+// the one every app shows in a hub (one format: paperboat/trash/trash.hpp). An entry is renamed, never over another (where its id is
+// taken, its own gets a number) nor through a link, and nothing is deleted. Returns what stays where it is: [{ path, why }].
+json take_old_trash(const fs::path& dir) {
+  const auto type = [](const fs::path& p) {
+    std::error_code ec;
+    return fs::symlink_status(p, ec).type();
+  };
+  const auto folder = [&](const fs::path& p) { return type(p) == fs::file_type::directory; };
+  const fs::path to = dir / kMetaDir / "trash";
+  json left = json::array();
+  const auto stays = [&](const fs::path& p, const std::string& why) { left.push_back({{"path", p.lexically_relative(dir).generic_string()}, {"why", why}}); };
+  for (const char* app : {".simplicial", ".articula", ".julix"}) {
+    const fs::path from = dir / app / "trash";
+    if (!folder(dir / app) || !folder(from)) continue;
+    std::error_code ec;
+    std::vector<std::string> ids;
+    for (fs::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+      const std::string id = it->path().filename().string();
+      const bool named = std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
+      if (named && folder(it->path())) ids.push_back(id);  // anything else is no entry: the app doesn't show it
+    }
+    if (ec) stays(from, plain_errno(ec.value()));
+    if (ids.empty()) continue;
+    if (folder(dir / kMetaDir)) fs::create_directory(to, ec);
+    if (!folder(dir / kMetaDir) || !folder(to)) {
+      stays(from, ec ? plain_errno(ec.value()) : std::string(kMetaDir) + "/trash isn't a folder of the hub's own");
+      continue;
+    }
+    std::sort(ids.begin(), ids.end());
+    for (const std::string& id : ids) {
+      fs::path at = to / id;
+      for (int n = 2; fs::exists(fs::file_status(type(at))); ++n) at = to / (id + "-" + std::to_string(n));
+      fs::rename(from / id, at, ec);
+      if (ec) stays(from / id, plain_errno(ec.value()));
+    }
+  }
+  return left;
+}
+
 bool is_conflict_copy(const std::string& filename) {
   static const std::regex r1(R"(\([^)]*conflicted copy[^)]*\))", std::regex::icase);
   static const std::regex r2(R"(\.sync-conflict-\d{8}-\d{6})");
@@ -1883,11 +1966,17 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     cfg.keep = kDefaultKeep;      // as Malachite makes a hub: versions and trash for ever,
     cfg.ignore = kDefaultIgnore;  // and what apps export (made again from the hub) out of the history
     write_new_hub_config(dir, cfg);
+    const json left = take_old_trash(dir);
+    std::string stays;
+    for (const auto& t : left) stays += (stays.empty() ? "" : ", ") + t["path"].get<std::string>() + " (" + t["why"].get<std::string>() + ")";
+    if (!stays.empty()) std::cerr << "paperboat: thrown away here before, and not in the hub's Trash because it couldn't be moved there: " << stays << "\n";
     log_event(dir, cfg, "hub.created");
     remember_hub(cfg.id, dir);
     trust_hub(cfg.id, dir.string());  // made on this computer: yours
     if (json_out) {
-      std::cout << dump_json(json{{"id", cfg.id}, {"name", cfg.name}, {"path", dir.string()}}) << "\n";
+      json made{{"id", cfg.id}, {"name", cfg.name}, {"path", dir.string()}};
+      if (!left.empty()) made["trashLeft"] = left;  // for an app, which shows no stderr
+      std::cout << dump_json(made) << "\n";
       return 0;
     }
     std::cout << "made " << name << " in " << tilde(dir.string()) << " · paperboat app open malachite " << tilde(dir.string()) << "\n";
@@ -1918,6 +2007,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     need_hub(h);
     (void)set_setting(h, "name", name);
     const std::string now = trimmed(name);
+    keep_name(h.id, now);
     if (json_out) {
       count_files(h);
       json out = info_json(h);

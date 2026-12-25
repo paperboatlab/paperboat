@@ -3,6 +3,7 @@
 #include "paperboat/backend.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
+#include "paperboat/trash/trash.hpp"
 #include "said.hpp"
 #include "text.hpp"
 #include "update.hpp"
@@ -4608,6 +4609,58 @@ TEST_CASE("package install: an add-on that fails rolls back the ones before it",
   remove_app("demo");
 }
 
+// A toolkit you added by hand that a package then took over was never built again: `package update` said it had updated,
+// and what you had added stayed
+TEST_CASE("package update builds its own over an app's add-on it took over from you", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit"), broken = kHome / "break-once";
+  {  // an install that fails once, when asked to
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    const auto at = script.find('\n', script.find("echo ")) + 1;
+    std::ofstream(bin) << script.substr(0, at) << "[ \"$2\" = install ] && [ -e '" << broken.string() << "' ] && rm '" << broken.string() << "' && exit 3\n"
+                       << script.substr(at);
+  }
+  const fs::path mine = kHome / "mine" / "kit-a";
+  fs::create_directories(mine);
+  std::ofstream(mine / "kit.toml") << "name = \"kit-a\"\n";
+  REQUIRE(cli({"addon", "add", "demo-kit", mine.string()}).ok());
+  const fs::path dir = package_folder("taker", kKit);
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("kit-a")["owner"] == "taker");
+  const auto release = [&](const std::string& version) {
+    std::ofstream(dir / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"taker\"\nversion = \"" << version << "\"\n"
+                                                  << kKit;
+  };
+  const std::string its = "kit install kit-a --path " + (dir / "kits" / "kit-a").string(), yours = "kit install kit-a --path " + mine.string();
+  release("1.1.0");
+  const auto dry = json::parse(cli({"package", "update", "taker", "--dry-run", "--json"}).stdout_text);
+  CHECK(dry[0]["plan"]["addons"][0]["state"] == "install");
+
+  // the package's can't be built: yours is built again, and the version you had is back
+  std::ofstream(broken) << "";
+  fs::remove(log);
+  auto r = cli({"package", "update", "taker"});
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("your demo-kit kit-a put back"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("updated taker"));
+  CHECK_THAT(slurp(log), ContainsSubstring(its));
+  CHECK_THAT(slurp(log), ContainsSubstring(yours));
+  CHECK(packages_installed()[0]["version"] == "1.0.0");
+  CHECK(record("kit-a")["owner"] == "taker");
+
+  fs::remove(log);
+  r = cli({"package", "update", "taker"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated taker 1.0.0 → 1.1.0\n  demo-kit kit-a (the package's, in place of the one you added)"));
+  CHECK_THAT(slurp(log), ContainsSubstring(its));
+  CHECK_THAT(slurp(log), !ContainsSubstring(yours));
+  REQUIRE(cli({"package", "remove", "taker"}).ok());
+  CHECK(record("kit-a")["owner"] == "loose");  // one you had: it stays when the package goes
+  remove_app("demo");
+}
+
 TEST_CASE("package install: a loose add-on it lists is adopted, not installed again", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
   const fs::path dir = package_folder("adopter", kKit);
@@ -8077,6 +8130,7 @@ struct HubSlate {
     std::error_code ec;
     fs::remove(kHome / "hubs.toml", ec);
     fs::remove(kHome / "trusted-hubs.json", ec);
+    fs::remove(kHome / "hub-names.json", ec);
     fs::remove_all(kHome / "hubs", ec);
   }
 };
@@ -8171,6 +8225,104 @@ TEST_CASE("hub new --in: the folder given is the hub, never a home folder or a d
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("is a disk's root, which is never a hub itself"));
   fs::remove_all(home);
+}
+
+TEST_CASE("hub new --in: what the folder's apps had in their own trash is in the hub's, there to put back", "[cli][hub-cli][hub-old-trash]") {
+  const HubSlate slate;
+  const fs::path base = kHome / "hub-old-trash", dir = base / "lab", to = dir / ".paperboat" / "trash";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  const auto text_of = [](const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  // thrown away in an app, as its server does it in a plain folder; where the entry is
+  const auto gone = [&](const std::string& app, const std::string& path, const std::string& text) {
+    put(dir / path, text);
+    const fs::path own = dir / app / "trash";
+    return own / trash::Folder(dir, own, "Ada").put(path)["id"].get<std::string>();
+  };
+  const auto make = [&](std::vector<std::string> more = {}) {
+    std::vector<std::string> args = {"hub", "new", "Furuta Lab", "--in", dir.string()};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args);
+  };
+  const std::string warned = "couldn't be moved there: ";
+
+  SECTION("of all three apps, each back where it was") {
+    gone(".simplicial", "models/arm.sls", "arm");
+    gone(".articula", "bodies/Arm.mo", "body");
+    gone(".julix", "runs/step.csv", "1,2");
+    gone(".julix", "trashed.json", "{}");  // kept a folder down in its entry
+    const auto r = make();
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(r.stderr_text.empty());
+    trash::Folder hub(dir, to, "Ada");
+    REQUIRE(hub.list().size() == 4);
+    for (const auto& t : hub.list()) CHECK(hub.restore(t["id"])["path"] == t["path"]);
+    CHECK(text_of(dir / "models/arm.sls") == "arm");
+    CHECK(text_of(dir / "bodies/Arm.mo") == "body");
+    CHECK(text_of(dir / "runs/step.csv") == "1,2");
+    CHECK(text_of(dir / "trashed.json") == "{}");
+    for (const char* app : {".simplicial", ".articula", ".julix"}) CHECK(fs::is_empty(dir / app / "trash"));
+  }
+
+  SECTION("an entry whose id another one has: both are there") {
+    const std::string id = "2026-09-01T10-00-00-000Z-0a1b2c";
+    // the hub's own trash is there already: a hub once, whose hub.toml is gone
+    for (const char* app : {".paperboat", ".simplicial", ".articula", ".julix"}) {
+      put(dir / app / "trash" / id / "notes" / "a.md", app);
+      put(dir / app / "trash" / id / "trashed.json", R"({"path":"notes/a.md","kind":"file","time":"2026-09-01T10:00:00.000Z","actor":"Ada","seq":1})");
+    }
+    REQUIRE(make().ok());
+    const trash::Folder hub(dir, to, "Ada");
+    REQUIRE(hub.list().size() == 4);
+    std::set<std::string> held;
+    for (const auto& t : hub.list()) held.insert(text_of(hub.held(t["id"])));
+    CHECK(held == std::set<std::string>{".paperboat", ".simplicial", ".articula", ".julix"});
+    CHECK(text_of(to / id / "notes" / "a.md") == ".paperboat");  // the one that was there keeps its id
+  }
+
+  SECTION("what can't be moved stays and is named, all in one warning") {
+    if (::geteuid() == 0) SKIP("root moves any folder");
+    const fs::path a = gone(".simplicial", "a.sls", "a"), b = gone(".julix", "b.jl", "b");
+    gone(".articula", "c.mo", "c");
+    for (const auto& p : {a, b}) fs::permissions(p, fs::perms::owner_read | fs::perms::owner_exec);
+    const auto r = make({"--json"});
+    for (const auto& p : {a, b}) fs::permissions(p, fs::perms::owner_all);
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    const std::string why = "permission is denied", left_a = a.lexically_relative(dir).string(), left_b = b.lexically_relative(dir).string();
+    CHECK(r.stderr_text.ends_with(warned + left_a + " (" + why + "), " + left_b + " (" + why + ")\n"));
+    CHECK(std::ranges::count(r.stderr_text, '\n') == 1);
+    CHECK(json::parse(r.stdout_text)["trashLeft"] == json::array({{{"path", left_a}, {"why", why}}, {{"path", left_b}, {"why", why}}}));
+    CHECK(text_of(a / "a.sls") == "a");
+    CHECK(text_of(b / "b.jl") == "b");
+    CHECK(trash::Folder(dir, to, "Ada").list().size() == 1);
+  }
+
+  SECTION("never through a link, nor what is no entry") {
+    const fs::path a = gone(".simplicial", "a.sls", "a"), out = base / "elsewhere";
+    put(out / "trash" / "2026-09-01T10-00-00-000Z-0a1b2c" / "mine.md", "mine");
+    fs::create_directory_symlink(out, dir / ".julix");                                     // an app's folder that is a link
+    fs::create_directory_symlink(out / "trash", dir / ".simplicial" / "trash" / "linked");  // an entry that is one
+    put(dir / ".simplicial" / "trash" / "notes.txt", "a file");
+    fs::create_directories(dir / ".paperboat");
+    fs::create_directory_symlink(out, to);  // and the hub's trash
+    const auto r = make();
+    REQUIRE(r.ok());
+    CHECK(r.stderr_text.ends_with(warned + ".simplicial/trash (.paperboat/trash isn't a folder of the hub's own)\n"));
+    CHECK(text_of(a / "a.sls") == "a");
+    fs::remove(to);
+    fs::remove(dir / ".paperboat" / "hub.toml");
+    REQUIRE(make().stderr_text.empty());
+    CHECK(trash::Folder(dir, to, "Ada").list().size() == 1);
+    CHECK(fs::is_symlink(dir / ".simplicial" / "trash" / "linked"));
+    CHECK(text_of(dir / ".simplicial" / "trash" / "notes.txt") == "a file");
+    CHECK(text_of(out / "trash" / "2026-09-01T10-00-00-000Z-0a1b2c" / "mine.md") == "mine");
+  }
+  fs::remove_all(base, ec);
 }
 
 TEST_CASE("hub history and restore: versions read, and a file or the hub put back, as Malachite's History does", "[cli][hub-cli][hub-safe]") {
@@ -8316,6 +8468,45 @@ TEST_CASE("hub restore: a sealed note stays as it is; only the text that was sea
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["stays"].empty());
   for (const auto& n : notes) CHECK(slurp(h.dir / n) == sealed_as(n));
+}
+
+// A hub whose folder is gone was listed under its folder's name, and `hub move "Pendulum course" <folder>` found no hub
+TEST_CASE("a hub whose folder is gone keeps its own name, and is found by it or by its folder's", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("named");
+  const auto listed = [] { return json::parse(cli({"hub", "list", "--json"}).stdout_text); };
+  // the name it has now is the one kept, whoever gave it: here its own settings, as another computer writes them
+  const fs::path toml = h.dir / ".paperboat" / "hub.toml";
+  std::string text = slurp(toml);
+  text.replace(text.find("Furuta Lab"), 10, "Pendulum course");
+  std::ofstream(toml) << text;
+  REQUIRE(listed()[0]["name"] == "Pendulum course");
+  CHECK(slurp(kHome / "hubs.toml").find("Pendulum course") == std::string::npos);  // the list the apps write too is as it was
+
+  const fs::path away = h.base / "elsewhere";
+  fs::rename(h.dir, away);
+  const json gone = listed();
+  REQUIRE(gone.size() == 1);
+  CHECK(gone[0]["name"] == "Pendulum course");
+  CHECK(gone[0]["missing"] == true);
+  for (const char* word : {"Pendulum course", "lab"}) {
+    const auto r = cli({"hub", "show", word});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("can't find Pendulum course's folder"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat hub move 'Pendulum course' <folder>"));
+  }
+  const auto moved = cli({"hub", "move", "Pendulum course", away.string()});
+  INFO(moved.stderr_text);
+  REQUIRE(moved.ok());
+  CHECK(cli({"hub", "show", "Pendulum course"}).ok());
+
+  // renamed here, then gone before anything read it again
+  REQUIRE(cli({"hub", "rename", "Pendulum course", "Furuta Lab"}).ok());
+  fs::rename(away, h.dir);
+  CHECK(listed()[0]["name"] == "Furuta Lab");
+  REQUIRE(cli({"hub", "remove", "Furuta Lab"}).ok());
+  CHECK(listed().empty());
+  CHECK(slurp(kHome / "hub-names.json").find("Furuta Lab") == std::string::npos);
 }
 
 TEST_CASE("hub history and restore: a path is a name, never a pattern", "[cli][hub-cli][hub-safe]") {
@@ -10125,7 +10316,7 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
   CHECK(was["notHub"] == true);
   CHECK(was["missing"] == true);
   CHECK_FALSE(was.contains("notes"));
-  CHECK(was["name"] == "lab");  // its settings can't be read: the folder's name
+  CHECK(was["name"] == "Old Lab");  // its settings can't be read: the name it had when they could
   // the folder is gone: missing, and not said to be anything else
   CHECK(away["missing"] == true);
   CHECK_FALSE(away.contains("notHub"));
@@ -11085,6 +11276,49 @@ TEST_CASE("a package's add-on plugin is fetched, checked by its sha256 and passe
   CHECK(slurp(kHome / "demo-plugins") == "plugin= \n");
   REQUIRE(cli({"package", "remove", "plainpkg"}).ok());
   remove_app("demo");
+}
+
+// The toolkit is put back from the kept copy of its repository, which lost the address of its ready plugin: the app was
+// asked to build it, and said CMake is missing
+TEST_CASE("package doctor --fix puts an add-on with a ready plugin back with its plugin", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  (void)handler_app("demo-kit");
+  const fs::path plugins = kHome / "demo-plugins", list = kHome / "demo-list.json";
+  {
+    const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
+    const std::string script = slurp(bin);
+    std::ofstream(bin) << "#!/bin/sh\n[ \"$2\" = install ] && echo \"plugin=$PAPERBOAT_ADDON_PLUGIN\" >> '" << plugins.string() << "'\n"
+                       << script.substr(script.find('\n') + 1);
+  }
+  std::ofstream(list) << R"([{"name":"kit-a"}])";
+  const std::string bytes = "the kit's module", sha = paperboat::update::sha256_hex(bytes), commit(40, 'a');
+  const fs::path cached = kHome / "cache" / "plugins" / sha / "kit-a.plugin.wasm";
+  fs::create_directories(cached.parent_path());
+  std::ofstream(cached) << bytes;
+  // the repository as an install at this commit kept it: nothing is fetched
+  const fs::path kept = kHome / "packages" / "src" / "plugged" / ("1.0.0-addons") / ("demo-kit-kit-a-" + commit);
+  fs::create_directories(kept);
+  std::ofstream(kept / "kit.toml") << "name = \"kit-a\"\n";
+  const fs::path dir = package_folder("plugged",
+                                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { git = \"https://example.invalid/kit-a.git\", "
+                                      "tag = \"v1.0.0\", commit = \"" +
+                                          commit +
+                                          "\" }\nplugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", "
+                                          "sha256 = \"" +
+                                          sha + "\" }\n");
+  const auto installed = cli({"package", "install", "--from", dir.string()});
+  INFO(installed.stderr_text);
+  REQUIRE(installed.ok());
+  REQUIRE(slurp(plugins) == "plugin=" + cached.string() + "\n");
+
+  std::ofstream(list) << "[]";  // uninstalled in the app
+  fs::remove(plugins);
+  const auto r = cli({"package", "doctor", "--fix", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back demo-kit kit-a of package plugged"));
+  CHECK(slurp(plugins) == "plugin=" + cached.string() + "\n");
+  remove_app("demo");
+  fs::remove_all(kHome);
 }
 
 // ── indexes (pb#256): where packages are found by name ──
