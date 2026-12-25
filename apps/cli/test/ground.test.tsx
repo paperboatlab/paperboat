@@ -104,7 +104,17 @@ function start(reply: string, env: Record<string, string> = {}, late = 0, typed 
   const main = fileURLToPath(new URL('../src/main.tsx', import.meta.url));
   const r = spawnSync('python3', ['-c', PTY, reply, String(late), typed, process.execPath, '--import', 'tsx', main], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
-    env: {...process.env, COLORFGBG: '', ...env, FORCE_COLOR: '3', PAPERBOAT_BIN: '/nonexistent/paperboat', TERM: 'xterm-256color'},
+    // CI off: where it is set, ink writes no input line, and this is a person's terminal
+    env: {
+      ...process.env,
+      COLORFGBG: '',
+      ...env,
+      CI: 'false',
+      CONTINUOUS_INTEGRATION: 'false',
+      FORCE_COLOR: '3',
+      PAPERBOAT_BIN: '/nonexistent/paperboat',
+      TERM: 'xterm-256color',
+    },
     encoding: 'utf8',
     timeout: 90_000,
   });
