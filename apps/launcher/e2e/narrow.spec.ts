@@ -11,6 +11,7 @@ import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
+import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -127,6 +128,7 @@ const serve = async () => {
         token: 'z'.repeat(64),
         ports: {malachite: 1, simplicial: 2}, // no app of its is opened here
         readCode: () => (locked ? null : code),
+        people: PeopleStore.open(join(home, 'gateway'), 'srv1'),
         launcher: {
           root,
           scrubRoots: [root, home],

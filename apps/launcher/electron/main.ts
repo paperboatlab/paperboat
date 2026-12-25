@@ -67,9 +67,9 @@ function transportForActiveHub(argv: readonly string[]) {
   const checked = validateOpenHubFolder(active.hub.path);
   if (!checked.ok) {
     // The hub in use isn't where the Launcher has it (moved or deleted by hand): the commands that find, move or remove a hub need none,
-    // and the others don't depend on it, but a package command is the hub's or the user's by this scope. It is never run as the user's
-    // for the page that says it is the hub's: it fails, and says why.
-    if (argv[0] === 'package')
+    // and the others don't depend on it, but a package command, or one that adds or removes an add-on, is the hub's or the user's by
+    // this scope. It is never run as the user's for the page that says it is the hub's: it fails, and says why.
+    if (argv[0] === 'package' || (argv[0] === 'addon' && (argv[1] === 'add' || argv[1] === 'remove')))
       throw new Error(
         `${active.hub.name} can't be found (${checked.message}): point it at where it is now, or stop using it, in the Hub Manager`,
       );

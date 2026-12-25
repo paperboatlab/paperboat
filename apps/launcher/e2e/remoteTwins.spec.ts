@@ -9,6 +9,7 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
+import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -61,6 +62,7 @@ async function share(name: string) {
         token: 'z'.repeat(64),
         ports,
         readCode: () => code,
+        people: PeopleStore.open(join(home, name + ' kept'), 'lab'),
         launcher: {root, scrubRoots: [root, home], runCli},
       },
     ],

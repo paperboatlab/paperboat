@@ -8,6 +8,7 @@ import type {AddressInfo} from 'node:net';
 import {once} from 'node:events';
 import {dirname, join} from 'node:path';
 import {gateway} from '../src/gateway.ts';
+import {PeopleStore} from '../src/people.ts';
 import {guestAnswers, ListUnread} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
 
@@ -73,6 +74,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
         token: 'z'.repeat(64),
         ports: {malachite: await backend(), simplicial: await backend()},
         readCode: () => code,
+        people: PeopleStore.open(join(root, 'home'), 'h1'),
         launcher: {
           root,
           scrubRoots: [root, '/home/secret'],

@@ -91,6 +91,9 @@ ENV PATH=/opt/cmake/bin:$PATH \
     WASI_SDK_PREFIX=/opt/wasi-sdk \
     PAPERBOAT_SDK=/opt/paperboat/engine \
     PAPERBOAT_BUILD_IMAGE=paperboat-runtime-wasm-build:${VERSION}-r${REVISION}
+# paperboat/sdk.hpp precompiled for a station's module build: made here, in the published stage, so that the headers and
+# the compiler it records are the ones a lease compiles with
+RUN sh /opt/paperboat/engine/lib/cmake/Paperboat/station_module/make_pch.sh /opt/paperboat/engine
 LABEL org.opencontainers.image.title="paperboat-runtime-wasm-build" \
       org.opencontainers.image.version="${VERSION}-r${REVISION}" \
       org.opencontainers.image.source="${SOURCE}" \
