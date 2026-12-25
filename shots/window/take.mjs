@@ -41,11 +41,11 @@ for (const scheme of ['light', 'dark']) {
     execFileSync('magick', [file, `${file}.over.png`, '-composite', file]);
     execFileSync('rm', [`${file}.over.png`]);
   } else {
-    // cut to the app's name, the menu and the files
+    // cut to the app's name, the menu and the files, from the window's left edge
     const parts = [app.getByText('Julix', {exact: true}).first(), app.getByText('plot.jl').first(), app.getByRole('menu')];
     const boxes = await Promise.all(parts.map(p => p.boundingBox()));
     const pad = 36;
-    const x = Math.max(0, Math.min(...boxes.map(b => b.x)) - pad);
+    const x = 0;
     const y = Math.max(0, Math.min(...boxes.map(b => b.y)) - pad);
     const width = Math.max(...boxes.map(b => b.x + b.width)) + pad - x;
     const height = Math.max(...boxes.map(b => b.y + b.height)) + pad - y;
