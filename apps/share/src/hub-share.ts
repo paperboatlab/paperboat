@@ -54,6 +54,8 @@ export class HubShare {
   private door: Door | undefined;
   private shareHome: string | undefined;
   private closing: Promise<void> | undefined;
+  // what is done if the process ends before `close` has
+  private readonly atExit: (() => void)[] = [];
 
   constructor(root: string, how: How) {
     this.root = realpathSync(root);
@@ -72,7 +74,7 @@ export class HubShare {
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
     try {
       this.door = await openDoor({runtimeDir: runtimeDir(), hub: hub.id, root});
-      process.once('exit', this.door.close);
+      this.onExit(this.door.close);
     } catch (error) {
       if (error instanceof SharedAlready) throw Error('This hub is shared already. Stop that share first.');
       console.error("Your own windows don't join the live editing:", (error as Error).message);
@@ -80,7 +82,7 @@ export class HubShare {
     const packages = await provision(how.stations, root, hub.id);
     const shareHome = (this.shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!));
     // on the way out, however the share ends; what can't be removed now goes at a later share's start
-    process.once('exit', () => this.removeShareHome());
+    this.onExit(() => this.removeShareHome());
     const paperboatBin = process.env.PAPERBOAT_BIN;
     if (paperboatBin) {
       const engine = join(simp, 'bin/simplicial-engine');
@@ -193,6 +195,11 @@ export class HubShare {
     };
   }
 
+  private onExit(run: () => void) {
+    process.once('exit', run);
+    this.atExit.push(run);
+  }
+
   private removeShareHome() {
     if (!this.shareHome) return;
     try {
@@ -226,6 +233,8 @@ export class HubShare {
       late.abort();
       this.door?.close();
       this.removeShareHome();
+      // a share that was closed leaves the process nothing to hold on to
+      for (const run of this.atExit.splice(0)) process.off('exit', run);
     })();
     return this.closing;
   }

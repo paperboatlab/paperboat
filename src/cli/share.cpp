@@ -16,11 +16,13 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <thread>
 #include <vector>
 
 #include <pwd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -38,8 +40,19 @@ std::string variable(const char* name) {
   return value ? value : "";
 }
 
+// A shell without XDG_RUNTIME_DIR (cron, su, some remote logins): the user's folder under /run/user, where it is there and
+// theirs. The service the computer starts has it, and both sides have to look in the same place.
+void find_runtime_dir() {
+  if (!variable("XDG_RUNTIME_DIR").empty()) return;
+  const std::string users = variable("PAPERBOAT_USER_RUNTIME_DIRS");  // the tests' stand-in for /run/user
+  const fs::path dir = fs::path(users.empty() ? "/run/user" : users) / std::to_string(::getuid());
+  struct stat found{};
+  if (::lstat(dir.c_str(), &found) == 0 && S_ISDIR(found.st_mode) && found.st_uid == ::getuid()) ::setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
+}
+
 // What the service and what it starts need to know of this Paperboat.
 void set_environment() {
+  find_runtime_dir();
   ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
   ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
   ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
@@ -122,10 +135,44 @@ void write_drop_in() {
   hub::write_file(file, text);
 }
 
-/** The computer starts this user's services without a sign-in from now on. False: it may not be asked without root. */
-bool linger() {
+/** `loginctl <verb> <this user>`, which never asks for a password. */
+ProcessResult loginctl(const std::string& verb, const std::vector<std::string>& more = {}) {
   const passwd* me = ::getpwuid(::getuid());
-  return me && ProcessRunner::run_sync({"loginctl", "--no-ask-password", "enable-linger", me->pw_name}, {}, {}, 30s).ok();
+  std::vector<std::string> args = {"loginctl", "--no-ask-password", verb, me ? me->pw_name : std::to_string(::getuid())};
+  args.insert(args.end(), more.begin(), more.end());
+  return ProcessRunner::run_sync(args, {}, {}, 30s);
+}
+
+/** Lingering is known to be off: false when it is on, or loginctl doesn't say. */
+bool lingering_off() {
+  const auto r = loginctl("show-user", {"--property=Linger"});
+  return r.ok() && r.stdout_text.starts_with("Linger=no");
+}
+
+/** The computer starts this user's services without a sign-in from now on. False: it may not be asked without root. */
+bool linger() { return loginctl("enable-linger").ok(); }
+
+// ── the list (shared.ts) ──
+
+fs::path list_file() { return paths::home() / "shared" / "hubs.json"; }
+
+/** The list as its file has it, empty when there is none; nothing when it can't be read as one. */
+std::optional<json> read_list() {
+  std::error_code ec;
+  if (!fs::exists(list_file(), ec) && !ec) return json{{"version", 1}, {"hubs", json::array()}};
+  std::ifstream in(list_file());
+  json list = in ? json::parse(in, nullptr, false) : json();
+  if (!list.is_object() || !list.contains("hubs") || !list["hubs"].is_array()) return std::nullopt;
+  return list;
+}
+
+std::string folder_in(const json& row) { return row.is_object() && row.contains("folder") && row["folder"].is_string() ? row["folder"].get<std::string>() : ""; }
+
+/** A service of this computer would have no hub to serve: by what the one that runs says, else by the list. */
+bool serves_nothing() {
+  if (const auto said = status()) return (*said)["hubs"].empty();
+  const auto list = read_list();
+  return list && (*list)["hubs"].empty();
 }
 
 // ── a service of this terminal ──
@@ -139,7 +186,8 @@ class Here {
     const pid_t child = ::fork();
     if (child < 0) throw said::error("paperboat.msg.share-not-started", {{"why", "it couldn't be run"}});
     if (child == 0) {
-      ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
+      // --terminal: it serves what this command asks of it and leaves the list of hubs alone
+      ::execlp("node", "node", script.c_str(), "--serve", "--terminal", static_cast<char*>(nullptr));
       std::cerr << "paperboat: sharing needs Node 22.18 or later\n";
       ::_exit(127);
     }
@@ -197,24 +245,39 @@ int share(const fs::path& script, const Asked& asked) {
   std::error_code ec;
   if (!fs::is_directory(asked.folder, ec)) throw said::error("paperboat.msg.not-a-folder", {{"path", asked.folder.string()}});
   const fs::path folder = fs::canonical(asked.folder);
+  // before anything is switched on for it
+  if (!hub::hub_text(folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", folder.string()}});
   set_environment();
 
   auto said = status();
   const Systemd systemd = systemd_here();
-  // a service of another terminal is left as it is: the unit beside it could not start
-  const bool unit = systemd == Systemd::ready && (!said || systemctl({"is-active", "--quiet", kUnit}));
+  // a service of a terminal is left as it is: the unit beside it could not start
+  const bool unit = systemd == Systemd::ready && (!said || said->value("service", "") == "systemd");
   std::optional<Here> here;
-  bool lingers = true;
+  bool lingers = true, switched_linger = false;
+  // nothing comes of this share: what it switched on goes again, unless the service has other hubs
+  const auto give_up = [&] {
+    if (!unit || !serves_nothing()) return;
+    systemctl({"disable", "--now", kUnit});
+    if (switched_linger) loginctl("disable-linger");
+  };
   if (unit) {
     write_drop_in();
     systemctl({"daemon-reload"});
     if (!systemctl({"enable", kUnit})) throw said::error("paperboat.msg.share-not-started", {{"why", "systemctl --user enable failed"}});
     // started, or started again where an upgrade left the one before running
     if (!said || said->value("paperboat", "") != PAPERBOAT_VERSION) {
-      if (!systemctl({"restart", kUnit})) throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
+      if (!systemctl({"restart", kUnit})) {
+        give_up();
+        throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
+      }
       said = await_service([] { return systemctl({"is-failed", "--quiet", kUnit}).has_value() == false; });
     }
-    lingers = linger();
+    if (said) {
+      const bool was_off = lingering_off();
+      lingers = linger();
+      switched_linger = was_off && lingers;
+    }
   } else if (!said) {
     here.emplace(script);
     said = await_service([&] { return here->running(); });
@@ -225,22 +288,27 @@ int share(const fs::path& script, const Asked& asked) {
       return g_interrupted ? 130 : code ? code
                                         : 1;  // it said why
     }
+    give_up();
     throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
   }
 
-  const auto reply = over_socket().Post("/hubs", json{{"folder", folder.string()}, {"open", asked.open}}.dump(), "application/json");
+  json request = {{"folder", folder.string()}, {"open", asked.open}};
+  // where the apps that are started for it look for programs: a service that runs keeps its own otherwise
+  if (const std::string path = variable("PATH"); !path.empty()) request["path"] = path;
+  const auto reply = over_socket().Post("/hubs", request.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
   if (!reply || reply->status != 200) {
     if (here && g_interrupted) return here->wait(), 130;
     if (here) here->end();
+    give_up();
     refused(reply);
   }
   const json made = json::parse(reply->body);
   const std::string name = made.at("name"), url = made.at("address").get<std::string>() + "/h/" + made.at("id").get<std::string>() + "/";
-  const char* kept = here ? "terminal" : "systemd";
+  const bool computers = said->value("service", "") == "systemd";  // the service says itself how it runs
   if (asked.json) {
-    std::cout << json{{"id", made["id"]}, {"name", name}, {"url", url}, {"service", unit ? "systemd" : kept}, {"codeFile", made.value("codeFile", "")}}.dump(2) << std::endl;
+    std::cout << json{{"id", made["id"]}, {"name", name}, {"url", url}, {"service", computers ? "systemd" : "terminal"}, {"codeFile", made.value("codeFile", "")}}.dump(2) << std::endl;
   } else {
-    if (unit) std::cout << "✓ " << name << " is running, and starts again with this computer.\n";
+    if (computers) std::cout << "✓ " << name << " is running, and starts again with this computer.\n";
     else if (here)
       std::cout << "✓ " << name << " is running while this terminal stays open (Ctrl C ends it): "
                 << (systemd == Systemd::none ? "this computer has no systemd for your user." : "Paperboat's service isn't installed here.") << "\n";
@@ -256,45 +324,58 @@ int share(const fs::path& script, const Asked& asked) {
 
 int stop(const std::string& folder, bool json_out) {
   const std::optional<fs::path> wanted = folder.empty() ? std::nullopt : std::optional(fs::weakly_canonical(fs::absolute(folder)));
+  set_environment();
   const Systemd systemd = systemd_here();
+  const auto said = status();
+  // a unit that is on and says nothing: its list isn't changed behind it
+  if (!said && systemd == Systemd::ready && systemctl({"is-active", "--quiet", kUnit}))
+    throw said::error("paperboat.msg.share-no-answer", {{"socket", (paths::runtime_dir() / "share.sock").string()}});
   std::vector<std::string> names;
+  std::set<std::string> served;  // the folders a service stops
   std::size_t left = 0;
-  const auto picked = [&](const json& row) { return !wanted || fs::path(row.value("folder", "")) == *wanted; };
-  if (const auto said = status()) {
+  const auto picked = [&](const std::string& at) { return !wanted || fs::path(at) == *wanted; };
+  if (said) {
     std::vector<std::string> ids;
     for (const auto& row : (*said)["hubs"]) {
-      if (!picked(row)) {
+      if (!picked(folder_in(row))) {
         ++left;
         continue;
       }
       ids.push_back(row.at("id"));
       names.push_back(row.value("name", ""));
+      served.insert(folder_in(row));
     }
-    if (wanted && ids.empty()) throw said::error("paperboat.msg.share-not-shared", {{"folder", wanted->string()}});
     if (!wanted) ids = {""};  // every hub at once
     for (const auto& id : ids) {
       const auto reply = over_socket().Delete(id.empty() ? "/hubs" : "/hubs/" + id);
       if (!reply || reply->status != 204) refused(reply);
     }
-  } else {
-    // no service runs: the list is this command's to change
-    const fs::path file = paths::home() / "shared" / "hubs.json";
-    std::ifstream in(file);
-    json list = in ? json::parse(in, nullptr, false) : json{{"version", 1}, {"hubs", json::array()}};
-    if (!list.is_object() || !list.contains("hubs") || !list["hubs"].is_array())
-      throw said::error("paperboat.msg.share-list-unreadable", {{"file", file.string()}});
-    json kept = json::array();
-    for (const auto& row : list["hubs"]) {
-      if (picked(row)) names.push_back(fs::path(row.value("folder", "")).filename().string());
-      else kept.push_back(row);
-    }
-    left = kept.size();
-    if (wanted && names.empty()) throw said::error("paperboat.msg.share-not-shared", {{"folder", wanted->string()}});
-    if (!names.empty()) {
-      list["hubs"] = std::move(kept);
-      hub::write_file(file, list.dump(2) + "\n", {.mode = 0600, .before_rename = {}});
+  }
+  // The computer's service writes its list itself. What a terminal serves isn't in the list, so where none or a terminal's
+  // runs, the hubs are taken out of it here.
+  if (!said || said->value("service", "") != "systemd") {
+    auto list = read_list();
+    if (!list && !said) throw said::error("paperboat.msg.share-list-unreadable", {{"file", list_file().string()}});
+    if (list) {
+      json kept = json::array();
+      bool changed = false;
+      for (const auto& row : (*list)["hubs"]) {
+        const std::string at = folder_in(row);
+        if (at.empty() || !picked(at)) {
+          kept.push_back(row);
+          continue;
+        }
+        changed = true;
+        if (!served.contains(at)) names.push_back(fs::path(at).filename().string());
+      }
+      left = std::max(left, kept.size());
+      if (changed) {
+        (*list)["hubs"] = std::move(kept);
+        hub::write_file(list_file(), list->dump(2) + "\n", {.mode = 0600, .before_rename = {}});
+      }
     }
   }
+  if (wanted && names.empty()) throw said::error("paperboat.msg.share-not-shared", {{"folder", wanted->string()}});
   // nothing to serve: the computer no longer starts it
   if (!left && systemd == Systemd::ready) systemctl({"disable", "--now", kUnit});
   if (json_out) std::cout << json{{"stopped", names}}.dump(2) << std::endl;

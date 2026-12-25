@@ -3,6 +3,7 @@
 Description=Paperboat: the hubs this computer shares
 
 [Service]
+Environment=PAPERBOAT_SHARE_UNIT=1
 ExecStart=@CMAKE_INSTALL_PREFIX@/@CMAKE_INSTALL_BINDIR@/paperboat share --serve
 Restart=on-failure
 # five quick failures would end the restarts for good; this never gets there
