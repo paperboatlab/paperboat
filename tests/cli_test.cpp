@@ -13530,6 +13530,172 @@ struct HalfWay {
 };
 }  // namespace
 
+// A flow made into a package said nothing of the toolkit it needs, so it installed without it
+// and couldn't run. What the files need goes in the manifest, and an install from the file brings it.
+TEST_CASE("a package says what it needs, and an install from its file brings that from the indexes, all of it or nothing", "[cli][index][package-install][package-needs]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path data = kHome / "needs-data", index = index_folder("needs"), mine = kHome / "needs-work", out = kHome / "needs-out";
+  fs::remove_all(out);
+  fs::create_directories(data);
+  fs::create_directories(mine);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"needs\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-base", "0.2.0", url_addon("demo-kit", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
+  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  package_index_entry(index, "demo-suite", "1.1.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  std::ofstream(mine / "tank.kit") << "one\n";
+  const auto env = web();
+  const auto make = [&](const std::string& name, const std::string& needs, std::vector<std::string> more = {}) {
+    std::vector<std::string> args{"package", "make", name, (mine / "tank.kit").string(), "--to", out.string(), "--needs", needs};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args, data, env);
+  };
+  const auto needed = [&](const std::string& name) {
+    const toml::table t = toml::parse_file((out / name / "paperboat-package.toml").string());
+    std::map<std::string, std::string> got;
+    if (const auto* d = t["dependencies"].as_table())
+      for (const auto& [k, v] : *d) got[std::string(k.str())] = v.value_or(std::string());
+    return got;
+  };
+  using Needs = std::map<std::string, std::string>;
+
+  // by name: the index's newest, or the range given
+  auto r = make("tank", "demo-suite, demo-base@>=0.2.0 <0.9.0");
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(needed("tank") == Needs{{"demo-suite", "^1.1.0"}, {"demo-base", ">=0.2.0 <0.9.0"}});
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package demo-suite ^1.1.0"));
+  // as an app reads it from the file: the package that brings each. An index's range is the add-on's where both have one version
+  r = make("tank2", R"([{"kind":"demo-kit","name":"kit-a","range":"^1.0.0"},{"kind":"demo-kit","name":"lonely"}])", {"--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  json said = json::parse(r.stdout_text);
+  CHECK(said["dependencies"] == json::object({{"demo-suite", "^1.0.0"}}));
+  CHECK(needed("tank2") == Needs{{"demo-suite", "^1.0.0"}});
+  // what no package has: made all the same, and said, in the manifest too
+  const std::string alone = "tank2 needs demo-kit lonely, which is in no package: who installs tank2 has to add it";
+  REQUIRE(said["unpackaged"].size() == 1);
+  CHECK(said["unpackaged"][0]["name"] == "lonely");
+  CHECK(said["unpackaged"][0]["why"] == alone);
+  CHECK_THAT(slurp(out / "tank2" / "paperboat-package.toml"), ContainsSubstring("\n# " + alone + "\n"));
+  // a dry run says the same and writes nothing
+  r = make("tank3", R"([{"kind":"demo-kit","name":"kit-b"}])", {"--dry-run", "--json"});
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-base", "^0.2.0"}}));
+  CHECK_FALSE(fs::exists(out / "tank3"));
+  // a file's own range that can't be read stops nothing: needed as one without a range
+  r = make("tank3", R"([{"kind":"demo-kit","name":"kit-a","range":"^1"}])", {"--dry-run", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-suite", "^1.1.0"}}));
+  // refused, with nothing made: a name nobody has, a range that isn't one, and a name that would write lines of its own
+  for (const auto& [bad, why] : std::map<std::string, std::string>{
+           {"no-such-package", "there is no package no-such-package to need"},
+           {"demo-suite@^1", "'^1' isn't a range of versions for demo-suite"},
+           {R"([{"kind":"demo-kit","name":"x\n[dependencies]\nevil = \"*\""}])", "--needs takes packages by name"},
+           {"demo suite", "--needs takes packages by name"}}) {
+    r = make("bad", bad);
+    INFO(bad << ": " << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring(why));
+    CHECK_FALSE(fs::exists(out / "bad"));
+  }
+
+  // the file to share: a dry run has the plan of what it needs under it, and the install brings it first
+  REQUIRE(cli({"package", "pack", (out / "tank").string(), "--to", out.string()}, data, env).ok());
+  const std::string file = (out / "tank-0.1.0.pbpkg").string();
+  r = cli({"package", "install", "--from", file, "--dry-run", "--json"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["dependencies"].size() == 2);
+  for (const auto& d : said["dependencies"]) CHECK(d["plan"]["package"]["version"] == (d["name"] == "demo-suite" ? "1.1.0" : "0.2.0"));
+  CHECK(packages_installed().empty());
+  r = cli({"package", "install", "--from", file}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank 0.1.0 needs demo-base 0.2.0 and demo-suite 1.1.0: from the indexes, installed first"));
+  std::map<std::string, std::string> from;
+  for (const auto& p : packages_installed()) from[p["name"].get<std::string>()] = p["source"].get<std::string>();
+  REQUIRE(from.size() == 3);
+  CHECK(from["tank"] == file);
+  CHECK_THAT(from["demo-suite"], ContainsSubstring("index:needs"));
+  CHECK_THAT(from["demo-base"], ContainsSubstring("index:needs"));
+  // made here now: the package you have it from, at its version
+  r = make("tank4", "demo-suite");
+  REQUIRE(r.ok());
+  CHECK(needed("tank4") == Needs{{"demo-suite", "^1.1.0"}});
+  for (const char* name : {"tank", "demo-suite", "demo-base"}) REQUIRE(cli({"package", "remove", name}).ok());
+
+  // its own part fails: what came for it goes again
+  fs::remove_all(kHome / "packages" / "src");  // the copies of packages that are gone
+  const auto before = all_installed();
+  const fs::path breaks = package_folder("needs-breaks", "[dependencies]\ndemo-suite = \"^1.0.0\"\n[[addon]]\nkind = \"demo-kit\"\nname = \"breaks\"\nsource = { path = \"kits/kit-a\" }\n");
+  r = cli({"package", "install", "--from", breaks.string()}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("installed for it, removed again"));
+  CHECK(packages_installed().empty());
+  CHECK(fs::exists(breaks / "paperboat-package.toml"));  // your folder stays yours
+  // ended once what it needs is in: the next command that changes packages takes all of it back
+  auto dies = env;
+  dies.emplace_back("PAPERBOAT_TEST_DIE_AFTER", "install-each:2");
+  CHECK(cli({"package", "install", "--from", file}, data, dies).exit_code == 137);
+  CHECK(cli({"package", "remove", "no-such-package"}, data, env).exit_code == 2);
+  CHECK(packages_installed().empty());
+  CHECK(all_installed() == before);
+
+  // nobody has it: refused with its name, before anything changes; the dry run says the same
+  const fs::path lost = package_folder("needs-lost", "[dependencies]\nabsent = \"^1.0.0\"\ndemo-suite = \"^1.0.0\"\n");
+  r = cli({"package", "install", "--from", lost.string()}, data, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("needs-lost needs package absent ^1.0.0, which isn't installed and can't be fetched"));
+  r = cli({"package", "install", "--from", lost.string(), "--dry-run", "--json"}, data, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring("needs package absent ^1.0.0"));
+  CHECK(all_installed() == before);
+  // no connection, and no copy of the index yet: that is why, with the name of what is missing
+  const fs::path away = kHome / "needs-away";
+  fs::create_directories(away);
+  std::ofstream(away / "indexes.toml") << "[[index]]\nname = \"far\"\nsource = \"file://" << (kHome / "no-such-index.git").generic_string() << "\"\n";
+  r = cli({"package", "install", "--from", file}, away, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank needs package demo-base >=0.2.0 <0.9.0, which isn't installed and can't be fetched: index far can't be read now"));
+  CHECK(all_installed() == before);
+  // a hub's own package: opening the hub fetches nothing, and the refusal names the command
+  const fs::path hub = a_hub("hub-needs"), inside = hub / "packages" / "tank2";
+  fs::create_directories(inside.parent_path());
+  fs::copy(out / "tank2", inside, fs::copy_options::recursive);
+  r = cli({"package", "install", "--from", inside.string(), "--hub", hub.string()}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tank2 needs package demo-suite ^1.0.0 · paperboat package install demo-suite"));
+  CHECK(all_installed() == before);
+
+  // an index that rewrote an entry since it was installed here is never taken silently, as for an install by name
+  REQUIRE(cli({"package", "install", "demo-suite"}, data, env).ok());
+  for (const char* name : {"demo-suite", "demo-base"}) REQUIRE(cli({"package", "remove", name}).ok());
+  const auto now = all_installed();
+  std::ofstream(index / "packages" / "demo-suite" / "1.1.0.toml", std::ios::app) << "# not as it was\n";
+  r = cli({"package", "install", "--from", file}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index needs rewrote demo-suite 1.1.0 since it was installed here"));
+  r = cli({"package", "install", "--from", file, "--dry-run", "--json"}, data, env);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(json::parse(r.stdout_text)["problems"][0].get<std::string>(), ContainsSubstring("rewrote demo-suite 1.1.0"));
+  CHECK(packages_installed().empty());
+  CHECK(all_installed() == now);
+  r = cli({"package", "install", "--from", file, "--accept-rewrite"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(packages_installed().size() == 3);
+  for (const char* name : {"tank", "demo-suite", "demo-base"}) CHECK(cli({"package", "remove", name}).ok());
+  remove_app("demo");
+}
+
 // The doc bot on 0.16: an install that was ended half way left what had gone in so far, some of it in no record
 TEST_CASE("an install killed at any step: a command that only reads says so, the next that changes packages takes it all back", "[cli][index][install-cut-short]") {
   const HalfWay h(true);
@@ -13830,6 +13996,29 @@ TEST_CASE("paperboat list --guest: what somebody who works in a shared hub may b
   // the hub reached through a link, as a Mac's folder for temporary files is
   fs::create_directory_symlink(hub, kHome / "linked");
   CHECK(told((kHome / "linked").string()) == rows);
+
+  // what a guest makes there needs is named by the same rule: what only the host has is in no package
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  put(hub / "tank.kit", "one\n");
+  const auto needs = [&](const std::string& name, const std::string& list, const std::optional<fs::path>& guest) {
+    std::vector<std::string> args{"package", "make", name, (hub / "tank.kit").string(), "--hub", hub.string(), "--needs", list, "--dry-run", "--json"};
+    if (guest) args.insert(args.end(), {"--guest", guest->string()});
+    const auto r = cli(args, data);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const std::string three = R"([{"kind":"toolkit","name":"arm"},{"kind":"toolkit","name":"blocks"},{"kind":"demo-kit","name":"kit-a"}])", rail = R"([{"kind":"example","name":"rail"}])";
+  CHECK(needs("tools", three, std::nullopt)["dependencies"] == json{{"arm", "^1.0.0"}, {"lab", "^1.0.0"}});
+  const json guests = needs("tools", three, hub);
+  CHECK(guests["dependencies"] == json{{"arm", "^1.0.0"}, {"sums", "^1.0.0"}});  // blocks: the index's, though the host has their own
+  REQUIRE(guests["unpackaged"].size() == 1);
+  CHECK(guests["unpackaged"][0]["name"] == "kit-a");
+  CHECK(guests.dump().find("\"lab\"") == std::string::npos);
+  CHECK(needs("tools", rail, hub)["dependencies"] == json{{"rig", "^1.0.0"}});  // the hub's own
+  CHECK(needs("tools", rail, other)["dependencies"] == json{{"rope", "^1.0.0"}});
+  CHECK(needs("lab", rail, std::nullopt)["installed"].is_object());
+  CHECK(needs("lab", rail, hub)["installed"].is_null());
 
   const auto gone = cli({"list", "--guest", (kHome / "gone").string(), "--json"}, data);
   CHECK(gone.exit_code == 2);

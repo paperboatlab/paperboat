@@ -293,7 +293,7 @@ group = "Packages"
 [[command]]
 id = "package.make"
 name = "package make"
-args = "<name> <file>… [--to <folder> | --hub <hub folder>] [--license <spdx>] [--dry-run]"
+args = "<name> <file>… [--needs <package>[@<range>],… | <json>] [--to <folder> | --hub <hub folder>] [--guest <hub folder>] [--license <spdx>] [--dry-run]"
 desc = "Make a package from your own files: each to the kind that takes it"
 group = "Packages"
 
