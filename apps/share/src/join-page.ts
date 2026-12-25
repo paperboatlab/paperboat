@@ -39,14 +39,17 @@ const show = said => {
   } else if (said.state === 'full') more.textContent = 'This hub is full.';
   else say('Paperboat', 'This link no longer works.', 'Ask for a new one.');
 };
-const failed = status => {
-  more.textContent = status === 429 ? 'Too many tries. Wait a moment, then try again.' : 'That did not work. Try again.';
+const failed = (status, said) => {
+  more.textContent =
+    status === 429 ? 'Too many tries. Wait a moment, then try again.'
+    : said.error === 'unwritten' ? "This hub can't keep your sign-in right now. Tell the person who shares it."
+    : 'That did not work. Try again.';
 };
 async function look() {
   again.hidden = true;
   more.textContent = '';
   const {status, said} = await ask('/join/look', {code}).catch(() => ({status: 0, said: {}}));
-  if (status !== 200) return failed(status), (again.hidden = false);
+  if (status !== 200) return failed(status, said), (again.hidden = false);
   if (said.here) return location.replace(said.url);
   show(said);
 }
@@ -55,9 +58,9 @@ form.onsubmit = async event => {
   event.preventDefault();
   const {status, said} = await ask('/join', {code, name: el('name').value}).catch(() => ({status: 0, said: {}}));
   if (status === 200) location.assign(said.url);
-  else if (status === 400) more.textContent = 'Enter your name.';
+  else if (said.error === 'name') more.textContent = 'Enter your name.';
   else if (status === 409) show(said);
-  else failed(status);
+  else failed(status, said);
 };
 if (code) look();
 else show({state: 'off'});

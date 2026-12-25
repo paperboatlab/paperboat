@@ -88,6 +88,8 @@ export type LinkHub = {
   cookies: (token: string) => string[];
   /** The right a person has on this share, of the one People gives them. */
   may: (may: May) => May;
+  /** A link that still lets somebody in was seen by somebody who is not in the hub. */
+  looked: (code: string) => void;
   /** Told once somebody has come in. */
   settle: () => void;
   /** Ends a session, and what it has open. */
@@ -127,7 +129,7 @@ export function linkRequests(hubs: () => Iterable<LinkHub>, wrong: WrongCodes, a
     if (look) {
       if (here) return sendJson(res, 200, {state: 'open', ...of, may, here, url});
       if (link.state === 'used') return sendJson(res, 200, {state: 'used', ...of});
-      if (link.kind === 'guest') hub.people.lookedAt(code);
+      if (link.kind === 'guest') hub.looked(code);
       return sendJson(res, 200, {state: 'open', ...of, may, here});
     }
     if (here) return sendJson(res, 200, {url});

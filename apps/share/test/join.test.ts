@@ -501,6 +501,48 @@ test('who came with a developer code that has changed is refused, also where tha
   assert.equal((await at.ask('/h/a/auth/session', {cookie: jonas})).status, 401);
 });
 
+test('a change that can’t be written down says so, and nothing of it is half done', async t => {
+  const said: string[] = [];
+  t.mock.method(console, 'error', (...all: unknown[]) => said.push(all.join(' ')));
+  const at = await shared(t);
+  const mika = await at.hostOf(at.a);
+  const {code: linked, id} = await at.invite(mika);
+  const jonas = await at.signIn('Jonas');
+  const before = (await at.people(mika)).people.map((p: any) => p.name);
+  const mend = at.unwritable();
+  const sentence = 'This hub can&#39;t keep your sign-in right now. Tell the person who shares it.';
+  // a link: looked at and joined
+  const look = await at.ask('/join/look', {json: {code: linked}});
+  assert.deepEqual([look.status, look.body.state], [200, 'open']);
+  const join = await at.ask('/join', {json: {code: linked, name: 'Ada'}});
+  assert.deepEqual([join.status, join.body, join.cookies], [500, {error: 'unwritten'}, []]);
+  // the developer code, also by somebody who is in: they stay who they were
+  const signIn = await at.ask('/h/a/auth/sign-in', {
+    body: String(new URLSearchParams({name: 'Kim', code})),
+    cookie: jonas,
+    headers: {'content-type': 'application/x-www-form-urlencoded'},
+  });
+  assert.equal(signIn.status, 500);
+  assert.ok(signIn.text.includes(sentence) || signIn.text.includes(sentence.replace('&#39;', "'")), signIn.text);
+  assert.equal(signIn.cookies.length, 0);
+  assert.equal((await at.ask('/h/a/auth/session', {cookie: jonas})).status, 200);
+  // what the host changes
+  for (const [method, path, json] of [
+    ['POST', '/h/a/auth/invitations', {many: true, may: 'edit', days: 7}],
+    ['DELETE', '/h/a/auth/invitations/' + id, undefined],
+  ] as const) {
+    const reply = await at.ask(path, {method, json, cookie: mika, headers: {'content-type': 'application/json'}});
+    assert.deepEqual([method, reply.status, reply.body], [method, 500, {error: 'unwritten'}]);
+  }
+  assert.equal(said.length, 1);
+  mend();
+  assert.deepEqual(
+    (await at.people(mika)).people.map((p: any) => p.name),
+    before,
+  );
+  await at.comeIn(linked, 'Ada');
+});
+
 test("the host's own window has the host's requests through the share's socket", async t => {
   const {a, ask, comeIn, hostOf, server} = await shared(t, {runCode: true});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));

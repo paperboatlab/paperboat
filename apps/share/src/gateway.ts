@@ -10,7 +10,7 @@ import type {Julix} from './julix.ts';
 import type {Articula} from './articula.ts';
 import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
-import {digest, IDLE, personName, type May, type Person, type PeopleStore} from './people.ts';
+import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
 import {sendTakenOutPage} from './join-page.ts';
@@ -124,6 +124,28 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     const said = proxied.has(req) ? String(req.headers['x-forwarded-for'] ?? '') : '';
     return said.split(',').at(-1)?.trim() || (req.socket.remoteAddress ?? '');
   };
+  // A change that can't be written down must not end the share; it is said once.
+  const said = new Set<string>();
+  function tell(error: unknown) {
+    const why = (error as Error).message;
+    if (!said.has(why)) console.error('paperboat share:', why);
+    said.add(why);
+  }
+  /** Writes what a request doesn't turn on: it goes on without it. */
+  function keep(write: () => unknown) {
+    try {
+      write();
+    } catch (error) {
+      tell(error);
+    }
+  }
+  /** How a request that threw ends. */
+  function failed(res: ServerResponse, error: unknown) {
+    if (!(error instanceof PeopleUnwritten)) return deny(res, 400);
+    tell(error);
+    if (res.headersSent) res.destroy();
+    else sendJson(res, 500, {error: 'unwritten'});
+  }
   const portsOf = (hub: Hub) => [
     ...Object.values(hub.ports),
     ...(hub.julix ? [hub.julix.port] : []),
@@ -176,17 +198,6 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         'X-Paperboat-Person-Role': them.role,
         'X-Paperboat-Person-May': them.may,
       };
-    }
-    // a write that fails must not end the share; it is said once
-    let said = '';
-    function keep(write: () => unknown) {
-      try {
-        write();
-      } catch (error) {
-        const why = (error as Error).message;
-        if (why !== said) console.error('paperboat share: who is in the hub could not be written:', why);
-        said = why;
-      }
     }
     // what is open to each app, to be ended when the app is stopped
     const appConnections = new Map<AppName, Set<() => void>>();
@@ -442,6 +453,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       },
       cookies,
       may: mayOf,
+      looked: code => keep(() => hub.people.lookedAt(code)),
       settle: sweep,
       end: leave,
     };
@@ -471,10 +483,16 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         from = address(req),
         wait = wrong.wait(from),
         right = !!bytes && timingSafeEqual(bytes, codeBytes(params.get('code') ?? ''));
-      let joined: ReturnType<PeopleStore['guest']> | undefined;
+      let joined: ReturnType<PeopleStore['guest']> | 'unwritten' | undefined;
       if (!wait && !right) wrong.wrong(from);
       else if (!wait && name) {
-        joined = hub.people.guest(name, hub.codeRuns ? 'run' : 'edit', via(req), codeMark(bytes!));
+        try {
+          joined = hub.people.guest(name, hub.codeRuns ? 'run' : 'edit', via(req), codeMark(bytes!));
+        } catch (error) {
+          if (!(error instanceof PeopleUnwritten)) throw error;
+          tell(error);
+          joined = 'unwritten';
+        }
         // only once the new one is in: who can't be written down keeps what they had
         if (typeof joined === 'object' && s) leave(s.hash);
         sweep();
@@ -488,15 +506,17 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           next: intents.has(next) ? next : undefined,
           displayName: name ?? '',
           nameMaxLength: 30,
-          status: wait ? 429 : joined === 'full' ? 503 : 401,
+          status: wait ? 429 : joined === 'full' ? 503 : joined === 'unwritten' ? 500 : 401,
           retryAfter: wait,
           codeError: wait
             ? 'Please wait and try again.'
             : joined === 'full'
               ? 'This hub is full.'
-              : name
-                ? 'Check your developer code.'
-                : undefined,
+              : joined === 'unwritten'
+                ? "This hub can't keep your sign-in right now. Tell the person who shares it."
+                : name
+                  ? 'Check your developer code.'
+                  : undefined,
           nameError: name ? undefined : 'Enter your name.',
         });
       res.setHeader('Set-Cookie', cookies(joined.token));
@@ -864,7 +884,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
               : passes(req)
                 ? forward(req, res, new URL(base + req.url, origin), author)
                 : deny(res, 404);
-        answered?.catch(() => deny(res, 400));
+        answered?.catch(error => failed(res, error));
       },
       upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
         if (!passes(req)) return socket.destroy();
@@ -900,10 +920,10 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     try {
       const url = route(req);
       if (url?.pathname === '/join' || url?.pathname === '/join/look')
-        return void links(req, res, url.pathname).catch(() => deny(res, 400));
+        return void links(req, res, url.pathname).catch(error => failed(res, error));
       const hub = hubAt(url);
       if (!hub) return deny(res);
-      hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : deny(res, 400)));
+      hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
     } catch {
       deny(res, 400);
     }
