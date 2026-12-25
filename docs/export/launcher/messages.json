@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "messages": [
     {
       "id": "launcher.msg.command-running",
