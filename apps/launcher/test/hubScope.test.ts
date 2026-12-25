@@ -214,3 +214,16 @@ test('scopeKeyOf changes cleanly on every hub switch and fresh scoped clients is
   assert.equal(cRemote.getState().apps.length, 0);
   assert.equal(scRemote.getStatus().connectivity, 'unavailable');
 });
+
+test("a remote hub's list is the share's, for its guests, never this computer's", async () => {
+  const asked: string[] = [];
+  const local = fakeTransport({list: [{id: 'app:own'}]});
+  const {transport} = createScopedClient({
+    local,
+    scope: lab,
+    remoteFetch: async url => (asked.push(url), Response.json({rows: [{id: 'app:malachite'}]})),
+  });
+  assert.deepEqual(await transport.call(['list']), [{id: 'app:malachite'}]);
+  assert.deepEqual(asked, ['http://127.0.0.1:30470/h/lab/api/launcher/list']);
+  assert.deepEqual(local.calls, []);
+});

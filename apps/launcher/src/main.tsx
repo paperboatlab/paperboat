@@ -7,11 +7,13 @@ import {emptyHubState, type HubState} from '@paperboat/client/browser';
 import {loadSettings} from '@paperboatlab/ui/workspace';
 import {App} from './App.tsx';
 import {bridge, settingsIO} from './bridge.ts';
+import {CloseQuestion} from './CloseQuestion.tsx';
 import {HubsOver, overState} from './HubsOver.tsx';
 import {HubScopeProvider} from './hubScope.tsx';
 
 document.documentElement.dataset.app = 'paperboat';
-// `?over=`: not the Launcher's window but the Hubs window over an app's (electron/hubs-over.ts)
+// `?over=`: not the Launcher's window but a page over an app's (electron/hubs-over.ts): the Hubs window, or with
+// `unsaved` the question about unsaved work as that window closes
 const query = new URLSearchParams(location.search);
 
 // Settings and active hub state first so the first frame renders the right theme, scale, and hub pill.
@@ -25,7 +27,9 @@ void Promise.all([
     const state = hubState as HubState;
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
-        {query.has('over') ? (
+        {query.get('over') === 'unsaved' ? (
+          <CloseQuestion settings={settings} keys={query.get('keys')} />
+        ) : query.has('over') ? (
           <HubsOver
             settings={settings}
             state={overState(query, state)}

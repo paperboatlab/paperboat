@@ -116,7 +116,7 @@ test("a remote hub's page is given its window's keys and nothing else", async ()
       };
     }),
   ).toEqual({
-    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'onLeave', 'showHubs'],
+    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'onLeave', 'unsaved', 'showHubs'],
     shell: 'undefined',
     cli: 'undefined',
     node: 'undefined',

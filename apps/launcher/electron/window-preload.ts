@@ -47,6 +47,26 @@ export function closeHubChoice(): Required<Pick<WindowControls, 'onCloseHub'>> {
   };
 }
 
+// the app's unsaved files and how they are saved (win:save?), for the Launcher's question as the window closes: it is
+// given the names as text, and whether the save worked. A page that names none is asked about as before
+export function unsavedWork(): Required<Pick<WindowControls, 'unsaved'>> {
+  let save: (() => unknown) | undefined;
+  ipcRenderer.on('win:save?', async (_e, n: number) => {
+    try {
+      await save?.();
+      ipcRenderer.send('win:saved', n);
+    } catch (e) {
+      ipcRenderer.send('win:saved', n, String((e as {message?: unknown} | null)?.message ?? e));
+    }
+  });
+  return {
+    unsaved(files, fn) {
+      save = fn;
+      ipcRenderer.send('win:unsaved', files, keysAt());
+    },
+  };
+}
+
 /** How far from the right edge the page draws its window keys (the kit's WindowKeys), for the Hubs window's to lie on
  *  them; undefined where it draws none. */
 export function keysAt() {

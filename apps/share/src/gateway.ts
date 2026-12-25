@@ -341,7 +341,6 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       }
       if (url.pathname.startsWith(base + '/api/launcher/')) {
         const sub = url.pathname.slice((base + '/api/launcher').length);
-        const sessionHeaders = person(s);
         if (sub === '/health' && read) {
           sendJson(res, 200, {
             ok: true,
@@ -353,7 +352,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           return;
         }
         if (sub === '/overview' && read) {
-          sendJson(res, 200, await launcher.overview(sessionHeaders));
+          sendJson(res, 200, await launcher.overview());
           return;
         }
         if (sub === '/apps' && read) {

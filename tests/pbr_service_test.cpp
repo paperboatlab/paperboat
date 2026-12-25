@@ -841,8 +841,9 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
   TempDir dir;
   const fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
   fs::create_directories(sock.parent_path());
+  // 7 s idle: room for the helper to be started again, below
   const int pid = paperboat::ProcessRunner::run_detached(
-      {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "3"},
+      {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "7"},
       {}, {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}}, dir.path / "daemon.log");
   REQUIRE(pid > 0);
   auto log = [&] { return slurp(dir.path / "daemon.log"); };
@@ -885,10 +886,10 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
                 << log());
   CHECK(hello().contains("pbr"));
   CHECK(over_http(pbr_sock, {.route = "hello"}).status == 200);
-  // an open pbr connection keeps paperboatd from its idle exit (3 s here); closed, it goes, and the helper with it
+  // an open pbr connection keeps paperboatd from its idle exit (7 s here); closed, it goes, and the helper with it
   const int held = connect_to(pbr_sock);
   REQUIRE(held >= 0);
-  std::this_thread::sleep_for(6s);
+  std::this_thread::sleep_for(8500ms);
   CHECK(alive(pid));
   ::close(held);
   for (int i = 0; i < 150 && alive(pid); ++i) std::this_thread::sleep_for(100ms);
@@ -1036,15 +1037,16 @@ TEST_CASE("pbr service: a helper that dies is started again while another proces
 }
 
 // A results window that sits open says nothing for longer than the idle time; when the helper dies, its connections
-// count as none at once.
+// count as none at once. The idle time leaves room for the next helper's start (a pause, then the program), which a Mac now
+// and then takes over 3 s for; the daemon's own idle time is 600 s.
 TEST_CASE("pbr service: a helper that dies while only its connections held paperboatd is started again", "[pbr-service]") {
-  Daemon d("3");
+  Daemon d("7");
   d.wait_serving();
   const int first = d.helper();
   REQUIRE(first > 0);
   const int held = connect_to(d.pbr_sock);
   REQUIRE(held >= 0);
-  std::this_thread::sleep_for(4500ms);
+  std::this_thread::sleep_for(8500ms);
   ::kill(first, SIGKILL);
   const int next = d.next_helper(first);
   ::close(held);
