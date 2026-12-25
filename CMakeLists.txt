@@ -276,7 +276,8 @@ set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and 
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
 set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local and paperboat::trash")
-# rpm: paperboat-cli and paperboat-devel; installing the CLI brings devel
+# rpm: paperboat-cli and paperboat-devel. The CLI requires no other package of ours: a server installs that one downloaded
+# file (pb#445), and no repository has paperboat-devel to take it from. Nothing the CLI runs uses devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake)
@@ -286,13 +287,14 @@ if(PAPERBOAT_PRERELEASE)
   set(CPACK_RPM_PACKAGE_RELEASE "0.${PAPERBOAT_PRERELEASE}")
 endif()
 # git: the indexes and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be reached")
-set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}, git-core")
-set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
-# the terminal UI, Julix and Malachite run on Node.js 22.18 or newer: wanted, not required (app open names it when missing).
+set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core")
+# what a server needs to share a hub (pb#445): Node.js 22.18 or newer, which the share, the terminal UI, Julix and Malachite
+# run on (app open names it when missing), Podman for the runtimes, and Tailscale for the address. Wanted, not required:
+# dnf and zypper bring what the distribution has and pass over what it hasn't.
 # Recommends: through the spec itself, as CPackRPM before CMake 4 has no RECOMMENDS and drops CPACK_RPM_CLI_PACKAGE_RECOMMENDS
 # (Fedora 43's CMake 3.31, QA of 0.6.0, NB1). The text goes in every component's spec: the macro writes the tag in the
 # cli one only. Single quotes: CPack doesn't escape a double one in CPackConfig.cmake. package.yml checks the built rpm.
-set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs') end}")
+set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, podman, tailscale') end}")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
@@ -302,9 +304,10 @@ set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_RELEASE ${CPACK_RPM_PACKAGE_RELEASE})
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "paperboat-devel (= ${PROJECT_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE}), git")
-set(CPACK_DEBIAN_CLI_PACKAGE_SUGGESTS "podman | docker.io")
-set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs")
+set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git")
+# as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
+# added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, podman | docker.io, tailscale")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)

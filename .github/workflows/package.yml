@@ -2,7 +2,7 @@
 # tests them all and attaches them to the GitHub release. A pull request runs this only when it changes what makes the
 # packages (the paths below). macOS builds for a tag and by Run workflow alone: GitHub rarely has a Mac. Run workflow on
 # a branch builds them all and runs the journeys on them, before a merge. Windows: see the issues labelled `packaging`.
-#   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; Requires paperboat-devel
+#   paperboat-cli   paperboat, paperboatd, paperboat-station (pb#301), runtimes, registries; no other of ours (pb#445)
 #   paperboat-devel headers, libpaperboat_runtime.a, find_package(paperboat)
 #   paperboat-launcher the Launcher (electron-builder, apps/launcher/electron-builder.cjs); Requires paperboat-cli;
 #                      on macOS a dmg (paperboat-launcher.app)
@@ -69,12 +69,22 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G RPM
-      - name: the cli rpm recommends nodejs, as the deb does (QA of 0.6.0, NB1); devel recommends nothing
+      - name: the cli rpm recommends what a server needs (pb#445; Node.js since QA of 0.6.0, NB1); devel recommends nothing
         run: |
-          rpm -qp --recommends build/paperboat-cli-*.rpm | tee /dev/stderr | grep -qx nodejs || { echo "::error::paperboat-cli doesn't recommend nodejs"; exit 1; }
+          got=$(rpm -qp --recommends build/paperboat-cli-*.rpm | sort | tr '\n' ' ')
+          [ "$got" = "nodejs podman tailscale " ] || { echo "::error::paperboat-cli recommends $got"; exit 1; }
           [ -z "$(rpm -qp --recommends build/paperboat-devel-*.rpm)" ] || { echo "::error::paperboat-devel recommends something"; exit 1; }
       - name: the cli rpm requires git (indexes and packages from repositories are fetched with it; QA of 0.7.0, P2)
         run: rpm -qp --requires build/paperboat-cli-*.rpm | tee /dev/stderr | grep -qx git-core || { echo "::error::paperboat-cli doesn't require git-core"; exit 1; }
+      # as on a server (pb#445): the one downloaded file, under its name without the version, and what it needs comes along
+      - name: the cli rpm installs alone, with Podman and Tailscale
+        run: |
+          cp build/paperboat-cli-*.rpm /tmp/paperboat-cli.rpm
+          dnf -y install /tmp/paperboat-cli.rpm
+          rpm -q podman tailscale
+          paperboat --version
+          ! rpm -q paperboat-devel || { echo "::error::paperboat-cli brought paperboat-devel"; exit 1; }
+          dnf -y remove paperboat-cli
       # An upgrade never leaves the paperboatd before serving (QA of 0.5.0, B1): a user's paperboatd of the newest release
       # runs (it never exits on its own when replaced), and the upgrade's %posttrans stops it as nothing runs in it
       - name: an upgrade stops a user's idle paperboatd of the release before
@@ -217,8 +227,10 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G DEB
-      - name: the cli deb recommends nodejs (as the rpm does, QA of 0.6.0, NB1)
-        run: dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx nodejs
+      - name: the cli deb recommends what the rpm does, as far as apt goes (pb#445), and requires no package of ours
+        run: |
+          dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx 'nodejs, podman | docker.io, tailscale'
+          ! dpkg-deb -f build/paperboat-cli_*.deb Depends | grep -q paperboat || { echo "::error::paperboat-cli requires a package of ours"; exit 1; }
       - name: the cli deb depends on git (QA of 0.7.0, P2)
         run: dpkg-deb -f build/paperboat-cli_*.deb Depends | tee /dev/stderr | grep -qE '(^|, )git(,|$)'
       # the same as rpm-x64's, the postinst stopping it (QA of 0.5.0, B1)
@@ -243,9 +255,7 @@ jobs:
         run: |
           ls build/paperboat-cli_*_amd64.deb build/paperboat-devel_*_amd64.deb  # the names update --install picks (src/cli/update.cpp)
           sudo apt-get install -y ./build/paperboat-cli_*.deb ./build/paperboat-devel_*.deb
-          dpkg-query -W -f '${Depends}\n' paperboat-cli | grep -q 'paperboat-devel (= '
           dpkg-query -W -f '${Depends}\n' paperboat-devel | grep -q 'nlohmann-json3-dev (>= 3.11)'
-          dpkg-query -W -f '${Suggests}\n' paperboat-cli | grep -qx 'podman | docker.io'
           # update --install's probe: a deb is installed when dpkg says so
           dpkg-query -W -f '${Status}' paperboat-cli | grep -q 'install ok installed$'
           paperboat help >/dev/null && paperboat toolkits
@@ -485,8 +495,16 @@ jobs:
         with: { pattern: "deb-*", path: dist, merge-multiple: true }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with: { pattern: "macos-*", path: dist, merge-multiple: true }
-      # `paperboat update --install` checks each package against GitHub's own digest, else this file
-      - run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      # Each Linux package also under its name without the version, for releases/latest/download/<name> (pb#445). Linux is
+      # x86_64 alone, so these names say no processor. `paperboat update` passes them over (it picks by the processor in
+      # the name, src/cli/update.cpp). It checks each package against GitHub's own digest, else SHA256SUMS
+      - run: |
+          cd dist
+          for p in cli devel launcher; do
+            cp paperboat-$p-*.x86_64.rpm paperboat-$p.rpm
+            cp paperboat-${p}_*_amd64.deb paperboat-$p.deb
+          done
+          sha256sum * > SHA256SUMS && cat SHA256SUMS
       # build provenance of every release file, as images.yml attests the images: `gh attestation verify <file> --repo
       # paperboatlab/paperboat --signer-workflow paperboatlab/paperboat/.github/workflows/package.yml` (docs/guides/install/check-a-download.md)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
