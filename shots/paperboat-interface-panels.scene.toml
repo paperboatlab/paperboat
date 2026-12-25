@@ -4,7 +4,7 @@ app = "julix"
 name = "paperboat-interface-panels"
 
 [shots.crop]
-on = [{ label = "Board (Alt B)" }, { label = "Panels: show or hide" }, { css = "[role=menu]" }]
+on = [{ label = "Board (Alt B)" }, { label = "Panels: show or hide" }, { css = ".popover" }]
 pad = 14
 
 [open]

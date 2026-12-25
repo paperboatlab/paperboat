@@ -5,7 +5,7 @@ name = "paperboat-interface-bar"
 
 [shots.crop]
 on = [{ text = "Julix", nth = 1 }, { label = "Panels: show or hide" }]
-pad = 30
+pad = 44
 
 [open]
 launch = "julix"
@@ -62,9 +62,11 @@ kind = "number"
 n = 6
 on = { label = "Board (Alt B)" }
 place = "bottom"
+dy = 8
 
 [[mark]]
 kind = "number"
 n = 7
 on = { label = "Panels: show or hide" }
 place = "bottom"
+dy = 8
