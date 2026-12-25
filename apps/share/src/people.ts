@@ -101,7 +101,8 @@ export function personName(typed: unknown) {
     .replace(/(?<=^|\s)[\u200C\u200D]|[\u200C\u200D](?=\s|$)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return /[\p{L}\p{N}]/u.test(name) && [...name].length <= MOST.name ? name : undefined;
+  // something to see: a letter, a digit or an emoji, a flag too
+  return /[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(name) && [...name].length <= MOST.name ? name : undefined;
 }
 
 type Fields = Record<string, (value: unknown) => boolean>;

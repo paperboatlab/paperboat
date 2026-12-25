@@ -238,6 +238,8 @@ test('a name is one line of 1 to 30 characters, and a code is read with small le
   assert.equal(personName('  Ada \u202e\n\t Lovelace '), 'Ada Lovelace');
   assert.equal(personName('<script>alert(1)</script>'), 'script alert(1) /script');
   assert.equal(personName('é'.repeat(30)), 'é'.repeat(30));
+  // a name of emoji alone is one, a flag too
+  for (const name of ['👩\u200D💻', '🚀', '🇮🇹', '❤️']) assert.equal(personName(name), name);
   for (const typed of ['', '   ', '!!!', 'a'.repeat(31), 7, undefined]) assert.equal(personName(typed), undefined, String(typed));
   for (const typed of ['ABCD-EFGH-JKMN', 'abcdefghjkmn', ' abcd efgh-jkmn']) assert.equal(linkCode(typed), 'ABCD-EFGH-JKMN');
   for (const typed of ['ABCD-EFGH-JKM', 'ABCD-EFGH-JKM0', 'ABCD-EFGH-JKMI', 'x'.repeat(200), 12]) assert.equal(linkCode(typed), undefined);
