@@ -18,6 +18,7 @@
 #include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 
 namespace paperboat::pbr_cli {
 
@@ -210,6 +211,22 @@ std::pair<fs::path, std::string> place(const std::string& file) {
   return {abs.parent_path(), abs.filename().generic_string()};
 }
 
+// A file that is in a hub, from the hub's folder, which is what its source's path is from (container.md 2.3) wherever it is
+// asked from: the nearest folder above it with a hub.toml. Nothing for one in no hub.
+std::optional<std::pair<fs::path, std::string>> in_hub(const std::string& file) {
+  const fs::path abs = fs::absolute(file).lexically_normal();
+  std::error_code ec;
+  if (!fs::exists(abs, ec)) return std::nullopt;  // said by the path as asked
+  for (fs::path dir = abs.parent_path(); dir != dir.parent_path(); dir = dir.parent_path())
+    if (fs::is_regular_file(dir / ".paperboat" / "hub.toml", ec)) {
+      const fs::path rel = abs.lexically_relative(dir);
+      for (const auto& name : rel.parent_path())
+        if (name.string().starts_with(".")) return std::nullopt;
+      return std::pair{dir, rel.generic_string()};
+    }
+  return std::nullopt;
+}
+
 std::string text(const ojson& j) {
   if (j.is_string()) return j.get<std::string>();
   if (j.is_null()) return "-";
@@ -230,7 +247,7 @@ void table(const std::vector<std::string>& head, const std::vector<std::vector<s
   for (const auto& r : rows) line(r);
 }
 
-int inspect(Client& c, const std::string& path, bool json_out) {
+int inspect(Client& c, const std::string& path, const std::string& shown, bool json_out) {
   const ojson head = c.get("head", {{"path", path}});
   const ojson parts = c.get("parts", {{"path", path}});
   const ojson state = c.get("state", {{"path", path}});
@@ -245,7 +262,7 @@ int inspect(Client& c, const std::string& path, bool json_out) {
               << "\n";
     return 0;
   }
-  std::cout << path << ": " << text(head["label"]) << " (" << text(head["kind"]) << " " << text(head["kind_version"])
+  std::cout << shown << ": " << text(head["label"]) << " (" << text(head["kind"]) << " " << text(head["kind_version"])
             << ", container " << text(head["version"]) << "), " << text(head["state"]) << ", " << text(head["form"]) << ", "
             << head["bytes"].get<std::uint64_t>() << " bytes\n";
   if (head.contains("title")) std::cout << "title: " << text(head["title"]) << "\n";
@@ -511,10 +528,13 @@ int run(const std::string& sub, const std::vector<std::string>& args, const Opti
     c.open_root(root, false);
     return find(c, dir, opt, shown, json_out);
   }
-  const auto [root, path] = place(first);
+  auto [root, path] = place(first);
+  const std::string shown = path;
+  if (sub == "inspect")
+    if (const auto hub = in_hub(first)) std::tie(root, path) = *hub;
   c.open_root(root, sub == "edit");
   if (sub == "edit") return edit(c, path, opt, args.size() > 1 ? args[1] : std::string(), json_out);
-  if (sub == "inspect") return inspect(c, path, json_out);
+  if (sub == "inspect") return inspect(c, path, shown, json_out);
   if (sub == "export") return export_file(c, path, first, opt, json_out);
   return check(c, path, json_out);
 }
