@@ -4690,6 +4690,63 @@ TEST_CASE("installed.toml on a full disk: the record stays as it was, and the co
   remove_app("demo");
 }
 
+// #752: your own files that a command changes were written through a plain stream. A full disk emptied them, and the command
+// said it had worked; a link in a file's place was written through
+TEST_CASE("your own files on a full disk: each stays as it was, and the command says so", "[cli]") {
+  const auto full = [](const std::string& command, std::vector<std::string> args = {}) {
+    return cli_sh("trap '' XFSZ; ulimit -f 0; exec \"$1\" " + command, std::move(args));
+  };
+  const auto says_kept = [](const ProcessResult& r) {
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stderr_text, ContainsSubstring("the file stays as it was"));
+  };
+  const auto write = [](const fs::path& file, const std::string& text) {
+    fs::create_directories(file.parent_path());
+    fs::remove(file);
+    std::ofstream(file, std::ios::binary) << text;
+  };
+  const fs::path channel = kHome / "config.toml", list = kHome / "indexes.toml", elsewhere = kHome / "elsewhere";
+
+  write(channel, "channel = \"beta\"\n");
+  says_kept(full("channel dev"));
+  CHECK(slurp(channel) == "channel = \"beta\"\n");
+
+  const std::string indexes = "[[index]]\nname = \"one\"\nsource = \"/nowhere/one\"\n\n[[index]]\nname = \"two\"\nsource = \"/nowhere/two\"\n";
+  write(list, indexes);
+  says_kept(full("index remove one"));
+  CHECK(slurp(list) == indexes);
+  REQUIRE(cli({"index", "remove", "one"}).ok());  // with room again, it goes
+  CHECK_THAT(slurp(list), ContainsSubstring("two") && !ContainsSubstring("one\""));
+
+  const fs::path fresh = kHome / "full-new";
+  fs::remove_all(fresh);
+  says_kept(full("package new mine --to \"$2\"", {fresh.string()}));
+  CHECK_FALSE(fs::exists(fresh / "mine"));  // nothing half made, so the same command works with room again
+  REQUIRE(cli({"package", "new", "mine", "--to", fresh.string()}).ok());
+
+  const fs::path ex = kHome / "full-golden";
+  write(ex / "example.toml", "kind = \"flow\"\napp = \"simplicial\"\nname = \"Demo\"\ndescription = \"d\"\n[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"x\\\": 1}'\"]\noutput = \"json\"\ngolden = \"golden.json\"\n");
+  write(ex / "golden.json", "{\n  \"x\": 2\n}\n");
+  const auto golden = full("example check \"$2\" --update", {ex.string()});
+  CHECK_FALSE(golden.ok());
+  CHECK(slurp(ex / "golden.json") == "{\n  \"x\": 2\n}\n");
+
+  // a link in a file's place is replaced, never written through
+  write(elsewhere, "mine\n");
+  fs::remove(channel);
+  fs::create_symlink(elsewhere, channel);
+  REQUIRE(cli({"channel", "beta"}).ok());
+  CHECK(slurp(elsewhere) == "mine\n");
+  CHECK_FALSE(fs::is_symlink(channel));
+  fs::remove(ex / "golden.json");
+  fs::create_symlink(elsewhere, ex / "golden.json");
+  REQUIRE(cli({"example", "check", ex.string(), "--update"}).ok());
+  CHECK(slurp(elsewhere) == "mine\n");
+
+  for (const auto& p : {channel, list, elsewhere, fresh, ex}) fs::remove_all(p);
+}
+
 // ── doctor and the old words (pb#254) ──
 
 TEST_CASE("package doctor: the record against what each handler says is installed; --fix makes them agree", "[cli][addon]") {

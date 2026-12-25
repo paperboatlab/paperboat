@@ -2315,7 +2315,9 @@ void install_release(const std::string& app, const json& rel) {
 void write_marker(const std::string& app, const std::string& version, const std::string& from) {
   toml::table t{{"version", version}};
   if (!from.empty()) t.insert("from", from);
-  std::ofstream(app_marker(app)) << t << "\n";
+  std::ostringstream out;
+  out << t << "\n";
+  write_whole(app_marker(app), out.str());
   list_touched();
 }
 
@@ -2503,11 +2505,14 @@ void write_desktop_entry(const std::string& app, const toml::table& e, bool chec
       break;
     }
   const std::string label = e["label"].value_or(app);
-  std::error_code ec;
-  fs::create_directories(desktop_entry(app).parent_path(), ec);
-  std::ofstream(desktop_entry(app)) << "[Desktop Entry]\nType=Application\nName=" << label << (checkout ? " (checkout)" : "")
-                                    << "\nComment=" << e["description"].value_or(std::string()) << "\nExec=\"" << (paths::exe_dir() / "paperboat").string()
-                                    << "\" app open " << app << " --start\nIcon=" << icon << "\nTerminal=false\nCategories=Development;\nStartupWMClass=paperboat-" << app << "\n";
+  std::ostringstream out;
+  out << "[Desktop Entry]\nType=Application\nName=" << label << (checkout ? " (checkout)" : "")
+      << "\nComment=" << e["description"].value_or(std::string()) << "\nExec=\"" << (paths::exe_dir() / "paperboat").string()
+      << "\" app open " << app << " --start\nIcon=" << icon << "\nTerminal=false\nCategories=Development;\nStartupWMClass=paperboat-" << app << "\n";
+  try {
+    paperboat::hub::write_file(desktop_entry(app), out.str());
+  } catch (const paperboat::hub::HubError&) {  // a menu entry that can't be written stays as it was: no reason to fail an install
+  }
 #else
   (void)app, (void)e, (void)checkout;
 #endif
@@ -2672,7 +2677,11 @@ std::string put_back_apps(Args& a, std::size_t mark) {
     remove_app(s.app);
     if (!s.had) continue;
     std::error_code ec;
-    if (!s.marker.empty()) std::ofstream(app_marker(s.app)) << s.marker;  // first: with its folder back, it is as it was
+    if (!s.marker.empty()) try {
+        write_whole(app_marker(s.app), s.marker);  // first: with its folder back, it is as it was
+      } catch (const Failure& e) {                 // the rest is put back all the same
+        std::cerr << "paperboat: " << e.what() << "\n";
+      }
     fs::rename(put_aside(s.app), app_dir(s.app), ec);
     try {
       write_desktop_entry(s.app, registry_entry(s.app), !installed(s.app)["from"].get<std::string>().empty());
@@ -3846,7 +3855,7 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
         got.erase("logs");  // a new one: the status and every signal; which log lines matter is for its author to say
       }
     }
-    std::ofstream(golden) << dump_results(got) << "\n";
+    write_whole(golden, dump_results(got) + "\n");
     return {};
   }
   std::error_code ec;
@@ -6913,7 +6922,12 @@ int package_new(Args& a) {
   std::error_code ec;
   if (fs::exists(dir, ec)) throw say("paperboat.msg.folder-there", {{"folder", dir.string()}}, 2);
   fs::create_directories(dir);
-  std::ofstream(dir / "paperboat-package.toml") << text;
+  try {
+    write_whole(dir / "paperboat-package.toml", text);
+  } catch (const Failure&) {
+    fs::remove(dir, ec);  // made just above, and empty
+    throw;
+  }
   if (a.json_out) return print_json({{"name", name}, {"folder", dir.string()}}), 0;
   std::cout << "made " << (dir / "paperboat-package.toml").string() << "\n";
   return 0;
@@ -7197,11 +7211,11 @@ int package_make(Args& a) {
       fs::create_directories((dir / to).parent_path());
       fs::copy_file(from, dir / to, fs::copy_options::skip_existing);  // there only when `left`: the same bytes
     }
+    write_whole(dir / "paperboat-package.toml", text);
   } catch (const std::exception& e) {
     if (!left) fs::remove_all(dir, ec);
     throw say("paperboat.msg.cant-make", {{"path", dir.string()}, {"error", e.what()}});
   }
-  std::ofstream(dir / "paperboat-package.toml") << text;
   if (hub) write_hub_toml(*hub, hub_text);  // last, once the folder is made
   if (a.json_out) return print_json({{"name", name}, {"version", version}, {"folder", dir.string()}, {"files", copies.size()}, {"hub", hub ? json(hub->name) : json(nullptr)}, {"dependencies", needs.packages}, {"unpackaged", needs.unpackaged}}), 0;
   std::cout << "made " << dir.string() << ": ";
@@ -7310,9 +7324,10 @@ void save_user_indexes(const std::vector<IndexSource>& all) {
       if (!s.key.empty()) t.insert("key", s.key);
       arr.push_back(t);
     }
-  fs::create_directories(user_indexes_file().parent_path());
-  std::ofstream(user_indexes_file()) << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
-                                     << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+  std::ostringstream out;
+  out << "# Your Paperboat indexes (paperboat index add|remove). The platform's own are in its indexes.toml.\n\n"
+      << (arr.empty() ? toml::table{} : toml::table{{"index", arr}}) << "\n";
+  write_whole(user_indexes_file(), out.str());
   list_touched();
 }
 
@@ -8699,9 +8714,14 @@ void remember_seen(const std::string& index, const std::string& name, const std:
     } catch (const std::exception&) {
     }
   t.insert_or_assign(index + " " + name + "@" + version, hash);
-  fs::create_directories(seen_file().parent_path());
-  std::ofstream(seen_file()) << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n"
-                             << t << "\n";
+  std::ostringstream out;
+  out << "# What each index entry was when it was installed here: the pins it keeps (pb#256).\n"
+      << t << "\n";
+  try {
+    write_whole(seen_file(), out.str());
+  } catch (const Failure& e) {  // the package is installed by now, and stays: the pins are as they were, and that is said
+    std::cerr << "paperboat: " << e.what() << "\n";
+  }
 }
 
 // The entry of an installed version as its index has it now, if that index still says it: "" else.
@@ -9956,11 +9976,12 @@ int index_remove(Args& a) {
   const auto it = std::ranges::find_if(all, [&](const IndexSource& s) { return s.name == name; });
   if (it == all.end()) throw say("paperboat.msg.no-index", {{"index", name}}, 2);
   if (it->platform) throw say("paperboat.msg.platform-index", {{"index", name}}, 2);
-  std::error_code ec;
-  if (git_index(it->source)) fs::remove_all(index_dir(*it), ec), fs::remove(index_dir(*it).string() + ".silent", ec);
-  if (seen_serial(name)) set_serial(name, std::nullopt);
+  const IndexSource gone = *it;
   all.erase(it);
-  save_user_indexes(all);
+  save_user_indexes(all);  // first: a list that can't be written leaves the index, and what is kept of it, as they were
+  std::error_code ec;
+  if (git_index(gone.source)) fs::remove_all(index_dir(gone), ec), fs::remove(index_dir(gone).string() + ".silent", ec);
+  if (seen_serial(name)) set_serial(name, std::nullopt);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed index " << name << "\n";
   return 0;
@@ -11025,8 +11046,7 @@ int paperboat_channel(Args& a) {
   const std::string want = a.arg(0);
   if (!want.empty()) {
     if (want != "release" && want != "beta" && want != "dev") throw say("paperboat.msg.bad-channel", {}, 2);
-    fs::create_directories(config_file().parent_path());
-    std::ofstream(config_file()) << "channel = \"" << want << "\"\n";
+    write_whole(config_file(), "channel = \"" + want + "\"\n");
     list_touched();  // which apps have a release to install
   }
   if (a.json_out) return print_json({{"channel", channel()}}), 0;
