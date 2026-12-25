@@ -295,8 +295,6 @@ struct ServiceWriter::State {
       if (services_own(key) || (was && *was == v)) continue;
       out[key] = said(v, key);
       if (key != "results") continue;
-      for (std::size_t k = 0; k < v.size(); ++k)  // a secret of the solver's settings is taken out, and counted, once
-        if (const Value* had = was ? was->find(v.keys()[k]) : nullptr; had && *had == v.items()[k]) out[key].erase(v.keys()[k]);
       if (const Value* list = v.find("table")) {
         out[key]["table"] = ojson::array();
         for (const auto& t : list->items()) out[key]["table"].push_back(said_table(t));

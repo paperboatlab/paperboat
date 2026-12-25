@@ -196,6 +196,7 @@ class Plan {
     if (find_signal(name)) throw Invalid("add_signal: there is a signal " + name);
     if (const Value* in = entry.find("table"); in && !(*in == Value(op.table)))
       throw Invalid("add_signal: the entry of " + name + " names another table");
+    remove_secrets(entry, {});
     entry.set("table", op.table);
     const std::string type = signal_type(entry);
     if (!kColumnTypes.contains(type)) throw Invalid("add_signal: " + name + " has an unknown type " + type);
@@ -256,8 +257,10 @@ class Plan {
                                     std::pair{"display_unit", op.display_unit},
                                     std::pair{"description", op.description}}) {
       if (!text) continue;
+      Value value(*text);
+      remove_secrets(value, {});
       if (text->empty()) signal->erase(key);
-      else signal->set(key, *text);
+      else signal->set(key, std::move(value));
       renamed.keys.emplace_back(key);
     }
     ops_.emplace_back();
@@ -284,9 +287,7 @@ class Plan {
     ops_.back().record =
         record("cells", "parameters.csv",
                ",\"column\":\"value\",\"rows\":[" + std::to_string(*found) + "],\"was\":[" + json_cell(row[value]) + "]");
-    Datum given = op.value;
-    if (auto* text = std::get_if<std::string>(&given); text && is == "text") remove_secrets(*text, op.name);
-    row[value] = cell(given, is, op.name);
+    row[value] = cell(op.value, is, op.name);
   }
   void add(const PutPart& op) {
     const Kind& kind = *c_.kind_spec;
@@ -595,11 +596,14 @@ class Plan {
   }
 
   static Cell cell(const Datum& d, const std::string& type, const std::string& of) {
+    Cell c;
     try {
-      return to_cell(d, type);
+      c = to_cell(d, type);
     } catch (const Error&) {
       throw Invalid("a value of " + of + " is not " + type);
     }
+    if (c && type == "text") remove_secrets(*c, of);
+    return c;
   }
 
   Op& step(Table& t, Step::Kind kind) {
@@ -1034,8 +1038,19 @@ int edit_results(const fs::path& source, const fs::path& target, const ResultsEd
   if (r.container.stopped)
     throw Error(source.string() + " is still being written, or stopped: it can't be changed");
   Plan plan(r, marks(r.manifest()).size() + 1);
-  for (const auto& op : edit.ops) std::visit([&](const auto& o) { plan.add(o); }, op);
-  return plan.write(source, target, edit.summary, 0, filled(change), form);
+  for (const auto& op : edit.ops) {
+    if (const auto* put = std::get_if<PutPart>(&op); put && is_text(put->type)) {  // an undo's comes back as it was
+      PutPart part = *put;
+      bool open = false;
+      remove_secrets_of_part(part.text, open);
+      plan.add(part);
+    } else {
+      std::visit([&](const auto& o) { plan.add(o); }, op);
+    }
+  }
+  std::string summary = edit.summary;
+  remove_secrets(summary, std::string());
+  return plan.write(source, target, summary, 0, filled(change), form);
 }
 
 int undo_results(const fs::path& source, const fs::path& target, int mark, const Change& change, Form form) {

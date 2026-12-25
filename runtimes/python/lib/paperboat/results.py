@@ -357,11 +357,22 @@ class TableRows:
     def __init__(self, writer, entry, ids, types, f):
         self._w, self.entry, self.ids, self._types, self._f = writer, entry, ids, types, f
         self.rows = 0
+        # by text column: its last cell, and what of it is written. A text is looked at, and counted, as it changes
+        self._texts = {i: (None, None) for i, ty in enumerate(types) if ty == 'text'} if writer.CLEANS else {}
 
     def append(self, row):
         if len(row) != len(self.ids):
             raise pbr.PbrError(f'table {self.entry["id"]}: {len(row)} values for {len(self.ids)} columns')
-        self._f.write(pbr.format_row([_cell(v, ty) for v, ty in zip(row, self._types)]))
+        cells = [_cell(v, ty) for v, ty in zip(row, self._types)]
+        for i, (given, kept) in self._texts.items():
+            if cells[i] is None:
+                continue
+            if cells[i] != given:
+                kept, n = _secrets.remove_value(cells[i], self.ids[i])
+                self._texts[i] = cells[i], kept
+                self._w._removed += n
+            cells[i] = kept
+        self._f.write(pbr.format_row(cells))
         self.rows += 1
 
     def flush(self):
@@ -378,7 +389,12 @@ class ResultsWriter:
     `sha256`, `bytes` and `copied`, the [[part]] list). `created` defaults to now and `origin` to a script in Python.
 
     While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
-    behind; close() makes the zip and renames it onto the target (form="folder": the folder form)."""
+    behind; close() makes the zip and renames it onto the target (form="folder": the folder form).
+
+    What looks like a key, a token or a password is left out of every text it is given, and counted in a last line of
+    the log; a source that holds one is not copied (container.md 5.6)."""
+
+    CLEANS = True  # it does so itself
 
     def __new__(cls, target, manifest=None, copy_limit=COPY_LIMIT):
         ours = cls is ResultsWriter and not os.path.isdir(target) and _service.file(target)  # it makes zips only
@@ -403,16 +419,13 @@ class ResultsWriter:
         self.manifest, self.copy_limit, self._copied = m, copy_limit, 0
         self._tables = {}
         self._removed, self._removed_wall, self._key_open, self._not_copied = 0, None, False, []
+        self._manifest_removed = 0  # of the manifest, as it was last written
         self._log = None  # log.csv's file, when it has begun
 
     def _to_write(self):
-        """The manifest, its solver's settings without secrets: a program's own values go into it there."""
-        solver = self.manifest['results'].get('solver')
-        for key, value in solver.items() if isinstance(solver, dict) else ():
-            if isinstance(value, str):
-                solver[key], n = _secrets.remove_value(value, key)
-                self._removed += n
-        return self.manifest
+        """The manifest without secrets."""
+        manifest, self._manifest_removed = _secrets.remove_value(self.manifest)
+        return manifest
 
     def _set_version(self, manifest):
         needs_1_1 = self._event_signals or _uses_1_1(manifest)
@@ -501,7 +514,7 @@ class ResultsWriter:
         except UnicodeDecodeError:
             text = False
         fits = text and self._copied + len(data) <= self.copy_limit
-        if fits and _secrets.holds_key(data):
+        if fits and _secrets.holds_secret(data, path):
             self._not_copied.append(path)
             fits = False
         if fits:
@@ -541,17 +554,26 @@ class ResultsWriter:
                 f.truncate()
                 f.writelines(pbr.format_row(row) for row in [EVENTS_HEADER + ['signal'], *(r + [None] for r in before)])
         header = EVENTS_HEADER + (['signal'] if self._event_signals else [])
-        self._part('events.csv', 'events', header, rows,
+        self._part('events.csv', 'events', header, map(self._clean, rows),
                    lambda h, v: _cell(v, 'f64') if h == 't' else None if v is None else str(v))
+
+    def _clean(self, event):
+        out = dict(event)
+        for h in ('kind', 'name', 'value', 'note'):
+            if event.get(h) is not None:
+                out[h], n = _secrets.remove_value(str(event[h]), str(event.get('name') or '') if h == 'value' else '')
+                self._removed += n
+        return out
 
     def parameters(self, rows):
         """parameters.csv: rows of kind, name, value, type, unit, path, description; more may follow. A value that isn't
-        text is spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool); a secret is removed."""
+        text is spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool)."""
         out = []
         for row in self._spelt(rows):
-            if row['type'] == 'text' and row.get('value') is not None:
-                row['value'], n = _secrets.remove_value(row['value'], str(row.get('name') or ''))
-                self._removed += n
+            for h, name in (('value', row.get('name')), ('description', None)):
+                if row.get(h) is not None and (h != 'value' or row['type'] == 'text'):
+                    row[h], n = _secrets.remove_value(str(row[h]), str(name or ''))
+                    self._removed += n
             out.append(row)
         self._part('parameters.csv', 'parameters', PARAMETERS_HEADER, out,
                    lambda h, v: None if v is None else str(v))
@@ -567,8 +589,8 @@ class ResultsWriter:
             yield row
 
     def log(self, rows):
-        """log.csv: rows of wall (a datetime, or its RFC 3339 text), t, level, source, text; more may follow. Secrets
-        are removed, and past 11 000 lines the first 10 000 and the last 1 000 are kept (container.md 4.5, 5.6)."""
+        """log.csv: rows of wall (a datetime, or its RFC 3339 text), t, level, source, text; more may follow. Past
+        11 000 lines the first 10 000 and the last 1 000 are kept (container.md 4.5)."""
         self._begin_log()
         for row in rows:
             wall, t, level, source, text = (row.get(h) for h in LOG_HEADER)
@@ -624,16 +646,16 @@ class ResultsWriter:
             rows.entry['rows'] = rows.rows
         self._set_version(self.manifest)
         self._w.manifest = self._to_write()
-        if self._removed or self._not_copied:
+        removed = self._removed + self._manifest_removed
+        if removed or self._not_copied:
             self._begin_log()
         if self._log is not None and self._left_out:
             self._cut_log()
         created = pbr.format_time(self.manifest['created'])
         for path in self._not_copied:
-            self._log_own(created, f'{path} not copied: it holds what looks like a key')
-        if self._removed:
-            self._log_own(self._removed_wall or created,
-                          f'{self._removed} secret{"" if self._removed == 1 else "s"} removed')
+            self._log_own(created, f'{path} not copied: it holds what looks like a secret')
+        if removed:
+            self._log_own(self._removed_wall or created, f'{removed} secret{"" if removed == 1 else "s"} removed')
         self._w.close(form)
 
     def abort(self):
@@ -669,6 +691,7 @@ class _SessionWriter(ResultsWriter):
     TIMES = {('created',), ('results', 'run', 'started'), ('results', 'run', 'finished'),
              ('results', 'signal', 'start_date')}  # the times the service knows
     OWN = {'format', 'kind', 'version', 'kind_version', 'state', 'part', 'edit'}  # the keys it writes itself
+    CLEANS = False  # the service takes the secrets out, and counts them
 
     def __init__(self, target, manifest=None, copy_limit=COPY_LIMIT):
         self._file = _service.file(target)
@@ -680,7 +703,6 @@ class _SessionWriter(ResultsWriter):
             m = self._said()
             for key in ('table', 'signal'):
                 del m['results'][key]  # told as each table begins
-            self._told = m['results']
             for source in m.get('source', []):
                 source.pop('copied', None)  # told at the end, with what was copied
             body = {'kind': 'results', 'path': self._file.path, 'manifest': m}
@@ -741,10 +763,8 @@ class _SessionWriter(ResultsWriter):
         if self._not_copied:
             wall = pbr.format_time(self.manifest['created'])
             self.log({'wall': wall, 'level': 'info', 'source': 'log',
-                      'text': f'{path} not copied: it holds what looks like a key'} for path in self._not_copied)
-        m = self._said()
-        m['results'] = {k: v for k, v in m['results'].items() if v != self._told.get(k)}  # a secret counts once
-        self._send('finish', {'manifest': m})
+                      'text': f'{path} not copied: it holds what looks like a secret'} for path in self._not_copied)
+        self._send('finish', {'manifest': self._said()})
         if form == 'folder':  # the service makes zips only: the folder is made of its zip here
             parent, name = os.path.split(self._file.given)
             made = os.path.join(parent, f'.{name}.zipped')
@@ -824,7 +844,7 @@ def rewrite(source, target, *, title=None, description=None, views=None, add_vie
         def put(m, keys, value, word):
             """One key set, or removed when `value` is empty; a change only when the manifest then differs."""
             before, at = copy.deepcopy(m), m if len(keys) == 1 else m.setdefault(keys[0], {})
-            at[keys[-1]] = value
+            at[keys[-1]] = _secrets.remove_value(value)[0]
             _doubles(m)
             if not value:
                 del at[keys[-1]]
@@ -843,7 +863,7 @@ def rewrite(source, target, *, title=None, description=None, views=None, add_vie
         if views is not None or add_view is not None:
             put(m, ('results', 'view'), copy.deepcopy(shown), 'views')
         if changed:
-            parts = pbr.mark_meta(c, m, c.manifest, changed, app, app_version, note)
+            parts = pbr.mark_meta(c, m, c.manifest, changed, app, app_version, note and _secrets.remove_value(note)[0])
         elif os.path.exists(target) and os.path.samefile(source, target):
             return
 

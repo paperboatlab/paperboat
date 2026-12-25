@@ -125,8 +125,9 @@ void run(pbr::RunWriter& w) {
   w.source("motor.pst/main.cpp", "int main() {}\n", {}, "station");
   w.source("motor.pst/key.txt", "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n", {}, "station");
   w.source("motor.pst/module.wasm", std::string("\0asm\xff\xfe", 6), {}, "station");
-  w.add("extensions/app/run.json", "{}\n", "application/json", "extension");
-  w.append("extensions/app/notes.txt", "one\n");
+  w.source("flow.psf", R"({"nodes": [{"id": "said", "params": {"value": "password=hunter2-hunter2"}}]})", {}, "flow");
+  w.add("extensions/app/run.json", "{\"graph\": {\"password\": \"hunter2-hunter2\", \"k\": 2.50}}\n", "application/json", "extension");
+  w.append("extensions/app/notes.txt", "one, password=hunter2-hunter2\n");
   w.parameters({{.kind = "setting", .name = "stop", .value = 10.0},
                 {.kind = "setting", .name = "steps", .value = std::int64_t{7}, .unit = "1"},
                 {.kind = "prop", .name = "on", .value = true},
@@ -158,7 +159,8 @@ void run(pbr::RunWriter& w) {
 
   signals.push_back(table_of({{"id", V("mode")}, {"table", V("modes")}, {"type", V("text")}}));
   auto& modes = w.open_table("modes", {"t", "mode"});
-  modes.append({0.0, "idle"});
+  modes.append({0.0, "password=hunter2-hunter2"});
+  modes.append({0.0, "password=hunter2-hunter2"});
   modes.append({1.5, "a, \"b\"\nc"});
   modes.append({2.5, {}});
   modes.append({3.5, ""});
@@ -178,7 +180,7 @@ void run(pbr::RunWriter& w) {
   section.find("run")->set("status", "finished");
   section.find("run")->set("finished", V::datetime("2026-12-09T14:43:09Z"));
   section.find("run")->set("stop", 72.0);
-  w.manifest().get_or_add("extensions", V::table()).get_or_add("app", V::table()).set("note", "done");
+  w.manifest().get_or_add("extensions", V::table()).get_or_add("app", V::table()).set("note", "password=hunter2-hunter2");
   w.events({{.t = 72.0, .kind = "stop", .name = "r1", .value = "done"}, {.t = {}, .kind = "monitor", .signal = "w"}});
   w.log({});
 }
@@ -231,8 +233,14 @@ TEST_CASE("pbr writer: an app's run is the same bytes alone and through the serv
   // and what the writers leave out of it
   CHECK(want.at("manifest.toml").find("ghp_") == std::string::npos);
   CHECK(want.at("log.csv").find("ghp_") == std::string::npos);
-  CHECK(want.at("parameters.csv").find("hunter2") == std::string::npos);
+  for (const auto& [part, data] : want) {
+    INFO(part);
+    CHECK(data.find("hunter2") == std::string::npos);
+  }
+  CHECK(want.at("extensions/app/run.json") == "{\"graph\": {\"password\": \"[removed]\", \"k\": 2.50}}\n");
   CHECK_FALSE(want.contains("sources/motor/key.txt"));
+  CHECK_FALSE(want.contains("sources/flow.psf"));
+  CHECK(want.at("log.csv").ends_with(",7 secrets removed\n"));
 }
 
 TEST_CASE("pbr writer: a run that stops leaves the same alone and through the service", "[pbr-writer]") {

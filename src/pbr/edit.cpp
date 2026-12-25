@@ -165,6 +165,7 @@ Change filled(Change change) {
   if (change.via.empty()) change.via = compiler();
   if (change.by.empty()) change.by = this_person();
   if (change.at.empty()) change.at = now_utc();
+  remove_secrets(change.note, std::string());
   return change;
 }
 
@@ -195,7 +196,9 @@ int patch_results(const fs::path& source, const fs::path& target, const ResultsP
   const auto put = [&](const KeyPath& path, const Value* value, const std::string& word) {
     const Value before = manifest;
     if (value) {
-      set_at(manifest, path, *value);
+      Value given = *value;
+      remove_secrets(given, {});
+      set_at(manifest, path, std::move(given));
       make_doubles(manifest);
     } else {
       erase_at(manifest, path);
