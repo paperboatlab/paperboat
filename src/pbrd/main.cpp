@@ -320,9 +320,10 @@ void answer(Service& service, LeaseServer& server, const paperboat::pbrd::Openin
   };
   // before a body is read where none belongs
   server.set_pre_request_handler([](const httplib::Request& req, httplib::Response& res) {
-    if (req.method != "GET" || (!req.has_header("Transfer-Encoding") && req.get_header_value_u64("Content-Length") == 0))
+    const bool bodiless = req.method == "GET" || req.method == "HEAD";
+    if (!bodiless || (!req.has_header("Transfer-Encoding") && req.get_header_value_u64("Content-Length") == 0))
       return httplib::Server::HandlerResponse::Unhandled;
-    refuse(res, 400, "invalid", "a GET has no body");
+    refuse(res, 400, "invalid", "a request that only reads has no body");
     return httplib::Server::HandlerResponse::Handled;
   });
   route_all(
