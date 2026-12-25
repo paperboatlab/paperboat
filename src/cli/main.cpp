@@ -7971,12 +7971,16 @@ std::vector<json> index_examples() {
   return out;
 }
 
-// Each package of the indexes with a toolkit add-on, as toolkit list shows it (pb#256): the newest version's repo,
-// description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
+// Each toolkit of the indexes' packages, by its own name, as toolkit list shows it (pb#256): its package's newest
+// version's repo and description, the toolkits of the packages that one depends on (needs), its provides (blocks), and
+// every version's tag and commit. A package's name is its owner's, and a toolkit's is the first index's that has it (the
+// platform's indexes are read first).
 json index_toolkits(bool fetch, bool* none_read) {
   json out = json::object();
   const auto indexes = load_indexes(fetch);
   if (none_read) *none_read = indexes.empty() && !index_sources().empty();
+  std::map<std::string, std::vector<std::string>> of;  // a package's toolkits, as its newest version names them
+  std::map<std::string, const LoadedIndex*> whose;     // a toolkit's name → the index it is taken from
   for (const auto& li : indexes) {
     std::vector<const PackageManifest*> kits;
     for (const auto& e : li.index.entries)
@@ -7984,14 +7988,23 @@ json index_toolkits(bool fetch, bool* none_read) {
         kits.push_back(&e.manifest);
     std::ranges::sort(kits, [](const auto* x, const auto* y) { return compare_versions(x->version, y->version) < 0; });
     for (const auto* m : kits) {
-      json& t = out[m->name];
-      if (!t.contains("commits")) t["commits"] = json::object();
-      json needs = json::array();
-      for (const auto& [dep, range] : m->dependencies) needs.push_back(dep);
+      auto& names = of[m->name];
+      names.clear();
       for (const auto& x : m->addons)
-        if (x.kind == "toolkit") {
+        if (x.kind == "toolkit") names.push_back(x.name);
+    }
+    for (const auto* m : kits) {
+      json needs = json::array();
+      for (const auto& [dep, range] : m->dependencies)
+        if (const auto it = of.find(dep); it == of.end()) needs.push_back(dep);
+        else
+          for (const auto& n : it->second) needs.push_back(n);
+      for (const auto& x : m->addons)
+        if (x.kind == "toolkit" && whose.emplace(x.name, &li).first->second == &li) {
+          json& t = out[x.name];
+          if (!t.contains("commits")) t["commits"] = json::object();
           if (!x.source.tag.empty()) t["commits"][x.source.tag] = x.source.commit;
-          t.update({{"name", m->name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description}, {"needs", needs}, {"blocks", x.provides}});
+          t.update({{"name", x.name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description}, {"needs", needs}, {"blocks", x.provides}});
         }
     }
   }

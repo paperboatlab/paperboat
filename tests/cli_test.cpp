@@ -12390,25 +12390,31 @@ TEST_CASE("toolkit list: base, then the indexes' toolkit packages, with needs, b
   fs::create_directories(idx / "packages" / "control");
   fs::create_directories(idx / "packages" / "newkit");
   std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"kits\"\n";
-  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps) {
+  const auto entry = [&](const std::string& name, const std::string& v, const std::string& provides, const std::string& deps, const std::string& kit = "") {
     std::ofstream(idx / "packages" / name / (v + ".toml"))
         << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << v << "\"\ndescription = \"" << name << " " << v
         << "\"\nrepo = \"https://example.org/" << name << ".git\"\n"
-        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name
+        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << (kit.empty() ? name : kit)
         << "\"\nsource = { git = \"https://example.org/" << name << ".git\", tag = \"v" << v << "\", commit = \"" << std::string(40, v[0])
         << "\" }\nprovides = [" << provides << "]\n";
   };
   entry("control", "8.0.0", "\"old\"", "");
   entry("control", "9.0.0", "\"pid\", \"lqr\"", "[dependencies]\noptimization = \"*\"\n");
   entry("newkit", "1.0.0", "\"thing\"", "");
+  // a toolkit is listed by its own name, not its package's, and so is what another needs
+  for (const auto* n : {"wrapper", "on-top"}) fs::create_directories(idx / "packages" / n);
+  entry("wrapper", "1.0.0", "\"wrapped\"", "", "inner");
+  entry("on-top", "1.0.0", "\"top\"", "[dependencies]\nwrapper = \"*\"\n", "ontop");
   REQUIRE(cli({"index", "add", "kits", idx.string()}).ok());
   const auto t = json::parse(cli({"toolkit", "list", "--json"}).stdout_text);
   cli({"index", "remove", "kits"});
   std::map<std::string, json> by;
   for (const auto& k : t) by[k["name"]] = k;
-  REQUIRE(t.size() == 3);
+  REQUIRE(t.size() == 5);
   CHECK(t[0]["name"] == "base");  // then the indexes' by name
-  CHECK(t[2]["name"] == "newkit");
+  CHECK(t[3]["name"] == "newkit");
+  CHECK_FALSE(by.contains("wrapper"));
+  CHECK(by["ontop"]["needs"] == json{"inner"});
   CHECK(by["control"]["description"] == "control 9.0.0");
   CHECK(by["control"]["blocks"] == json{"pid", "lqr"});
   CHECK(by["control"]["needs"] == json{"optimization"});
