@@ -7,13 +7,17 @@
 # they need, or static WebAssembly libraries). The web part of each toolkit it links that has one (the image bundles it at
 # $PAPERBOAT_SDK/toolkits/<name>/web-dist/, paperboat#452) goes to <out dir>/web-parts/<name>/, for `paperboat module
 # build` to put in the paperboat home. Prints the module's sha256.
+# STATION_BUILD_DIR: build there and leave it, for the image's checks to look into.
 set -eu
 station=${1:-/work/project}
 out=${2:-/work/out}
 : "${PAPERBOAT_SDK:?not in the build image: no PAPERBOAT_SDK}" "${WASI_SDK_PREFIX:?not in the build image: no WASI_SDK_PREFIX}"
 [ -f "$station/main.cpp" ] || { echo "build-module: $station has no main.cpp: not a C++ station" >&2; exit 2; }
-build=$(mktemp -d "${TMPDIR:-/tmp}/station-module.XXXXXX")
-trap 'rm -rf "$build"' EXIT
+build=${STATION_BUILD_DIR:-}
+if [ -z "$build" ]; then
+  build=$(mktemp -d "${TMPDIR:-/tmp}/station-module.XXXXXX")
+  trap 'rm -rf "$build"' EXIT
+fi
 cmake -S "$PAPERBOAT_SDK/lib/cmake/Paperboat/station_module" -B "$build" -G Ninja -DSTATION_DIR="$station" \
   -DCMAKE_TOOLCHAIN_FILE="$WASI_SDK_PREFIX/share/cmake/wasi-sdk-p1.cmake" -DWASI_SDK_PREFIX="$WASI_SDK_PREFIX" \
   -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_SDK="$PAPERBOAT_SDK" -DSTATION_TOOLKITS="${STATION_TOOLKITS:-}" >&2
