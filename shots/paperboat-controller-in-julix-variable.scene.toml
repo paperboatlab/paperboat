@@ -1,0 +1,88 @@
+# paperboat-controller-in-julix-variable: take it with shots/take.sh paperboat-controller-in-julix-variable
+version = 1
+app = "simplicial"
+name = "paperboat-controller-in-julix-variable"
+
+[shots]
+query = "?open={folder}/speed.psf"
+
+# the flow from the Sum to the right, with the Variables card
+[shots.crop]
+on = [{ label = "Sum" }, { label = "From Julix" }, { text = "kt" }, { text = "Variable" }]
+pad = 18
+
+[open]
+launch = "simplicial"
+folder = "sets/julix-var/Furuta Lab"
+wait = { css = "body" }
+
+[[step]]
+sleep = 8
+
+# a run starts the flow's station, which Julix then gives its variables to
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 45
+
+[[step]]
+click = { text = "Navigator", nth = 1 }
+
+[[step]]
+sleep = 3
+
+# a double click on the PID opens its card
+[[step]]
+eval = "{ const t = [...document.querySelectorAll('svg text, div, span')].reverse().find(e => e.textContent.trim() === 'PID' && e.childElementCount === 0); const r = t.getBoundingClientRect(); const o = {bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, detail: 2, pointerId: 1, isPrimary: true}; for (const [E, n] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click'], [PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click'], [MouseEvent, 'dblclick']]) t.dispatchEvent(new E(n, o)) }"
+
+[[step]]
+sleep = 4
+
+[[step]]
+eval = "{ const f = [...document.querySelectorAll('input')].filter(e => e.value === '0.1')[0]; f.focus(); f.click(); f.select() }"
+
+[[step]]
+type = "kp"
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "{ const f = [...document.querySelectorAll('input')].filter(e => e.value === '0.1')[0]; f.focus(); f.click(); f.select() }"
+
+[[step]]
+type = "ki"
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[step]]
+sleep = 2
+
+# the small map in the corner would be cut through
+[[step]]
+eval = "document.querySelectorAll('[class*=minimap i], [class*=mini-map i]').forEach(e => e.style.visibility = 'hidden')"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "kp", nth = 1 }
+place = "left"
+dx = -22
+
+[[mark]]
+kind = "number"
+n = 2
+on = { label = "From Julix" }
+place = "left"
+dx = -10

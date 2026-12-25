@@ -90,13 +90,9 @@ While Julix is open, Simplicial sees the variables of its session. Open `speed.p
 2. Click the value of **kp**, type `kp` and press {kbd}`Enter`. Do the same with **ki**.
 3. Press {kbd}`Ctrl R`.
 
-> [!note] Picture: paperboat-controller-in-julix-variable
-> **Shows:** a block of the flow that takes its gains from Julix.
-> **State:** Julix open on the hub with `design.jl` run; Simplicial on `speed.psf`, view **Navigator**, page Flow; the PID double-clicked, its settings `kp` and `ki` bound to the variables of the same names; the Variables card with **From Julix** at the right.
-> **Labels:** 1 the settings that name a variable, 2 the values from Julix.
-> **Crop:** the Flow from the Sum to the right, with the Variables card.
-> **Alt:** Simplicial with the card of the PID open, its gains named kp and ki, and the list From Julix with their values.
-> **Caption:** The PID names the variables (1). Their values come from the script's last run (2).
+![Simplicial with the card of the PID open, its gains named kp and ki, and the list From Julix with their values.](../shots/paperboat-controller-in-julix-variable-light.webp)
+
+*The PID names the variables (1). Their values come from the script's last run (2).*
 
 Now the design and the flow go together. Change `ω` to `8.0` in the script, press {kbd}`F5`, and run the flow again: the PID has the new gains, 0.694 and 2.94, and the arm is steady after two thirds of a second. It also starts with 7 V instead of 4 V, which a real supply has to give.
 

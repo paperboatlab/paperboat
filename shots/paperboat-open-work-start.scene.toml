@@ -3,6 +3,11 @@ version = 1
 app = "julix"
 name = "paperboat-open-work-start"
 
+# the page itself, not the empty window around it
+[shots.crop]
+on = [{ text = "Open something to work on" }, { text = "or drop a folder or a file here" }, { text = "now" }, { text = "yesterday" }]
+pad = 60
+
 [open]
 launch = "julix"
 folder = "sets/start/pendulum"
