@@ -1,11 +1,11 @@
 // An app's page in a Paperboat window: its only door, window.paperboatShell (bridge.ts Shell). No CLI.
 import {contextBridge, ipcRenderer} from 'electron';
 import type {Shell} from './bridge.ts';
-import {closeHubChoice, exposeWindow, keysAt, leaveQuestion, windowControls} from './window-preload.ts';
+import {closeHubChoice, exposeWindow, keysAt, leaveQuestion, unsavedWork, windowControls} from './window-preload.ts';
 
 const shell: Shell = {
   pickFile: (types, title) => ipcRenderer.invoke('app:file', types ?? [], title ?? ''),
-  pickFolder: title => ipcRenderer.invoke('app:folder', title ?? ''),
+  pickFolder: (title, from) => ipcRenderer.invoke('app:folder', title ?? '', from),
   pickSave: (name, types, title) => ipcRenderer.invoke('app:save', name ?? '', types ?? [], title ?? ''),
   reveal: path => ipcRenderer.send('app:reveal', path),
 };
@@ -15,5 +15,6 @@ exposeWindow({
   ...windowControls(),
   ...leaveQuestion(),
   ...closeHubChoice(),
+  ...unsavedWork(),
   showHubs: folder => ipcRenderer.send('win:hubs', folder, keysAt()),
 });
