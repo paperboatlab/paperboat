@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 import {parse} from 'smol-toml';
-import {indexRows, searchRows} from '@paperboatlab/ui';
+import {indexRows, searchRows, settingItems} from '@paperboatlab/ui';
 import type {Command} from '@paperboat/client/browser';
 import {FIRST_STEPS, searchItems, type SearchDoes} from '../src/searchItems.ts';
-import {COMMAND_WORDS, OWN_WORDS} from '../src/searchWords.ts';
+import {CHANNEL_SETTING, COMMAND_WORDS, OWN_WORDS} from '../src/searchWords.ts';
 
 const toml = fs.readFileSync(path.join(import.meta.dirname, '../../../src/cli/commands.toml'), 'utf8');
 const commands = (parse(toml) as unknown as {command: Partial<Command>[]}).command.map(
@@ -27,7 +27,9 @@ const does: SearchDoes = {
   fill: c => did.push(`fill ${c.name}`),
 };
 const rows = searchItems(pages, commands, [], does);
-const index = indexRows(rows.map(r => ({...r, name: r.label, can: true})));
+const settings = settingItems(['general', 'launcher'].map(id => ({id, label: id})), () => {}, [CHANNEL_SETTING]);
+// the manuals' pages come after all of them, whatever is typed
+const index = indexRows([...rows, ...settings].map(r => ({...r, name: r.label, can: true})));
 const found = (q: string) => searchRows(index, q).map(f => f.row.name);
 
 const TYPED: [want: string, ...typed: string[]][] = [

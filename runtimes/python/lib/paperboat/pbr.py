@@ -23,13 +23,17 @@ import hashlib
 import io
 import math
 import os
+import platform
 import re
 import shutil
+import socket
+import sys
 import tomllib
 import unicodedata
 import zipfile
 
-VERSION = '1.0'  # the container's spec this library writes
+VERSION = '1.0'  # what a new file says: a writer writes the lowest version that has what the file uses
+VERSION_READ = '1.1'  # the container's spec this library knows; an edit mark makes a file 1.1
 MAJOR = 1
 MANIFEST = 'manifest.toml'
 MANIFEST_LIMIT = 1 << 20
@@ -251,15 +255,17 @@ def media_type(path):
 # The keys the container names, in its order: a writer writes them so, a reader counts the others as unknown.
 CONTAINER_KEYS = {
     (): ['format', 'kind', 'version', 'kind_version', 'state', 'created', 'title', 'description', 'origin',
-         'environment', 'source', 'component', 'seed', 'part'],
-    ('origin',): ['app', 'app_version', 'engine_version', 'paperboat_version'],
+         'environment', 'source', 'component', 'seed', 'part', 'edit'],
+    ('origin',): ['app', 'app_version', 'engine_version', 'paperboat_version', 'saved'],
     ('environment',): ['os', 'os_version', 'arch', 'cpu', 'cores'],
     ('source',): ['path', 'role', 'sha256', 'bytes', 'copied'],
     ('component',): ['kind', 'name', 'version', 'sha256'],
     ('seed',): ['path', 'value'],
     ('part',): ['path', 'type', 'bytes', 'sha256', 'role'],
+    ('edit',): ['at', 'app', 'app_version', 'via', 'by', 'account', 'what', 'summary', 'note', 'undoes', 'from',
+                'parts', 'before', 'after', 'spans', 'undo'],
 }
-CONTAINER_ROLES = {'source', 'log', 'extension'}
+CONTAINER_ROLES = {'source', 'log', 'extension', 'undo'}
 
 
 class Kind:
@@ -352,11 +358,11 @@ def _is_tables(v):
 
 
 def dump_manifest(manifest, kind=None):
-    """The canonical text of a manifest (container.md 2.7). `kind` (a Kind) gives its section's order; without it
-    the kind's keys come in the order given."""
+    """The canonical text of a manifest (container.md 2.7), or of a fragment of one that an edit keeps (2.8), its
+    `absent` first. `kind` (a Kind) gives its section's order; without it the kind's keys come in the order given."""
     order = dict(CONTAINER_KEYS)
-    name = manifest.get('kind')
-    order[()] = CONTAINER_KEYS[()] + ([name] if name else [])
+    name = manifest.get('kind') or (kind.name if kind else None)
+    order[()] = ([] if 'kind' in manifest else ['absent']) + CONTAINER_KEYS[()] + ([name] if name else [])
     inline = set()
     if kind is not None:
         order.update(kind.keys)
@@ -396,7 +402,141 @@ def dump_manifest(manifest, kind=None):
     return '\n'.join(lines) + '\n'
 
 
+# ---- the edit marks (container.md 2.8) ----
+
+def marks(manifest):
+    """The file's edit marks, oldest first: each [[edit]] entry with `n`, its number from 1, `in_force` (no later mark
+    in force undoes it) and `undoable` (it may be undone now)."""
+    edits = manifest.get('edit')
+    edits = edits if isinstance(edits, list) else []
+    out = [dict(e if isinstance(e, dict) else {}, n=n) for n, e in enumerate(edits, 1)]
+    for i in reversed(range(len(out))):  # it depends only on those after it
+        out[i]['in_force'] = not any(m['in_force'] and m.get('what') == 'undo' and m.get('undoes') == i + 1
+                                     for m in out[i + 1:])
+    for i, m in enumerate(out):
+        after = [x for x in out[i + 1:] if x['in_force']]
+        m['undoable'] = (m['in_force'] and 'undo' in m and m.get('what') != 'subset'
+                         and not (after if m.get('what') == 'undo' else [x for x in after if x.get('what') != 'undo']))
+    return out
+
+
+def edited(marks):
+    """Whether the file shows as Edited: a mark in force that changed its data (one of an unknown `what` did)."""
+    return any(m['in_force'] and m.get('what') not in ('meta', 'parts', 'undo') for m in marks)
+
+
+def stamp():
+    """Who writes a mark and when: `at`, `via` (this library, by its Python) and `by` (user@host, or "unknown")."""
+    try:
+        import pwd  # noqa: PLC0415: a Unix module
+        by = f'{pwd.getpwuid(os.getuid()).pw_name}@{socket.gethostname()}'
+    except (ImportError, KeyError, OSError):
+        by = 'unknown'
+    return {'at': datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0),
+            'via': f'python {platform.python_version()}', 'by': by if by[-1] != '@' else 'unknown'}
+
+
+def _at(table, path):
+    """The value at a path of keys and True, or None and False."""
+    for key in path:
+        if not isinstance(table, dict) or key not in table:
+            return None, False
+        table = table[key]
+    return table, True
+
+
+def _put(table, path, value):
+    for key in path[:-1]:
+        table = table.setdefault(key, {})
+    table[path[-1]] = value
+
+
+def _summary(before, words):
+    """"Changed title, description": the words `before` has not, after those it has."""
+    lead = 'Changed '
+    head, found, said = before.rpartition(lead)
+    if found and (not head or head.endswith('; ')):
+        said = said.split(', ') if said else []
+    else:
+        head, said = before + '; ' if before else '', []
+    return head + lead + ', '.join(said + [w for w in dict.fromkeys(words) if w not in said])
+
+
+def mark_meta(c, manifest, was, changed, app='script', app_version=None, note=None):
+    """Leaves the mark of a change of the title, the description or the like: `changed` is [(path of keys, its word in
+    the summary)], `was` the manifest before it. It joins the mark before when that one is of the same app and person,
+    and keeps the oldest values of both. Returns the parts it writes, as rewrite's `add` takes them."""
+    edits = manifest.setdefault('edit', [])
+    if not isinstance(edits, list):
+        raise PbrError("the manifest's edit is not a list of marks")
+    who, fragment, n = stamp(), {}, len(edits)
+
+    def record(n):
+        return f'edits/{n}.ndjson', f'edits/{n}/{MANIFEST}', f'{{"do":"manifest","from":"edits/{n}/{MANIFEST}"}}\n'
+
+    path, kept, text = record(n)
+    last = edits[-1] if edits and isinstance(edits[-1], dict) else {}
+    merge = (last.get('what') == 'meta' and (last.get('app'), last.get('by'), last.get('undo')) == (app, who['by'], path)
+             and path in c.parts and kept in c.parts and c.read(path) == text.encode())
+    if merge:
+        fragment = parse_manifest(c.read(kept))
+    else:
+        path, kept, text = record(n + 1)
+        last = {'app': app, 'by': who['by'], 'what': 'meta', 'undo': path}
+        edits.append(last)
+    last.update(at=who['at'], via=who['via'], summary=_summary(last.get('summary', ''), [w for _, w in changed]))
+    last.pop('app_version', None)
+    last.update({k: v for k, v in (('app_version', app_version), ('note', note)) if v})
+
+    absent = fragment.pop('absent', [])
+    for keys, _ in changed:
+        name = '.'.join(keys)
+        if name in absent or _at(fragment, keys)[1]:
+            continue
+        old, there = _at(was, keys)
+        if there:
+            _put(fragment, keys, copy.deepcopy(old))
+        else:
+            absent.append(name)
+    if absent:
+        fragment['absent'] = absent
+    if _major_minor(manifest.get('version'), 'version')[1] < 1:
+        manifest['version'] = VERSION_READ
+    return {path: {'data': text, 'type': 'application/x-ndjson', 'role': 'undo'},
+            kept: {'data': dump_manifest(fragment, c.kind_spec), 'type': 'application/toml', 'role': 'undo'}}
+
+
 # ---- reading ----
+
+# TOML 1.0's strings and comments, to look at what is between them.
+_TOML_STRING = re.compile(r'"""(?:\\.|[^\\])*?"{3,5}|\'\'\'.*?\'{3,5}|"(?:\\.|[^"\\\n])*"|\'[^\'\n]*\'|#[^\n]*',
+                          re.DOTALL)
+_TOML_1_1 = re.compile(r'(?<![\d:+-])\d\d:\d\d(?![\d:])')  # a time without seconds
+
+
+def parse_manifest(data):
+    """The values of a manifest's bytes. A manifest is TOML 1.0: what only 1.1 has, which tomllib takes from Python 3.15
+    on, is refused as it was before."""
+    text = data.decode('utf-8')
+    m = tomllib.loads(text)
+    if sys.version_info >= (3, 15):
+        def bare(found):
+            if found[0][0] == '"' and {'e', 'x'} & set(re.findall(r'\\(.)', found[0], re.DOTALL)):
+                raise tomllib.TOMLDecodeError(f'{found[0]} has an escape of TOML 1.1', text, found.start())
+            return '' if found[0][0] == '#' else '""'
+
+        rest, inside = _TOML_STRING.sub(bare, text), []
+        for found in re.finditer(r'[][{}\n]|,(?=\s*\})', rest):
+            if found[0] in '[{':
+                inside.append(found[0])
+            elif found[0] in ']}':
+                inside.pop()
+            elif inside[-1:] == ['{']:
+                raise tomllib.TOMLDecodeError('an inline table of TOML 1.1', rest, found.start())
+        if found := _TOML_1_1.search(rest):
+            raise tomllib.TOMLDecodeError('a time without seconds, of TOML 1.1', rest, found.start())
+    return m
+
 
 class Part:
     """A file in the container: `path`, `listed` (in [[part]]), and from its entry `type`, `role`, `bytes`, `sha256`
@@ -528,15 +668,15 @@ class Container:
         if len(data) > MANIFEST_LIMIT:
             raise Refused('not-container', f'{MANIFEST} is over 1 MiB')
         try:
-            m = tomllib.loads(data.decode('utf-8'))
+            m = parse_manifest(data)
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
             raise Refused('not-container', f'{MANIFEST} is not TOML: {e}') from None
         if m.get('format') != 'paperboat':
             raise Refused('not-container', f'{MANIFEST} does not say format = "paperboat"')
         major, _ = _major_minor(m.get('version'), 'version')
         if major > MAJOR:
-            raise Refused('version', f'container {m["version"]}: this reader knows {VERSION}; a newer Paperboat '
-                                     'reads it', needs=m['version'])
+            raise Refused('version', f'container {m["version"]}: this reader knows {VERSION_READ}; a newer '
+                                     'Paperboat reads it', needs=m['version'])
         if not isinstance(m.get('kind'), str):
             raise Refused('not-container', f'{MANIFEST} has no kind')
         self.manifest = m
@@ -551,11 +691,13 @@ class Container:
         for p in m.get('part', []):
             if isinstance(p, dict) and isinstance(p.get('path'), str):
                 listed[p['path']] = p
+        self.edits = marks(m)
+        self.edited = edited(self.edits)
         self.parts = {n: Part(n, listed.get(n)) for n in sorted(self._entries, key=lambda s: s.encode()) if n != MANIFEST}
         self.unknown = self._unknown()
 
     def _unknown(self):
-        """What a reader of container 1.0 (and of the kind, when it knows it) doesn't know: kept, and counted."""
+        """What a reader of container 1.1 (and of the kind, when it knows it) doesn't know: kept, and counted."""
         found = []
         m = self.manifest
         top = set(CONTAINER_KEYS[()]) | {self.kind, 'extensions'}
@@ -805,11 +947,12 @@ class Writer:
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def rewrite(source, target, edit=None, replace=None, form='zip'):
+def rewrite(source, target, edit=None, replace=None, form='zip', add=None):
     """Write `source` again as `target` (the same path is fine), keeping every part, key and column as it was
     (container.md 5.1): `edit(manifest)` changes the manifest in place; `replace` maps a part's path to its new
-    bytes (its size and hash are then made again). Only what changed differs."""
-    replace = replace or {}
+    bytes (its size and hash are then made again); `add` a new part's path to {'data', 'type', 'role'}. Only what
+    changed differs, and it leaves no edit mark: results.rewrite leaves one."""
+    replace, add = replace or {}, add or {}
     with Container(source) as c:
         manifest = copy.deepcopy(c.manifest)
         listed = {p['path']: p for p in manifest.pop('part', []) if isinstance(p, dict) and 'path' in p}
@@ -820,13 +963,15 @@ def rewrite(source, target, edit=None, replace=None, form='zip'):
         w = Writer(target, manifest, c.kind_spec)
         try:
             for path in c.parts:
-                if path in replace:
+                if path in replace or path in add:
                     continue
                 w.keep(path, c.read(path), listed.get(path))
             for path, data in replace.items():
                 old = listed.get(path, {})
                 extra = {k: v for k, v in old.items() if k not in ('path', 'type', 'role', 'bytes', 'sha256')}
                 w.add(path, data, type=old.get('type') or media_type(path), role=old.get('role'), **extra)
+            for path, part in add.items():
+                w.add(path, **part)
         except BaseException:
             w.abort()
             raise

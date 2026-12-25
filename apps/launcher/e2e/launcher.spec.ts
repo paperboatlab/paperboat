@@ -257,6 +257,27 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
       typeof (window as {paperboat?: unknown}).paperboat,
     ]),
   ).toEqual(['object', 'undefined']);
+  // its folder dialog opens in the folder the page names, and one that is gone changes nothing of the answer
+  await app.evaluate(({dialog}, d) => {
+    dialog.showOpenDialog = (async (_w: unknown, o: Electron.OpenDialogOptions) => {
+      (globalThis as {startedIn?: unknown[]}).startedIn = [
+        ...((globalThis as {startedIn?: unknown[]}).startedIn ?? []),
+        o.defaultPath ?? null,
+      ];
+      return {canceled: false, filePaths: [d]};
+    }) as unknown as typeof dialog.showOpenDialog;
+  }, checkout);
+  for (const from of [project, join(project, 'gone'), undefined])
+    expect(
+      await w.evaluate(
+        f =>
+          (
+            window as unknown as {paperboatShell: {pickFolder(title?: string, from?: string): Promise<string | null>}}
+          ).paperboatShell.pickFolder('Export to', f),
+        from,
+      ),
+    ).toBe(checkout);
+  expect(await app.evaluate(() => (globalThis as {startedIn?: unknown[]}).startedIn)).toEqual([project, null, null]);
 
   const row = page.locator('table.table tr', {hasText: '27410/'});
   await expect(row).toBeVisible();

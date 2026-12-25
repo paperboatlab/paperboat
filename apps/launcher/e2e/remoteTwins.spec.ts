@@ -25,6 +25,9 @@ const env = {
   XDG_DATA_HOME: join(home, 'xdg'),
 };
 const code = 'abcde-fghij-klmno-pqrst-uvwxy';
+// the share asks `paperboat hub show` for the overview; what else it asks gets an empty answer
+const runCli = async (argv: string[]) =>
+  argv[0] === 'hub' ? JSON.parse(execFileSync(bin, [...argv, '--json'], {env, timeout: 30_000}).toString()) : [];
 
 let app: ElectronApplication;
 const servers: http.Server[] = [];
@@ -58,7 +61,7 @@ async function share(name: string) {
         token: 'z'.repeat(64),
         ports,
         readCode: () => code,
-        launcher: {root, scrubRoots: [root, home], runCli: async () => []},
+        launcher: {root, scrubRoots: [root, home], runCli},
       },
     ],
     `http://127.0.0.1:${port}`,

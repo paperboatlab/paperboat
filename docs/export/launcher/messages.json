@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -699,6 +699,18 @@
       "fix": "Read the reason. If part of it was done, look at the files in Files; the step leaves the history."
     },
     {
+      "id": "kit.msg.offer-installed",
+      "level": "done",
+      "from": "kit",
+      "title": "{package} installed",
+      "detail": "for you, in every app",
+      "params": {
+        "package": "the package and its version"
+      },
+      "meaning": "The package of something chosen in the search is installed: what it brings is in every app that takes it.",
+      "fix": "Nothing to do. The Launcher's Packages page lists it, and removes it."
+    },
+    {
       "id": "kit.msg.make-files-unreadable",
       "level": "error",
       "from": "kit",
@@ -944,6 +956,102 @@
       },
       "meaning": "A part that a mark was on isn't in the window now, so the mark waits, dashed, where it was.",
       "fix": "In the list, put the mark on another part, keep it where it was, or delete it. Save waits for this."
+    },
+    {
+      "id": "kit.msg.board-card-added",
+      "level": "done",
+      "from": "kit",
+      "title": "{card} added to {board}",
+      "params": {
+        "card": "what was dragged (a figure, a variable, a run)",
+        "board": "the Board's name"
+      },
+      "meaning": "What was dragged out of the panel was let go on a Board, and the Board's file was written with its card. A live card follows each run; a pinned one keeps the run it came from.",
+      "fix": "Show goes to the Board, where the card settles in its place; Undo takes it off again."
+    },
+    {
+      "id": "kit.msg.board-card-there",
+      "level": "done",
+      "from": "kit",
+      "title": "{card} is on {board} already",
+      "params": {
+        "card": "what was dragged",
+        "board": "the Board's name"
+      },
+      "meaning": "What was dragged to the Board has a card there already that shows the same, so no second one is added. Show goes to the card there.",
+      "fix": "Nothing to do. To have it twice, pin the card there and drop it again."
+    },
+    {
+      "id": "kit.msg.board-card-removed",
+      "level": "done",
+      "from": "kit",
+      "title": "{card} removed from {board}",
+      "params": {
+        "card": "the card's name",
+        "board": "the Board's name"
+      },
+      "meaning": "A card was taken off the Board (its ×, or Delete on it), and the Board's file was written without it. What it showed is not touched.",
+      "fix": "Undo puts the card back where it was, at its size."
+    },
+    {
+      "id": "kit.msg.board-removed",
+      "level": "done",
+      "from": "kit",
+      "title": "{board} removed",
+      "params": {
+        "board": "the Board's name"
+      },
+      "meaning": "The Board was removed (its ⋯ › Remove board), and its file with it.",
+      "fix": "Undo brings the Board back, with every card on it."
+    },
+    {
+      "id": "kit.msg.board-gone",
+      "level": "warning",
+      "from": "kit",
+      "title": "{board} was removed, so this change isn't kept",
+      "params": {
+        "board": "the Board's name"
+      },
+      "meaning": "Another page on the same folder removed the Board (or renamed it, or its file was deleted) before this page's change reached it. The Board isn't written again, so the removal holds; the page takes it off too.",
+      "fix": "Undo the removal where it was made, if it shouldn't have gone, then make the change again."
+    },
+    {
+      "id": "kit.msg.board-write-failed",
+      "level": "error",
+      "from": "kit",
+      "title": "{board} isn't saved: {why}",
+      "detail": "{app} keeps the change and tries again until it is written",
+      "params": {
+        "board": "the Board's name",
+        "why": "why its file couldn't be written",
+        "app": "the app's name"
+      },
+      "meaning": "The Board's file couldn't be written (the file or its folder is read-only, or the disk is full). The app keeps the Board as it shows and tries again every few seconds while it is open; a note says when it is saved.",
+      "fix": "Make the folder writable again, or free some room. Closing the app before then loses the change."
+    },
+    {
+      "id": "kit.msg.board-write-saved",
+      "level": "done",
+      "from": "kit",
+      "title": "{board} is saved",
+      "params": {
+        "board": "the Board's name"
+      },
+      "meaning": "A Board that couldn't be written before is written now, with every change made meanwhile.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "kit.msg.board-file-bad",
+      "level": "error",
+      "from": "kit",
+      "title": "{file}.toml isn't a Board file ({why}); {app} leaves it as it is",
+      "params": {
+        "file": "the Board's file name, without .toml",
+        "why": "what is wrong with the file, with its line",
+        "app": "the app's name"
+      },
+      "meaning": "A file where the folder's Boards are kept doesn't read as a Board (it was edited by hand, or by another version). It isn't changed or replaced, so nothing in it is lost.",
+      "fix": "Correct the file, or remove it; the Board's file is a plain TOML file."
     },
     {
       "id": "kit.msg.engine-starting",

@@ -1,18 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -25,7 +13,6 @@ import {
   mergeScopedStations,
   parseRemoteHubUrl,
   readHubMeta,
-  readHubOverviewFallback,
   remoteHubPartition,
   sanitizeHostPaths,
   withRecentHub,
@@ -134,146 +121,6 @@ test('mergeScopedStations keeps built-in and example/package stations and scopes
     user.map(s => s.name),
     ['oscillator', 'tank-demo', 'pkg-motor', 'user-local'],
   );
-});
-
-test('readHubOverviewFallback categorizes 5 file types per #732/#591 and omits raw host paths', t => {
-  const hub = makeTempHub(t);
-  mkdirSync(join(hub, 'notes'), {recursive: true});
-  mkdirSync(join(hub, 'runs', 'r1'), {recursive: true});
-  mkdirSync(join(hub, 'nested', 'runs', 'r2'), {recursive: true});
-  writeFileSync(join(hub, 'notes', 'a.md'), '# hello');
-  writeFileSync(join(hub, 'flow.psf'), '{}');
-  writeFileSync(join(hub, 'unit.pst'), 'pst');
-  writeFileSync(join(hub, 'motor.mo'), 'model M end M;');
-  writeFileSync(join(hub, 'arch.diagram.svg'), '<svg/>');
-  writeFileSync(join(hub, 'plot.png'), 'png');
-  writeFileSync(join(hub, 'solve.jl'), '1+1');
-  writeFileSync(join(hub, 'runs', 'r1', 'summary.md'), 'runs wins over notes');
-  writeFileSync(join(hub, 'nested', 'runs', 'r2', 'chart.png'), 'runs wins over media');
-  writeFileSync(join(hub, 'result.pbr'), 'pbr');
-  writeFileSync(join(hub, 'ignored.tmp'), 'tmp excluded');
-
-  const overview = readHubOverviewFallback(hub);
-  assert.deepEqual(overview.fileTypes, {notes: 1, models: 3, runs: 3, media: 2, others: 1});
-  assert.equal(
-    overview.fileTypes.notes + overview.fileTypes.models + overview.fileTypes.runs + overview.fileTypes.media + overview.fileTypes.others,
-    overview.holds.files,
-  );
-  assert.equal(overview.holds.files, 10);
-  assert.equal(overview.holds.runs, 1); // runs/r1: the runs straight under runs/ at the root; the Runs slice has 3 files, nested/runs/r2 and result.pbr too
-  assert.equal(overview.recent.length, 10);
-  assert.ok(overview.recent.every(r => Boolean(r.category && r.modifiedAt)));
-  assert.ok(!JSON.stringify(overview).includes(hub));
-});
-
-// tests/data/hub-overview.json: one small hub and what its overview says, kept equal by the CLI's `hub show` (tests/cli_test.cpp),
-// this fallback and Malachite's overview. It says how the tree is built and what is asked in its `about`.
-type Row = {path: string; category: string; modifiedAt: string | {fromNowSeconds: number}; size: number};
-type OverviewFixture = {
-  hub: {toml: string};
-  files: {
-    path: string;
-    size?: number;
-    text?: string;
-    mtime?: string;
-    mtimeFromNowSeconds?: number;
-    mtimeSeconds?: number;
-    fallbackMtime?: string;
-  }[];
-  bulk: {dir: string; count: number; ext: string; size: number; mtime: string; stepSeconds: number}[];
-  links: {path: string; to: string}[];
-  folders: string[];
-  unreadable: string[];
-  limits: {ask: number | null; rows: number}[];
-  expected: {
-    files: number;
-    bytes: number;
-    holds: Record<string, number>;
-    fileTypes: Record<string, number>;
-    recent: Row[];
-  };
-};
-const overviewFixture = JSON.parse(
-  readFileSync(new URL('../../../tests/data/hub-overview.json', import.meta.url), 'utf8'),
-) as OverviewFixture;
-
-function buildFixtureHub(t: import('node:test').TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'pb-overview-'));
-  t.after(() => {
-    for (const folder of overviewFixture.unreadable) if (existsSync(join(dir, folder))) chmodSync(join(dir, folder), 0o755);
-    rmSync(dir, {recursive: true, force: true});
-  });
-  mkdirSync(join(dir, HUB_META_DIR), {recursive: true});
-  writeFileSync(join(dir, HUB_META_DIR, HUB_TOML_NAME), overviewFixture.hub.toml);
-  const start = Math.floor(Date.now() / 1000); // the clock's start, whole seconds
-  const put = (path: string, text: string, seconds: number) => {
-    mkdirSync(join(dir, path, '..'), {recursive: true});
-    writeFileSync(join(dir, path), text);
-    utimesSync(join(dir, path), seconds, seconds);
-  };
-  for (const f of overviewFixture.files) {
-    const text = f.text ?? 'x'.repeat(f.size ?? 0);
-    if (f.mtimeSeconds !== undefined) {
-      // a time past what a Date holds, when the file system keeps it; else the fallback, which is no date a list shows either
-      put(f.path, text, Date.parse(f.fallbackMtime ?? '') / 1000);
-      try {
-        utimesSync(join(dir, f.path), f.mtimeSeconds, f.mtimeSeconds);
-        if (statSync(join(dir, f.path)).mtimeMs !== f.mtimeSeconds * 1000) throw Error('kept as something else');
-      } catch {
-        utimesSync(join(dir, f.path), Date.parse(f.fallbackMtime ?? '') / 1000, Date.parse(f.fallbackMtime ?? '') / 1000);
-      }
-    } else {
-      put(f.path, text, f.mtime !== undefined ? Date.parse(f.mtime) / 1000 : start + (f.mtimeFromNowSeconds ?? 0));
-    }
-  }
-  for (const b of overviewFixture.bulk)
-    for (let i = 0; i < b.count; i++)
-      put(`${b.dir}/f${String(i).padStart(3, '0')}.${b.ext}`, 'x'.repeat(b.size), Date.parse(b.mtime) / 1000 + i * b.stepSeconds);
-  for (const folder of overviewFixture.folders) mkdirSync(join(dir, folder), {recursive: true});
-  for (const link of overviewFixture.links) symlinkSync(link.to, join(dir, link.path));
-  for (const folder of overviewFixture.unreadable) {
-    chmodSync(join(dir, folder), 0o000);
-    try {
-      readdirSync(join(dir, folder)); // a user that reads it anyway (root) leaves nothing to skip: take it out
-      chmodSync(join(dir, folder), 0o755);
-      rmSync(join(dir, folder), {recursive: true});
-    } catch {}
-  }
-  return {dir, start};
-}
-
-// what `recent` says of a row: a modifiedAt from the clock's start is that plus its seconds
-const resolved = (rows: Row[], start: number) =>
-  rows.map(r => ({
-    ...r,
-    modifiedAt: typeof r.modifiedAt === 'string' ? r.modifiedAt : new Date((start + r.modifiedAt.fromNowSeconds) * 1000).toISOString(),
-  }));
-
-test('readHubOverviewFallback gives the overview of tests/data/hub-overview.json', t => {
-  const {dir, start} = buildFixtureHub(t);
-  const want = overviewFixture.expected;
-  const overview = readHubOverviewFallback(dir);
-  assert.equal(overview.holds.files, want.files);
-  assert.equal(overview.holds.bytes, want.bytes);
-  assert.deepEqual(overview.holds, want.holds); // the totals line only: no category repeated in it
-  assert.deepEqual(overview.fileTypes, want.fileTypes);
-  assert.deepEqual(overview.recent, resolved(want.recent, start));
-  assert.ok(!JSON.stringify(overview).includes(dir));
-  for (const {ask, rows} of overviewFixture.limits) {
-    const some = readHubOverviewFallback(dir, ask === null ? {} : {recentLimit: ask}).recent;
-    assert.equal(some.length, rows, `limit ${ask}`);
-    assert.deepEqual(some.slice(0, 20), resolved(want.recent, start).slice(0, rows), `limit ${ask}`);
-  }
-});
-
-test('readHubOverviewFallback has no cap on the files it counts', t => {
-  const hub = makeTempHub(t);
-  mkdirSync(join(hub, 'many'));
-  for (let i = 0; i < 50_010; i++) writeFileSync(join(hub, 'many', `${i}.txt`), '');
-  const overview = readHubOverviewFallback(hub);
-  assert.equal(overview.holds.files, 50_010);
-  assert.equal(overview.fileTypes.others, 50_010);
-  assert.equal(overview.recent.length, 20);
 });
 
 test('sanitizeHostPaths, isPathWithinRoot, and withRecentHub behave strictly', () => {
@@ -440,12 +287,12 @@ test("a hub's files are read in either case where its disk takes both for one na
   mkdirSync(join(hub, 'drafts'));
   writeFileSync(join(hub, HUB_META_DIR, HUB_TOML_NAME), 'id = "hcase"\nname = "Furuta Lab"\nignore = "Drafts/"\n');
   writeFileSync(join(hub, 'drafts', 'tank.pst'), '');
-  const shown = () => [discoverHubPstFiles(hub).map(f => f.relPath), readHubOverviewFallback(hub).recent.map(f => f.path)];
+  const shown = () => discoverHubPstFiles(hub).map(f => f.relPath);
   // the settings are there by another name too on such a disk, a Mac's; on another one a second file stands in for it
   const other = join(hub, HUB_META_DIR, 'HUB.TOML');
   if (!existsSync(other)) {
-    assert.deepEqual(shown(), [['drafts/tank.pst'], ['drafts/tank.pst']]);
+    assert.deepEqual(shown(), ['drafts/tank.pst']);
     writeFileSync(other, '');
   }
-  assert.deepEqual(shown(), [[], []]);
+  assert.deepEqual(shown(), []);
 });
