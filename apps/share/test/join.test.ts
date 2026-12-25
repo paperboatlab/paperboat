@@ -548,7 +548,9 @@ test('a session that is over is refused, also where that can’t be written down
   let current = code;
   const at = await shared(t, {code: () => current});
   const mika = await at.hostOf(at.a);
-  const ada = await at.comeIn((await at.invite(mika, {many: true})).code, 'Ada');
+  const link = (await at.invite(mika, {many: true})).code;
+  const ada = await at.comeIn(link, 'Ada');
+  const ada2 = await at.comeIn(link, 'Lea');
   const out = await at.signIn('Jonas');
   const week = await at.signIn('Kim');
   const real = Date.now.bind(Date);
@@ -556,11 +558,15 @@ test('a session that is over is refused, also where that can’t be written down
   t.mock.method(Date, 'now', () => real() + ahead);
   const status = async (cookie: string) => (await at.ask('/h/a/auth/session', {cookie})).status;
   at.unwritable();
-  // signed out
+  // signed out, and left: said not to be written down, and over all the same
   const left = await at.ask('/h/a/auth/sign-out', {method: 'POST', cookie: out});
-  assert.equal(left.status, 303);
+  assert.deepEqual([left.status, left.body], [500, {error: 'unwritten'}]);
   assert.match(left.cookies[0], /Max-Age=0/);
   assert.equal(await status(out), 401);
+  const gone = await at.ask('/h/a/auth/leave', {method: 'POST', cookie: ada2, headers: {'content-type': 'application/json'}});
+  assert.deepEqual([gone.status, gone.body], [500, {error: 'unwritten'}]);
+  assert.match(gone.cookies[0], /Max-Age=0/);
+  assert.equal(await status(ada2), 401);
   // a week after the developer code
   assert.equal(await status(week), 200);
   ahead = 8 * 86_400_000;

@@ -435,9 +435,13 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       [base + '/', '/join'].map(path => `${cookie}=${value}; Max-Age=${age}; HttpOnly; SameSite=Lax; Path=${path}${secure}`);
     const cookies = (token: string) => cookieSet(token, IDLE / 1000);
     const signedOut = cookieSet('', 0);
+    // Over in this share whether or not that can be written down; whoever asked for it is told when it can't.
     function leave(hash: string) {
-      keep(() => hub.people.end(hash));
-      sweep();
+      try {
+        hub.people.end(hash);
+      } finally {
+        sweep();
+      }
     }
     const by = () => hub.people.host()?.name ?? ownName;
     const link: LinkHub = {
@@ -455,7 +459,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       may: mayOf,
       looked: code => keep(() => hub.people.lookedAt(code)),
       settle: sweep,
-      end: leave,
+      // the one they have now is in already: that the old one could not be ended takes nothing from it
+      end: hash => keep(() => leave(hash)),
     };
     const member: MemberHub = {
       people: hub.people,
@@ -494,7 +499,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           joined = 'unwritten';
         }
         // only once the new one is in: who can't be written down keeps what they had
-        if (typeof joined === 'object' && s) leave(s.hash);
+        if (typeof joined === 'object' && s) keep(() => leave(s.hash));
         sweep();
       }
       if (typeof joined !== 'object')
@@ -539,8 +544,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       } else keep(() => hub.people.touch(hash) && res.setHeader('Set-Cookie', cookies(token)));
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
-        if (s) leave(hash);
         res.setHeader('Set-Cookie', signedOut);
+        if (s) leave(hash);
         return redirect(res, coded ? login : '/join');
       }
       if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, s);
@@ -571,8 +576,8 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           id: actor,
           host: hub.people.session(s.hash)?.person.role === 'host',
           leave() {
-            leave(s.hash);
             res.setHeader('Set-Cookie', signedOut);
+            leave(s.hash);
           },
         };
         if (await memberRequest(member, req, res, url.pathname.slice((base + '/auth/').length), asker)) return;
