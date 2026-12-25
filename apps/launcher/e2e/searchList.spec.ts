@@ -182,7 +182,7 @@ test('what a package holds is found by its own name, and the package is installe
 });
 
 test('an example that is not installed: its package first, then it opens in its app', async () => {
-  await search('two tanks');
+  await search('tank lab');
   await expect(row('Open example: tank-lab')).toContainText('package tank-tools'); // an index has no other name for it
   await expect(help()).toContainText('Installs the package tank-tools, then opens the example in Demo');
   await page.keyboard.press('Enter');

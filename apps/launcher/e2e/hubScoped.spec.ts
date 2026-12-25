@@ -761,24 +761,6 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).toContainText('Malachite');
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
-  // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
-  await page.keyboard.press('ControlOrMeta+k');
-  const found = page.locator('.search-row');
-  await page.locator('.search input').fill('malachite');
-  await expect(found.first()).toContainText('app:malachite');
-  await expect(page.locator('.search-help')).not.toContainText('install');
-  for (const other of ['julix', 'tank tools', 'demo', 'userkit']) {
-    await page.locator('.search input').fill(other);
-    await expect(page.locator('.search-group').getByText('Not installed', {exact: true})).toHaveCount(0);
-    await expect(found.filter({hasText: new RegExp(`^${other}`, 'i')}), other).toHaveCount(0);
-  }
-  await page.locator('.search input').fill('malachite');
-  const fromSearch = app.waitForEvent('window');
-  await found.first().click();
-  const searched = await fromSearch;
-  await expect(searched).toHaveTitle('Malachite remote');
-  await searched.close();
-
   // Opening Malachite opens isolated remote partition window!
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
   const remoteWin = await app.waitForEvent('window');
@@ -806,6 +788,24 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
   await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
+
+  // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
+  await page.keyboard.press('ControlOrMeta+k');
+  const found = page.locator('.search-row');
+  await page.locator('.search input').fill('malachite');
+  await expect(found.first()).toContainText('app:malachite');
+  await expect(page.locator('.search-help')).not.toContainText('install');
+  for (const other of ['julix', 'tank tools', 'demo', 'userkit']) {
+    await page.locator('.search input').fill(other);
+    await expect(page.locator('.search-group').getByText('Not installed', {exact: true})).toHaveCount(0);
+    await expect(found.filter({hasText: new RegExp(`^${other}`, 'i')}), other).toHaveCount(0);
+  }
+  await page.locator('.search input').fill('malachite');
+  const fromSearch = app.waitForEvent('window');
+  await found.first().click();
+  const searched = await fromSearch;
+  await expect(searched).toHaveTitle('Malachite remote');
+  await searched.close();
 
   // Runtimes page shows remote lease `srv-lease-1`.
   await page.keyboard.press('Alt+4');
