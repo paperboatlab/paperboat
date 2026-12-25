@@ -25,7 +25,7 @@
         "commands": "the commands that follow them"
       },
       "meaning": "The first words start commands, but none of them goes on as typed.",
-      "fix": "Pick one of the commands it lists; paperboat help <group> says what each does."
+      "fix": "Pick one of the commands it lists; paperboat <group> says what each does."
     },
     {
       "id": "paperboat.msg.no-command-no-build",
@@ -1582,7 +1582,7 @@
       "id": "paperboat.msg.registry-offline",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when Paperboat asks GitHub again"
       },
@@ -1593,7 +1593,7 @@
       "id": "paperboat.msg.registry-limit",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when GitHub's limit ends, or when Paperboat tries again"
       },
@@ -1612,9 +1612,10 @@
       "id": "paperboat.msg.registry-general",
       "level": "error",
       "from": "server",
-      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)",
+      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat addon add {kind} <name>)",
       "params": {
-        "runtime": "the runtime"
+        "runtime": "the runtime",
+        "kind": "the add-on kind of its packages"
       },
       "meaning": "Only Julia's packages are searched in a registry.",
       "fix": "Add the package by its name."
@@ -3310,7 +3311,7 @@
         "runtime": "the runtime and the version its app pins",
         "why": "what is missing, or installed but not running, and what to start or install"
       },
-      "meaning": "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. On a Mac a session or a station runs only natively, as a container's socket doesn't cross the VM. paperboatd's log says why each backend can't.",
+      "meaning": "A runtime runs in podman or docker, or natively with its own program on PATH, and none of them can run it on this computer. paperboatd's log says why each backend can't.",
       "fix": "Do what the message says: start the engine that is installed, or install podman, or the runtime's own program. Then try again."
     },
     {

@@ -503,7 +503,7 @@ Each package updates from where it came:
 - a folder: its manifest as it is now;
 - an index: its newest version there (pre-releases only with `--pre`);
 - a git repository: its highest version tag (`v1.2.3` or `1.2.3`); a pre-release (`1.2.0-beta.1`) only with `--pre`;
-- a `.pbpkg`: it doesn't update; install the new file.
+- a `.pbpkg`: it doesn't update; for a new file, `package remove` it, then `package install --from` the file (the message gives both).
 
 A package whose newer version is no higher is left as it is ("is the newest"). Before anything is removed, the newer version must fit every installed package that needs this one (their `[dependencies]` range), and its plan must have no problems; otherwise it stays as it is.
 
@@ -582,7 +582,7 @@ A folder without one is a made package's, as above.
 
 A name the language can't take (one that starts with a digit, `3d-tools`) is refused in the runtime's words, and nothing is installed.
 
-`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.paperboat/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.paperboat`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
+`--hub <hub folder>` makes it in the hub instead: in `packages/<name>/` there, and adds `<name> = { path = "packages/<name>" }` to the hub's `.paperboat/hub.toml [packages]`. The rest of that file is left as it was. A name the hub already lists is refused. `package remove` of a package made this way takes its line out again, and leaves its folder: `make --hub` writes over such a folder only when the hub doesn't list it and it holds nothing but what would be written, byte for byte. `--dry-run --json` writes nothing and says what `make` would do: each file with the kind that takes it (`kind`, `label`, `by`; `null` when nothing does, rather than a refusal), the add-ons, the folder, and `installed`: the installed package of that name, the row `package list --json` gives for it, or `null`. Make a package's dialog shows that before anything is made, and says when the name is one you have installed already (from where). With `--dry-run` a folder may stand for its files: every file in it and under it, by name, leaving out hidden ones (`.git`, `.paperboat`); that is how the Launcher lists a folder or a hub you choose. Making itself still names its files.
 
 ### A package that lives in a hub
 

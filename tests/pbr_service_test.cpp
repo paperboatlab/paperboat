@@ -1224,6 +1224,24 @@ TEST_CASE("pbr service: paperboatd does not retire while a file is being written
 }
 #endif
 
+TEST_CASE("pbr service: paperboat pbr inspect finds a file's source from its hub, wherever it is asked from", "[pbr-service]") {
+  TempDir dir;
+  for (const auto* folder : {"hub/.paperboat", "hub/runs", "hub/flows"}) fs::create_directories(dir.path / folder);
+  std::ofstream(dir.path / "hub/.paperboat/hub.toml") << "";
+  std::ofstream(dir.path / "hub/flows/motor-control.psf") << "changed since\n";
+  fs::copy(kFixtures / "read/results/made-of/file.pbr", dir.path / "hub/runs/speed.pbr");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_HOME", (dir.path / "home").string()},
+                                                                {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                                                {"PAPERBOAT_BACKENDS", "native"}};
+  for (const fs::path& from : {dir.path, dir.path / "hub", dir.path / "hub/runs"}) {
+    const std::string file = (dir.path / "hub/runs/speed.pbr").lexically_relative(from).generic_string();
+    const auto r = paperboat::ProcessRunner::run_sync({(kBin / "paperboat").string(), "pbr", "inspect", file}, from, env, 60s);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.stdout_text.starts_with(file + ": "));  // named as it was asked
+    CHECK(r.stdout_text.find("source: flows/motor-control.psf (stale)\n") != std::string::npos);  // there, not "missing"
+  }
+}
+
 TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' answers, alone and through paperboatd",
           "[pbr-service]") {
   TempDir dir;

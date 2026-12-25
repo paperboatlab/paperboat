@@ -145,7 +145,9 @@ std::string tag_commit(const std::string& url, const std::string& tag) {
   }
   if (!peeled.empty()) return peeled;
   if (!light.empty()) return light;
-  throw FetchError(url + " has no tag " + tag, 1);
+  // a short commit reads as a tag (`…@<commit>`): say what a commit needs
+  static const std::regex kShort(R"([0-9a-f]{7,39})");
+  throw FetchError(url + " has no tag " + tag + (std::regex_match(tag, kShort) ? " (a commit needs all 40 characters)" : ""), 1);
 }
 
 ProcessResult remote_tags(const std::string& url) { return git({"ls-remote", "--tags", "--refs", "--", url}, url, network::kInstallTags.whole); }

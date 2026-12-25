@@ -333,7 +333,7 @@ int run_app_command(const Command& c, const std::vector<std::string>& raw) {
   throw say("paperboat.msg.app-command-not-started", {{"app", app_of(c)}, {"program", c.exec.string()}, {"error", std::strerror(errno)}});
 }
 
-std::vector<toml::table> app_entries();
+std::vector<toml::table> app_entries(bool say_broken = false);
 bool no_build_here(const toml::table& e);
 std::string platform_words();
 
@@ -1161,8 +1161,9 @@ toml::table registry_entry(const std::string& app) {
 }
 
 // Every app: apps.toml's, each installed one's own app.toml winning, then the installed apps no entry lists. An app.toml
-// that is broken is said once and its entry (if any) stands for it.
-std::vector<toml::table> app_entries() {
+// that is broken has its entry (if any) stand for it, and is said only by `app list` (`say_broken`): `app check` and the
+// commands that start the app read it themselves, and the others are about something else.
+std::vector<toml::table> app_entries(bool say_broken) {
   std::vector<toml::table> out;
   std::set<std::string> names;
   std::error_code ec;
@@ -1190,7 +1191,7 @@ std::vector<toml::table> app_entries() {
         out.push_back(gone);
         continue;
       }
-      std::cerr << "paperboat: " << f.what() << "\n";
+      if (say_broken) std::cerr << "paperboat: " << f.what() << "\n";
     }
   }
   return out;
@@ -2375,7 +2376,7 @@ int app_list(Args& a) {
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
   index_apps(!kept);  // the indexes refreshed first, as package install does: each app's newest version is its index's
   if (no_index_read()) say_no_index("only the apps installed and this Paperboat's own list are shown");
-  const std::vector<toml::table> entries_here = app_entries();
+  const std::vector<toml::table> entries_here = app_entries(true);
   std::vector<std::string> repos;
   for (const auto& e : entries_here)
     if (const std::string repo = e["repo"].value_or(std::string()); !repo.empty()) repos.push_back(repo);
@@ -3734,9 +3735,9 @@ std::vector<std::string> compare_simplicial(const ojson& got, const ojson& want)
 ojson update_simplicial(const ojson& got, ojson want) {
   if (want.contains("signals"))
     for (auto& [node, w] : want["signals"].items())
-      if (got["signals"].contains(node)) {
-        const double v = std::round(got["signals"][node].get<double>() * 1e6) / 1e6;
-        w = w.is_array() ? ojson::array({v, w[1]}) : ojson(v);
+      if (got["signals"].contains(node)) {  // as the run gave it: a rounded one could miss its own tolerance
+        const ojson& v = got["signals"][node];
+        w = w.is_array() ? ojson::array({v, w[1]}) : v;
       }
   return want;
 }
@@ -3807,8 +3808,12 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
   const fs::path golden = example / golden_name;
   if (update) {
     if (kind == "simplicial") {
-      std::ifstream in(golden);
-      got = update_simplicial(got, ojson::parse(std::string(std::istreambuf_iterator<char>(in), {})));
+      if (std::error_code no; fs::is_regular_file(golden, no)) {
+        std::ifstream in(golden);
+        got = update_simplicial(got, ojson::parse(std::string(std::istreambuf_iterator<char>(in), {})));
+      } else {
+        got.erase("logs");  // a new one: the status and every signal; which log lines matter is for its author to say
+      }
     }
     std::ofstream(golden) << dump_results(got) << "\n";
     return {};
@@ -4698,7 +4703,7 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
 Manifest searched(const std::string& runtime) {
   Manifest m = with_packages(runtime);
-  if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}}, 2);
+  if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}, {"kind", m.packages->kind.empty() ? "<kind>" : m.packages->kind}}, 2);
   return m;
 }
 
@@ -6974,6 +6979,27 @@ json package_row(const State& s, const toml::table& r) {
   return {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
 }
 
+// how the manifest `package make` writes begins: a folder that says so is one Paperboat wrote
+constexpr std::string_view kMade = "# A Paperboat package made by `paperboat package make`";
+
+// Is `dir` a folder with nothing in it but what make is about to write, byte for byte?
+bool holds_only(const fs::path& dir, const std::vector<std::pair<fs::path, fs::path>>& copies, const std::string& manifest) {
+  std::error_code ec;
+  if (!fs::is_directory(fs::symlink_status(dir, ec))) return false;
+  for (const auto& e : fs::recursive_directory_iterator(dir)) {
+    if (!e.is_symlink() && e.is_directory()) continue;
+    if (e.is_symlink() || !e.is_regular_file()) return false;
+    const fs::path at = e.path().lexically_relative(dir);
+    if (at == "paperboat-package.toml") {
+      if (read_file(e.path()) != manifest) return false;
+      continue;
+    }
+    const auto c = std::ranges::find_if(copies, [&](const auto& x) { return x.second == at; });
+    if (c == copies.end() || read_file(c->first) != read_file(e.path())) return false;
+  }
+  return true;
+}
+
 int package_make(Args& a) {
   const std::string name = need_arg(a, "package name");
   std::vector<std::string> files(a.pos.begin() + 1, a.pos.end());
@@ -7041,11 +7067,11 @@ int package_make(Args& a) {
   const fs::path dir = (hub ? hub->root / "packages" : out_folder(a)) / name;
   const std::string hub_text = hub ? hub_toml_with(*hub, name) : "";  // read back first: a refusal writes nothing
   const std::string version = "0.1.0";  // a made package starts here; the --json answer says it, so no app assumes it
-  std::string text =
-      "# A Paperboat package made by `paperboat package make` from your own files (the technical manual's Packages\n"
-      "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
-      "paperboat-package = 1\n\n[package]\nname        = \"" +
-      name + "\"\nversion     = \"" + version + "\"\n";
+  std::string text = std::string(kMade) +
+                     " from your own files (the technical manual's Packages\n"
+                     "# page). Try it in this folder: `paperboat package install --from .`; share it with `paperboat package pack`.\n"
+                     "paperboat-package = 1\n\n[package]\nname        = \"" +
+                     name + "\"\nversion     = \"" + version + "\"\n";
   text += a.has("--license") ? "license     = \"" + a.get("--license") + "\"\n" : "# license   = \"MIT\"\n";
   std::vector<std::pair<fs::path, fs::path>> copies;  // from, to (inside the package)
   for (const auto& [kind, paths] : by_kind) {
@@ -7073,6 +7099,9 @@ int package_make(Args& a) {
   } catch (const PackageError& e) {
     throw say("paperboat.msg.package-not-made", {{"error", e.what()}}, 2);
   }
+  // a hub's folder that the hub doesn't list and that holds only what is about to be written: an earlier make's, whose
+  // package was removed. Making it again overwrites nothing.
+  const bool left = hub && holds_only(dir, copies, text);
   if (dry) {  // what it would make: nothing is written
     json addons = json::array();
     for (const auto& [kind, paths] : by_kind) {
@@ -7087,22 +7116,22 @@ int package_make(Args& a) {
     const State s = load_all();
     for (const auto& r : s.packages)
       if (r["name"].value_or(std::string()) == name) installed = package_row(s, r);
-    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", fs::exists(dir, ec)}, {"installed", installed}};
+    const json out = {{"name", name}, {"folder", dir.string()}, {"files", file_list}, {"addons", addons}, {"there", !left && fs::exists(dir, ec)}, {"installed", installed}};
     if (a.json_out) return print_json(out), 0;
     for (const auto& f : file_list) std::cout << f["file"].get<std::string>() << ": " << (f["kind"].is_null() ? "nothing takes it" : f["kind"].get<std::string>()) << "\n";
     return 0;
   }
-  if (fs::exists(dir, ec)) throw say("paperboat.msg.folder-there", {{"folder", dir.string()}}, 2);
+  if (!left && fs::exists(dir, ec)) throw say("paperboat.msg.folder-there", {{"folder", dir.string()}}, 2);
   std::set<std::string> taken;  // checked before anything is written, so a refusal leaves no half-made folder
   for (const auto& [from, to] : copies)
     if (!taken.insert(to.generic_string()).second) throw say("paperboat.msg.named-twice", {{"file", to.filename().string()}}, 2);
   try {
     for (const auto& [from, to] : copies) {
       fs::create_directories((dir / to).parent_path());
-      fs::copy_file(from, dir / to);
+      fs::copy_file(from, dir / to, fs::copy_options::skip_existing);  // there only when `left`: the same bytes
     }
   } catch (const std::exception& e) {
-    fs::remove_all(dir, ec);
+    if (!left) fs::remove_all(dir, ec);
     throw say("paperboat.msg.cant-make", {{"path", dir.string()}, {"error", e.what()}});
   }
   std::ofstream(dir / "paperboat-package.toml") << text;
@@ -8450,12 +8479,16 @@ std::vector<json> index_examples() {
   return out;
 }
 
-// Each package of the indexes with a toolkit add-on, as toolkit list shows it (pb#256): the newest version's repo,
-// description, dependencies (needs) and provides (blocks), and every version's tag and commit. A name is its owner's.
+// Each toolkit of the indexes' packages, by its own name, as toolkit list shows it (pb#256): its package's newest
+// version's repo and description, the toolkits of the packages that one depends on (needs), its provides (blocks), and
+// every version's tag and commit. A package's name is its owner's, and a toolkit's is the first index's that has it (the
+// platform's indexes are read first).
 json index_toolkits(bool fetch, bool* none_read) {
   json out = json::object();
   const auto indexes = load_indexes(fetch);
   if (none_read) *none_read = indexes.empty() && !index_sources().empty();
+  std::map<std::string, std::vector<std::string>> of;  // a package's toolkits, as its newest version names them
+  std::map<std::string, const LoadedIndex*> whose;     // a toolkit's name → the index it is taken from
   for (const auto& li : indexes) {
     std::vector<const PackageManifest*> kits;
     for (const auto& e : li.index.entries)
@@ -8463,14 +8496,23 @@ json index_toolkits(bool fetch, bool* none_read) {
         kits.push_back(&e.manifest);
     std::ranges::sort(kits, [](const auto* x, const auto* y) { return compare_versions(x->version, y->version) < 0; });
     for (const auto* m : kits) {
-      json& t = out[m->name];
-      if (!t.contains("commits")) t["commits"] = json::object();
-      json needs = json::array();
-      for (const auto& [dep, range] : m->dependencies) needs.push_back(dep);
+      auto& names = of[m->name];
+      names.clear();
       for (const auto& x : m->addons)
-        if (x.kind == "toolkit") {
+        if (x.kind == "toolkit") names.push_back(x.name);
+    }
+    for (const auto* m : kits) {
+      json needs = json::array();
+      for (const auto& [dep, range] : m->dependencies)
+        if (const auto it = of.find(dep); it == of.end()) needs.push_back(dep);
+        else
+          for (const auto& n : it->second) needs.push_back(n);
+      for (const auto& x : m->addons)
+        if (x.kind == "toolkit" && whose.emplace(x.name, &li).first->second == &li) {
+          json& t = out[x.name];
+          if (!t.contains("commits")) t["commits"] = json::object();
           if (!x.source.tag.empty()) t["commits"][x.source.tag] = x.source.commit;
-          t.update({{"name", m->name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description}, {"needs", needs}, {"blocks", x.provides}});
+          t.update({{"name", x.name}, {"kind", "optional"}, {"repo", m->repo.empty() ? x.source.git : m->repo}, {"description", m->description}, {"needs", needs}, {"blocks", x.provides}});
         }
     }
   }
@@ -8953,19 +8995,37 @@ void drop_pins(Args& a, const std::string& app, const json& keep) {
   }
 }
 
+// The line `package make --hub` wrote in the hub's [packages] goes with the package it made, or the next make is refused
+// as listed already. A line for a package the hub didn't make stays, and so does the folder. The hub's name, if it went.
+std::optional<std::string> unlist_made(const std::string& name, const std::string& source) {
+  const fs::path dir = folder_key(source);
+  if (dir.filename() != name || dir.parent_path().filename() != "packages" || !read_file(dir / "paperboat-package.toml").starts_with(kMade)) return std::nullopt;
+  const fs::path root = dir.parent_path().parent_path();
+  std::string text = read_file(hub_toml_path(root));
+  const std::string line = name + " = { path = \"packages/" + name + "\" }\n";
+  const auto at = text.find(line);
+  if (at == std::string::npos || (at > 0 && text[at - 1] != '\n')) return std::nullopt;
+  const HubInfo hub = read_hub(root.string());
+  write_hub_toml(hub, text.erase(at, line.size()));
+  return hub.name;
+}
+
 int package_remove(Args& a) {
   heal_updates(a, true);
   for (const auto& d : adopt_release_apps(a, true))  // apps installed from their releases, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
-  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
-    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*r))}}, 2);
+  const auto was = package_record(name);
+  if (was && !pinned_by(*was).empty())
+    throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*was))}}, 2);
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(packages_root() / "src" / name, ec);
+  const auto unlisted = unlist_made(name, (*was)["source"].value_or(std::string()));  // remove_package refused if none
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
+  if (unlisted) std::cout << "  and from " << *unlisted << "'s [packages]; its folder stays in the hub's packages/\n";
   return 0;
 }
 
@@ -9277,8 +9337,10 @@ int package_update(Args& a) {
   for (const auto& d : adopt_release_apps(a, true))  // apps installed from their releases, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   std::vector<std::string> names = a.pos;
+  bool some = false;  // a package is installed, whoever's
   {
     const State first = load_all();
+    some = !first.packages.empty();
     if (names.empty()) {  // every package, but those that come with an app: they update with it
       for (const auto& r : first.packages)
         if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
@@ -9289,6 +9351,9 @@ int package_update(Args& a) {
       if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
         throw say("paperboat.msg.updates-with-app", {{"package", r["name"].value_or(std::string())}, {"app", app_label(app)}}, 2);
   }
+  if (names.empty() && !a.json_out)
+    std::cout << (some ? "nothing to update here: every package came with an app, and updates with it (paperboat app update <app>)\n"
+                       : "no package to update: none is installed\n");
   json done = json::array();
   for (const auto& name : names) {
     // held for this package's whole update, and taken before its record is read: another command's update or remove
@@ -9311,7 +9376,9 @@ int package_update(Args& a) {
     std::optional<PackageManifest> next;
     Cleanup stage;
     if (source.ends_with(".pbpkg")) {
-      std::cout << name << " " << version << ": a .pbpkg doesn't update · install the new file (paperboat package install --from <file>)\n";
+      // two steps: a package isn't installed over the one you have
+      std::cout << name << " " << version << ": a .pbpkg doesn't update · for a new file: paperboat package remove " << name
+                << ", then paperboat package install --from <file>\n";
       continue;
     }
     std::optional<FoundPackage> from_index;
@@ -11146,7 +11213,7 @@ void launch_tui() {
   std::string node = "node", path = script.string();
   char* argv[] = {node.data(), path.data(), nullptr};
   ::execvp("node", argv);
-  std::cerr << "paperboat: the terminal UI needs node (22 or newer) on PATH; the commands:\n\n";
+  std::cerr << "paperboat: the terminal UI needs node (22.18 or newer) on PATH; the commands:\n\n";
 }
 
 // ── what changed, told to paperboatd (pb#258): the CLI is the one that knows ──

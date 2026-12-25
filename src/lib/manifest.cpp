@@ -412,7 +412,8 @@ nlohmann::json to_json(const Manifest& m) {
                                                                                                                                                                                                nlohmann::json shelf = nlohmann::json::array();
                                                                                                                                                                                                for (const auto& [n, note] : m.packages->shelf) shelf.push_back({{"name", n}, {"note", note}});
                                                                                                                                                                                                return shelf;
-                                                                                                                                                                                             }()}}
+                                                                                                                                                                                             }()},
+                                                   {"kind", m.packages->kind}}
                                   : nullptr},
           {"source", m.source.string()}};
 }
