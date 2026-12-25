@@ -293,12 +293,13 @@ endif()
 # git: the indexes and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be reached")
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core")
 # what a server needs to share a hub (pb#445): Node.js 22.18 or newer, which the share, the terminal UI, Julix and Malachite
-# run on (app open names it when missing), Podman for the runtimes, and Tailscale for the address. Wanted, not required:
-# dnf and zypper bring what the distribution has and pass over what it hasn't.
+# run on (app open names it when missing), Podman for the runtimes, Tailscale for the address, and passt, whose pasta keeps
+# Paperboat's Tailscale apart from the rest of the server (Fedora's Podman requires it; not every Podman brings it). Wanted,
+# not required: dnf and zypper bring what the distribution has and pass over what it hasn't.
 # Recommends: through the spec itself, as CPackRPM before CMake 4 has no RECOMMENDS and drops CPACK_RPM_CLI_PACKAGE_RECOMMENDS
 # (Fedora 43's CMake 3.31, QA of 0.6.0, NB1). The text goes in every component's spec: the macro writes the tag in the
 # cli one only. Single quotes: CPack doesn't escape a double one in CPackConfig.cmake. package.yml checks the built rpm.
-set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, podman, tailscale') end}")
+set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, passt, podman, tailscale') end}")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
@@ -312,7 +313,7 @@ set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git")
 # as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
 # added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript. Not "podman | docker.io": where Podman needs
 # a library upgraded, which apt won't do for a recommendation, apt 3 takes Docker's daemon instead (Ubuntu 26.04)
-set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, podman, tailscale")
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, passt, podman, tailscale")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)

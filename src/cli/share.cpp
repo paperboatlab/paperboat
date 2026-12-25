@@ -20,6 +20,7 @@
 #include <future>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <thread>
@@ -481,6 +482,53 @@ struct Service {
   }
 };
 
+// ── the address (address.ts) ──
+
+/** Waits until this computer has an address for hubs open to `open`, its Tailscale node named after the hub `name`. What
+ *  Tailscale wants of the person is said once, on `out`, with its page. False: a signal came first. */
+bool await_address(const std::string& open, const std::string& name, std::ostream& out, bool turning) {
+  const std::string body = json{{"open", open}, {"name", name}}.dump(-1, ' ', false, json::error_handler_t::replace);
+  std::optional<Turning> turn;
+  std::string waiting, said_page;
+  bool asked_to_sign_in = false;
+  while (!g_signal) {
+    const auto reply = over_socket().Post("/address", body, "application/json");
+    // Ctrl C reaches a service of this terminal too, which then answers no more
+    if (g_signal) break;
+    if (!reply || reply->status != 200) refused(reply);
+    const json step = json::parse(reply->body);
+    const std::string state = step.value("state", ""), page = step.value("url", ""), account = step.value("account", "");
+    if (asked_to_sign_in && (state == "ready" || state == "allow")) {
+      turn.reset();
+      out << "✓ Signed in" << (account.empty() ? "" : " as " + account) << std::endl;
+      asked_to_sign_in = false;
+    }
+    if (state == "ready") return true;
+    std::string wanted, now = "Reaching Tailscale";
+    if (state == "signin") {
+      wanted = "Tailscale gives this computer its address. Sign in, once:";
+      now = "Waiting for the sign-in";
+      asked_to_sign_in = true;
+    } else if (state == "approve" || state == "allow") {
+      wanted = state == "approve"   ? "Let this computer into your Tailscale network, once:"
+               : open == "anywhere" ? "Let people outside your network reach it, once:"
+                                    : "Let your network reach it over HTTPS, once:";
+      now = "Waiting for your yes";
+    }
+    if (!page.empty() && page != said_page) {
+      turn.reset();
+      out << wanted << "\n  " << page << std::endl;
+      said_page = page;
+    }
+    if (!turn || now != waiting) {
+      turn.reset();
+      turn.emplace(waiting = now, turning);
+    }
+    std::this_thread::sleep_for(500ms);
+  }
+  return false;
+}
+
 json host_link(const std::string& id) {
   const auto reply = over_socket().Post("/hubs/" + id + "/host-link", "", "application/json");
   if (!reply || reply->status != 200) refused(reply);
@@ -496,9 +544,6 @@ std::string running_with(const std::string& name, int people) {
          (people == 0 ? "Nobody has joined yet." : people == 1 ? "1 person has joined."
                                                                : std::to_string(people) + " people have joined.");
 }
-
-// an address of this computer alone: nothing else reaches it
-bool only_here(const std::string& address) { return address.starts_with("http://127.0.0.1:"); }
 
 /** Takes the hub in `wanted`, or every hub, out of what is shared: their names. With none left the service is off. */
 std::vector<std::string> unshare(const std::optional<fs::path>& wanted) {
@@ -574,6 +619,13 @@ int again(const fs::path& script, bool json_out) {
   }
   // a service that has just started serves its hubs one after the other
   std::vector<json> hubs = (*service.said)["hubs"].get<std::vector<json>>();
+  // each way of sharing needs its address: what Tailscale waits for, a sign-in that ran out too, is said here
+  std::map<std::string, std::string> ways;
+  for (const auto& hub : hubs)
+    if (const std::string open = hub.value("open", ""); open == "anywhere" || open == "tailscale") ways.emplace(open, hub.value("name", ""));
+  for (const auto& [open, name] : ways)
+    if (!await_address(open, name, json_out ? std::cerr : std::cout, !json_out && ::isatty(0) && ::isatty(1))) return 128 + g_signal;
+  if (const auto said = status()) hubs = (*said)["hubs"].get<std::vector<json>>();
   {
     const auto starting = [](const json& hub) { return !hub.value("running", false) && !hub.contains("error"); };
     const Turning turn("Starting", !json_out && ::isatty(0) && ::isatty(1) && std::ranges::any_of(hubs, starting));
@@ -601,9 +653,7 @@ int again(const fs::path& script, bool json_out) {
     }
     if (!std::exchange(first, false)) std::cout << "\n";
     std::cout << running_with(name, link.value("people", 0)) << "\n"
-              << (only_here(address) ? "A new link. It works once and makes you the host, in a browser on this computer."
-                                     : "A link for another computer of yours. It works once and makes you the host there.")
-              << "\n\n  " << link.value("link", "") << std::endl;
+              << "A link for another computer of yours. It works once and makes you the host there.\n\n  " << link.value("link", "") << std::endl;
   }
   if (json_out) std::cout << rows.dump(2) << std::endl;
   else service.say_lingering();
@@ -683,10 +733,14 @@ int share(const fs::path& script, const Asked& asked) {
     if (made) unmake(folder, *made);
   };
   json shared, link;
+  const std::string said_in_it = hub::name_of(folder), hub_name = said_in_it.empty() ? folder.filename().string() : said_in_it;
   try {
-    const Turning turn("Starting " + (name ? *name : folder.filename().string()), terminal);
-    service.start(script);
-    if (service.said && !g_signal) {
+    {
+      const Turning turn("Starting " + hub_name, terminal);
+      service.start(script);
+    }
+    if (service.said && !g_signal && await_address(*open, hub_name, asked.json ? std::cerr : std::cout, terminal)) {
+      const Turning turn("Starting " + hub_name, terminal);
       json request = {{"folder", folder.string()}, {"open", *open}};
       // where the apps that are started for it look for programs: a service that runs keeps its own otherwise
       if (const std::string path = variable("PATH"); !path.empty()) request["path"] = path;
@@ -725,9 +779,7 @@ int share(const fs::path& script, const Asked& asked) {
     if (was_served) std::cout << running_with(said_name, link.value("people", 0)) << "\n";
     else std::cout << "✓ " << address << "\n✓ " << said_name << " is running" << service.how_long() << "\n";
     service.say_lingering();
-    std::cout << (only_here(address) ? "Open this link in a browser on this computer. It works once and makes you the host."
-                                     : "Open this link on your own computer. It works once and makes you the host.")
-              << "\n\n  " << link.value("link", "") << std::endl;
+    std::cout << "Open this link on your own computer. It works once and makes you the host.\n\n  " << link.value("link", "") << std::endl;
   }
   return service.stay();
 }

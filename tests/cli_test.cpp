@@ -211,6 +211,14 @@ class H(http.server.BaseHTTPRequestHandler):
             if has('once'): self.server.done = True
             return
         body = json.loads(sent)
+        if self.path == '/address':  # `address`: the answers before the address is there, one for each time it is asked
+            asked('POST /address %s %s' % (body['open'], body['name']))
+            if has('no-address'): return self.answer(409, {'error': said('no-address')})
+            steps = json.loads(said('address')) if has('address') else []
+            if steps:
+                open(os.path.join(own, 'address'), 'w').write(json.dumps(steps[1:]))
+                return self.answer(200, steps[0])
+            return self.answer(200, {'state': 'ready', 'address': 'https://example.test', 'account': 'mika@example.com'})
         asked('POST %s %s %s' % (self.path, body['open'], body['folder']))
         with open(os.path.join(own, 'path'), 'w') as f: f.write(body.get('path', ''))
         if has('hangup'):
@@ -225,7 +233,7 @@ class H(http.server.BaseHTTPRequestHandler):
         known = [h for h in hubs if h['folder'] == body['folder']]
         if not known:
             hubs.append({'id': 'h_%d' % len(hubs), 'name': os.path.basename(body['folder']), 'folder': body['folder'],
-                         'address': 'https://example.test', 'running': True})
+                         'open': body['open'], 'address': 'https://example.test', 'running': True})
             known = hubs[-1:]
         self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
     def do_DELETE(self):
@@ -358,7 +366,7 @@ TEST_CASE("share runs in the terminal where the computer has no systemd for the 
         "Open this link on your own computer. It works once and makes you the host.\n\n  https://example.test/join#AAAA-BBBB-CCCC\n");
   CHECK_THAT(r.stderr_text, ContainsSubstring("Julix couldn't be installed, so the hub is shared without it"));
   // the terminal's own service, which keeps no list
-  CHECK(share.of("asked") == "serve --terminal\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\nPOST /hubs/h_0/host-link\n");
+  CHECK(share.of("asked") == "serve --terminal\nPOST /address anywhere Furuta Lab\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\nPOST /hubs/h_0/host-link\n");
   CHECK(share.of("loginctl").empty());
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable"));
 }
@@ -498,6 +506,64 @@ TEST_CASE("share asks for the hub and who may reach it, and Ctrl C leaves nothin
   REQUIRE(share.run({"share", "--stop"}).exit_code == 0);
 }
 #endif
+
+TEST_CASE("share says once what Tailscale wants of you, and waits for it", "[cli]") {
+  const ShareStandIn share;
+  const std::string sign_in = "https://login.tailscale.com/a/1f3c", funnel = "https://login.tailscale.com/f/funnel?node=1";
+  const auto steps = [&] {
+    std::ofstream(share.own / "address") << json::array({{{"state", "starting"}},
+                                                         {{"state", "signin"}, {"url", sign_in}},
+                                                         {{"state", "signin"}, {"url", sign_in}},
+                                                         {{"state", "allow"}, {"url", funnel}, {"account", "mika@example.com"}},
+                                                         {{"state", "allow"}, {"url", funnel}, {"account", "mika@example.com"}}})
+                                                .dump();
+  };
+  const std::string asks = "Tailscale gives this computer its address. Sign in, once:\n  " + sign_in + "\n✓ Signed in as mika@example.com\n" +
+                           "Let people outside your network reach it, once:\n  " + funnel + "\n";
+  steps();
+  const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK(r.stdout_text.starts_with(asks + "✓ https://example.test\n"));
+  // --json: what has to be opened goes beside the answer, never into it
+  steps();
+  const auto as_json = share.run({"share", share.hub.string(), "--open", "anywhere", "--json"});
+  INFO(as_json.stderr_text);
+  REQUIRE(as_json.exit_code == 0);
+  CHECK(json::parse(as_json.stdout_text).at("link") == "https://example.test/join#AAAA-BBBB-CCCC");
+  CHECK_THAT(as_json.stderr_text, ContainsSubstring(asks));
+  // typed again, a sign-in that has run out is asked for again
+  steps();
+  const auto again = share.run({"share"});
+  INFO(again.stderr_text);
+  REQUIRE(again.exit_code == 0);
+  CHECK(again.stdout_text.starts_with(asks + "✓ Furuta Lab is running."));
+}
+
+TEST_CASE("a share that gets no address leaves nothing on", "[cli]") {
+  const ShareStandIn share;
+  const std::string why = "Tailscale isn’t installed on this computer. Install the package tailscale.";
+  std::ofstream(share.own / "no-address") << why;
+  const auto r = share.run({"share", "--name", "Pendulum", "--open", "tailscale"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring(why));
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+  CHECK_THAT(share.of("loginctl"), ContainsSubstring("disable-linger"));
+  // Ctrl C while it waits for the sign-in
+  fs::remove(share.own / "no-address");
+  json waiting = json::array();
+  for (int i = 0; i < 40; ++i) waiting.push_back({{"state", "signin"}, {"url", "https://login.tailscale.com/a/1f3c"}});
+  std::ofstream(share.own / "address") << waiting.dump();
+  fs::remove(share.own / "systemctl");
+  const auto stopped = share.run({"share", "--name", "Pendulum", "--open", "tailscale"}, json::array({json::array({"Waiting for the sign-in", "\x03"})}));
+  INFO(stopped.stdout_text);
+  CHECK(stopped.exit_code == 130);
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+}
 
 TEST_CASE("share --stop with no service takes the hub out of the list itself", "[cli]") {
   const ShareStandIn share;
