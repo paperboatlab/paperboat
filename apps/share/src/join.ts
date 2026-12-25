@@ -243,7 +243,10 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
     else if (person === 'host') res.writeHead(403).end();
     else {
       hub.settle();
+      // a link for several people that they came with lets them straight back in: it is named, to be taken back
+      const still = req.method === 'DELETE' && hub.people.invitations().find(i => i.many && i.used.includes(id));
       if (req.method === 'PATCH') sendJson(res, 200, row(hub, person));
+      else if (still) sendJson(res, 200, {invitation: invitation(hub, still)});
       else done(res);
     }
   } else {

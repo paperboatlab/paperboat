@@ -427,7 +427,7 @@ test('somebody taken out loses what they have open and is told so; leaving ends 
   const session = (await ask('/h/a/malachite/', {cookie: ada})).body['x-paperboat-session-id'];
   const adaId = a.people.people()[1].id;
   const gone = await ask(`/h/a/auth/people/${adaId}`, {method: 'DELETE', cookie: mika, headers: {'content-type': 'application/json'}});
-  assert.equal(gone.status, 204);
+  assert.deepEqual([gone.status, gone.body.invitation.id], [200, many.id]);
   await until(() => theirs.ended && revoked.filter(r => r.session === session).length === 2);
   assert.equal(others.ended, false);
   const page = await ask('/h/a/simplicial/', {cookie: ada, headers: {accept: 'text/html'}});
@@ -623,6 +623,29 @@ test('a change that can’t be written down says so, and nothing of it is half d
     before,
   );
   await at.comeIn(linked, 'Ada');
+});
+
+test('taking out who came with a link for several names that link, while it still lets people in', async t => {
+  const at = await shared(t);
+  const mika = await at.hostOf(at.a);
+  const several = await at.invite(mika, {many: true});
+  await at.comeIn(several.code, 'Ada');
+  await at.comeIn((await at.invite(mika)).code, 'Jonas');
+  await at.signIn('Kim');
+  await at.comeIn(several.code, 'Lea');
+  const change = {cookie: mika, method: 'DELETE', headers: {'content-type': 'application/json'}};
+  const remove = async (name: string) => {
+    const id = (await at.people(mika)).people.find((p: any) => p.name === name).id;
+    return at.ask('/h/a/auth/people/' + id, change);
+  };
+  const first = await remove('Ada');
+  const listed = (await at.people(mika)).invitations.find((i: any) => i.id === several.id);
+  assert.deepEqual([first.status, first.body], [200, {invitation: listed}]);
+  // a link for one, and the developer code, let nobody back in this way
+  assert.equal((await remove('Jonas')).status, 204);
+  assert.equal((await remove('Kim')).status, 204);
+  assert.equal((await at.ask('/h/a/auth/invitations/' + several.id, change)).status, 204);
+  assert.equal((await remove('Lea')).status, 204);
 });
 
 test("the host's own window has the host's requests through the share's socket", async t => {
