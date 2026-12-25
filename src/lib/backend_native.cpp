@@ -34,7 +34,7 @@ using json = nlohmann::json;
 
 const std::vector<std::string> kScrubbed = {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "CONDA_PREFIX",
                                             "JULIA_PROJECT", "JULIA_DEPOT_PATH", "JULIA_LOAD_PATH", "LD_LIBRARY_PATH",
-                                            "LD_PRELOAD", "DYLD_LIBRARY_PATH"};
+                                            "LD_PRELOAD", "DYLD_LIBRARY_PATH", "PAPERBOAT_PBR"};
 
 // A read-only lease reads, never writes, its project, a shared package volume behind its own and the user's packages.
 std::vector<fs::path> readonly_of(const LaunchSpec& spec) {
@@ -170,6 +170,7 @@ class NativeBackend final : public Backend {
     }
     a.push_back("PAPERBOAT_IPC=" + spec.ipc.string());
     a.push_back("PAPERBOAT_MODE=" + spec.mode);
+    if (spec.pbr) a.push_back("PAPERBOAT_PBR=" + (spec.ipc / kPbrSocket).string());
     if (!spec.project.empty()) a.push_back("PAPERBOAT_PROJECT=" + spec.project.string());
     if (!spec.deps.empty()) a.push_back("PAPERBOAT_DEPS=" + spec.deps.string());
     if (!spec.source.empty()) a.push_back("PAPERBOAT_SOURCE=" + spec.source.string());

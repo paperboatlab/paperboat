@@ -421,6 +421,7 @@ Columns::~Columns() = default;
 std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Container& file, const std::string& part,
                                            const std::vector<std::pair<std::string, std::string>>& columns,
                                            const std::vector<std::string>& asked, const Limits& limits) {
+  if (dir.empty()) return nullptr;
   std::vector<std::pair<std::string, std::string>> read;
   for (const auto& column : columns)
     if (std::find(asked.begin(), asked.end(), column.first) != asked.end()) read.push_back(column);

@@ -31,7 +31,7 @@ target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_S
 # paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.
 # "[large]" (a 300 MB file streamed with flat memory) and "[measure]" (a one-hour run's times, of a Release build) are
 # hidden: ci.yml runs each on its own.
-add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
+add_executable(paperboat_pbr_service_tests pbr_service_test.cpp pbr_lease_test.cpp)
 target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
   tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"

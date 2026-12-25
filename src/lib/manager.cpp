@@ -852,6 +852,11 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
                     : isolation_flags(spec, backend->name(), availability(backend->name()).selinux,
                                       availability(backend->name()).rootless);
   for (const auto& w : req.policy.weakened()) later({{"event", "policy.weakened"}, {"lease", l.id}, {"runtime", l.runtime}, {"what", w}});
+  if (options_.pbr)
+    if (auto pbr = LeaseSocket::make(l, spec)) {
+      spec.pbr = true;
+      l.pbr = options_.pbr(std::move(pbr));
+    }
   leases_[l.id] = std::move(lease);
 
   const std::string lease_id = l.id;
@@ -1215,6 +1220,7 @@ void Manager::stop_lease(Lease& l, const std::string& why) {
     b->stop(l.instance.name);
     if (on_instance) on_instance(l.instance, *b, false);
   }
+  l.pbr.reset();
   note_request(l);  // a station may end before a tick saw it ask
   std::error_code ec;
   fs::remove_all(l.dir, ec);

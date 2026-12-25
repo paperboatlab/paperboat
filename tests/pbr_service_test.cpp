@@ -3928,3 +3928,137 @@ TEST_CASE("pbr service: a mark names the guest a server relayed for, else this c
   // nothing usable: this computer's person
   for (const char* none : {"%20%0A", "%FF", "Ada%2", "Ada%zz"}) CHECK(by(none) == mine);
 }
+
+// ---- beneath the root, whoever else writes there (api.md 1.2) ----
+
+namespace {
+
+struct Elsewhere {  // a folder that no root holds, with a file of its own
+  TempDir dir;
+  Elsewhere() {
+    fs::create_directories(dir.path / "tables");
+    std::ofstream(dir.path / "own.txt") << "own";
+    std::ofstream(dir.path / "own.pbr") << "own";
+  }
+  std::string own() const {
+    std::ifstream f(dir.path / "own.txt", std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+  }
+  void untouched() const {
+    CHECK(own() == "own");
+    std::vector<std::string> names;
+    for (const auto& e : fs::recursive_directory_iterator(dir.path)) names.push_back(e.path().filename().string());
+    std::sort(names.begin(), names.end());
+    CHECK(names == std::vector<std::string>{"own.pbr", "own.txt", "tables"});
+  }
+};
+
+}  // namespace
+
+TEST_CASE("pbr service: a file being written stays beneath its root", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const std::string id = w.start("runs/r.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  const fs::path folder = w.root.path / "runs/.r.pbr.writing";
+  const auto finish = [&] { return w.refused("POST", "write/" + id + "/finish", "is a symbolic link", "{}"); };
+
+  SECTION("its manifest") {
+    fs::remove(folder / "manifest.toml");
+    fs::create_symlink(elsewhere.dir.path / "own.txt", folder / "manifest.toml");
+    CHECK(finish() == 422);
+  }
+  SECTION("a folder of its parts") {
+    fs::create_directory_symlink(elsewhere.dir.path, folder / "notes");
+    CHECK(w.refused("PUT", "write/" + id + "/part", "is a symbolic link", "text", {{"part", "notes/new.txt"}}, "text/plain") == 422);
+    CHECK(w.refused("POST", "write/" + id + "/append", "is a symbolic link", "text", {{"part", "notes/new.txt"}}, "text/plain") == 422);
+    CHECK(finish() == 422);
+  }
+  SECTION("what is beside its parts") {
+    fs::create_symlink(elsewhere.dir.path / "own.txt", folder / "note.txt");
+    CHECK(finish() == 422);
+  }
+  SECTION("the folder it is written in") {
+    fs::rename(folder, w.root.path / "aside");
+    fs::create_directory_symlink(elsewhere.dir.path, folder);
+    CHECK(finish() == 422);
+  }
+  SECTION("the folder it goes in") {
+    fs::rename(w.root.path / "runs", w.root.path / "aside");
+    fs::create_directory_symlink(elsewhere.dir.path, w.root.path / "runs");
+    CHECK(finish() == 422);
+  }
+  CHECK_FALSE(fs::is_regular_file(w.root.path / "runs/r.pbr"));
+  elsewhere.untouched();
+}
+
+TEST_CASE("pbr service: what a write that stopped left is removed, and nothing it points to", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const auto run = [&](const std::string& name) {
+    const std::string id = w.ok("POST", "write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", name}, {"spool", "simplicial"}, {"keep", 1}}.dump(), {{"root", ""}})["id"];
+    const std::map<std::string, std::string> spool = {{"root", "spool:simplicial"}};
+    w.ok("POST", "write/" + id + "/results/table", R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", spool);
+    return id;
+  };
+  const fs::path spool = w.spools.path / "simplicial";
+  run("a.pbr");
+  w.service.expire(pbrd::AwakeClock::now() + std::chrono::hours(1));  // nobody fed it: its folder is left
+  const fs::path left = spool / ".a.pbr.writing";
+  REQUIRE(fs::is_directory(left));
+  fs::create_directory_symlink(elsewhere.dir.path, left / "notes");
+  fs::create_symlink(elsewhere.dir.path / "own.txt", left / "note.txt");
+  fs::create_directory_symlink(elsewhere.dir.path, spool / ".b.pbr.writing");
+  for (const char* name : {"c.pbr", "d.pbr"})
+    w.ok("POST", "write/" + run(name) + "/finish", "{}", {{"root", "spool:simplicial"}});
+  CHECK_FALSE(fs::exists(left));
+  CHECK_FALSE(fs::exists(spool / "c.pbr"));
+  CHECK(fs::exists(spool / "d.pbr"));
+  elsewhere.untouched();
+}
+
+TEST_CASE("pbr service: a folder that changes places while files are written leads none of them out", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const std::string id = w.start("source.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  w.ok("POST", "write/" + id + "/finish", "{}");
+
+  const fs::path runs = w.root.path / "runs", aside = w.root.path / "aside", link = w.root.path / "link";
+  fs::create_directory(runs);
+  fs::create_directory_symlink(elsewhere.dir.path, link);
+  std::atomic<bool> done{false};
+  std::thread other([&] {  // each stays in the place for a while: a write finds one, or the change
+    std::error_code ec;
+    unsigned next = 1;
+    const auto stay = [&next] {
+      next = next * 1103515245u + 12345u;
+      std::this_thread::sleep_for(std::chrono::microseconds(next >> 16 & 4095));
+    };
+    while (!done) {
+      fs::rename(runs, aside, ec);
+      fs::rename(link, runs, ec);
+      stay();
+      fs::rename(runs, link, ec);
+      fs::rename(aside, runs, ec);
+      stay();
+    }
+  });
+  int whole = 0, refused = 0, named = 0;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  for (int i = 0; std::chrono::steady_clock::now() < until; ++i) {
+    const std::string name = "runs/" + std::to_string(i);
+    const Answer subset = w.call("POST", "subset", ojson{{"app", "test"}, {"source", {{"path", "source.pbr"}}}, {"to", {{"path", name + ".pbr"}}}}.dump());
+    const Answer csv = w.call("POST", "export", ojson{{"app", "test"}, {"path", "source.pbr"}, {"as", "csv"}, {"target", {{"path", name + ".csv"}}}}.dump());
+    for (const int status : {subset.status, csv.status}) ++(status == 200 ? whole : refused);
+    if (w.call("GET", "find", {}, {{"dir", "runs"}}).body.find("own.pbr") != std::string::npos) ++named;
+  }
+  done = true;
+  other.join();
+  INFO(whole << " written, " << refused << " refused");
+  CHECK(whole > 0);
+  CHECK(named == 0);
+  elsewhere.untouched();
+}

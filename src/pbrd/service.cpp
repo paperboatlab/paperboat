@@ -251,15 +251,16 @@ std::string guest_name(const std::string& sent) {
 
 // The one place that decides whose name a mark says (container.md 2.8). A server that relays for a guest of a shared
 // hub sends the name the guest signed in with as X-Paperboat-Person-Name, only for a request it knows came through the
-// share gateway, and the mark says name@host. Without one it is this computer's user@host.
-Stamp Service::stamp_for(const Request& r) const {
+// share gateway, and the mark says name@host. Without one it is this computer's user@host. A lease's runtime is no such
+// server: what it says of a name is not heard.
+Stamp Service::stamp_for(const Request& r, const Door* door) const {
   Stamp as;
   {
     std::lock_guard lock(mutex_);
     as = stamp_;
   }
   const auto given = r.headers.find("x-paperboat-person-name");
-  if (given == r.headers.end()) return as;
+  if (door || given == r.headers.end()) return as;
   if (const std::string name = guest_name(given->second); !name.empty()) {
     const std::string host = pbr::this_host();
     as.by = name + "@" + (host.empty() ? "unknown" : host);
@@ -320,10 +321,11 @@ fs::path resolve(const Root& root, const std::string& path, std::uint64_t path_b
   return at;
 }
 
+// Whatever its letters' case: a volume may not tell them apart.
 bool under(const std::string& path, const std::vector<std::string>& dirs) {
-  return std::any_of(dirs.begin(), dirs.end(), [&](const std::string& d) {
-    const std::string p = d.ends_with('/') ? d.substr(0, d.size() - 1) : d;
-    return path == p || path.starts_with(p + "/");
+  return std::any_of(dirs.begin(), dirs.end(), [low = pbr::folded(path)](const std::string& d) {
+    const std::u32string p = pbr::folded(d.ends_with('/') ? d.substr(0, d.size() - 1) : d);
+    return low == p || low.starts_with(p + U"/");
   });
 }
 
@@ -435,10 +437,10 @@ std::string etag(const pbr::Container& c) { return "sha256:" + pbr::sha256_hex(c
 namespace {
 
 std::uint64_t bytes_on_disk(const fs::path& at) {
-  if (!fs::is_directory(at)) return fs::file_size(at);
+  const pbr::Beneath file = pbr::Beneath::to_read(at);
+  if (file.what() != pbr::Beneath::What::folder) return file.bytes();
   std::uint64_t n = 0;
-  for (const auto& e : fs::recursive_directory_iterator(at))
-    if (e.is_regular_file()) n += e.file_size();
+  for (const std::string& part : file.files()) n += file.in(part).bytes();
   return n;
 }
 
@@ -1097,6 +1099,8 @@ void Service::tidy() {
   fs::remove_all(exports_scratch_, ec);  // a subset on its way out when the last one stopped
 }
 
+void Service::leave(const std::string& lease) { writes_->leave(lease); }
+
 void Service::expire(AwakeClock::time_point now) {
   writes_->expire(now);
   bell_->ring();
@@ -1130,9 +1134,21 @@ std::string Service::add_root(const fs::path& dir, bool write, std::vector<std::
                          " there. It reaches your home folder, /mnt, /media, /run/media, /srv, /tmp and the hubs "
                          "Paperboat knew when it started");
   }
+  pbr::no_links_in(real);  // others write there too: what resolve() found is held to when it is opened
   const std::string id = "r" + instance_ + "-" + std::to_string(++next_root_);
   roots_[id] = {id, real, write, std::move(readonly_paths)};
   return id;
+}
+
+void Service::admit(const Door& door) {
+  for (const Door::Folder& f : door.folders) {
+    const fs::path& dir = f.root.dir;
+    if (!dir.is_absolute() || fs::canonical(dir) != dir) throw ApiError(403, "refused", dir.string() + " is not where it was");
+    pbr::no_links_in(dir);
+    (void)fs::directory_iterator(dir);  // throws where the wall round this thread leaves it out
+    for (const auto& p : f.root.readonly_paths)
+      if (pbr::path_problem(p)) throw ApiError(400, "path", "readonly_paths: " + p + " is not a path in the folder");
+  }
 }
 
 void Service::follow_changes() {
@@ -1178,11 +1194,11 @@ std::optional<Root> Service::root(const std::string& id) const {
   return it->second;
 }
 
-Response Service::handle(const Request& request) {
+Response Service::handle(const Request& request, const Door* door) {
   t_limit = false;
   t_root_dir.clear();
   try {
-    Response out = route(request);
+    Response out = route(request, door);
     if (request.method != "GET") bell_->ring();  // a change of the service's own is seen at once
     return out;
   } catch (const ApiError& e) {
@@ -1198,11 +1214,21 @@ Response Service::handle(const Request& request) {
   }
 }
 
-Response Service::route(const Request& r) {
+namespace {
+
+[[noreturn]] void beyond() {
+  throw ApiError(403, "refused", "a lease's socket reaches its own project and work folders, and no other");
+}
+
+}  // namespace
+
+Response Service::route(const Request& r, const Door* door) {
   const std::string& m = r.method;
   const std::string& route = r.route;
   const bool get = m == "GET" || m == "HEAD";
-  expire();
+  // the columns kept of a part are found by its hash alone, which is no proof that a lease has the part
+  const fs::path columns = door ? fs::path() : columns_;
+  if (!door) expire();  // others' writes are not a lease's to end
 
   // A write from a page carries Paperboat-Pbr: 0, so a form or a link from another site can't make one (api.md 1).
   if (!get) {
@@ -1214,6 +1240,14 @@ Response Service::route(const Request& r) {
   auto parse_body = [&] { body = json_body(r, limits_); };
   auto the_root = [&]() -> Root {
     const std::string id = query(r, "root");
+    if (door) {
+      for (const Door::Folder& f : door->folders)
+        if (id.empty() || id == f.root.id) {
+          t_root_dir = f.root.dir.string();
+          return f.root;
+        }
+      beyond();
+    }
     if (id.empty()) missing("no root given: register a folder with POST roots and pass root=");
     auto found = root(id);
     if (!found) missing("no root " + id);
@@ -1231,13 +1265,20 @@ Response Service::route(const Request& r) {
                     {"label", k.string_or("label")},
                     {"served", k.string_or("kind") == "results"}});
     }
-    return json_answer({{"protocol", kProtocol},
-                        {"version", version_},
-                        {"container", {{"reads", "1.1"}, {"writes", "1.1"}}},
-                        {"kinds", ks},
-                        // what an earlier service may not serve: a client asks before it offers one (api.md 2.1)
-                        {"features", ojson::array({"difference", "export", "import"})},
-                        {"limits", limits_.json()}});
+    ojson hello = {{"protocol", kProtocol},
+                   {"version", version_},
+                   {"container", {{"reads", "1.1"}, {"writes", "1.1"}}},
+                   {"kinds", ks},
+                   // what an earlier service may not serve: a client asks before it offers one (api.md 2.1)
+                   {"features", ojson::array({"difference", "export", "import"})},
+                   {"limits", limits_.json()}};
+    if (door) {
+      ojson roots = ojson::array();
+      for (const Door::Folder& f : door->folders)
+        roots.push_back({{"root", f.root.id}, {"dir", f.seen}, {"write", f.root.write}, {"readonly_paths", f.root.readonly_paths}});
+      hello["roots"] = std::move(roots);
+    }
+    return json_answer(hello);
   }
   if (get && route == "limits") return json_answer(limits_.json());
   if (get && route == "kinds") return json_answer({{"kinds", registry()}});
@@ -1248,6 +1289,7 @@ Response Service::route(const Request& r) {
   }
 
   // ---- roots (1.2) ----
+  if (door && (route == "roots" || route.starts_with("roots/"))) beyond();
   if (route == "roots" && get) {
     ojson list = ojson::array();
     std::lock_guard lock(mutex_);
@@ -1293,6 +1335,7 @@ Response Service::route(const Request& r) {
     if (m == "POST" && route == "write") {
       parse_body();
       if (body.contains("spool")) {
+        if (door) beyond();
         if (!query(r, "root").empty()) invalid("write takes a root, or spool");
         const std::string app = text_of(body, "spool");
         spool = root("spool:" + app);
@@ -1318,8 +1361,11 @@ Response Service::route(const Request& r) {
     }
     if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
-    const Stamp as = stamp_for(r);
-    const Changes::Spools spools = [this](const std::string& app) { return root("spool:" + app); };
+    const Stamp as = stamp_for(r, door);
+    const Changes::Spools spools = [&](const std::string& app) {
+      if (door) beyond();
+      return root("spool:" + app);
+    };
     if (route == "export") return exports_->export_into(rt, r, limits_, as, version_, *writes_, *changes_, spools);
     if (route == "import") return exports_->import_file(rt, r, limits_, as, *writes_);
     return changes_->handle(rt, r, limits_, as, version_, *writes_, spools);
@@ -1356,12 +1402,12 @@ Response Service::route(const Request& r) {
   if (route == "find") return index_->find(the_root(), r, limits_, *writes_);
   if (route == "events") return events(the_root(), r, *writes_, *bell_, limits_);
   if (route == "export")
-    return exports_->download(the_root(), r, limits_, stamp_for(r), version_, *writes_, exports_scratch_);
+    return exports_->download(the_root(), r, limits_, stamp_for(r, door), version_, *writes_, exports_scratch_);
 
   if (route == "compare" || route == "results/difference") {  // two files of one root, a= and b=
     const Root rt = the_root();
     const File a = open_file(rt, required(r, "a"), limits_), b = open_file(rt, required(r, "b"), limits_);
-    return route == "compare" ? compare_files(a, b, limits_) : difference(r, a, b, limits_, columns_);
+    return route == "compare" ? compare_files(a, b, limits_) : difference(r, a, b, limits_, columns);
   }
 
   static const std::set<std::string> reads = {"head", "manifest", "parts", "check", "state", "edits", "part",
@@ -1733,7 +1779,7 @@ Response Service::route(const Request& r) {
                     });
   }
 
-  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_, columns_);
+  if (route == "results/thin") return thin(r, f.c, table_info(res, required(r, "table")), limits_, columns);
 
   if (route == "results/at") {
     const double t = number(required(r, "t"), "t");
@@ -1766,7 +1812,7 @@ Response Service::route(const Request& r) {
       const bool all = std::all_of(ids.begin(), ids.end(), [&](const std::string& id) {
         return std::any_of(numeric.begin(), numeric.end(), [&](const auto& n) { return n.first == id; });
       });
-      const auto kept = all ? Columns::of(columns_, c, info.part, numeric, ids, limits_) : nullptr;
+      const auto kept = all ? Columns::of(columns, c, info.part, numeric, ids, limits_) : nullptr;
       const bool left = side == "left";
       const Around a = kept ? around(*kept, ids, t, left) : around(c, info, ids, types, t, left, limits_);
       for (std::size_t k = 0; k < ids.size(); ++k) {

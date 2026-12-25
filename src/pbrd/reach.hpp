@@ -9,4 +9,9 @@ namespace paperboat::pbrd {
 // are put, the temporary folders and the hubs Paperboat knows, read and written; the system's, only read.
 Reach reach_of(const std::filesystem::path& socket);
 
+struct Opening;
+// The folders of the threads that answer one lease (doors.hpp): the lease's own, as it was handed them, and of the
+// service's own only where a file to download is made.
+Reach reach_of(const Opening& lease);
+
 }  // namespace paperboat::pbrd
