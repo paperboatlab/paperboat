@@ -1,0 +1,21 @@
+# paperboat-examples-double-pendulum: take it with shots/take.sh paperboat-examples-double-pendulum
+version = 1
+app = "articula"
+name = "paperboat-examples-double-pendulum"
+
+[open]
+launch = "articula"
+folder = "sets/ex/double-pendulum"
+wait = { text = "M DoublePendulum" }
+
+[[step]]
+click = { text = "M DoublePendulum" }
+
+[[step]]
+sleep = 10
+
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 90

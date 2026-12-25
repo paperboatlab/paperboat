@@ -1,4 +1,5 @@
 # paperboat-channel-settings: take it with shots/take.sh paperboat-channel-settings
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-channel-settings"

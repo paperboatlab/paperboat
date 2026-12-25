@@ -1,4 +1,5 @@
 # paperboat-launcher-hubs: take it with shots/take.sh paperboat-launcher-hubs
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-launcher-hubs"

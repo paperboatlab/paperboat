@@ -1,4 +1,5 @@
 # paperboat-connect-remote-dialog: take it with shots/take.sh paperboat-connect-remote-dialog
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-connect-remote-dialog"

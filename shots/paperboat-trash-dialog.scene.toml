@@ -1,4 +1,5 @@
 # paperboat-trash-dialog: take it with shots/take.sh paperboat-trash-dialog
+# corners 14
 version = 1
 app = "julix"
 name = "paperboat-trash-dialog"

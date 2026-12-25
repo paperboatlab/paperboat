@@ -1,4 +1,5 @@
 # paperboat-make-dialog: take it with shots/take.sh paperboat-make-dialog
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-make-dialog"

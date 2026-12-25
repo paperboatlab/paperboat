@@ -1,4 +1,5 @@
 # paperboat-hub-remove-dialog: take it with shots/take.sh paperboat-hub-remove-dialog
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-hub-remove-dialog"

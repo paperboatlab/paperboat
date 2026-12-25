@@ -1,4 +1,5 @@
 # paperboat-hub-settings-tab: take it with shots/take.sh paperboat-hub-settings-tab
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-hub-settings-tab"

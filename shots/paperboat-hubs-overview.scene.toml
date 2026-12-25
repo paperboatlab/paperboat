@@ -1,4 +1,5 @@
 # paperboat-hubs-overview: take it with shots/take.sh paperboat-hubs-overview
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-hubs-overview"

@@ -1,0 +1,27 @@
+# paperboat-examples-tank-lab: take it with shots/take.sh paperboat-examples-tank-lab
+version = 1
+app = "malachite"
+name = "paperboat-examples-tank-lab"
+
+[open]
+launch = "malachite"
+folder = "sets/ex/tank-lab"
+wait = { text = "projects" }
+
+[[step]]
+click = { text = "projects", nth = 1 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "tank-level", nth = 1 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "tank-level.md", nth = 1 }
+
+[[step]]
+sleep = 15

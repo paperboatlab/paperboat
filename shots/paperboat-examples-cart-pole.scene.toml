@@ -1,0 +1,18 @@
+# paperboat-examples-cart-pole: take it with shots/take.sh paperboat-examples-cart-pole
+version = 1
+app = "simplicial"
+name = "paperboat-examples-cart-pole"
+
+[open]
+launch = "simplicial"
+folder = "sets/ex/cart-pole"
+wait = { css = "body" }
+
+[[step]]
+sleep = 20
+
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 100

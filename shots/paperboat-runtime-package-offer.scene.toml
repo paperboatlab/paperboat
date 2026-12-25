@@ -1,4 +1,5 @@
 # paperboat-runtime-package-offer: take it with shots/take.sh paperboat-runtime-package-offer
+# corners 14
 version = 1
 app = "paperboat"
 name = "paperboat-runtime-package-offer"
