@@ -1689,6 +1689,16 @@ TEST_CASE("pbr: Import › CSV makes a results file of a CSV, units from its hea
   pbr::import_csv(csv_of("time, f(x) (1) ,\n0,1,2,3,4\n1\n"), tmp.path / "heads.pbr");
   CHECK(exported(tmp.path / "heads.pbr") == "t (s),f(x) (1),c2\n0,1,2\n1,,\n");
 
+  // a unit in square brackets too: after a space any with a letter or a sign, straight after the name one that Paperboat
+  // knows. A bracket that is no unit stays in the name.
+  pbr::import_csv(csv_of("t,level [cm],load [ % ],R [Ω],T [°C],w[rad/s],d[m],h[cm],q [1],k[i],\"a[2,3]\",[V]\n"),
+                  tmp.path / "square.pbr");
+  const auto square = pbr::Results::open(tmp.path / "square.pbr");
+  std::vector<std::string> units;
+  for (const auto* s : square.signals) units.push_back(s->string_or("unit", "-"));
+  CHECK(units == std::vector<std::string>{"cm", "%", "Ω", "°C", "rad/s", "m", "-", "-", "-", "-", "-"});
+  CHECK(square.container.read("tables/main.csv") == "t,level,load,R,T,w,d,h(cm),q [1],k(i),\"a(2,3)\",(V)\n");
+
   // a whole block of elements is one signal of its shape; a part of one keeps its names, its id without brackets
   pbr::import_csv(csv_of("t,v[2],\"R[1,1]\",v[1],\"R[1,2]\",q[2],x[1].y\n0,2,3,1,4,5,6\n"), tmp.path / "blocks.pbr");
   const auto blocks = pbr::Results::open(tmp.path / "blocks.pbr");
