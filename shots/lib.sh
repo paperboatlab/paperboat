@@ -6,7 +6,7 @@ set -e
 
 # every scene starts with no hub, no trust, no history and nothing recent
 reset() {
-  for p in lab-tools optimization step-tools; do paperboat package remove "$p" >/dev/null 2>&1 || true; done
+  for p in lab-tools control optimization step-tools; do paperboat package remove "$p" >/dev/null 2>&1 || true; done
   rm -rf "$PAPERBOAT_HOME/hubs" "$PAPERBOAT_HOME/hubs.toml" "$PAPERBOAT_HOME/recent.json" \
     "$HOME/Documents/paperboat" "$PAPERBOAT_HOME/trusted-hubs.json"
 }
