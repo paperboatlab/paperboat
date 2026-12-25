@@ -7,7 +7,7 @@
       "id": "launcher.msg.command-running",
       "level": "info",
       "from": "page",
-      "title": "{title}",
+      "title": "Command running",
       "detail": "paperboat {line}",
       "params": {
         "title": "what the key does, in its words",
@@ -33,7 +33,7 @@
       "id": "launcher.msg.command-done",
       "level": "done",
       "from": "page",
-      "title": "{title}",
+      "title": "Command done",
       "detail": "{said}",
       "params": {
         "title": "what the key did",
@@ -463,7 +463,7 @@
       "id": "launcher.msg.packages-changed",
       "level": "done",
       "from": "page",
-      "title": "{title}",
+      "title": "Packages changed",
       "detail": "{detail}",
       "params": {
         "title": "what changed (the package, its version)",
@@ -476,7 +476,7 @@
       "id": "launcher.msg.packages-refused",
       "level": "error",
       "from": "page",
-      "title": "{title}",
+      "title": "Package change refused",
       "detail": "{detail}",
       "params": {
         "title": "the package, and what couldn't be done",

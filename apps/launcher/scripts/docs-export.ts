@@ -17,6 +17,13 @@ import {parse} from 'smol-toml';
 import {runDocsExport} from '@paperboatlab/ui/export/files';
 
 const root = path.join(import.meta.dirname, '..');
+// toasts whose whole title is a value: the docs list each by a name of its own; the toast keeps its words
+const NAMES = {
+  'launcher.msg.command-running': 'Command running',
+  'launcher.msg.command-done': 'Command done',
+  'launcher.msg.packages-changed': 'Packages changed',
+  'launcher.msg.packages-refused': 'Package change refused',
+};
 const entry = `
 import {KIT_MESSAGES} from '@paperboatlab/ui';
 import {docsExport} from '@paperboatlab/ui/export';
@@ -24,8 +31,9 @@ import {ALL_PAGES, KEYS, MENUS} from './src/keys.ts';
 import {APP, INTERFACE} from './src/docs.ts';
 import {MESSAGES} from './src/messages.ts';
 import pkg from './package.json';
+const names = ${JSON.stringify(NAMES)};
 export const files = docsExport({app: APP, version: pkg.version, commands: KEYS(ALL_PAGES), menus: MENUS, ids: [...INTERFACE],
-  messages: [...MESSAGES], kitMessages: KIT_MESSAGES, kitCommands: {menu: 'launcher', group: 's'},  // in the Launcher menu, as App.tsx has it
+  messages: MESSAGES.map(m => ({...m, title: names[m.id] ?? m.title})), kitMessages: KIT_MESSAGES, kitCommands: {menu: 'launcher', group: 's'},  // in the Launcher menu, as App.tsx has it
   pages: {launcher: 'Launcher', editor: false}});  // no code editor: no Editor page
 `;
 
