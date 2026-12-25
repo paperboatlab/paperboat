@@ -1,0 +1,25 @@
+# paperboat-examples-search: take it with shots/take.sh paperboat-examples-search
+version = 1
+app = "julix"
+name = "paperboat-examples-search"
+
+[shots.crop]
+on = { css = "dialog[open], [role=dialog]" }
+pad = 48
+
+[open]
+launch = "julix"
+folder = "sets/organise/pendulum"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+press = "Control+k"
+
+[[step]]
+sleep = 2
+
+[[step]]
+type = "example"
+
+[[step]]
+sleep = 3
