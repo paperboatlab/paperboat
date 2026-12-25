@@ -13,6 +13,7 @@ import {articulaShares, startArticula, type Articula} from './articula.ts';
 import type {Hub} from './gateway.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {keep} from './keeper.ts';
+import {hold} from './lock.ts';
 import type {Older} from './older.ts';
 import {answered, ended} from './restart.ts';
 import {PeopleStore} from './people.ts';
@@ -26,12 +27,12 @@ const host = '127.0.0.1';
 const malachite = (name: string) => import(pathToFileURL(join(process.env.PAPERBOAT_HOME!, 'apps/malachite/server', name + '.ts')).href);
 
 /**
- * The share's socket for `folder`, which one process holds at a time; `taken` is what a second one says. Without it nothing
- * would keep a second share out, so it doesn't go on.
+ * A socket of the share, which one process holds at a time; `taken` is what a second one says. Without it nothing would
+ * keep a second share out, so it doesn't go on.
  */
-async function take(hub: string, folder: string, taken: string) {
+async function take<T>(socket: () => Promise<T>, taken: string) {
   try {
-    return await openDoor({runtimeDir: runtimeDir(), hub, root: folder});
+    return await socket();
   } catch (error) {
     if (error instanceof SharedAlready) throw Error(taken);
     throw Error(`This hub can't be shared: the share's socket can't be made: ${(error as Error).message}`);
@@ -70,8 +71,8 @@ export class HubShare {
   private stations: StationLifecycle | undefined;
   // The share's own socket, for the apps of the user who shares: their windows join the guests in an open file.
   private door: Door | undefined;
-  // and one on the folder of the hub's people, so that one share alone writes them
-  private peopleDoor: Door | undefined;
+  // and what holds the folder of the hub's people, so that one share alone writes them
+  private peopleLock: {close: () => void} | undefined;
   private shareHome: string | undefined;
   private closing: Promise<void> | undefined;
 
@@ -92,12 +93,17 @@ export class HubShare {
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
     process.once('exit', () => {
       this.door?.close();
-      this.peopleDoor?.close();
+      this.peopleLock?.close();
     });
-    this.door = await take(hub.id, root, 'This hub is shared already. Stop that share first.');
-    // Two folders may hold a hub with one id, as a copy does, and an id has one file of who is in: one share writes it.
+    const taken = 'This hub is shared already. Stop that share first.';
+    this.door = await take(() => openDoor({runtimeDir: runtimeDir(), hub: hub.id, root}), taken);
+    // That socket is in the runtime folder, and of the folder alone. What keeps the people lies with them: a share that
+    // looks elsewhere, or one of a copy of the folder, which has its id, writes the same file of who is in.
     const [, kept] = PeopleStore.folders(process.env.PAPERBOAT_HOME!, hub.id);
-    this.peopleDoor = await take(hub.id, kept, 'A hub with this id is shared already, from another folder. Stop that share first.');
+    this.peopleLock = await take(
+      () => hold(hub.id, kept),
+      'A hub with this id is shared already, perhaps from a copy of its folder. Stop that share first.',
+    );
     // before anything starts: a file of who is in that can't be read is named, and left as it is
     const people = PeopleStore.open(process.env.PAPERBOAT_HOME!, hub.id);
     const packages = await provision(how.stations, root, hub.id);
@@ -302,7 +308,7 @@ export class HubShare {
         ),
       ]);
       late.abort();
-      this.peopleDoor?.close();
+      this.peopleLock?.close();
       this.door?.close();
       this.removeShareHome();
     })();

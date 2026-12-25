@@ -396,25 +396,35 @@ test('a share that can’t make its socket stops and says why: nothing else woul
   await assert.rejects(share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'}), /This hub can't be shared: .*socket can't be made.*\/dev\/null/);
 });
 
-test('a copy of a hub’s folder is not shared beside it: the two would write one file of who is in', async t => {
+test('a hub’s people are written by one share: not by one of a copy of its folder, nor by one that looks elsewhere', async t => {
   const s = await share(t);
   const copy = join(dirname(s.root), 'copy');
   mkdirSync(copy);
+  // the folder itself, by a share that has another runtime folder, as one started without XDG_RUNTIME_DIR
+  for (const [root, run] of [
+    [s.root, join(dirname(s.root), 'other-run')],
+    [copy, s.run],
+  ]) {
+    await refused(t, s.home, root, run);
+  }
+  await signIn(s.origin, 'Ada');
+});
+
+async function refused(t: TestContext, home: string, root: string, run: string) {
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const {port} = probe.address() as net.AddressInfo;
   probe.close();
-  const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), copy], {
-    env: {...process.env, PAPERBOAT_RUNTIME_DIR: s.run, PAPERBOAT_HOME: s.home, PAPERBOAT_SHARE_PORT: String(port)},
+  const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), root], {
+    env: {...process.env, PAPERBOAT_RUNTIME_DIR: run, PAPERBOAT_HOME: home, PAPERBOAT_SHARE_PORT: String(port)},
   });
   t.after(() => second.kill());
   let err = '';
   second.stderr.on('data', d => (err += d));
   const [status] = await once(second, 'close', {signal: AbortSignal.timeout(20_000)});
   assert.equal(status, 1);
-  assert.match(err, /A hub with this id is shared already, from another folder\./);
-  await signIn(s.origin, 'Ada');
-});
+  assert.match(err, /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./);
+}
 
 /** A link for the host and one for a guest who may only edit, in the people of the hub before the share reads them. */
 function links() {
