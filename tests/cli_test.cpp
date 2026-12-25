@@ -7893,6 +7893,21 @@ json trusted_hubs() {
 
 }  // namespace
 
+TEST_CASE("hub new --in: the folder given is the hub, never a home folder or a disk's root", "[cli][hub-cli]") {
+  const fs::path home = kHome / "a-person";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  const std::vector<std::pair<std::string, std::string>> env = {{"HOME", home.string()}, {"USERPROFILE", home.string()}};
+  auto r = cli({"hub", "new", "Lab", "--in", home.string() + "/"}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is your home folder, which is never a hub itself"));
+  CHECK_FALSE(fs::exists(home / ".paperboat"));
+  r = cli({"hub", "new", "Lab", "--in", home.root_path().string()}, {}, env);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("is a disk's root, which is never a hub itself"));
+  fs::remove_all(home);
+}
+
 TEST_CASE("hub history and restore: versions read, and a file or the hub put back, as Malachite's History does", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("history");
