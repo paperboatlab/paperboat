@@ -141,12 +141,15 @@ class RunWriter {
 //
 // While it writes, the file is the folder `.<name>.writing/` beside the target, a valid results file a crash leaves
 // behind; close() makes the zip and renames it onto the target (Form::folder: the folder form).
-// What looks like a key, token or password is left out of the log, the parameters and the solver's settings, each
-// replaced with [removed] and counted in a last line of the log; a source that holds a private key or a token is not
-// copied (container.md 5.6). The log keeps its first 10 000 lines and its last 1 000 (4.5).
+// What looks like a key, token or password is left out of every text it is given (the log, the parameters, the events, a
+// text column's cells, the manifest and an app's own parts), each replaced with [removed] and counted in a last line of
+// the log; a source that holds one is not copied (container.md 5.6). The log keeps its first 10 000 lines and its last
+// 1 000 (4.5).
 class ResultsWriter : public RunWriter {
  public:
   ResultsWriter(const std::filesystem::path& target, Value manifest = {}, std::size_t copy_limit = kCopyLimit);
+  ResultsWriter(const ResultsWriter&) = delete;  // its tables' rows know it
+  ResultsWriter& operator=(const ResultsWriter&) = delete;
 
   class TableRows : public RunWriter::TableRows {
    public:
@@ -156,8 +159,13 @@ class ResultsWriter : public RunWriter {
 
    private:
     friend class ResultsWriter;
+    struct Text {  // a text column's last cell, and what of it is written: a text is looked at, and counted, as it changes
+      std::string given = {}, kept = {};
+    };
+    ResultsWriter* writer_ = nullptr;
     std::string id_;
     std::vector<std::string> ids_, types_;
+    std::vector<Text> texts_;  // by column
     std::ofstream* out_ = nullptr;
     std::int64_t rows_ = 0;
   };
@@ -179,7 +187,8 @@ class ResultsWriter : public RunWriter {
 
  private:
   void set_version();
-  Value manifest_to_write();  // manifest_, the solver's settings less their secrets
+  std::unique_ptr<TableRows> rows_of(const std::string& table_id, const std::vector<std::string>& ids, std::vector<std::string> types);
+  Value manifest_to_write();  // manifest_ less its secrets
   std::ofstream& log_out();   // log.csv, begun
   void log_line(const std::string& wall, const std::string& line);
   void cut_log();  // log.csv as its first lines, what was left out and its last lines
@@ -192,9 +201,10 @@ class ResultsWriter : public RunWriter {
   };
   Log log_;
   bool parameters_begun_ = false, key_open_ = false;
-  int removed_ = 0;                          // secrets left out
-  std::string removed_wall_;                 // of the first log line one was left out of
-  std::vector<std::string> not_copied_;      // the sources that hold a key
+  std::map<std::string, bool> part_key_open_;  // a private key goes on in the next bytes of this part
+  int removed_ = 0, manifest_removed_ = 0;     // secrets left out; of the manifest, as it was last written
+  std::string removed_wall_;                   // of the first log line one was left out of
+  std::vector<std::string> not_copied_;        // the sources that hold one
   Value manifest_;
   bool caller_kind_version_ = false;
   bool event_signals_ = false, events_begun_ = false;

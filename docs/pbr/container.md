@@ -534,17 +534,36 @@ in a container proves who made it.
 ### 5.6 Never inside
 
 No key, token, password or credential, ever, in any part or key; no environment variable's value
-unless the kind names it. A kind that carries logs strips them, and says it did: a writer puts
-`[removed]` in place of each private key block (over as many log lines as it runs), token it knows by
-its prefix (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, Stripe, Hugging Face, npm, PyPI, a
-JSON web token), password in a URL, bearer token, and value after `password=`, `passwd=`, `secret=`,
-`token=`, `api_key=` or `apikey=` (the last four from 8 characters), in log lines and setting values
-(`parameters.csv`, all of the value when its name ends in one of those words, and `[results.solver]`).
+unless the kind names it. A writer goes through every text it is given: the log's, the settings (`parameters.csv`),
+the events, the cells of a text column, the manifest's, and each text part its app adds (`extensions/<app>/`). It
+puts `[removed]` in place of each
+
+- private key block (over as many log lines, or lines of a part, as it runs);
+- token it knows by its prefix (GitHub, GitLab, OpenAI, Anthropic, AWS, Google, Slack, Stripe, Hugging Face, npm,
+  PyPI, a JSON web token);
+- password in a URL, and bearer token;
+- value after `password=`, `passwd=`, `secret=`, `token=`, `api_key=` or `apikey=` (the last four from 8 characters);
+- text whose name ends in one of those words, all of it: a parameter's value by its `name`, an event's by the event's,
+  a cell by its column's id, a string of the manifest or of a JSON text by its key. A key `value` has the name that the
+  `name`, `key` or `id` beside it says, else its table's own.
+
+A text that is a JSON table or list (nested at most 200 deep) is gone through string by string, and keys by the rules
+for a text; a string that held a secret is written again with `"`, `\` and the characters below U+0020 escaped (`\b`,
+`\f`, `\n`, `\r`, `\t`, else `\u00xx`) and every other as itself, and the rest stays as it was spelt. A JSON text in a
+string of one is one too, seven times over. Any other part is gone through line by line, so what is appended to one
+is whole lines. An edit does the same with the texts it is given; an undo puts back what was there.
+
 The log's last line then says how many (`level` `info`, `source` `log`, `text` `<n> secrets removed`,
-`wall` the first such log line's, else `created`). A source that holds a private key or a token is
-listed with its hash and not copied, and a line `<path> not copied: it holds what looks like a key` says
-so. (An edit mark's `by`,
-`user@host`, is the person's name on purpose: owner, 2026-12-14.)
+`wall` the first such log line's, else `created`): those of the manifest as it is at the end, and those of a text column
+as often as its cell changes.
+
+A source that holds one is listed with its hash and not copied, and a line `<path> not copied: it holds what looks like
+a secret` says so. In a program (`.c`, `.cc`, `.cpp`, `.h`, `.hpp`, `.jl`, `.js`, `.lua`, `.m`, `.mjs`, `.mo`, `.py`,
+`.r`, `.rs`, `.ts`) only a value that is written out counts: one in quotes, a number, or one in a text that is in quotes
+on its line. `password = input()`, `login(user, password=pw)`, `"password=" + pw` and one that begins with `$`, `{` or
+`%` (`"password=$pw"`) are none.
+
+(An edit mark's `by`, `user@host`, is the person's name on purpose: owner, 2026-12-14.)
 
 ### 5.7 Leaving a mark (1.1)
 
