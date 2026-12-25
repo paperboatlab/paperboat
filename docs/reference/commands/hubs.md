@@ -148,7 +148,7 @@ $ paperboat hub move "Tank course" ~/teaching/tank-course
 moved Tank course: ~/Documents/paperboat/Tank study → ~/teaching/tank-course
 ```
 
-Close the hub in the apps first. The lists of recent folders follow the move.
+Close the hub in the apps first. The lists of recent folders follow the move. So does your trust in the hub, unless you moved the folder yourself: then its own packages ask once more before they install.
 
 ## hub remove
 

@@ -6,9 +6,9 @@ Click the button in the middle of the Launcher's bar, choose the hub and open th
 
 > [!note] Picture: paperboat-hub-settings-tab
 > **Shows:** the Settings tab of a hub.
-> **State:** the hub **Furuta Lab**: Author Mei, Keep versions on 1 year, `*.log` and `build/` added in Leave out.
+> **State:** the hub **Furuta Lab**: Author Mei, Keep in Trash on 1 year, `*.log` and `build/` added in Leave out.
 > **Crop:** the Hubs window.
-> **Alt:** The Settings tab with the name, the author, the folder, Keep versions and Leave out.
+> **Alt:** The Settings tab with the name, the author, the folder, Keep in Trash and Leave out.
 > **Caption:** The settings of the hub Furuta Lab.
 
 | Setting | What it is |
@@ -16,7 +16,7 @@ Click the button in the middle of the Launcher's bar, choose the hub and open th
 | **Name** | What the apps show. The folder keeps its name |
 | **Author** | The name on every note, run and version you make in this hub. A new hub takes the name you use on this computer |
 | **Folder** | Where the hub is. **Move…** [[guides/hubs/organise\|moves it]] |
-| **Keep versions** | How long the hub's trash keeps deleted files: **90 days**, **1 year** or **Always**. The versions in the history stay in any case |
+| **Keep in Trash** | How long the hub's trash keeps deleted files: **90 days**, **1 year** or **Always**. The versions in the history stay in any case |
 | **Leave out** | Names that the history skips |
 
 ## Leave files out of the history

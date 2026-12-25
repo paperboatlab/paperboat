@@ -106,7 +106,7 @@ The first line writes the package to `packages/pump-tools` in the hub and adds i
 - **Yours wins.** If you have a package of that name from elsewhere, the hub's isn't installed. The check marks it with `clash`, and you decide which one to keep.
 - **The hub must own it.** With `--hub`, only a folder below `packages` of that hub is accepted.
 
-Whether a hub may install its packages without asking is decided by you, for each hub: `paperboat hub trust`. The decision is kept with the place of the folder and the hub's `id` together, because a hub that somebody sends you can carry any `id`.
+Whether a hub may install its packages without asking is decided by you, for each hub: `paperboat hub trust`. The decision is kept with the place of the folder and the hub's `id` together, because a hub that somebody sends you can carry any `id`. `paperboat hub move` takes it along. A folder that you moved by hand has to be trusted again.
 
 If `hub.toml` has its `[packages]` in a form that can't be extended, such as `packages = { … }` on one line, nothing is made, and the message names the line to change.
 

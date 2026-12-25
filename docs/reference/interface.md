@@ -99,7 +99,7 @@ What was deleted in **Files**, the newest first, each with the folder it was in,
 | **Delete forever** | Deletes this one, after a question |
 | **Empty trash…** | Deletes all, after a question |
 
-A folder keeps what you delete for 30 days, for each app in a trash of its own: `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep versions** says. Simplicial has no trash.
+A folder keeps what you delete for 30 days, for each app in a trash of its own: `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep in Trash** says. Simplicial has no trash.
 
 Task: [[guides/organise/trash|Get back what you deleted]].
 

@@ -26,7 +26,7 @@ In Malachite the item is called **Trash**. It opens in the panel itself, and **F
 
 | Where you deleted it | How long |
 | --- | --- |
-| In a hub | Always, unless you chose 1 year or 90 days under **Keep versions** in the hub's settings |
+| In a hub | Always, unless you chose 1 year or 90 days under **Keep in Trash** in the hub's settings |
 | In a plain folder | 30 days |
 
 A hub has one trash for all apps, so Malachite shows what you deleted in Julix. In a plain folder each app has its own.
