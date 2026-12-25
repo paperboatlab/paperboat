@@ -112,6 +112,15 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
   return r;
 }
 
+// kHome as the user's own home, whose apps are in their menu: $XDG_DATA_HOME/paperboat is it, by a link. The entries
+// are then in kHome/own-data/applications.
+std::vector<std::pair<std::string, std::string>> own_home() {
+  const fs::path data = kHome / "own-data";
+  fs::create_directories(data);
+  if (!fs::is_symlink(data / "paperboat")) fs::create_directory_symlink(kHome, data / "paperboat");
+  return {{"XDG_DATA_HOME", data.string()}};
+}
+
 // An index with a toolkit package of each name, as paperboatlab's has its toolkits, and `data`'s indexes.toml naming it.
 void toolkit_index(const fs::path& data, std::initializer_list<std::string> names) {
   const fs::path idx = data / "toolkit-index";
@@ -1170,7 +1179,7 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   std::ofstream(data / "apps.toml") << "";
   const fs::path src = app_folder("patio", 27250, "opens = [\"rosbag\"]\nuses = [\"julia-package\"]\n", "patio-go");
   CHECK(cli({"patio-go", "x"}, data).exit_code == 2);  // not installed: no such word
-  const auto i = cli({"app", "install", "patio", "--from", src.string(), "--json"}, data);
+  const auto i = cli({"app", "install", "patio", "--from", src.string(), "--json"}, data, own_home());
   INFO(i.stdout_text << i.stderr_text);
   REQUIRE(i.ok());
   const json app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "patio");
@@ -1197,7 +1206,7 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   CHECK_THAT(s["url"].get<std::string>(), ContainsSubstring(":27250/"));
 #ifdef __linux__
   std::stringstream desktop;
-  desktop << std::ifstream(kHome / "xdg" / "applications" / "paperboat-patio.desktop").rdbuf();
+  desktop << std::ifstream(kHome / "own-data" / "applications" / "paperboat-patio.desktop").rdbuf();
   CHECK_THAT(desktop.str(), ContainsSubstring("Icon=" + fs::canonical(src / "icon.png").string()));  // its app.toml's icon
 #endif
   CHECK(json::parse(cli({"about", "--json"}, data).stdout_text)["apps"][0]["name"] == "patio");
@@ -2957,7 +2966,8 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   std::ofstream(checkout / "bin" / "fail") << "#!/bin/sh\necho cannot start: no hub here\nexit 3\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   fs::permissions(checkout / "bin" / "fail", fs::perms::owner_all);
-  auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
+  const auto mine = own_home();  // whose apps are in the menu
+  auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, mine); };
 
   CHECK(run({"app", "open", "demo", p1.string(), "--no-open"}).exit_code == 2);  // not installed
   CHECK(run({"app", "install", "demo", "--from", p1.string()}).exit_code == 2);  // not a checkout of demo
@@ -2966,7 +2976,7 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK_THAT(installed.stderr_text, ContainsSubstring("nope@1 skipped: this Paperboat doesn't offer it"));  // not in the catalog: no pull
   CHECK(json::parse(run({"apps", "--json"}).stdout_text)[0]["installed"]["from"] == fs::canonical(checkout).string());
 #ifdef __linux__
-  const fs::path entry = kHome / "xdg" / "applications" / "paperboat-demo.desktop";  // an app of the desktop
+  const fs::path entry = kHome / "own-data" / "applications" / "paperboat-demo.desktop";  // an app of the desktop
   std::stringstream text;
   text << std::ifstream(entry).rdbuf();
   CHECK_THAT(text.str(), ContainsSubstring("app open demo --start"));
@@ -3131,6 +3141,29 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
 #endif
   CHECK(fs::exists(checkout / "bin" / "serve"));  // a checkout is only unlinked
   fs::remove_all(kHome);
+}
+
+// With PAPERBOAT_HOME elsewhere (a test, a trial) the entry was written all the same: it started the user's own
+// Paperboat, with an icon that went when that home did
+TEST_CASE("a home of its own writes and removes no entry in the user's menu", "[cli]") {
+  const fs::path data = kHome / "data", entry = kHome / "xdg" / "applications" / "paperboat-patio.desktop";  // the user's, by cli()'s $XDG_DATA_HOME
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path src = app_folder("patio", 27250, "", "patio-go");
+  const auto text = [&] {
+    std::stringstream s;
+    s << std::ifstream(entry).rdbuf();
+    return s.str();
+  };
+  REQUIRE(cli({"app", "install", "patio", "--from", src.string()}, data).ok());
+  CHECK_FALSE(fs::exists(entry));
+  REQUIRE(cli({"app", "uninstall", "patio"}, data).ok());
+  fs::create_directories(entry.parent_path());
+  std::ofstream(entry) << "theirs\n";
+  REQUIRE(cli({"app", "install", "patio", "--from", src.string()}, data).ok());
+  CHECK(text() == "theirs\n");
+  REQUIRE(cli({"app", "uninstall", "patio"}, data).ok());
+  CHECK(text() == "theirs\n");
 }
 
 // A session's stop ends all its server started, also what left its process group for a session of its own (setsid), as
