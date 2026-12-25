@@ -815,8 +815,8 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.remote-gate')).toContainText('Sign in with your developer code to see this hub.');
   await expect(page.locator('.agrid')).toHaveCount(0);
 
-  // Disconnect returns cleanly to local machine scope.
-  await page.getByRole('button', {name: 'Disconnect'}).click();
+  // Close hub returns cleanly to local machine scope.
+  await page.getByRole('button', {name: 'Close hub'}).click();
   await expect(pill).toContainText('connect');
 });
 

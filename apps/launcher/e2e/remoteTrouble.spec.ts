@@ -274,7 +274,7 @@ test('a hub that only asks for a sign-in shows a neutral "sign in", one line and
   await closeHubs();
   await gated(SIGN_IN, 'Sign in…');
   await expect(gate().getByRole('button', {name: 'Try again'})).toHaveCount(0);
-  await gate().getByRole('button', {name: 'Disconnect'}).click();
+  await gate().getByRole('button', {name: 'Close hub'}).click();
   locked = false;
 });
 
