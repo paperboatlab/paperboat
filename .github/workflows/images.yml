@@ -110,9 +110,14 @@ jobs:
               --build-arg VERSION="$VERSION" --build-arg REVISION="$REVISION" .
             mkdir -p "out-$arch" "cart-pole-$arch" "parts-counter-$arch" "plugin-$arch"
             chmod 777 "out-$arch" "cart-pole-$arch" "parts-counter-$arch" "plugin-$arch"
-            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
+            # and the image's precompiled paperboat/sdk.hpp is read: a header that doesn't fit is passed over without a word,
+            # and the image would only build slower (simplicial's make_pch.sh and with_pch.sh)
+            docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m -e STATION_BUILD_DIR=/tmp/build \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
-              "wasm-build:$arch" sh /opt/pb/build-module.sh
+              "wasm-build:$arch" sh -euc '
+                sh /opt/pb/build-module.sh
+                ninja -C /tmp/build -t deps | grep "/pch/sdk\.hpp$" >/dev/null || {
+                  echo "::error::no file of the station read the image'"'"'s precompiled sdk.hpp"; exit 1; }'
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m -e STATION_TOOLKITS=control \
               -v "$PWD/examples/simplicial/02-cart-pole-cpp:/work/project:ro" -v "$PWD/cart-pole-$arch:/work/out" \
               "wasm-build:$arch" sh /opt/pb/build-module.sh
