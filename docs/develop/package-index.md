@@ -32,7 +32,7 @@ $ paperboat index add lab ~/lab-index
 added index lab
 $ paperboat index list
 INDEX         FROM                                             PACKAGES
-paperboatlab  https://github.com/paperboatlab/paperboat-index  6         the platform's
+paperboatlab  https://github.com/paperboatlab/paperboat-index  7         the platform's
 lab           /home/mei/lab-index                              1         yours
 ```
 

@@ -18,7 +18,8 @@ Before anything changes, Paperboat checks that the new package fits those you ha
 - it would change the version of a package that you have, or needs one that doesn't fit,
 - a part of it has the name of one that you have from another package,
 - something in it isn't what its checksum or commit says,
-- its app is a version that it doesn't support.
+- its app is a version that it doesn't support,
+- a toolkit in it is built on your computer, and CMake or a compiler is missing.
 
 The message names what disagrees. Nothing was changed.
 
