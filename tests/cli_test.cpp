@@ -13251,6 +13251,11 @@ TEST_CASE("a package says what it needs, and an install from its file brings tha
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-base", "^0.2.0"}}));
   CHECK_FALSE(fs::exists(out / "tank3"));
+  // a file's own range that can't be read stops nothing: needed as one without a range
+  r = make("tank3", R"([{"kind":"demo-kit","name":"kit-a","range":"^1"}])", {"--dry-run", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["dependencies"] == json::object({{"demo-suite", "^1.1.0"}}));
   // refused, with nothing made: a name nobody has, a range that isn't one, and a name that would write lines of its own
   for (const auto& [bad, why] : std::map<std::string, std::string>{
            {"no-such-package", "there is no package no-such-package to need"},

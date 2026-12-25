@@ -10448,7 +10448,9 @@ std::optional<std::tuple<std::string, std::string, std::string>> package_with(co
 // have it from, else the index's. One that no package has isn't refused: who made the file may have added it alone.
 MadeNeeds made_needs(const std::string& text, const std::string& package) {
   json needs = json::array();
-  if (const auto at = text.find_first_not_of(" \t\n"); at != std::string::npos && (text[at] == '[' || text[at] == '{')) {
+  const auto at = text.find_first_not_of(" \t\n");
+  const bool from_files = at != std::string::npos && (text[at] == '[' || text[at] == '{');
+  if (from_files) {
     needs = needs_list(text);
   } else {
     std::istringstream names(text);
@@ -10469,10 +10471,14 @@ MadeNeeds made_needs(const std::string& text, const std::string& package) {
     else if (r != range) r += " " + range;  // two files, two ranges: both hold
   };
   for (const auto& n : needs) {
-    const std::string kind = n["kind"].get<std::string>(), name = n["name"].get<std::string>(), range = n.value("range", "");
+    const std::string kind = n["kind"].get<std::string>(), name = n["name"].get<std::string>();
+    std::string range = n.value("range", "");
     // from a file somebody else may have made, and into the manifest: plain names only
     if (!valid_addon_name(kind) || !valid_addon_name(name)) throw say("paperboat.msg.needs-names", {{"need", n.dump()}}, 2);
-    if (!valid_range(range)) throw say("paperboat.msg.needs-range", {{"name", name}, {"range", range}}, 2);
+    if (!valid_range(range)) {
+      if (!from_files) throw say("paperboat.msg.needs-range", {{"name", name}, {"range", range}}, 2);
+      range.clear();  // a file was saved with it, and needs the add-on all the same: as one with no range
+    }
     if (kind == "package") {
       const auto have = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
       if (have != s.packages.end()) {
