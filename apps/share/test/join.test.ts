@@ -648,6 +648,42 @@ test('taking out who came with a link for several names that link, while it stil
   assert.equal((await remove('Lea')).status, 204);
 });
 
+test('the host is told with which invitation somebody came, while there is that invitation', async t => {
+  const at = await shared(t);
+  const mika = await at.hostOf(at.a);
+  const single = await at.invite(mika);
+  const several = await at.invite(mika, {many: true});
+  const ada = await at.comeIn(single.code, 'Ada');
+  await at.comeIn(several.code, 'Jonas');
+  await at.signIn('Kim');
+  const rows = async (cookie: string) => (await at.people(cookie)).people as {id: string; name: string; came?: string}[];
+  const came = async () => (await rows(mika)).map(p => [p.name, p.came]);
+  assert.deepEqual(await came(), [
+    ['Mika', undefined],
+    ['Ada', single.id],
+    ['Jonas', several.id],
+    ['Kim', undefined],
+  ]);
+  // a link for one that was used is no longer listed, and is still what they came with
+  assert.deepEqual(
+    (await at.people(mika)).invitations.map((i: any) => i.id),
+    [several.id],
+  );
+  // for the host alone
+  assert.deepEqual(
+    (await rows(ada)).filter(p => 'came' in p),
+    [],
+  );
+  const adaId = (await rows(mika))[1].id;
+  const changed = await at.ask('/h/a/auth/people/' + adaId, {method: 'PATCH', cookie: mika, json: {may: 'run'}});
+  assert.equal(changed.body.came, single.id);
+  // gone once it is taken back, and once it ran out
+  await at.ask('/h/a/auth/invitations/' + several.id, {method: 'DELETE', cookie: mika, headers: {'content-type': 'application/json'}});
+  assert.deepEqual((await came())[2], ['Jonas', undefined]);
+  at.later(8 * 86_400_000);
+  assert.deepEqual((await came())[1], ['Ada', undefined]);
+});
+
 test("the host's own window has the host's requests through the share's socket", async t => {
   const {a, ask, comeIn, hostOf, server} = await shared(t, {runCode: true});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));

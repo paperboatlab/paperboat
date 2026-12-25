@@ -479,6 +479,12 @@ export class PeopleStore {
     return true;
   }
 
+  /** The invitation this person came with, until it is taken back or has run out. */
+  cameWith(id: string) {
+    const now = this.#now();
+    return this.#data.invitations.find(i => i.used.includes(id) && (i.until === null || Date.parse(i.until) > now));
+  }
+
   /** `host`: theirs is not to be changed. */
   setMay(id: string, may: May): Person | 'host' | undefined {
     const person = this.person(id);

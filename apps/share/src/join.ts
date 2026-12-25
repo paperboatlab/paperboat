@@ -187,11 +187,12 @@ export type MemberHub = {
 /** Who asks: a person, or `host` for the host's own window while nobody is the host by a link. */
 export type Asker = {id: string; host: boolean; leave?: () => void};
 
-/** A person as the People tab gets them. */
-function row(hub: MemberHub, p: Person) {
+/** A person as the People tab gets them; the host also hears with which invitation they came. */
+function row(hub: MemberHub, p: Person, forHost: boolean) {
   const last = [...p.sessions].sort((a, b) => a.seen.localeCompare(b.seen)).at(-1);
   const {id, name, color, role} = p;
-  return {id, name, color, role, may: hub.may(p.may), here: hub.here(id), seen: hub.people.seen(p), via: last?.via ?? 'app'};
+  const came = forHost ? hub.people.cameWith(id)?.id : undefined;
+  return {id, name, color, role, may: hub.may(p.may), here: hub.here(id), seen: hub.people.seen(p), via: last?.via ?? 'app', came};
 }
 const invitation = (hub: MemberHub, {id, code, many, may, until, used, looked}: Invitation) => ({
   id,
@@ -217,7 +218,7 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
     }
   } else if (what === 'people' && !id) {
     if (!only('GET', 'HEAD')) return true;
-    const everybody = hub.people.people().map(p => row(hub, p));
+    const everybody = hub.people.people().map(p => row(hub, p, asker.host));
     const own = !hub.people.host() && (asker.id === 'host' || hub.here('host').length > 0);
     const window = () => ({
       id: 'host',
@@ -245,7 +246,7 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
       hub.settle();
       // a link for several people that they came with lets them straight back in: it is named, to be taken back
       const still = req.method === 'DELETE' && hub.people.invitations().find(i => i.many && i.used.includes(id));
-      if (req.method === 'PATCH') sendJson(res, 200, row(hub, person));
+      if (req.method === 'PATCH') sendJson(res, 200, row(hub, person, true));
       else if (still) sendJson(res, 200, {invitation: invitation(hub, still)});
       else done(res);
     }
