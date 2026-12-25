@@ -22,10 +22,11 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "paperboat/files/files.hpp"
 
 namespace paperboat::pbr {
 
@@ -35,19 +36,10 @@ inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
 inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
 
-// A container, a part or a value that breaks the container's rules.
-class Error : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
-
-// A reader refuses the file. `reason`: not-container, path, link, method or version (with `needs`).
-class Refused : public Error {
- public:
-  Refused(std::string reason_, const std::string& message, std::string path_ = {}, std::string needs_ = {})
-      : Error(message), reason(std::move(reason_)), path(std::move(path_)), needs(std::move(needs_)) {}
-  std::string reason, path, needs;
-};
+using files::Beneath;
+using files::Error;        // a container, a part or a value that breaks the container's rules
+using files::no_links_in;  // for a program that works in a folder others write in too, a project or a hub
+using files::Refused;      // a reader refuses the file. `reason`: not-container, path, link, method or version (with `needs`)
 
 // A change that can't be made to this file: a row or a column that isn't there, a value that isn't the column's type.
 struct Invalid : Error {
@@ -238,7 +230,6 @@ struct Part {
 };
 
 struct ZipEntry;  // zip.cpp's
-class Beneath;    // beneath.hpp's
 
 enum class Opens { kind,
                    container };
@@ -314,12 +305,6 @@ enum class Form { zip,
 // media type (`types`, by path) is binary; every entry dated 1980-01-01 00:00 with the UTF-8 flag.
 void zip_folder(const std::filesystem::path& folder, const std::filesystem::path& target,
                 const std::map<std::string, std::string>& types = {});
-
-// From now on no file in `folder`, or in a folder of it, is reached through a link, whichever function here is given its
-// path: Refused("link") says which name is one. For a program that works in a folder others write in too, a project or a
-// hub. In another folder the way to a file may go through links, as a person set them up, and only what is written or
-// read beneath the file's own folder may not.
-void no_links_in(const std::filesystem::path& folder);
 
 // What a Writer writes. A new file goes into `.<name>.writing/` beside it, which a write that stops leaves readable
 // (container.md 1.6). A saved file written again (a rewrite, a subset) goes into a folder of its own, so one that

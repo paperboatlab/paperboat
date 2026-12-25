@@ -2,8 +2,6 @@
 // What the library's sources share and its users don't see.
 #include <paperboat/pbr/results.hpp>  // pbr.hpp with it
 
-#include "beneath.hpp"
-
 #include <array>
 #include <cstdint>
 
