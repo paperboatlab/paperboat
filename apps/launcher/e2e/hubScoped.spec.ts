@@ -733,7 +733,7 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   const conn = page.getByRole('dialog', {name: 'Connect to remote hub'});
   await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(remoteUrl);
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Shared Lab');
-  await conn.getByRole('textbox', {name: 'Developer code (optional)'}).fill(shareCode);
+  await conn.getByLabel('Developer code (optional)').fill(shareCode);
   await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');
   listUnread = true; // at first the server can't read what it has
   await conn.getByRole('button', {name: 'Connect'}).click();

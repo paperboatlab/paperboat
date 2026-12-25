@@ -83,7 +83,8 @@ async function connect(url: string, name: string, withCode = '') {
   await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(url);
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill(name);
   if (withCode) {
-    await conn.getByRole('textbox', {name: 'Developer code (optional)'}).fill(withCode);
+    await expect(conn.getByLabel('Developer code (optional)')).toHaveAttribute('type', 'password');
+    await conn.getByLabel('Developer code (optional)').fill(withCode);
     await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');
   }
   await conn.getByRole('button', {name: 'Connect'}).click();
