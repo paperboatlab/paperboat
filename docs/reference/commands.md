@@ -6,16 +6,6 @@ help: ["launcher.dialog.search#in-the-launcher"]
 
 Every command of `paperboat`, with what it does. A click on one leads to its options and an example with real output.
 
-```toctree
-[[reference/commands/apps|Apps and sessions]]
-[[reference/commands/examples|Examples]]
-[[reference/commands/packages|Packages, app packages and indexes]]
-[[reference/commands/runtimes|Runtimes and modules]]
-[[reference/commands/hubs|Hubs and sharing]]
-[[reference/commands/results|Results files]]
-[[reference/commands/paperboat|Paperboat itself]]
-```
-
 ## How a command is written
 
 ```sh

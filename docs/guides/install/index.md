@@ -17,20 +17,29 @@ Nothing installs without you. The Launcher looks for newer versions and shows wh
 
 ### Install
 
-```toctree
+```toctree hidden
 [[guides/install/linux]]
 [[guides/install/macos]]
-[[guides/install/check-a-download|Check a download: prove that a file is ours]]
+[[guides/install/check-a-download]]
 [[guides/install/add-an-app]]
 ```
 
+- [[guides/install/linux|Install on Linux]]: download three packages for Fedora, Ubuntu or Debian, and install them
+- [[guides/install/macos|Install on a Mac]]: set up the command line and the Launcher on a Mac with Apple silicon
+- [[guides/install/check-a-download|Check a download]]: make sure that a file arrived whole, and that Paperboat's own release workflow built it
+- [[guides/install/add-an-app|Install an app]]: add Simplicial, Articula, Julix or Malachite, with the runtimes it computes with
+
 ### Update and remove
 
-```toctree
+```toctree hidden
 [[guides/install/update]]
-[[guides/install/channel|Change the update channel: release, beta or dev]]
+[[guides/install/channel]]
 [[guides/install/uninstall]]
 ```
+
+- [[guides/install/update|Update Paperboat and the apps]]: see what is new, and install it when it suits you
+- [[guides/install/channel|Change the update channel]]: choose between finished releases, betas and the newest development builds
+- [[guides/install/uninstall|Uninstall Paperboat or an app]]: remove one app, or everything Paperboat installed; your projects stay
 
 ## Commands
 

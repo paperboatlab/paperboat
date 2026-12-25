@@ -6,27 +6,29 @@ Each app writes ordinary files, and the others read them. Articula exports a mod
 
 ![Articula gives Simplicial a station and Julix a linear model; the script and the flow end up in a Malachite note.](diagrams/index-1.diagram.svg)
 
-The three examples below follow one motor, the one that turns the arm of a rotary pendulum. You can do them in order or start with any of them: each lists the files it needs in full.
-
-| **[[workflows/model-to-flow\|Run a model from Articula in a flow]]** | **[[workflows/controller-in-julix\|Design a controller in Julix]]** | **[[workflows/keep-the-trail\|Keep the trail in a note]]** |
-| --- | --- | --- |
-| Write the motor in Articula, export it, and drive it with blocks in Simplicial. | Take the model's linear form to Julia, compute a gain, and use it in the flow. | Put the model, the script, the flow and the results in one note that runs. |
-
 ## Topics
 
 ### Examples
 
-```toctree
+```toctree hidden
 [[workflows/model-to-flow]]
 [[workflows/controller-in-julix]]
 [[workflows/keep-the-trail]]
 ```
 
+The three examples follow one motor, the one that turns the arm of a rotary pendulum. You can do them in order or start with any of them: each lists the files it needs in full.
+
+| **[[workflows/model-to-flow\|Run a model from Articula in a flow]]** | **[[workflows/controller-in-julix\|Design a controller in Julix]]** | **[[workflows/keep-the-trail\|Keep the trail in a note]]** |
+| --- | --- | --- |
+| Write the motor in Articula, export it, and drive it with blocks in Simplicial. | Take the model's linear form to Julia, compute a gain, and use it in the flow. | Put the model, the script, the flow and the results in one note that runs. |
+
 ### What fits together
 
-```toctree
+```toctree hidden
 [[with-other-apps]]
 ```
+
+- [[with-other-apps|What goes from app to app]]: look up every file and value that one app can give another
 
 ## Related information
 

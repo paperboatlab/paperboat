@@ -17,23 +17,31 @@ You can close the Launcher while you work. The apps keep running without it, and
 
 ### Apps
 
-```toctree
-[[guides/launcher/manage-apps|Manage apps: open, update and remove them]]
+```toctree hidden
+[[guides/launcher/manage-apps]]
 [[guides/launcher/sessions]]
 ```
 
+- [[guides/launcher/manage-apps|Manage apps]]: open, stop, update and remove an app from its card
+- [[guides/launcher/sessions|See and stop what runs]]: find every app that is open, and end one that doesn't answer
+
 ### Runtimes and stations
 
-```toctree
-[[guides/launcher/runtimes|Manage runtimes: Julia, Python and OpenModelica]]
-[[guides/launcher/stations|Manage stations: check, build and pack them]]
+```toctree hidden
+[[guides/launcher/runtimes]]
+[[guides/launcher/stations]]
 ```
+
+- [[guides/launcher/runtimes|Manage runtimes]]: see what Julia, Python and OpenModelica compute, and stop what takes too long
+- [[guides/launcher/stations|Manage stations]]: check and build the programs that Simplicial's diagrams run in, and pack one into a file
 
 ### Commands
 
-```toctree
+```toctree hidden
 [[guides/launcher/console]]
 ```
+
+- [[guides/launcher/console|Run a command in the Console]]: use every `paperboat` command without a terminal
 
 ## Related information
 

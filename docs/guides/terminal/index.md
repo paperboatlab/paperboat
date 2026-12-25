@@ -17,17 +17,23 @@ Typed on its own, `paperboat` opens a terminal interface, a prompt that complete
 
 ### Commands
 
-```toctree
+```toctree hidden
 [[guides/terminal/command-line]]
 [[guides/terminal/terminal-ui]]
 ```
 
+- [[guides/terminal/command-line|Use the command line]]: type a command, get help on it, and use its answer in a script
+- [[guides/terminal/terminal-ui|Use the terminal interface]]: work at a prompt that completes commands, and see your packages in full screen
+
 ### Files
 
-```toctree
+```toctree hidden
 [[guides/terminal/check-results]]
 [[guides/terminal/build-module]]
 ```
+
+- [[guides/terminal/check-results|Work with results files]]: look into a `.pbr` file, turn it into CSV, and find one among many
+- [[guides/terminal/build-module|Build a station module]]: compile a C++ station that you write in your own editor
 
 ## Related information
 

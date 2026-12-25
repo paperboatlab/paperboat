@@ -15,23 +15,31 @@ The four apps look different in the middle and the same around it. Each opens on
 
 ### Folders and files
 
-```toctree
+```toctree hidden
 [[guides/organise/open-work]]
 [[guides/organise/files]]
 [[guides/organise/trash]]
 ```
 
+- [[guides/organise/open-work|Open your work]]: open a folder, a hub or a single file, and come back to it later
+- [[guides/organise/files|Manage files]]: make, rename, move and delete files in the app, and take back every step
+- [[guides/organise/trash|Get back what you deleted]]: restore a file a second later, or weeks later
+
 ### Between apps
 
-```toctree
+```toctree hidden
 [[guides/organise/switch-app]]
 ```
 
+- [[guides/organise/switch-app|Switch to another app]]: go on in another app, on the same folder or hub
+
 ### Pictures
 
-```toctree
+```toctree hidden
 [[guides/organise/screenshot]]
 ```
+
+- [[guides/organise/screenshot|Take a screenshot]]: copy or save a picture of the window, with numbers, arrows and boxes on it
 
 ## Related information
 

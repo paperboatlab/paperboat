@@ -10,15 +10,19 @@ For a package of your own scripts and models you need none of this: [[guides/pac
 
 ### How it works
 
-```toctree
+```toctree hidden
 [[develop/architecture]]
 [[develop/api]]
 [[develop/config]]
 ```
 
+- [[develop/architecture|How Paperboat fits together]]: which program does what, and how they talk to each other
+- [[develop/api|APIs and protocols]]: all the ways in which a program of yours can talk to Paperboat
+- [[develop/config|Configuration files]]: the files that describe apps, runtimes and indexes, with every key
+
 ### Packages
 
-```toctree
+```toctree hidden
 [[develop/packages]]
 [[develop/package-build]]
 [[develop/package-index]]
@@ -27,9 +31,16 @@ For a package of your own scripts and models you need none of this: [[guides/pac
 [[develop/package-install]]
 ```
 
+- [[develop/packages|The package file]]: every key of `paperboat-package.toml`
+- [[develop/package-build|Make and pack a package]]: start from files that you have, or by hand, and end with one file to give away
+- [[develop/package-index|Package indexes]]: publish packages in a list that Paperboat can read
+- [[develop/package-signing|Sign an index]]: prove to everybody who uses it that its entries come from you
+- [[develop/package-versions|Versions and dependencies]]: how Paperboat reads a range of versions, and finds out what a file needs
+- [[develop/package-install|How packages are installed]]: the plan, the installation, the record and the repair
+
 ### Things to put in a package
 
-```toctree
+```toctree hidden
 [[develop/toolkits]]
 [[develop/stations]]
 [[develop/modelica]]
@@ -37,18 +48,29 @@ For a package of your own scripts and models you need none of this: [[guides/pac
 [[develop/writing-an-app]]
 ```
 
+- [[develop/toolkits|Write a toolkit]]: make blocks for Simplicial, in C++
+- [[develop/stations|Write a station]]: take a station from an empty folder to a file you can send
+- [[develop/modelica|Write a Modelica library]]: make models that stand in Articula's **Library** tab, in every folder
+- [[develop/examples|Write an example]]: show what your package can do, ready to run
+- [[develop/writing-an-app|Write an app]]: put a web server of your own in a Paperboat window, in any language
+
 ### Results
 
-```toctree
+```toctree hidden
 [[develop/results]]
 ```
 
+- [[develop/results|Results in Python and C++]]: keep the runs of your own programs in `.pbr` files
+
 ### Work on Paperboat itself
 
-```toctree
+```toctree hidden
 [[develop/building]]
 [[develop/writing-docs]]
 ```
+
+- [[develop/building|Build from source]]: run a build of your own beside the Paperboat you use
+- [[develop/writing-docs|Write docs]]: correct a page of this guide, or add one
 
 ## Specifications
 

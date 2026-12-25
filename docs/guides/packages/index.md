@@ -17,7 +17,7 @@ Both are installed once, for you. Every folder, hub and app on your computer the
 
 ### Add and update
 
-```toctree
+```toctree hidden
 [[guides/packages/runtime-package]]
 [[guides/packages/install]]
 [[guides/packages/from-git-or-disk]]
@@ -25,18 +25,29 @@ Both are installed once, for you. Every folder, hub and app on your computer the
 [[guides/packages/examples]]
 ```
 
+- [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]]: give your scripts, notes and models a library that other people wrote
+- [[guides/packages/install|Install a Paperboat package]]: find blocks, libraries and examples in an index, and add them to your apps
+- [[guides/packages/from-git-or-disk|Install a package from Git or disk]]: install a `.pbpkg` file, a repository or a folder
+- [[guides/packages/update-remove|Update and remove packages]]: get newer versions, and see how apps that are open take up the change
+- [[guides/packages/examples|Open an example]]: run and look at finished work, and copy it to change it
+
 ### Make your own
 
-```toctree
+```toctree hidden
 [[guides/packages/make]]
 ```
 
+- [[guides/packages/make|Make a package]]: install your own functions and models once, and give them to others as one file
+
 ### Look after them
 
-```toctree
-[[guides/packages/index-add|Add an index: another place to find packages]]
+```toctree hidden
+[[guides/packages/index-add]]
 [[guides/packages/repair]]
 ```
+
+- [[guides/packages/index-add|Add an index]]: get the packages that your group, course or company publishes
+- [[guides/packages/repair|Repair packages]]: find what is missing or damaged, and put it right
 
 ## Commands
 

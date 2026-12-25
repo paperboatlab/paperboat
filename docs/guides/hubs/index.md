@@ -17,25 +17,35 @@ Make one hub for each project or course. Nothing is locked in: the files stay pl
 
 ### Make and open a hub
 
-```toctree
+```toctree hidden
 [[guides/hubs/create]]
 [[guides/hubs/open]]
 ```
 
+- [[guides/hubs/create|Make a hub]]: start with an empty one, or turn a folder you have into one
+- [[guides/hubs/open|Open and close a hub]]: work in a hub with all your apps, or in one window only
+
 ### Look after a hub
 
-```toctree
+```toctree hidden
 [[guides/hubs/history]]
 [[guides/hubs/settings]]
 [[guides/hubs/organise]]
 ```
 
+- [[guides/hubs/history|Go back to an earlier version]]: bring back one file, a folder or the whole hub as it was
+- [[guides/hubs/settings|Change a hub's settings]]: set the author, how long deleted files are kept, and what the history leaves out
+- [[guides/hubs/organise|Rename, move or remove a hub]]: change its name or its place without breaking anything in it, and use it on several computers
+
 ### Work together
 
-```toctree
-[[guides/hubs/share|Share a hub: let others work in it from their browser]]
+```toctree hidden
+[[guides/hubs/share]]
 [[guides/hubs/connect-remote]]
 ```
+
+- [[guides/hubs/share|Share a hub]]: let other people work in it from their browser
+- [[guides/hubs/connect-remote|Connect to a remote hub]]: work in a hub that somebody else shares, as if its files were here
 
 ## Commands
 

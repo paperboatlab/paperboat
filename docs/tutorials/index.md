@@ -6,14 +6,14 @@ A tutorial takes you from an empty folder to a result, with everything you type 
 
 ## Tutorials
 
-| **[[tutorials/hub-with-history\|Make a hub and go back in its history]]** | **[[tutorials/own-package\|Make a package of your own]]** | **[[workflows/index\|Work across apps]]** |
-| --- | --- | --- |
-| Write a note, spoil it, and bring the good version back. | Turn a Julia function into a package, and use it in another project. | Three examples that follow one motor from the model to the flow, the controller and the note. |
-
-```toctree
+```toctree hidden
 [[tutorials/hub-with-history]]
 [[tutorials/own-package]]
 ```
+
+| **[[tutorials/hub-with-history\|Make a hub and go back in its history]]** | **[[tutorials/own-package\|Make a package of your own]]** | **[[workflows/index\|Work across apps]]** |
+| --- | --- | --- |
+| Write a note, spoil it, and bring the good version back. | Turn a Julia function into a package, and use it in another project. | Three examples that follow one motor from the model to the flow, the controller and the note. |
 
 ## Examples
 

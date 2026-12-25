@@ -11,10 +11,13 @@ Every message has an entry here, with what it means and what to do. In a window,
 > **Alt:** A notification that Paperboat could not check for updates, with a Learn more key.
 > **Caption:** Learn more opens the entry of this message.
 
-```toctree
-[[reference/messages/launcher|Messages of the Launcher: and those all apps share]]
-[[reference/messages/cli|Messages of the command line]]
+```toctree hidden
+[[reference/messages/launcher]]
+[[reference/messages/cli]]
 ```
+
+- [[reference/messages/launcher|Messages of the Launcher]]: its notifications, and what every app says about files, packages and settings
+- [[reference/messages/cli|Messages of the command line]]: what `paperboat` and its service `paperboatd` say when they can't do something
 
 Messages of one app, for example about a script or a diagram, are in the guide of that app.
 

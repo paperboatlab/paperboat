@@ -12,30 +12,41 @@ An app's window belongs to a session, one app running on one folder or hub. When
 
 ### The whole
 
-```toctree
+```toctree hidden
 [[concepts/platform]]
 ```
 
+- [[concepts/platform|The platform]]: what the four apps have in common, and which part does what
+
 ### Your files
 
-```toctree
+```toctree hidden
 [[concepts/hubs]]
-[[concepts/results|Results files: what a .pbr file holds]]
+[[concepts/results]]
 ```
+
+- [[concepts/hubs|Hubs]]: the folder of a project, with its history, its trash and the people you let in
+- [[concepts/results|Results files]]: what a `.pbr` file keeps of a run, and how you can tell later whether it still fits
 
 ### What runs
 
-```toctree
+```toctree hidden
 [[concepts/sessions]]
 [[concepts/runtimes]]
 ```
 
+- [[concepts/sessions|Sessions]]: what lives behind an app's window, and what ends it
+- [[concepts/runtimes|Runtimes and containers]]: where Julia, Python and OpenModelica come from, and why each runs in a container
+
 ### What you install
 
-```toctree
+```toctree hidden
 [[concepts/packages]]
 [[concepts/channels]]
 ```
+
+- [[concepts/packages|Packages and indexes]]: what one package can bring, and where Paperboat finds it
+- [[concepts/channels|Versions and channels]]: what Release, Beta and Dev offer you, and the rule behind it
 
 ## Related information
 

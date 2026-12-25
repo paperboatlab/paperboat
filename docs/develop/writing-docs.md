@@ -39,14 +39,19 @@ error: guides/hubs/index.md:36: [[guides/hubs/shared]]: no such note
 
 The rest is Markdown, as in every note of Malachite.
 
-**A new page** needs a line in the contents, or nobody finds it. The contents are the `toctree` blocks in each folder's `index.md`, with one page in a line:
+**A new page** needs two lines in its folder's `index.md`, or nobody finds it. One goes into a `toctree` block, which gives the page its place in the contents. The word `hidden` keeps the block itself off the page. The other goes into the list below the block, and says what the page is good for:
 
 ````markdown
-```toctree
+```toctree hidden
 [[guides/hubs/create]]
 [[guides/hubs/share]]
 ```
+
+- [[guides/hubs/create|Make a hub]]: start with an empty one, or turn a folder you have into one
+- [[guides/hubs/share|Share a hub]]: let other people work in it from their browser
 ````
+
+The start page, `getting-started.md`, lists the folders and the pages of `reference`. Its blocks are not hidden: they are the contents you see there.
 
 **Help in the apps.** {kbd}`F1` and **Learn more** open the page that names the id of the dialog or the message. The names stand at the top of the page, each with the heading to jump to:
 
@@ -76,6 +81,8 @@ A picture is a pair of files in `docs/shots`, one for the light theme and one fo
 ```markdown
 ![[shots/hub-dialog-light.webp]]
 ```
+
+The pictures of this guide have two pixels for each one of the window, so that their text is sharp, and the reader draws them at half their size. `shots_scale = 2` in `docs/.paperboat/reader.toml` tells it to. The screenshot tool saves one pixel for each, so a picture from it shows half as large as the window was. A click on it enlarges it.
 
 The check finds a picture whose other half is missing, and one that no page shows.
 
