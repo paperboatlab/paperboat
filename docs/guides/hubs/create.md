@@ -33,7 +33,7 @@ $ paperboat hub new "Tank course" --in ~/tank-course
 made Tank course in ~/tank-course · …
 ```
 
-The command also takes along what your apps have in their own trash of this folder. You find it in the hub's [[guides/organise/trash|trash]] afterwards. **Make it a hub** leaves it behind, so get back what you still need first.
+The command also moves what your apps have in their own trash of this folder into the [[guides/organise/trash|trash]] of the hub. Take this way if you may still need something of it.
 
 ## Add a hub you already have
 
