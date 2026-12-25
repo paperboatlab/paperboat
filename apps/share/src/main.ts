@@ -16,6 +16,7 @@ import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
 import {gateway} from './gateway.ts';
+import {PeopleStore} from './people.ts';
 import {freePorts} from './ports.ts';
 
 const host = '127.0.0.1';
@@ -68,6 +69,8 @@ async function start() {
     if (error instanceof SharedAlready) throw Error('This hub is shared already. Stop that share first.');
     console.error("Your own windows don't join the live editing:", (error as Error).message);
   }
+  // before anything starts: a file of who is in that can't be read is named, and left as it is
+  const people = PeopleStore.open(process.env.PAPERBOAT_HOME!, hub.id);
   const packages = await provision(takeBindings(process.env), root, hub.id);
   const shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!);
   // on the way out, however the share ends; what can't be removed now goes at a later share's start
@@ -126,6 +129,8 @@ async function start() {
   const [malachite, simplicial, station] = await freePorts(3, port);
   const ports = {malachite, simplicial};
   const origin = 'http://' + host + ':' + port;
+  // the folder is another hub's by now, or none: nothing that was loaded for this one answers
+  const moved = () => !!(julix || articula || packages.length) && peek(root)?.id !== hub.id;
   const server = gateway(
     [
       {
@@ -144,7 +149,10 @@ async function start() {
           scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
         },
         author: hub.author,
-        readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
+        people,
+        runCode,
+        locked: moved,
+        readCode: () => (moved() ? null : readCode(root)),
       },
     ],
     origin,

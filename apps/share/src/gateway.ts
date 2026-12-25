@@ -10,6 +10,9 @@ import type {Julix} from './julix.ts';
 import type {Articula} from './articula.ts';
 import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
+import {digest, IDLE, personName, type PeopleStore} from './people.ts';
+import {linkRequests, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
+import {sendTakenOutPage} from './join-page.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
@@ -24,23 +27,32 @@ export type Hub = {
   julix?: Julix;
   articula?: Articula;
   launcher?: LauncherProvider;
-  readCode: () => string | null;
+  /**
+   * The developer code, of a share that has one: whoever knows it comes in as a guest. Left out, there is no way in but a
+   * link, and the hub answers whoever is not in it as a hub that is not there.
+   */
+  readCode?: () => string | null;
   /** Who shares it, by name (`author` below). */
   author?: string;
+  /** Who belongs to the hub. */
+  people: PeopleStore;
+  /** The share runs code for who comes with the developer code (`--run-code`). */
+  runCode?: boolean;
+  /** True while nobody may come in: the folder is not this hub any more. */
+  locked?: () => boolean;
 };
+/** A session in use: what the apps know it by, and what it has open. Who it is, the store says. */
 type Session = {
   id: string;
-  actor: string;
-  name: string;
-  color: number;
-  windows: Map<string, {path: string | null; seen: number}>;
-  expires: number;
-  code: Buffer;
+  /** Of its token; none for the host's own window. */
+  hash: string;
+  windows: Map<string, {app: string; path: string | null; seen: number}>;
   visiblePackages: Map<string, StationMetadata>;
   close: Set<() => void>;
 };
+type Who = {actor: string; name: string; color: number};
 const random = () => randomBytes(32).toString('hex');
-const digest = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
+const codeBytes = (s: string) => createHash('sha256').update(s.replace(/[\s-]/g, '').toLowerCase()).digest();
 const host = '127.0.0.1';
 // A connection of its own for every request, socket and sign-out: Simplicial's servers answer one request on a
 // connection and close it without saying so, and what Node's agent kept for the next one was lost on it.
@@ -52,13 +64,6 @@ function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
   for (const key of keys) if (headers[key] !== undefined) clean[key] = headers[key];
   return clean;
 }
-// Whose request or socket this is, as the servers behind the gateway hear it; a browser's own such headers never pass.
-const person = (s: Session) => ({
-  'X-Paperboat-Session-Id': s.id,
-  'X-Paperboat-Person-Id': s.actor,
-  'X-Paperboat-Person-Name': encodeURIComponent(s.name),
-  'X-Paperboat-Person-Color': String(s.color),
-});
 // What the app servers of the user who shares pass on from their pages: the live editing, and nothing else.
 const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
 const passed = {
@@ -67,14 +72,6 @@ const passed = {
   julix: RegExp(`^(${post('/')}|GET /events|GET /socket)$`),
   articula: RegExp(`^(${post('/live/')}|GET /live/(events|socket))$`),
 };
-/** A name as typed, on one line, without what doesn't show or turns text around. */
-const plainName = (typed: string) =>
-  typed
-    .normalize('NFC')
-    .replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-const validName = (name: string) => /[\p{L}\p{N}]/u.test(name) && name.length <= 60;
 function redirect(res: ServerResponse, location: string) {
   res.writeHead(303, {location}).end();
 }
@@ -95,9 +92,6 @@ async function jsonBody(req: IncomingMessage) {
     return undefined;
   }
 }
-function sendJson(res: ServerResponse, status: number, payload: unknown) {
-  res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));
-}
 async function form(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return;
   let body = '';
@@ -107,44 +101,75 @@ async function form(req: IncomingMessage) {
   }
   return new URLSearchParams(body);
 }
-export function gateway(hubs: Hub[], origin: string, lifetime = week) {
+export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetime?: number} = {}) {
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
   const contexts = new Map<string, ReturnType<typeof context>>();
   const ports = new Set<number>();
-  for (const hub of hubs) {
+  // one count for every hub and both ways in: a page of a link and the developer code
+  const wrong = wrongCodes();
+  // requests of the listener that only the proxy reaches, which says whom it speaks for
+  const proxied = new WeakSet<IncomingMessage>();
+  const address = (req: IncomingMessage) => {
+    const said = proxied.has(req) ? String(req.headers['x-forwarded-for'] ?? '') : '';
+    return said.split(',').at(-1)?.trim() || (req.socket.remoteAddress ?? '');
+  };
+  const portsOf = (hub: Hub) => [
+    ...Object.values(hub.ports),
+    ...(hub.julix ? [hub.julix.port] : []),
+    ...(hub.articula ? [hub.articula.port] : []),
+    ...(hub.packages ?? []).map(packageStation => packageStation.port),
+    ...(hub.station === undefined ? [] : [hub.station]),
+  ];
+  function add(hub: Hub) {
     if (!/^[a-zA-Z0-9_-]+$/.test(hub.id) || contexts.has(hub.id) || hub.token.length < 32 || !hub.name) throw Error('Invalid hub');
-    for (const port of [
-      ...Object.values(hub.ports),
-      ...(hub.julix ? [hub.julix.port] : []),
-      ...(hub.articula ? [hub.articula.port] : []),
-      ...(hub.packages ?? []).map(packageStation => packageStation.port),
-      ...(hub.station === undefined ? [] : [hub.station]),
-    ]) {
-      if (!Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port)) throw Error('Expected distinct local ports');
-      ports.add(port);
-    }
+    const its = portsOf(hub);
+    if (its.some((port, i) => !Number.isInteger(port) || port < 1 || port > 65535 || ports.has(port) || its.indexOf(port) !== i))
+      throw Error('Expected distinct local ports');
     contexts.set(hub.id, context(hub));
+    for (const port of its) ports.add(port);
   }
   function context(hub: Hub) {
     const base = '/h/' + hub.id,
       login = base + '/auth/sign-in',
       cookie = 'pb_' + hub.id;
+    // the sessions in use, by the hash of their token; the store has them all
     const sessions = new Map<string, Session>();
     // The windows of the user who shares, in the apps on this computer. They come through the share's own socket, which
     // nobody else can open (main.ts), so they have no code. A guest's id is random: none is `host`.
-    const author: Session = {
-      id: random(),
-      actor: 'host',
-      name: [plainName(hub.author ?? '')].find(validName) ?? 'Host',
-      color: 5, // the last that a guest gets
-      windows: new Map(),
-      expires: Infinity,
-      code: Buffer.alloc(0),
-      visiblePackages: new Map(),
-      close: new Set(),
-    };
+    const author: Session = {id: random(), hash: '', windows: new Map(), visiblePackages: new Map(), close: new Set()};
+    const ownName = personName(hub.author) ?? 'Host';
     const everyone = () => [author, ...sessions.values()];
+    /** Who a session is now. The host's own window is the host, under their own name once a link has made them one. */
+    function who(s: Session): Who | undefined {
+      const p = s === author ? hub.people.host() : hub.people.session(s.hash)?.person;
+      if (p) return {actor: p.id, name: p.name, color: p.color};
+      if (s === author) return {actor: 'host', name: ownName, color: 1};
+    }
+    // Whose request or socket this is, as the servers behind the gateway hear it; a browser's own such headers never pass.
+    function person(s: Session) {
+      const them = who(s);
+      if (!them) throw Error('Signed out');
+      return {
+        'X-Paperboat-Session-Id': s.id,
+        'X-Paperboat-Person-Id': them.actor,
+        'X-Paperboat-Person-Name': encodeURIComponent(them.name),
+        'X-Paperboat-Person-Color': String(them.color),
+      };
+    }
+    // a write that fails must not end the share; it is said once
+    let said = '';
+    function keep(write: () => unknown) {
+      try {
+        write();
+      } catch (error) {
+        const why = (error as Error).message;
+        if (why !== said) console.error('paperboat share: who is in the hub could not be written:', why);
+        said = why;
+      }
+    }
+    // without the leave to run code, nobody who came with the developer code has it
+    if (!hub.runCode) hub.people.codeGuestsMayOnlyEdit();
     const packageConnections = new Map<PackageStation, Set<() => void>>();
     const pendingRoutes = new Map<PackageStation, Map<string, number>>();
     const startingRoutes = new Map<string, number>();
@@ -188,7 +213,23 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       if (!pending.size) pendingRoutes.delete(station);
       return pending.size > 0;
     }
-    // The hub code identifies a person across apps. Each tab contributes its
+    const alive = 12000;
+    /** What may be said of where somebody is: no hidden file, and of Julix's only its scripts. */
+    function visible(p: string) {
+      if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
+      if (/\.jl$/i.test(p)) return (hub.julix?.scripts() ?? []).includes(p);
+      return true;
+    }
+    function here(id: string): Place[] {
+      const now = Date.now();
+      const places = everyone()
+        .filter(s => who(s)?.actor === id)
+        .flatMap(s => [...s.windows.values()])
+        .filter(w => now - w.seen <= alive)
+        .map(w => ({app: w.app, file: w.path && visible(w.path) ? w.path : null}));
+      return [...new Map(places.map(place => [JSON.stringify(place), place])).values()];
+    }
+    // The session identifies a person across apps. Each tab contributes its
     // current location. Never accept identity, grants or launch URLs from it.
     function workspace(s: Session, data: URLSearchParams) {
       const id = data.get('window') ?? '';
@@ -196,29 +237,25 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       if (!apps.some(a => a.name === app) || !/^[a-f0-9-]{36}$/.test(id)) return;
       const path = data.get('path') || null;
       const now = Date.now();
-      const alive = 12000;
       const retain = alive + 120000;
       const scripts = hub.julix?.scripts() ?? [];
-      const visible = (p: string) => {
-        if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
-        if (/\.jl$/i.test(p)) return scripts.includes(p);
-        return true;
-      };
       for (const peer of everyone()) for (const [key, w] of peer.windows) if (now - w.seen > retain) peer.windows.delete(key);
       if (data.has('leave')) s.windows.delete(id);
       else {
         if (!s.windows.has(id) && s.windows.size >= 100) return;
-        s.windows.set(id, {path: path && visible(path) ? path : null, seen: now});
+        s.windows.set(id, {app, path: path && visible(path) ? path : null, seen: now});
       }
       const colors = new Map<string, number>();
       const participants = [];
       for (const peer of everyone()) {
-        colors.set(peer.actor, peer.color);
+        const them = who(peer);
+        if (!them) continue;
+        colors.set(them.actor, them.color);
         const live = [...peer.windows.values()].filter(w => now - w.seen <= alive);
         for (const w of live.length ? live : peer.windows.values())
-          participants.push({actor: peer.actor, name: peer.name, documents: [w.path], online: !!live.length, lostAt: w.seen + alive});
+          participants.push({actor: them.actor, name: them.name, documents: [w.path], online: !!live.length, lostAt: w.seen + alive});
       }
-      const others = people({actor: s.actor, document: path}, participants, visible);
+      const others = people({actor: who(s)!.actor, document: path}, participants, visible);
       return {id: hub.id, name: hub.name, apps, scripts, people: others.map(p => ({...p, color: colors.get(p.actor)}))};
     }
     async function tellWorkspace(req: IncomingMessage, res: ServerResponse, s: Session, signedIn: () => boolean) {
@@ -230,11 +267,10 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       sendJson(res, 200, reply);
     }
     const intents = new Map<string, {url: string; until: number}>();
-    let color = 0,
-      failures = 0,
-      retry = 0;
-    function revoke(key: string, s: Session) {
-      sessions.delete(key);
+    // those who were taken out, to be told so
+    const gone = new Map<string, string>();
+    function end(s: Session) {
+      sessions.delete(s.hash);
       clearPendingSession(s.id);
       for (const close of s.close) close();
       // A closed socket may only be a lost network: the apps' servers and the stations are told this session is over.
@@ -254,16 +290,19 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     }
     function code() {
       try {
-        const raw = hub.readCode()?.trim();
-        if (raw && /^[a-z0-9]{5}(?:-?[a-z0-9]{5}){4}$/i.test(raw)) return digest(raw);
+        const raw = hub.readCode?.()?.trim();
+        if (raw && /^[a-z0-9]{5}(?:-?[a-z0-9]{5}){4}$/i.test(raw)) return codeBytes(raw);
       } catch {
-        /* A missing code locks the hub. */
+        /* A missing code signs out whoever came with it. */
       }
     }
     function sweep() {
       const now = Date.now(),
-        current = code();
-      for (const [key, s] of sessions) if (s.expires <= now || !current || !timingSafeEqual(current, s.code)) revoke(key, s);
+        current = code()?.toString('base64url');
+      // who came with the developer code goes with it, and after a week at the latest
+      keep(() => hub.people.prune(s => s.code !== undefined && (s.code !== current || Date.parse(s.made) + lifetime <= now)));
+      // what the store no longer has is signed out
+      for (const s of sessions.values()) if (!hub.people.session(s.hash)) end(s);
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
       hub.stations?.sweep();
       for (const [station, pending] of pendingRoutes) {
@@ -285,69 +324,127 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       app?.bind(id => {
         sweep();
         for (const s of everyone()) {
-          if (s.id === id) return {session: s.id, actor: s.actor, name: s.name, color: s.color};
+          if (s.id !== id) continue;
+          const them = who(s);
+          return them && {session: s.id, ...them};
         }
       });
     function lookup(req: IncomingMessage) {
       sweep();
-      const key =
+      const token =
         req.headers.cookie
           ?.split(/;\s*/)
           .find(c => c.startsWith(cookie + '='))
           ?.slice(cookie.length + 1) ?? '';
-      return {key, s: sessions.get(key)};
+      const hash = token ? digest(token) : '';
+      let s: Session | undefined;
+      if (hash && !hub.locked?.() && hub.people.session(hash)) {
+        s = sessions.get(hash) ?? {id: random(), hash, windows: new Map(), visiblePackages: new Map(), close: new Set()};
+        sessions.set(hash, s);
+      }
+      return {token, hash, s};
+    }
+    // twice: for the hub, and for the page of a link, which says to whoever is in that they are
+    const secure = expected.protocol === 'https:' ? '; Secure' : '';
+    const cookieSet = (value: string, age: number) =>
+      [base + '/', '/join'].map(path => `${cookie}=${value}; Max-Age=${age}; HttpOnly; SameSite=Lax; Path=${path}${secure}`);
+    const cookies = (token: string) => cookieSet(token, IDLE / 1000);
+    const signedOut = cookieSet('', 0);
+    function leave(hash: string) {
+      hub.people.end(hash);
+      sweep();
+    }
+    const by = () => hub.people.host()?.name ?? ownName;
+    const link: LinkHub = {
+      name: hub.name,
+      base,
+      people: hub.people,
+      locked: () => !!hub.locked?.(),
+      by,
+      signedIn(req) {
+        const {s} = lookup(req);
+        const found = s && hub.people.session(s.hash);
+        return found && {person: found.person, hash: s.hash};
+      },
+      cookies,
+      end: leave,
+    };
+    const member: MemberHub = {
+      people: hub.people,
+      origin,
+      here,
+      ownWindow: () => ({name: ownName, color: 1}),
+      settle: sweep,
+      takeOut(id) {
+        const p = hub.people.remove(id);
+        if (p && p !== 'host')
+          for (const {hash} of p.sessions) {
+            gone.set(hash, by());
+            if (gone.size > 1000) gone.delete(gone.keys().next().value!);
+          }
+        return p;
+      },
+    };
+    async function signIn(req: IncomingMessage, res: ServerResponse, s: Session | undefined) {
+      const params = await form(req);
+      if (!params) return deny(res, 400);
+      const next = params.get('next') ?? '';
+      const name = personName(params.get('name') ?? '');
+      const current = code(),
+        from = address(req),
+        wait = wrong.wait(from),
+        right = !!current && timingSafeEqual(current, codeBytes(params.get('code') ?? ''));
+      let joined: ReturnType<PeopleStore['guest']> | undefined;
+      if (!wait && !right) wrong.wrong(from);
+      else if (!wait && name) {
+        if (s) leave(s.hash);
+        joined = hub.people.guest(name, hub.runCode ? 'run' : 'edit', via(req), current!.toString('base64url'));
+      }
+      if (typeof joined !== 'object')
+        return sendSignInPage(res, {
+          headers: {'referrer-policy': 'same-origin'},
+          hubName: hub.name,
+          action: login,
+          encrypted: expected.protocol === 'https:',
+          next: intents.has(next) ? next : undefined,
+          displayName: name ?? '',
+          nameMaxLength: 30,
+          status: wait ? 429 : joined === 'full' ? 503 : 401,
+          retryAfter: wait,
+          codeError: wait
+            ? 'Please wait and try again.'
+            : joined === 'full'
+              ? 'This hub is full.'
+              : name
+                ? 'Check your developer code.'
+                : undefined,
+          nameError: name ? undefined : 'Enter your name.',
+        });
+      res.setHeader('Set-Cookie', cookies(joined.token));
+      const target = intents.get(next);
+      intents.delete(next);
+      redirect(res, target && target.until > Date.now() ? target.url : base + '/malachite/');
     }
     async function handle(req: IncomingMessage, res: ServerResponse, url: URL) {
-      const {key, s} = lookup(req);
+      const {token, hash, s} = lookup(req);
       const read = req.method === 'GET' || req.method === 'HEAD';
-      const attr = '; HttpOnly; SameSite=Lax; Path=' + base + '/' + (expected.protocol === 'https:' ? '; Secure' : '');
+      // whether there is a developer code to ask for
+      const coded = !!hub.readCode && !hub.locked?.();
+      if (!s) {
+        const out = url.pathname === login ? undefined : gone.get(hash);
+        if (out !== undefined)
+          return read && req.headers.accept?.includes('text/html')
+            ? sendTakenOutPage(res, hub.name, out)
+            : sendJson(res, 401, {gone: {by: out}});
+        if (!coded) return deny(res);
+      } else keep(() => hub.people.touch(hash) && res.setHeader('Set-Cookie', cookies(token)));
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
-        if (s) revoke(key, s);
-        res.setHeader('Set-Cookie', cookie + '=; Max-Age=0' + attr);
-        return redirect(res, login);
+        if (s) leave(hash);
+        res.setHeader('Set-Cookie', signedOut);
+        return redirect(res, coded ? login : '/join');
       }
-      if (url.pathname === login && req.method === 'POST') {
-        const params = await form(req);
-        if (!params) return deny(res, 400);
-        const next = params.get('next') ?? '';
-        const name = plainName(params.get('name') ?? '');
-        const current = code(),
-          wait = Math.ceil((retry - Date.now()) / 1000);
-        if (wait > 0 || !current || !validName(name) || !timingSafeEqual(current, digest(params.get('code') ?? ''))) {
-          if (wait <= 0) retry = Date.now() + Math.min(30000, 250 * 2 ** Math.min(7, failures++));
-          return sendSignInPage(res, {
-            headers: {'referrer-policy': 'same-origin'},
-            hubName: hub.name,
-            action: login,
-            encrypted: expected.protocol === 'https:',
-            next: intents.has(next) ? next : undefined,
-            displayName: name,
-            status: wait > 0 ? 429 : 401,
-            retryAfter: Math.max(wait, 0),
-            codeError: wait > 0 ? 'Please wait and try again.' : validName(name) ? 'Check your developer code.' : undefined,
-            nameError: validName(name) ? undefined : 'Enter your name.',
-          });
-        }
-        failures = retry = 0;
-        if (s) revoke(key, s);
-        const token = random();
-        sessions.set(token, {
-          id: random(),
-          actor: random(),
-          name,
-          color: 1 + (color++ % 5),
-          windows: new Map(),
-          expires: Date.now() + lifetime,
-          code: current,
-          visiblePackages: new Map(),
-          close: new Set(),
-        });
-        res.setHeader('Set-Cookie', cookie + '=' + token + attr);
-        const target = intents.get(next);
-        intents.delete(next);
-        return redirect(res, target && target.until > Date.now() ? target.url : base + '/malachite/');
-      }
+      if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, s);
       if (!s) {
         if (!read || (!req.headers.accept?.includes('text/html') && url.pathname !== login)) return deny(res, 401);
         const next = base + '/return/' + random();
@@ -359,14 +456,27 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
           action: login,
           next,
           encrypted: expected.protocol === 'https:',
+          nameMaxLength: 30,
         });
       }
+      const {actor, name, color} = who(s)!;
       if (url.pathname === base + '/auth/workspace') {
         return tellWorkspace(req, res, s, () => lookup(req).s === s);
       }
       if (url.pathname === base + '/auth/session' && read) {
-        sendJson(res, 200, {actor: s.actor, name: s.name, color: s.color});
+        sendJson(res, 200, {actor, name, color});
         return;
+      }
+      if (url.pathname.startsWith(base + '/auth/')) {
+        const asker = {
+          id: actor,
+          host: hub.people.session(s.hash)?.person.role === 'host',
+          leave() {
+            leave(s.hash);
+            res.setHeader('Set-Cookie', signedOut);
+          },
+        };
+        if (await memberRequest(member, req, res, url.pathname.slice((base + '/auth/').length), asker)) return;
       }
       if (url.pathname.startsWith(base + '/api/launcher/')) {
         const sub = url.pathname.slice((base + '/api/launcher').length);
@@ -375,8 +485,8 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
             ok: true,
             connectivity: 'available',
             hub: {id: hub.id, name: hub.name},
-            actor: s.actor,
-            name: s.name,
+            actor,
+            name,
           });
           return;
         }
@@ -571,6 +681,7 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const {s} = lookup(req);
       if (!s) return socket.destroy();
+      keep(() => hub.people.touch(s.hash));
       forwardSocket(req, socket, head, s);
     }
     function forwardSocket(req: IncomingMessage, socket: Duplex, head: Buffer, s: Session) {
@@ -655,14 +766,21 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       const [, app, route] = /^\/([a-z]+)(\/[^?]*)/.exec(req.url ?? '') ?? [];
       return Object.hasOwn(passed, app) && passed[app as keyof typeof passed].test(req.method + ' ' + route);
     };
+    // the host's own window, which has the host's requests too
+    async function hostRequest(req: IncomingMessage, res: ServerResponse, route: string) {
+      sweep();
+      if (!(await memberRequest(member, req, res, route, {id: who(author)!.actor, host: true}))) deny(res, 404);
+    }
     const door = {
       request(req: IncomingMessage, res: ServerResponse) {
         const answered =
           req.url === '/auth/workspace'
             ? tellWorkspace(req, res, author, () => true)
-            : passes(req)
-              ? forward(req, res, new URL(base + req.url, origin), author)
-              : deny(res, 404);
+            : req.url?.startsWith('/auth/')
+              ? hostRequest(req, res, req.url.slice('/auth/'.length))
+              : passes(req)
+                ? forward(req, res, new URL(base + req.url, origin), author)
+                : deny(res, 404);
         answered?.catch(() => deny(res, 400));
       },
       upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -671,10 +789,17 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
         forwardSocket(req, socket, head, author);
       },
     };
-    return {handle, sweep, upgrade, door};
+    /** The hub is no longer shared: everybody is let go, and stays in People. */
+    function close() {
+      for (const s of sessions.values()) end(s);
+      for (const stop of author.close) stop();
+    }
+    return {handle, sweep, upgrade, door, link, close, ports: portsOf(hub)};
   }
+  for (const hub of hubs) add(hub);
+  const links = linkRequests(() => [...contexts.values()].map(c => c.link), wrong, address);
   function route(req: IncomingMessage) {
-    if (req.headers.host !== expected.host || !req.url?.startsWith('/h/') || req.url.includes('\\')) return;
+    if (req.headers.host !== expected.host || !req.url?.startsWith('/') || req.url.includes('\\')) return;
     if (
       (req.headers.origin !== undefined || (req.method !== 'GET' && req.method !== 'HEAD') || req.headers.upgrade) &&
       req.headers.origin !== origin
@@ -682,36 +807,59 @@ export function gateway(hubs: Hub[], origin: string, lifetime = week) {
       return;
     const url = new URL(req.url, origin);
     if (url.pathname !== req.url.split('?')[0]) return;
-    return contexts.get(url.pathname.split('/')[2]);
+    return url;
   }
-  const server = http.createServer((req, res) => {
+  const hubAt = (url: URL | undefined) => (url?.pathname.startsWith('/h/') ? contexts.get(url.pathname.split('/')[2]) : undefined);
+  function request(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
-      const hub = route(req);
+      const url = route(req);
+      if (url?.pathname === '/join' || url?.pathname === '/join/look')
+        return void links(req, res, url.pathname).catch(() => deny(res, 400));
+      const hub = hubAt(url);
       if (!hub) return deny(res);
-      hub
-        .handle(req, res, new URL(req.url!, origin))
-        .catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : deny(res, 400)));
+      hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : deny(res, 400)));
     } catch {
       deny(res, 400);
     }
-  });
-  server.on('upgrade', (req, socket, head) => {
+  }
+  function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer) {
     try {
-      const hub = route(req);
+      const hub = hubAt(route(req));
       if (!hub) return socket.destroy();
       hub.upgrade(req, socket, head);
     } catch {
       socket.destroy();
     }
-  });
+  }
+  const server = http.createServer(request).on('upgrade', upgraded);
   const timer = setInterval(() => {
     for (const h of contexts.values()) h.sweep();
   }, 1000).unref();
   server.once('close', () => clearInterval(timer));
-  /** What `openDoor` (paperboat-collab's share.ts) hands on for a hub. */
-  const door = (id: string) => contexts.get(id)!.door;
-  return Object.assign(server, {door});
+  return Object.assign(server, {
+    /** What `openDoor` (paperboat-collab's share.ts) hands on for a hub. */
+    door: (id: string) => contexts.get(id)!.door,
+    add,
+    remove(id: string) {
+      const hub = contexts.get(id);
+      if (!hub) return;
+      contexts.delete(id);
+      for (const port of hub.ports) ports.delete(port);
+      hub.close();
+    },
+    /** A second listener with the same requests, on which `X-Forwarded-For` counts: for the address's proxy alone. */
+    proxied: () =>
+      http
+        .createServer((req, res) => {
+          proxied.add(req);
+          request(req, res);
+        })
+        .on('upgrade', (req, socket, head) => {
+          proxied.add(req);
+          upgraded(req, socket, head);
+        }),
+  });
 }

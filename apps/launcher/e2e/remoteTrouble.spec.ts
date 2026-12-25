@@ -14,6 +14,7 @@ import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {remoteHubPartition} from '@paperboat/client';
 import {gateway} from '../../share/src/gateway.ts';
+import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -135,6 +136,7 @@ test.beforeAll(async () => {
     token: 'z'.repeat(64),
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => (locked ? null : code),
+    people: PeopleStore.open(join(home, 'gateway'), id),
     launcher: {root, scrubRoots: [root, home], runCli},
   });
   const probe = http.createServer();

@@ -24,6 +24,7 @@ import {provision, runningStations, takeBindings, type PackageStation} from '../
 import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {findShare, openDoor} from '@paperboatlab/collab/share';
 import {gateway} from '../src/gateway.ts';
+import {PeopleStore} from '../src/people.ts';
 import type {Julix} from '../src/julix.ts';
 
 /** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
@@ -105,6 +106,8 @@ async function start(
     return (server.address() as AddressInfo).port;
   }
   const code = 'j'.repeat(25);
+  const home = mkdtempSync(join(tmpdir(), 'share-home-'));
+  t.after(() => rmSync(home, {recursive: true, force: true}));
   const make = async (id: string) => ({
     id,
     name: 'Research <Lab>',
@@ -112,6 +115,7 @@ async function start(
     token: id.repeat(32),
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => code,
+    people: PeopleStore.open(home, id),
   });
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
@@ -132,7 +136,7 @@ async function start(
   await once(held, 'listening');
   const {port} = held.address() as AddressInfo;
   const origin = 'http://' + host + ':' + port;
-  const server = gateway([a, b], origin, lifetime).listen(held);
+  const server = gateway([a, b], origin, {lifetime}).listen(held);
   await once(server, 'listening');
   t.after(() => {
     server.closeAllConnections();
@@ -265,7 +269,7 @@ test('the windows of the user who shares are one more person, who comes in by a 
   assert.equal(heard[0]['x-paperboat-gateway'], a.token);
   assert.equal(heard[0]['x-paperboat-base'], '/h/a/malachite');
   const session = heard[0]['x-paperboat-session-id'];
-  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 5});
+  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 1});
   // the live editing and nothing else
   for (const [path, method] of [
     ['/malachite/', 'GET'],
@@ -314,8 +318,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
     [['Ada', 'guest.md']],
   );
   const [me, ...more] = (await guest()).people;
-  assert.deepEqual([me.actor, me.name, me.document, me.color, more], ['host', 'Mara Lind', 'mine.md', 5, []]);
-  assert.equal(mine.people[0].color, 1);
+  assert.deepEqual([me.actor, me.name, me.document, me.color, more], ['host', 'Mara Lind', 'mine.md', 1, []]);
+  assert.equal(mine.people[0].color, 2);
   // a new code signs the guests out, not them; and no guest is them
   const headers = {cookie, 'x-paperboat-person-id': 'host', 'x-paperboat-session-id': session};
   const seen = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
@@ -649,7 +653,7 @@ test('a station hears who opens its socket, and is told when they sign out, howe
   for (const headers of [scratchpad.headers, packaged]) {
     assert.equal(headers['x-paperboat-session-id'], id);
     assert.equal(decodeURIComponent(String(headers['x-paperboat-person-name'])), name);
-    assert.equal(headers['x-paperboat-person-color'], '1');
+    assert.equal(headers['x-paperboat-person-color'], '2');
     assert.equal(headers.cookie, undefined);
   }
   assert.equal(scratchpad.headers['x-paperboat-station-token'], a.token);
