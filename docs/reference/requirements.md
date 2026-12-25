@@ -41,7 +41,9 @@ Each runtime is downloaded once and shared by all apps.
 
 ## Networks
 
-Paperboat needs the internet to install and to update, and works without it otherwise. It downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
+Paperboat needs the internet to install and to update, and works without it otherwise. Help needs it too: {kbd}`F1` and **Learn more** open this guide on the website.
+
+Paperboat downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
 
 ## See also
 

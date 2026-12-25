@@ -96,7 +96,7 @@ A pull request runs these three:
 | `node scripts/docs-offline.ts out` | Pages that can't be read without a network |
 | `npm run docs:export -w @paperboat/launcher -- --check` | Lists that no longer match the code |
 
-The second one matters because Paperboat brings its guide along: {kbd}`F1` works on a train as well. It needs Chrome or Chromium. If yours isn't found, name it in `CHROME`.
+The second one opens the guide in Chrome with the network cut off. It finds a page that loads something from another website, and a help id that doesn't lead to its heading. If your Chrome or Chromium isn't found, name it in `CHROME`.
 
 ## Correct the guide of a release
 

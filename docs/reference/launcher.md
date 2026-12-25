@@ -24,7 +24,7 @@ The rail at the left:
 | **Apps**, **Stations**, **Packages**, **Runtimes**, **Console** | {kbd}`Alt 1` to {kbd}`Alt 5` | The pages below. **Stations** is there when Simplicial is installed or a hub is in use |
 | **Commands** | {kbd}`Ctrl K` | Searches pages and commands by your own words. [[reference/commands#in-the-launcher\|What it finds]] |
 | **Settings** | {kbd}`Ctrl ,` | [[reference/settings\|Settings]] |
-| **Help** | {kbd}`F1` | This documentation. On a page or in a dialog, {kbd}`F1` opens what this reference says about it |
+| **Help** | {kbd}`F1` | This documentation, in your browser. On a page or in a dialog, {kbd}`F1` opens what it says about it |
 | **About** | | [Versions and credits](#about-paperboat) |
 | **Widen the rail** | {kbd}`Ctrl \` | Shows the names beside the pictures |
 
