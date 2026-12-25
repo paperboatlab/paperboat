@@ -8,7 +8,10 @@
 #include "text.hpp"
 #include "update.hpp"
 
+#include <catch2/catch_test_case_info.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
@@ -65,6 +68,25 @@ namespace {
 #define NO_LOOKUP_SERVER "class NoLookupServer(socketserver.TCPServer):\n  allow_reuse_address = True\n"
 
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
+
+// kHome, gone. A package's examples are read-only, so made writable first.
+void empty_home() {
+  std::error_code ec;
+  for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
+    if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
+  fs::remove_all(kHome, ec);
+}
+
+// The cases share kHome and run in any order (pb#395), and what one left there, a loose add-on or an unpacked package,
+// was for the next to trip over: each starts from an empty home.
+struct FromEmptyHome : Catch::EventListenerBase {
+  using Catch::EventListenerBase::EventListenerBase;
+  void testCaseStarting(const Catch::TestCaseInfo&) override {
+    empty_home();
+    fs::create_directories(kHome);
+  }
+};
+CATCH_REGISTER_LISTENER(FromEmptyHome)
 
 // A Mac's tar puts a `._` file beside each member that has extended attributes, so an archive a test makes would hold
 // more than its one folder (pb#776). This leaves them out; GNU tar doesn't read it.
@@ -5145,6 +5167,7 @@ TEST_CASE("package update builds its own over an app's add-on it took over from 
   CHECK_THAT(slurp(log), !ContainsSubstring(yours));
   REQUIRE(cli({"package", "remove", "taker"}).ok());
   CHECK(record("kit-a")["owner"] == "loose");  // one you had: it stays when the package goes
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
   remove_app("demo");
 }
 
@@ -14233,14 +14256,8 @@ std::map<std::string, std::string> all_installed() {
 struct HalfWay {
   fs::path data;
   std::vector<std::pair<std::string, std::string>> env = web();
-  static void clear() {  // a package's examples are read-only
-    std::error_code ec;
-    for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
-      if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
-    fs::remove_all(kHome);
-  }
   explicit HalfWay(bool versioned) {
-    clear();
+    empty_home();
     data = no_apps();
     env.insert(env.end(), kNative.begin(), kNative.end());
     handler_app("demo-kit");
@@ -14279,7 +14296,7 @@ struct HalfWay {
   }
   ~HalfWay() {
     cli({"daemon", "stop"});
-    clear();
+    empty_home();
   }
   ProcessResult run(std::vector<std::string> args, const std::string& die = "") const {
     auto e = env;
