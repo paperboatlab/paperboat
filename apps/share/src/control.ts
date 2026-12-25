@@ -1,0 +1,104 @@
+// The command's socket: share.sock in Paperboat's runtime folder, which only this user can reach, so nothing on it asks
+// who is there. `paperboat share` asks the running service there (src/cli/share.cpp):
+//
+//   GET /                    {version: 1, paperboat, hubs: [{id, name, folder, open, address, running, error?}]}
+//   POST /hubs               {folder, open}: shares it, answered once it is served: {id, name, address, code, codeFile}
+//   DELETE /hubs[/<id>]      stops sharing one hub, or every hub: 204
+import {chmodSync, lstatSync, mkdirSync, rmSync} from 'node:fs';
+import http, {type IncomingMessage, type ServerResponse} from 'node:http';
+import net from 'node:net';
+import {join} from 'node:path';
+import {opens, type Open} from './shared.ts';
+
+export type Control = {
+  status(): unknown;
+  share(folder: string, open: Open): Promise<unknown>;
+  /** Undefined: no such hub. Else what is done once the answer is out. */
+  stop(id?: string): Promise<(() => void) | undefined>;
+};
+
+const limit = 16 * 1024;
+
+async function body(req: IncomingMessage) {
+  if (req.headers['content-type'] !== 'application/json') return undefined;
+  let text = '';
+  for await (const part of req) {
+    text += part;
+    if (text.length > limit) return undefined;
+  }
+  try {
+    const read = JSON.parse(text) as unknown;
+    return read && typeof read === 'object' && !Array.isArray(read) ? (read as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function send(res: ServerResponse, status: number, payload?: unknown, then?: () => void) {
+  res.writeHead(status, payload === undefined ? {} : {'content-type': 'application/json'});
+  res.end(payload === undefined ? undefined : JSON.stringify(payload), then);
+}
+
+async function answer(control: Control, req: IncomingMessage, res: ServerResponse) {
+  if (req.method === 'GET' && req.url === '/') return send(res, 200, control.status());
+  if (req.method === 'POST' && req.url === '/hubs') {
+    const asked = await body(req);
+    const {folder, open, ...more} = asked ?? {};
+    if (!asked || typeof folder !== 'string' || !folder || !opens.includes(open as Open) || Object.keys(more).length)
+      return send(res, 400, {error: 'Expected a hub folder and who may reach it.'});
+    return send(res, 200, await control.share(folder, open as Open));
+  }
+  const stop = /^\/hubs(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(req.url ?? '');
+  if (req.method === 'DELETE' && stop) {
+    const then = await control.stop(stop[1]);
+    return then ? send(res, 204, undefined, then) : send(res, 404, {error: 'That hub is not shared.'});
+  }
+  send(res, 404, {error: 'No such request.'});
+}
+
+const answers = (file: string) =>
+  new Promise<boolean>(resolve => {
+    const socket = net.connect(file);
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
+
+/** Takes the command's socket in the runtime folder `runtime`: of two services, one gets it. */
+export async function listenControl(runtime: string, control: Control) {
+  mkdirSync(runtime, {recursive: true, mode: 0o700});
+  const folder = lstatSync(runtime);
+  if (!folder.isDirectory() || folder.uid !== process.geteuid?.()) throw Error(runtime + ' is not a folder of this user’s.');
+  chmodSync(runtime, 0o700);
+  const file = join(runtime, 'share.sock');
+  const server = http.createServer((req, res) => {
+    answer(control, req, res).catch((error: Error) => {
+      if (!res.headersSent) send(res, 409, {error: error.message});
+      else res.destroy();
+    });
+  });
+  const listen = () =>
+    new Promise<void>((resolve, reject) => {
+      server.once('error', reject).listen(file, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  try {
+    await listen();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    if (await answers(file)) throw Error('Paperboat’s share service runs already.');
+    rmSync(file, {force: true}); // a service that was killed left it
+    await listen();
+  }
+  chmodSync(file, 0o600);
+  return {
+    close() {
+      server.close();
+      rmSync(file, {force: true});
+    },
+  };
+}

@@ -30,6 +30,7 @@
 #include "said.hpp"
 #include "text.hpp"
 #include "channel.hpp"
+#include "share.hpp"
 #include "hub.hpp"
 #include "update.hpp"
 #include "pbr.hpp"
@@ -190,6 +191,8 @@ Args parse(int argc, char** argv) {
     if (s == "--json") a.json_out = true;
     // a valued flag takes the next word, never another flag (`example search lqr --index --json`)
     else if (std::ranges::find(kValued, s) != kValued.end() && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
+    // `share <hub folder> --open <who>`; `example copy … --open` takes none
+    else if (s == "--open" && i + 1 < argc && std::set<std::string_view>{"anywhere", "tailscale", "network"}.contains(argv[i + 1])) a.opt[s] = argv[++i];
     else if (s.starts_with("--") && s.size() > 2) a.opt[s] = "1";
     else plain.push_back(s);
   }
@@ -11460,22 +11463,42 @@ bool group_help(const std::string& w, bool json_out) {
   return true;
 }
 
-int share_hub(Args& a) {
-  if (a.pos.size() != 1 || a.json_out) {
-    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n";
-    return 2;
-  }
-  const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
+// The share server's entry: installed, share/paperboat/share/main.mjs; a checkout's build, apps/share/dist. "" when there is none.
+fs::path share_script() {
   const auto prefix = paths::exe_dir().parent_path();
-  for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"}) {
-    if (!fs::is_regular_file(script)) continue;
-    ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
-    ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
-    ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
-    break;
+  for (const auto& script : {prefix / "share/paperboat/share/main.mjs", prefix / "apps/share/dist/main.mjs"})
+    if (fs::is_regular_file(script)) return script;
+  return {};
+}
+
+int share_hub(Args& a) {
+  const bool serve = a.has("--serve"), stop = a.has("--stop"), open = a.has("--open");
+  const auto usage = [] {
+    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n"
+                 "       paperboat share <hub folder> --open anywhere|tailscale\n"
+                 "       paperboat share --stop [<hub folder>]\n";
+    return 2;
+  };
+  if (serve + stop + open > 1 || ((serve || stop || open) && a.has("--run-code"))) return usage();
+  if (stop) return a.pos.size() > 1 ? usage() : share::stop(a.arg(0), a.json_out);
+  if (open && a.pos.size() == 1 && a.get("--open") == "1") return usage();
+  if (serve ? !a.pos.empty() || a.json_out : a.pos.size() != 1 || (a.json_out && !open)) return usage();
+  const fs::path script = share_script();
+  const auto no_server = [] {
+    std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";
+    return 1;
+  };
+  if (script.empty()) return no_server();
+  if (serve) {
+    share::serve(script);
+    return no_server();
   }
-  std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";
-  return 1;
+  if (open) return share::share(script, {a.pos.front(), a.get("--open"), a.json_out});
+  const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
+  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
+  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
+  ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
+  return no_server();
 }
 
 // The terminal UI (apps/cli, bundled to share/paperboat/cli/main.js; dist/main.js in a checkout's
@@ -12254,9 +12277,12 @@ int main(int argc, char** argv) {
     }
     return f.code;
   } catch (const std::exception& e) {
-    // paperboatd's refusal names its message (ControlError::msg): passed on as the CLI's own are
+    // paperboatd's refusal names its message (ControlError::msg), as one said elsewhere does (said::Said): passed on as
+    // the CLI's own are
     const auto* daemon = dynamic_cast<const ControlError*>(&e);
-    const std::string id = daemon ? daemon->msg : "";
+    const auto* spoken = dynamic_cast<const said::Said*>(&e);
+    const std::string id = daemon ? daemon->msg : spoken ? spoken->id
+                                                         : "";
     if (a.json_out) {
       json j = {{"error", e.what()}};
       if (!id.empty()) j["msg"] = id;
