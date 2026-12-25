@@ -8117,21 +8117,21 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
   while (std::chrono::steady_clock::now() < deadline) {
     pollfd fds{master, POLLIN | POLLHUP, 0};
     ::poll(&fds, 1, 100);
+    bool more = false;  // there may be more to read
     if (fds.revents & (POLLIN | POLLHUP)) {
       char buffer[2048];
       const ssize_t got = ::read(master, buffer, sizeof buffer);
       if (got > 0) output.append(buffer, static_cast<std::size_t>(got));
       else if (got < 0 && errno != EIO && errno != EINTR) break;
+      more = got > 0 || (got < 0 && errno == EINTR);
     }
     if (!sent && (output.find("[Y/n]") != std::string::npos || output.find("[y/N]") != std::string::npos)) {
       if (::write(master, answer.data(), answer.size()) != static_cast<ssize_t>(answer.size())) break;
       sent = true;
     }
-    const pid_t got = ::waitpid(pid, &status, WNOHANG);
-    if (got == pid) {
-      exited = true;
-      if (!(fds.revents & POLLIN)) break;
-    }
+    // ended, and all it wrote is read. A Mac's poll goes on saying POLLIN | POLLHUP then, and read gives 0; Linux's, EIO
+    if (exited && !more) break;
+    if (!exited) exited = ::waitpid(pid, &status, WNOHANG) == pid;
   }
   if (!exited) {
     ::kill(pid, SIGTERM);
