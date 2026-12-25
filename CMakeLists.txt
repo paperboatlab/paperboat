@@ -306,8 +306,9 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git")
 # as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
-# added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript
-set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, podman | docker.io, tailscale")
+# added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript. Not "podman | docker.io": where Podman needs
+# a library upgraded, which apt won't do for a recommendation, apt 3 takes Docker's daemon instead (Ubuntu 26.04)
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, podman, tailscale")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)
