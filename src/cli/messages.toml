@@ -1215,6 +1215,13 @@ meaning = "An app package that came with a package goes with its package."
 fix = "Remove the package (the command it gives)."
 
 [[message]]
+id = "paperboat.msg.yours-stays"
+title = "{name} stays the one you added: the one that comes with {with} couldn't be installed: {error}"
+params = { name = "the app package", with = "the app or package", error = "why the install failed" }
+meaning = "Paperboat puts a package's app package in place of the one you added only once it is installed; nothing changed."
+fix = "Connect, or fix what it says, then run the command again."
+
+[[message]]
 id = "paperboat.msg.addon-step-failed"
 title = "{kind} {name} failed (exit {code})"
 params = { kind = "the app package kind", name = "the app package", code = "its exit code" }

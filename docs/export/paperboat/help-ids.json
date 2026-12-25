@@ -854,6 +854,11 @@
       "title": "{kind} {name} came with package {package}: paperboat package remove {package}"
     },
     {
+      "id": "paperboat.msg.yours-stays",
+      "kind": "message",
+      "title": "{name} stays the one you added: the one that comes with {with} couldn't be installed: {error}"
+    },
+    {
       "id": "paperboat.msg.addon-step-failed",
       "kind": "message",
       "title": "{kind} {name} failed (exit {code})"
