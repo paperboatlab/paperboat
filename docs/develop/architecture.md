@@ -17,6 +17,7 @@ Which program does what, and how they talk to each other. [[concepts/platform|Th
 | `paperboatd` | `src/daemon` | Starts, watches and ends runtimes |
 | The runtimes | `runtimes/<name>` | Julia, Python and OpenModelica |
 | `paperboat-station` | `src/station` | Runs a station that is compiled to WebAssembly |
+| `paperboat-pbr` | `src/pbrd` | Reads, writes and edits [[concepts/results\|results files]] for apps and sessions. `paperboatd` starts it |
 | The apps | Their own repositories | A server that `paperboat app open` starts, and its page |
 
 The commands are listed in `src/cli/commands.toml`. The Launcher has no logic of its own: whatever you press there runs one of them. The command and the service share the code in `src/lib`, and a runtime is a `runtime.toml` with a small library.
@@ -65,11 +66,11 @@ When the system's package of Paperboat is removed, the apps of every user go wit
 
 | In a page there is | For |
 | --- | --- |
-| `window.paperboatWindow` | Every window: minimise, maximise, close, zoom |
+| `window.paperboatWindow` | Every window: minimise, maximise, close, zoom. An app's page also says here which files aren't saved |
 | `window.paperboatShell` | An app's page: the system's dialogs for files, and showing a file in the file manager |
 | The commands of `paperboat` | The Launcher's own page only |
 
-When the last window of an app closes, its session ends. A page with unsaved work is asked before.
+When the last window of an app closes, its session ends. If the page has named files that aren't saved, the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]] first, and has the page save them. A page that names none can still hold its window open, as in any browser.
 
 ## The terminal interface
 

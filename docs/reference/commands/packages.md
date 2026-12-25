@@ -12,7 +12,8 @@ paperboat package list [<runtime>]
 
 ```text
 PACKAGE     VERSION  APP PACKAGES  FROM
-julixplot   0.2.3    2             index:paperboatlab julixplot@0.2.3
+julixbase   0.4.1    1             index:paperboatlab julixbase@0.4.1
+julixplot   0.2.4    2             index:paperboatlab julixplot@0.2.4
 step-tools  0.1.0    1             /home/mei/made/step-tools
 ```
 
@@ -81,6 +82,8 @@ modelica-standard-library 4.0.0: the plan (a dry run: nothing is installed)
   modelica-library  Modelica  install       → omc 1.27.1 runtime
 ```
 
+A package that can't be installed on your computer changes nothing. The message says what is missing, and for a missing program the command that installs it.
+
 ## package update
 
 Installs the newer version of the packages you name, or of all.
@@ -118,7 +121,7 @@ paperboat package status [--hub <hub folder>]
 ```
 
 ```text
-1 package, 2 loose app packages, 0 waiting · 9 kinds
+2 packages, 1 loose app package, 0 waiting · 9 kinds
 ```
 
 *Loose* are the app packages that you added one by one, without a package.
@@ -218,7 +221,7 @@ control 0.3.0 (paperboatlab): toolkit control provides kalman
 
 ## package offer
 
-Says which packages you could install to get a certain app package, and what else each of them brings. One that can't be installed on your computer as it is, for example because CMake is missing, isn't listed.
+Says which packages you could install to get a certain app package, and what else each of them brings. For one that can't be installed on your computer as it is, a line below the list says why.
 
 ```sh
 paperboat package offer <kind> <name>[@<version>]
@@ -227,7 +230,12 @@ paperboat package offer <kind> <name>[@<version>]
 ```text
 $ paperboat package offer julia-package JulixOptim
 PACKAGE       VERSION  INDEX         CONTENTS
-optimization  0.2.3    paperboatlab  toolkit optimization, julia-package …
+optimization  0.3.0    paperboatlab  toolkit optimization, julia-package …
+$ paperboat package offer toolkit control
+PACKAGE  VERSION  INDEX         CONTENTS
+control  0.3.0    paperboatlab  toolkit control, needs optimization *
+toolkit control is in package control 0.3.0, which can't be installed on this computer yet:
+  toolkit control is built on this computer, and CMake isn't here: sudo dnf install cmake
 ```
 
 ## addon add
@@ -264,8 +272,8 @@ paperboat addon list [<kind>] [--loose]
 
 ```text
 KIND              NAME       OWNER      BY             FROM
-julia-package     JulixPlot  julixplot  runtime julia  https://github.com/…@v0.2.3
-julia-package     JulixBase  loose      runtime julia  https://github.com/…
+julia-package     JulixBase  julixbase  runtime julia  https://github.com/…@v0.4.1
+julia-package     JulixPlot  julixplot  runtime julia  https://github.com/…@v0.2.4
 modelica-library  Modelica   loose      runtime omc    Modelica@4.1.0
 ```
 
@@ -310,7 +318,7 @@ paperboat index list
 
 ```text
 INDEX         FROM                                             PACKAGES
-paperboatlab  https://github.com/paperboatlab/paperboat-index  6         the platform's
+paperboatlab  https://github.com/paperboatlab/paperboat-index  7         the platform's
 lab           /home/mei/lab-index                              1         yours
 ```
 

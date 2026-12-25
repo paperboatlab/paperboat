@@ -16,7 +16,7 @@ A CSV file has the numbers, and nothing else. A month later you no longer know w
 
 It is a zip archive of plain text. Rename a copy to end in `.zip`, open it, and you can read every part with an editor, in ten years too, without Paperboat.
 
-When Simplicial writes the file, it takes what looks like a key, a token or a password out of the log and the parameters, and doesn't copy a source file that holds one. A file from a script of yours, in Julia or Python, has whatever the script put into it. Look at it before you send it to somebody.
+When Simplicial or a Python script writes the file, what looks like a key, a token or a password is left out of the log and the parameters, and a source file that holds one isn't copied. A file from a Julia script has whatever the script put into it. Look at it before you send it to somebody.
 
 ## Is it still true?
 

@@ -30,7 +30,8 @@ checking MatrixEquations against your packages (julia)…
 adding MatrixEquations for every folder (julia, network allowed for this step)…
 PACKAGE          VERSION
 MatrixEquations  3.0.2
-JulixPlot        0.2.3
+JulixPlot        0.2.4
+JulixBase        0.4.1
 ```
 
 With `--dry-run`, Paperboat only checks whether a Julia or Python package fits those you have.

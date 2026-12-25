@@ -132,7 +132,9 @@ paperboat readings <folder>
 - **Use packages.** List the kinds you use in `uses`. When one of them is installed, updated or removed, `paperboatd` sends `packages.changed`, and the app can load it again: [[develop/api#events|Events]].
 - **Offer something for a file.** An [[develop/config#what-an-app-can-do-actions|action]] in `app.toml` puts an entry for a file into the menus of the other apps.
 - **Show results.** With `views = ["pbr"]`, results files can be opened in the app. [[develop/results|The libraries for Python and C++]] read them.
-- **Use the system's dialogs.** In a Paperboat window, `window.paperboatShell` opens the dialogs for files and shows a file in the file manager. In a browser it isn't there.
+- **Use the system's dialogs.** In a Paperboat window, `window.paperboatShell` opens the dialogs for files and folders, and shows a file in the file manager. In a browser it isn't there.
+- **Say what isn't saved.** With `window.paperboatWindow.unsaved(["tank.csv"], save)` the page names its files with unsaved changes. Closing the window then [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]], and **Save** calls your function `save`. An empty list says that everything is saved.
+- **Write the server in C++.** The [[develop/api#c-libraries|C++ libraries]] of Paperboat open files safely in a shared hub, and give your app the same trash as the others.
 - **Look like the others.** [`@paperboatlab/ui`](https://github.com/paperboatlab/paperboat-ui) has the windows, menus, dialogs, the tree of files and the plots of Paperboat's apps as React components.
 
 ## Give it to others

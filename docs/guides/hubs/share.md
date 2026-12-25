@@ -41,6 +41,12 @@ Every guest needs two things: the address after *Shared hub* and the developer c
 
 A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week.
 
+## Take part yourself
+
+To work together with your guests, open the address in your own browser too, with the code and your name. There you see what they type, and who has which file open.
+
+Your own app windows aren't part of the shared session. They work on the same files: a change of yours reaches the guests when it is saved, and theirs appear in your window a few seconds later. In Simplicial, press **Edit live** before you change a flow that a guest has open. Otherwise your window can't save it.
+
 ## What guests can do
 
 | Guests can | Guests can't |
@@ -48,6 +54,8 @@ A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher 
 | Open, make, change and delete the files of this hub | See your other hubs and folders |
 | Check models and run flows | Run scripts, cells and simulations, unless you allow it |
 | Bring back an older version of a note | Install packages or change the hub's settings |
+
+A flow on a [station](pb:simplicial/concepts/flows-and-stations) of your own runs for guests if the station is written in C++ or exported from Articula, and is in the hub as a `.pst` file. Guests can't start one that is written in Python or Julia.
 
 The [[guides/hubs/history|history]] names the guest beside each version they made, so you see who wrote what and can go back.
 
@@ -72,7 +80,7 @@ One Julia runs for the whole hub, so everybody sees the same variables and who s
 
 | Problem | Cause and fix |
 | --- | --- |
-| *Julix is not shared. Update Julix to share it.* | The installed version can't share yet. [[guides/install/update\|Update the app]] |
+| *Julix is not shared. Update Julix to share it.* | The installed version can't be shared. [[guides/install/update\|Update the app]] |
 | *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
 | *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |
 | The browser gets no page at an address of your own, such as a proxy's | The share answers to `127.0.0.1` and its port only. Use the tunnel, with the same port at both ends |

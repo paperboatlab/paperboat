@@ -5,6 +5,7 @@
 // a one-hour run's times, of a Release build.
 #include <paperboat/pbr/convert.hpp>
 #include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/relay.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
 #include <paperboat/paths.hpp>
@@ -165,6 +166,20 @@ Answer over_http(const fs::path& socket, const Call& c, const std::string& range
   for (const auto& [k, v] : res->trailers) a.trailers[lower(k)] = v;
   a.body = res->body;
   return a;
+}
+
+// A page's call through an app server's relay, which is given any root and has its own.
+Answer through_relay(pbr::Relay& relay, const Call& c) {
+  const std::string query = httplib::detail::params_to_query_str({c.query.begin(), c.query.end()});
+  pbr::Relay::Request r{.method = c.method,
+                        .target = std::string(pbr::Relay::kRoute) + c.route + "?" + query,
+                        .headers = {{"host", "localhost:4321"}, {"content-type", c.type}},
+                        .body = c.body,
+                        .port = 4321};
+  for (const auto& [k, v] : c.headers) r.headers[lower(k)] = v;
+  auto got = relay.answer(r);
+  const std::string body = got.rest();
+  return {got.status, got.headers, body, got.trailers()};
 }
 
 // ---- the expected answers (conformance/README.md, "The API cases") ----
@@ -545,6 +560,71 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
   }
 }
 
+TEST_CASE("pbr service: the API cases through the relay of an app's server", "[pbr-service][pbr-relay]") {
+  Helper helper;
+  for (const auto& [name, dir] : api_cases()) {
+    if (kMarks.contains(name)) continue;
+    const json c = json::parse(slurp(dir / "case.json"));
+    DYNAMIC_SECTION(name) {
+      TempDir root;
+      fill_root(root.path, c["root"]["files"]);
+      pbr::Relay relay(pbr::Client(helper.socket), {.open = [&] { return pbr::Relay::Open{root.path, c["root"].value("write", false)}; }});
+      run_case(c, [&](const Call& x) { return through_relay(relay, x); }, "of the page's own");
+    }
+  }
+}
+
+TEST_CASE("pbr service: a page reaches the folder its app's server has open, with its rights, and its app's kept runs", "[pbr-service][pbr-relay]") {
+  TempDir home, hub, other;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const json made = json::parse(slurp(kFixtures / "api/results/case.json"));
+  fill_root(hub.path, made["root"]["files"]);
+  const std::string file = made["root"]["files"].begin().key();
+  fill_root(other.path, {{"theirs.pbr", made["root"]["files"][file]}});
+  pbr::Relay::Open open{hub.path, true};
+  const pbr::Client service(helper.socket);
+  pbr::Relay relay(service, {.open = [&] { return open; }, .spool = "simplicial"});
+  const auto ask = [&](const std::string& method, const std::string& route, std::map<std::string, std::string> query, const std::string& body = {},
+                       const std::map<std::string, std::string>& headers = {{"Paperboat-Pbr", "0"}}) {
+    return through_relay(relay, {.method = method, .route = route, .query = std::move(query), .headers = headers, .body = body});
+  };
+  const std::string theirs = json::parse(service.take({"POST", "roots", {}, {}, json{{"dir", other.path.string()}, {"write", true}}.dump()}))["root"];
+  CHECK(ask("GET", "head", {{"path", file}, {"root", theirs}}).status == 200);
+  CHECK(ask("GET", "head", {{"path", "theirs.pbr"}, {"root", theirs}}).status == 404);
+  CHECK(ask("GET", "head", {{"path", "../" + other.path.filename().string() + "/theirs.pbr"}}).status == 400);
+
+  // each app's own server keeps a run
+  for (const std::string app : {"simplicial", "articula"}) {
+    const std::vector<std::pair<std::string, std::string>> kept = {{"root", "spool:" + app}};
+    const json run = {{"kind", "results"}, {"spool", app}, {"keep", 1}, {"path", app + ".pbr"}, {"manifest", {{"origin", {{"app", app}}}, {"results", json::object()}}}};
+    const std::string id = json::parse(service.take({"POST", "write", {}, {}, run.dump()}))["id"];
+    const json table = {{"table", {{"id", "main"}, {"kind", "variable"}}}, {"signals", {{{"id", "x"}, {"table", "main"}}}}};
+    service.take({"POST", "write/" + id + "/results/table", kept, {}, table.dump()});
+    service.take({"POST", "write/" + id + "/results/rows", {{"root", "spool:" + app}, {"table", "main"}}, {{"content-type", "text/csv"}}, "0,1\n1,2\n"});
+    service.take({"POST", "write/" + id + "/finish", kept});
+  }
+  CHECK(ask("GET", "head", {{"path", "simplicial.pbr"}, {"root", "spool:simplicial"}}).status == 200);
+  CHECK(ask("GET", "head", {{"path", "articula.pbr"}, {"root", "spool:articula"}}).status == 404);
+  const auto saved = [&](const std::string& app, const std::string& before = {}) {
+    const json body = {{"app", "simplicial"}, {"source", {{"spool", app}, {"run", app + ".pbr"}}}, {"to", {{"path", app + ".pbr"}}}};
+    return ask("POST", "subset", {}, before + body.dump()).status;
+  };
+  CHECK(saved("simplicial") == 200);
+  CHECK(fs::exists(hub.path / "simplicial.pbr"));
+  CHECK(saved("articula") == 403);
+  CHECK(saved("articula", "\xEF\xBB\xBF") == 422);
+  CHECK_FALSE(fs::exists(hub.path / "articula.pbr"));
+
+  // a write is the page's own, and only where the folder may be written
+  const std::string title = R"({"app":"simplicial","title":"Another"})", before = slurp(hub.path / file);
+  CHECK(ask("PATCH", "file", {{"path", file}}, title, {}).status == 403);
+  open.write = false;
+  CHECK(ask("PATCH", "file", {{"path", file}}, title).status == 403);
+  CHECK(slurp(hub.path / file) == before);
+  open.write = true;
+  CHECK(ask("PATCH", "file", {{"path", file}}, title).status == 200);
+}
+
 TEST_CASE("pbr service: results' data routes as the results case says", "[pbr-service]") {
   const json c = json::parse(slurp(kFixtures / "api/results/case.json"));
   TempDir root;
@@ -841,8 +921,9 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
   TempDir dir;
   const fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
   fs::create_directories(sock.parent_path());
+  // 7 s idle: room for the helper to be started again, below
   const int pid = paperboat::ProcessRunner::run_detached(
-      {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "3"},
+      {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "7"},
       {}, {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}}, dir.path / "daemon.log");
   REQUIRE(pid > 0);
   auto log = [&] { return slurp(dir.path / "daemon.log"); };
@@ -885,10 +966,10 @@ TEST_CASE("pbr service: paperboatd starts it, lists it in hello, counts its conn
                 << log());
   CHECK(hello().contains("pbr"));
   CHECK(over_http(pbr_sock, {.route = "hello"}).status == 200);
-  // an open pbr connection keeps paperboatd from its idle exit (3 s here); closed, it goes, and the helper with it
+  // an open pbr connection keeps paperboatd from its idle exit (7 s here); closed, it goes, and the helper with it
   const int held = connect_to(pbr_sock);
   REQUIRE(held >= 0);
-  std::this_thread::sleep_for(6s);
+  std::this_thread::sleep_for(8500ms);
   CHECK(alive(pid));
   ::close(held);
   for (int i = 0; i < 150 && alive(pid); ++i) std::this_thread::sleep_for(100ms);
@@ -1036,15 +1117,16 @@ TEST_CASE("pbr service: a helper that dies is started again while another proces
 }
 
 // A results window that sits open says nothing for longer than the idle time; when the helper dies, its connections
-// count as none at once.
+// count as none at once. The idle time leaves room for the next helper's start (a pause, then the program), which a Mac now
+// and then takes over 3 s for; the daemon's own idle time is 600 s.
 TEST_CASE("pbr service: a helper that dies while only its connections held paperboatd is started again", "[pbr-service]") {
-  Daemon d("3");
+  Daemon d("7");
   d.wait_serving();
   const int first = d.helper();
   REQUIRE(first > 0);
   const int held = connect_to(d.pbr_sock);
   REQUIRE(held >= 0);
-  std::this_thread::sleep_for(4500ms);
+  std::this_thread::sleep_for(8500ms);
   ::kill(first, SIGKILL);
   const int next = d.next_helper(first);
   ::close(held);
@@ -1547,6 +1629,52 @@ TEST_CASE("pbr service: a columns frame's rows are not made before its bytes are
 }
 #endif
 
+TEST_CASE("pbr service: a batch of rows takes a few times its bytes, and is written whole or not at all", "[pbr-service]") {
+  Helper helper;
+  TempDir root;
+  auto call = [&](const std::string& route, const std::string& body, std::map<std::string, std::string> query = {},
+                  const std::string& type = "application/json") {
+    return over_http(helper.socket, {.method = "POST",
+                                     .route = route,
+                                     .query = std::move(query),
+                                     .headers = {{"Paperboat-Pbr", "0"}},
+                                     .body = body,
+                                     .type = type});
+  };
+  const std::string rid = json::parse(call("roots", json{{"dir", root.path.string()}, {"write", true}}.dump()).body)["root"];
+  const pbrd::ojson manifest = {{"created", "2026-12-09T14:42:09Z"}, {"origin", {{"app", "simplicial"}}}, {"results", pbrd::ojson::object()}};
+  const std::string id = json::parse(call("write", pbrd::ojson{{"kind", "results"}, {"manifest", manifest}, {"path", "r.pbr"}}.dump(), {{"root", rid}}).body)["id"];
+  REQUIRE(call("write/" + id + "/results/table", R"({"table":{"id":"main"},"signals":[{"id":"x"}]})", {{"root", rid}}).status == 200);
+  const auto rows = [&](const std::string& body, const std::string& type) {
+    return call("write/" + id + "/results/rows", body, {{"root", rid}, {"table", "main"}}, type);
+  };
+
+  const int count = 1 << 20;  // of few bytes each
+  std::string text;
+  for (int i = 0; i < count; ++i) text += std::to_string(i % 10) + ",1\n";
+  const long before = kib(helper.pid, "VmRSS");
+  const Answer all = rows(text, "text/csv");
+  INFO(all.body);
+  REQUIRE(all.status == 200);
+  CHECK(json::parse(all.body)["rows"] == count);
+  const long after = kib(helper.pid, "VmHWM");
+  INFO("helper: " << before << " KiB before, a peak of " << after << " KiB");
+  CHECK(after - before < 64 * 1024);
+
+  // the last row of each is refused, so none of the others is there
+  const Answer cell = rows("1,1\n2,1\n3,no\n", "text/csv"), time = rows("1,1\n,1\n", "text/csv");
+  CHECK(cell.status == 422);
+  CHECK(cell.body.find("row 3, column x") != std::string::npos);
+  CHECK(time.status == 422);
+  CHECK(time.body.find("row 2: t is missing") != std::string::npos);
+  std::string frame = R"({"columns":[{"id":"t","type":"f64","missing":true},{"id":"x","type":"f64"}],"rows":2})";
+  frame += "\n" + std::string(16, '\0') + '\2' + std::string(16, '\0');
+  const Answer mask = rows(frame, "application/vnd.paperboat.columns");
+  CHECK(mask.status == 422);
+  CHECK(mask.body.find("row 2: t is missing") != std::string::npos);
+  CHECK(json::parse(rows("9,1\n", "text/csv").body)["rows"] == count + 1);
+}
+
 #ifdef __linux__
 TEST_CASE("pbr service: a 300 MB file streamed with flat memory", "[.][large][pbr-service]") {
   TempDir tmp;
@@ -1863,6 +1991,61 @@ TEST_CASE("pbr service: a new file is named by its name and the time, a taken na
   const json run = begin("Run", {{"auto", true}});
   const json head = w.ok("POST", "write/" + run["id"].get<std::string>() + "/finish");
   CHECK(head["origin"]["saved"] == "auto");
+}
+
+TEST_CASE("pbr service: a table's columns have the order asked, and a finish can say its signals again",
+          "[pbr-service][said-again]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json table = json::parse(R"({"table":{"id":"main"},"signals":[{"id":"p","table":"main","shape":[2]},{"id":"n","table":"main","type":"i64"}],
+                               "columns":["t","n","p[2]","p[1]"]})");
+  for (const auto& columns : {json({"t", "n", "p[2]"}), json({"n", "t", "p[2]", "p[1]"}), json({"t", "n", "p[2]", "p[2]"}),
+                              json({"t", "n", "p[2]", "q"}), json({"t", "n", "p[2]", "p[1]", "p[1]"}), json("t"), json::array(), json({1, 2, 3, 4})}) {
+    json other = table;
+    other["columns"] = columns;
+    CAPTURE(columns.dump());
+    CHECK(w.refused("POST", "write/" + id + "/results/table", "columns are t", other.dump()) == 422);
+  }
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table.dump())["columns"] == json({"t", "n", "p[2]", "p[1]"}));
+  w.rows(id, "0,1,0.2,0.1\n");
+
+  const json n = {{"id", "n"}, {"table", "main"}, {"type", "i64"}, {"unit", "1"}}, p = {{"id", "p"}, {"name", "Place"}, {"shape", {2}}},
+             main = {{"id", "main"}, {"kind", "variable"}, {"x_mine", 0.5}};
+  const auto finish = [&](const json& tables, const json& signals) {
+    return json{{"manifest", {{"results", {{"table", tables}, {"signal", signals}}}}}}.dump();
+  };
+  const auto with = [](json entry, const char* key, const json& v) {
+    entry[key] = v;
+    return entry;
+  };
+  for (const auto& [tables, signals] : std::vector<std::pair<json, json>>{
+           {json::array({main}), json::array({n})},                                // not every one
+           {json::array({main}), json::array({n, p, {{"id", "p[1]"}, {"table", "main"}}})},  // a column of another's
+           {json::array({main}), json::array({n, n})},
+           {json::array({main}), json::array({with(n, "type", "f64"), p})},        // what its rows are
+           {json::array({main}), json::array({n, with(p, "shape", {1, 2})})},
+           {json::array({main}), json::array({n, with(p, "table", "other")})},
+           {json::array({with(main, "kind", "fixed")}), json::array({n, p})},
+           {json::array({with(main, "part", "tables/other.csv")}), json::array({n, p})},
+           {json::array(), json::array({n, p})},
+           {json(1), json::array({n, p})}}) {
+    CAPTURE(tables.dump(), signals.dump());
+    CHECK(w.call("POST", "write/" + id + "/finish", finish(tables, signals)).status == 422);
+  }
+  const json never = {{"id", "late"}, {"table", "second"}};  // the run stopped before it
+  w.ok("POST", "write/" + id + "/finish", finish(json::array({main}), json::array({n, p, never})));
+
+  const auto c = pbr::Container::open(w.root.path / "a.pbr");
+  CHECK(c.read("tables/main.csv") == "t,n,p[2],p[1]\n0,1,0.2,0.1\n");
+  const auto r = pbr::Results::open(w.root.path / "a.pbr");
+  CHECK(r.signals.size() == 3);
+  const std::string text = c.read("manifest.toml");
+  INFO(text);
+  CHECK(text.find("unit = \"1\"") < text.find("name = \"Place\""));  // in the order of the last word
+  CHECK(text.find("name = \"Place\"") < text.find("id = \"late\""));
+  CHECK(text.find("x_mine = 0.5") != std::string::npos);
+  CHECK(text.find("part = \"tables/main.csv\"") != std::string::npos);
+  CHECK(text.find("rows = 1") != std::string::npos);
 }
 
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
@@ -3927,4 +4110,138 @@ TEST_CASE("pbr service: a mark names the guest a server relayed for, else this c
   CHECK(by(sent) == kept + at_host);
   // nothing usable: this computer's person
   for (const char* none : {"%20%0A", "%FF", "Ada%2", "Ada%zz"}) CHECK(by(none) == mine);
+}
+
+// ---- beneath the root, whoever else writes there (api.md 1.2) ----
+
+namespace {
+
+struct Elsewhere {  // a folder that no root holds, with a file of its own
+  TempDir dir;
+  Elsewhere() {
+    fs::create_directories(dir.path / "tables");
+    std::ofstream(dir.path / "own.txt") << "own";
+    std::ofstream(dir.path / "own.pbr") << "own";
+  }
+  std::string own() const {
+    std::ifstream f(dir.path / "own.txt", std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+  }
+  void untouched() const {
+    CHECK(own() == "own");
+    std::vector<std::string> names;
+    for (const auto& e : fs::recursive_directory_iterator(dir.path)) names.push_back(e.path().filename().string());
+    std::sort(names.begin(), names.end());
+    CHECK(names == std::vector<std::string>{"own.pbr", "own.txt", "tables"});
+  }
+};
+
+}  // namespace
+
+TEST_CASE("pbr service: a file being written stays beneath its root", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const std::string id = w.start("runs/r.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  const fs::path folder = w.root.path / "runs/.r.pbr.writing";
+  const auto finish = [&] { return w.refused("POST", "write/" + id + "/finish", "is a symbolic link", "{}"); };
+
+  SECTION("its manifest") {
+    fs::remove(folder / "manifest.toml");
+    fs::create_symlink(elsewhere.dir.path / "own.txt", folder / "manifest.toml");
+    CHECK(finish() == 422);
+  }
+  SECTION("a folder of its parts") {
+    fs::create_directory_symlink(elsewhere.dir.path, folder / "notes");
+    CHECK(w.refused("PUT", "write/" + id + "/part", "is a symbolic link", "text", {{"part", "notes/new.txt"}}, "text/plain") == 422);
+    CHECK(w.refused("POST", "write/" + id + "/append", "is a symbolic link", "text", {{"part", "notes/new.txt"}}, "text/plain") == 422);
+    CHECK(finish() == 422);
+  }
+  SECTION("what is beside its parts") {
+    fs::create_symlink(elsewhere.dir.path / "own.txt", folder / "note.txt");
+    CHECK(finish() == 422);
+  }
+  SECTION("the folder it is written in") {
+    fs::rename(folder, w.root.path / "aside");
+    fs::create_directory_symlink(elsewhere.dir.path, folder);
+    CHECK(finish() == 422);
+  }
+  SECTION("the folder it goes in") {
+    fs::rename(w.root.path / "runs", w.root.path / "aside");
+    fs::create_directory_symlink(elsewhere.dir.path, w.root.path / "runs");
+    CHECK(finish() == 422);
+  }
+  CHECK_FALSE(fs::is_regular_file(w.root.path / "runs/r.pbr"));
+  elsewhere.untouched();
+}
+
+TEST_CASE("pbr service: what a write that stopped left is removed, and nothing it points to", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const auto run = [&](const std::string& name) {
+    const std::string id = w.ok("POST", "write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", name}, {"spool", "simplicial"}, {"keep", 1}}.dump(), {{"root", ""}})["id"];
+    const std::map<std::string, std::string> spool = {{"root", "spool:simplicial"}};
+    w.ok("POST", "write/" + id + "/results/table", R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})", spool);
+    return id;
+  };
+  const fs::path spool = w.spools.path / "simplicial";
+  run("a.pbr");
+  w.service.expire(pbrd::AwakeClock::now() + std::chrono::hours(1));  // nobody fed it: its folder is left
+  const fs::path left = spool / ".a.pbr.writing";
+  REQUIRE(fs::is_directory(left));
+  fs::create_directory_symlink(elsewhere.dir.path, left / "notes");
+  fs::create_symlink(elsewhere.dir.path / "own.txt", left / "note.txt");
+  fs::create_directory_symlink(elsewhere.dir.path, spool / ".b.pbr.writing");
+  for (const char* name : {"c.pbr", "d.pbr"})
+    w.ok("POST", "write/" + run(name) + "/finish", "{}", {{"root", "spool:simplicial"}});
+  CHECK_FALSE(fs::exists(left));
+  CHECK_FALSE(fs::exists(spool / "c.pbr"));
+  CHECK(fs::exists(spool / "d.pbr"));
+  elsewhere.untouched();
+}
+
+TEST_CASE("pbr service: a folder that changes places while files are written leads none of them out", "[pbr-service][beneath]") {
+  const Elsewhere elsewhere;
+  Writing w;
+  const std::string id = w.start("source.pbr");
+  w.table(id);
+  w.rows(id, "0,1\n1,2\n");
+  w.ok("POST", "write/" + id + "/finish", "{}");
+
+  const fs::path runs = w.root.path / "runs", aside = w.root.path / "aside", link = w.root.path / "link";
+  fs::create_directory(runs);
+  fs::create_directory_symlink(elsewhere.dir.path, link);
+  std::atomic<bool> done{false};
+  std::thread other([&] {  // each stays in the place for a while: a write finds one, or the change
+    std::error_code ec;
+    unsigned next = 1;
+    const auto stay = [&next] {
+      next = next * 1103515245u + 12345u;
+      std::this_thread::sleep_for(std::chrono::microseconds(next >> 16 & 4095));
+    };
+    while (!done) {
+      fs::rename(runs, aside, ec);
+      fs::rename(link, runs, ec);
+      stay();
+      fs::rename(runs, link, ec);
+      fs::rename(aside, runs, ec);
+      stay();
+    }
+  });
+  int whole = 0, refused = 0, named = 0;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  for (int i = 0; std::chrono::steady_clock::now() < until; ++i) {
+    const std::string name = "runs/" + std::to_string(i);
+    const Answer subset = w.call("POST", "subset", ojson{{"app", "test"}, {"source", {{"path", "source.pbr"}}}, {"to", {{"path", name + ".pbr"}}}}.dump());
+    const Answer csv = w.call("POST", "export", ojson{{"app", "test"}, {"path", "source.pbr"}, {"as", "csv"}, {"target", {{"path", name + ".csv"}}}}.dump());
+    for (const int status : {subset.status, csv.status}) ++(status == 200 ? whole : refused);
+    if (w.call("GET", "find", {}, {{"dir", "runs"}}).body.find("own.pbr") != std::string::npos) ++named;
+  }
+  done = true;
+  other.join();
+  INFO(whole << " written, " << refused << " refused");
+  CHECK(whole > 0);
+  CHECK(named == 0);
+  elsewhere.untouched();
 }

@@ -82,7 +82,7 @@ The other keys are for the apps that need them:
 | `[types.<ext>]` | How a type in `opens` looks: `label`, `icon` and `new` |
 | `[[actions]]` | What it can do with a file: the next section |
 | `uses` | The kinds of app packages that it uses: `["julia-package"]` |
-| `packages` | Packages that come with it: `{ julixplot = "0.2.3" }` |
+| `packages` | Packages that come with it: `{ julixplot = "0.2.4", julixbase = "0.4.1" }` |
 | `commands` | The first word of each command in its `commands.toml` |
 | `hosts` | The kinds in its `addons.toml` |
 

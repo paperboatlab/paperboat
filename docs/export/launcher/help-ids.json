@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -107,6 +107,11 @@
       "id": "launcher.dialog.restore-version",
       "kind": "dialog",
       "title": "Restore a hub's version"
+    },
+    {
+      "id": "launcher.dialog.unsaved",
+      "kind": "dialog",
+      "title": "Save changes?"
     },
     {
       "id": "launcher.msg.command-running",
@@ -389,6 +394,11 @@
       "title": "Couldn't {undo} the {step}"
     },
     {
+      "id": "kit.msg.offer-installed",
+      "kind": "message",
+      "title": "{package} installed"
+    },
+    {
       "id": "kit.msg.make-files-unreadable",
       "kind": "message",
       "title": "Can't read the files"
@@ -492,6 +502,46 @@
       "id": "kit.msg.retaken-gone",
       "kind": "message",
       "title": "Retaken, with parts gone"
+    },
+    {
+      "id": "kit.msg.board-card-added",
+      "kind": "message",
+      "title": "{card} added to {board}"
+    },
+    {
+      "id": "kit.msg.board-card-there",
+      "kind": "message",
+      "title": "{card} is on {board} already"
+    },
+    {
+      "id": "kit.msg.board-card-removed",
+      "kind": "message",
+      "title": "{card} removed from {board}"
+    },
+    {
+      "id": "kit.msg.board-removed",
+      "kind": "message",
+      "title": "{board} removed"
+    },
+    {
+      "id": "kit.msg.board-gone",
+      "kind": "message",
+      "title": "{board} was removed, so this change isn't kept"
+    },
+    {
+      "id": "kit.msg.board-write-failed",
+      "kind": "message",
+      "title": "{board} isn't saved: {why}"
+    },
+    {
+      "id": "kit.msg.board-write-saved",
+      "kind": "message",
+      "title": "{board} is saved"
+    },
+    {
+      "id": "kit.msg.board-file-bad",
+      "kind": "message",
+      "title": "{file}.toml isn't a Board file ({why}); {app} leaves it as it is"
     },
     {
       "id": "kit.msg.engine-starting",

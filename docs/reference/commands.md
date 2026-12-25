@@ -162,9 +162,19 @@ With Simplicial installed, `paperboat` can also run and build stations and flows
 
 ## In the Launcher
 
-{kbd}`Ctrl K` finds these commands by your own words: `memory` leads to `runtime stats`, and `old versions` to `hub history`. A command that needs nothing more runs at once. One that needs a name goes to the line of the Console, where you type the rest.
+{kbd}`Ctrl K` finds these commands by your own words: `memory` leads to `runtime stats`, and `old versions` to `hub history`. It finds more than commands:
 
-The search also has a row for each page of the Launcher, and for **Hubs (connect or manage)**, **Settings**, **Documentation**, **About Paperboat** and the screenshot commands. {kbd}`Tab` shows only the rows under the heading of the chosen one. Before you type, the list holds what you used lately.
+| What it finds | What {kbd}`Enter` does |
+| --- | --- |
+| A command | Runs it. One that needs a name goes to the line of the Console, where you type the rest |
+| A page of the Launcher, **Hubs (connect or manage)**, **Settings**, **Documentation**, **About Paperboat** | Opens it |
+| A single setting, such as **Theme** | Opens the settings at it |
+| An app | Opens it, or shows it on the **Apps** page if you don't have it |
+| An example | Opens it in its app |
+| A package you don't have, or a block, library or example in one | Asks before it installs the package. These rows are under **Not installed** |
+| A page of this guide | Opens it in your browser |
+
+{kbd}`Tab` shows only the rows under the heading of the chosen one, and all of them again when you press it once more. Before you type, the list has a few first steps and what you used lately. When a hub on another computer is in use, the search finds the apps that are shared there, and installs nothing.
 
 ## See also
 

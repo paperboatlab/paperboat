@@ -19,19 +19,28 @@ add_dependencies(paperboat_tests paperboat_test_sleeper)
 target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${PROJECT_SOURCE_DIR}/runtimes" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
   PAPERBOAT_TEST_SLEEPER="$<TARGET_FILE:paperboat_test_sleeper>")
 
+# Files opened beneath a folder (src/files), in folders of its own.
+add_executable(paperboat_files_tests files_test.cpp)
+target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catch2WithMain paperboat_warnings)
+
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
-add_executable(paperboat_pbr_tests pbr_test.cpp)
+add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
   PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 
+# The trash every app writes (src/trash), on folders of its own; remove.hpp is the library's own.
+add_executable(paperboat_trash_tests trash_test.cpp)
+target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash Catch2::Catch2WithMain paperboat_warnings)
+target_include_directories(paperboat_trash_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/trash)
+
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
 # paperboat-pbr of its own; every read fixture through it as the library reads it alone; paperboatd starting it; the CLI.
 # "[large]" (a 300 MB file streamed with flat memory) and "[measure]" (a one-hour run's times, of a Release build) are
 # hidden: ci.yml runs each on its own.
-add_executable(paperboat_pbr_service_tests pbr_service_test.cpp)
+add_executable(paperboat_pbr_service_tests pbr_service_test.cpp pbr_lease_test.cpp)
 target_link_libraries(paperboat_pbr_service_tests PRIVATE paperboat_pbr_service paperboat_httplib paperboat::runtime
   tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_service_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
@@ -50,7 +59,9 @@ add_dependencies(paperboat_container_tests paperboatd paperboat)
 
 include(Catch)
 catch_discover_tests(paperboat_tests)
+catch_discover_tests(paperboat_files_tests)
 catch_discover_tests(paperboat_pbr_tests)
+catch_discover_tests(paperboat_trash_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
 catch_discover_tests(paperboat_container_tests PROPERTIES LABELS container)
 

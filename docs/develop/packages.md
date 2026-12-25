@@ -219,7 +219,7 @@ People find it before they install the package, because an index lists the parts
 An app can bring packages of its own, each at one exact version, in its `app.toml`:
 
 ```toml
-packages = { julixplot = "0.2.3" }
+packages = { julixplot = "0.2.4", julixbase = "0.4.1" }
 uses     = ["julia-package"]
 ```
 

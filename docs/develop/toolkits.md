@@ -74,6 +74,26 @@ optional = true
 register = ["register_labblocks"]
 ```
 
+## Install and try it
+
+Simplicial takes the toolkit straight from its folder and compiles it:
+
+```text
+$ paperboat addon add toolkit ~/labblocks
+[info] installing toolkit "labblocks" version local (local) from /home/mei/labblocks…
+[info] building toolkit "labblocks" as a plugin…
+[info] installed toolkit labblocks; restart station to load changes
+added toolkit labblocks → Simplicial toolkits · Restart the station to load its blocks
+$ paperboat toolkit blocks labblocks
+…
+Flow blocks (1):
+  labblocks/encoder  Encoder  The angle of a shaft in radians, from the counts of its encoder.
+```
+
+In Simplicial, choose {menu}`Run > Restart station`, double-click the canvas and type `encoder`. With a **Constant** of 1024 at its input, a **Display** at its output shows a quarter turn, 1.5708 rad.
+
+After a change to the code, run the same command again and restart the station. `paperboat addon remove toolkit labblocks` takes the toolkit out.
+
 ## Its package
 
 `paperboat-package.toml` makes the folder a [[develop/packages|package]]:
@@ -97,9 +117,26 @@ provides = ["encoder"]
 
 `provides` lists the blocks. A search for `encoder` then finds the package, and Simplicial can say which toolkit a flow lacks. A package may also hold examples that use the blocks, or a Julia package that goes with them.
 
-## Tell Simplicial about it
+Install it once in the way the others will. Take out the toolkit that you added from the folder first, because a package leaves what is there already as it is:
 
-Simplicial installs a toolkit only if a [[develop/package-index|package index]] lists it. While you work on yours, that is an index of your own, a folder with two files:
+```text
+$ paperboat addon remove toolkit labblocks
+…
+removed toolkit labblocks
+$ paperboat package install --from ~/labblocks
+…
+added toolkit labblocks → Simplicial toolkits · Restart the station to load its blocks
+installed labblocks 0.1.0
+  toolkit labblocks
+```
+
+For the next version, change the number in `paperboat-package.toml` and `toolkit.toml`. `paperboat package update labblocks` then builds the toolkit again.
+
+## Publish it
+
+Put the folder into a Git repository and tag the version, `v0.1.0`. Others can now [[guides/packages/from-git-or-disk|install the package from its address]].
+
+To have it found by its name and its blocks, list it in a [[develop/package-index|package index]]. An index of your own is a folder with two files:
 
 ```text
 lab-index/
@@ -107,13 +144,13 @@ lab-index/
   packages/labblocks/0.1.0.toml
 ```
 
-The second is a copy of the package file in which the source is the repository instead of the folder:
+The second is a copy of the package file in which the source is the repository instead of the folder, with the commit of the tag:
 
 ```toml
 source = { git = "https://example.org/mei/labblocks.git", tag = "v0.1.0", commit = "52ee9856…" }
 ```
 
-Add the index, and the toolkit is in the list:
+Whoever adds the index has the toolkit in the list, and in the search of Simplicial:
 
 ```text
 $ paperboat index add lab ~/lab-index
@@ -126,33 +163,7 @@ labblocks     optional  available  Blocks for the encoders of the lab.
 …
 ```
 
-## Install and try it
-
-```text
-$ paperboat package install --from ~/labblocks
-[info] installing toolkit "labblocks" version 0.1.0 (local) from /home/mei/labblocks/engine/…
-[info] building toolkit "labblocks" as a plugin…
-[info] installed toolkit labblocks; restart station to load changes
-added toolkit labblocks → Simplicial toolkits · Restart the station to load its blocks
-installed labblocks 0.1.0
-  toolkit labblocks
-$ paperboat toolkit blocks labblocks
-…
-Flow blocks (1):
-  labblocks/encoder  Encoder  The angle of a shaft in radians, from the counts of its encoder.
-```
-
-In Simplicial, choose {menu}`Run > Restart station`, double-click the canvas and type `encoder`. With a **Constant** of 1024 at its input, a **Display** at its output shows a quarter turn, 1.5708 rad.
-
-After a change to the code, raise the version in `paperboat-package.toml` and `toolkit.toml`. `paperboat package update labblocks` then builds it again.
-
-## Publish it
-
-1. Put the folder into a Git repository and tag the version, `v0.1.0`.
-2. Write the commit of the tag into the entry of the index.
-3. Share the index: put it into a repository of its own, and let the others run `paperboat index add lab <its address>`. For everybody, propose the entry to [the index of Paperboat Lab](https://github.com/paperboatlab/paperboat-index).
-
-There, `scripts/check_toolkits.py` compares each entry with the repository: `provides` must name the blocks that are in `engine/toolkit/<name>/src`, and each commit must be the one its tag points to. For a repository on GitHub, `paperboat toolkit info labblocks` shows what people see of it.
+To share the index, put it into a repository of its own and let the others run `paperboat index add lab <its address>`. For everybody, propose the entry to [the index of Paperboat Lab](https://github.com/paperboatlab/paperboat-index). There, `scripts/check_toolkits.py` compares each entry with the repository: `provides` must name the blocks that are in `engine/toolkit/<name>/src`, and each commit must be the one its tag points to. For a repository on GitHub, `paperboat toolkit info labblocks` shows what people see of it.
 
 ## Without a compiler
 
@@ -162,7 +173,7 @@ A release can bring the toolkit ready-built, as one WebAssembly file for all sys
 [[addon]]
 kind   = "toolkit"
 name   = "optimization"
-plugin = { url = "https://github.com/…/v0.2.3/optimization.plugin.wasm", sha256 = "1dc1cbf8…" }
+plugin = { url = "https://github.com/…/v0.3.0/optimization.plugin.wasm", sha256 = "145dc0c6…" }
 ```
 
 The file is built in the image that [[develop/stations#the-module-of-a-c-station|builds stations]], with the CMake function `paperboat_add_toolkit_plugin`. [Simplicial's guide](pb:simplicial/technical/toolkit-plugins) says how, and which blocks can't be built this way.
@@ -171,9 +182,9 @@ The file is built in the image that [[develop/stations#the-module-of-a-c-station
 
 | Problem | Cause and fix |
 | --- | --- |
-| *unknown toolkit "labblocks"* | No index of yours lists it, or the package has another name than the toolkit |
-| *repository does not contain toolkit.toml* | The file must be at the top of the source, or in `engine/toolkit/<name>` |
-| *cmake build failed* | The lines below it are the compiler's. Correct the code and install again |
+| *unknown toolkit "blocks", and … has no toolkit.toml to say what it is* | The folder has another name than the toolkit: add `--name labblocks`. Or the file is missing. It belongs at the top of the folder or in `engine/toolkit/<name>` |
+| *app simplicial could not install toolkit labblocks* | The compiler stopped. The line with *error:* above says where. Correct the code and run the command again |
+| The toolkit stays as it was after `package update` | You had added it from the folder, too: `paperboat addon remove toolkit labblocks`, then `paperboat package install --from ~/labblocks` |
 | The block isn't in the search | The station still runs with the old blocks: {menu}`Run > Restart station` |
 
 ## See also

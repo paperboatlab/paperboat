@@ -63,6 +63,21 @@ struct Root {
   std::filesystem::path dir;
   bool write = false;
   std::vector<std::string> readonly_paths = {};
+  std::string lease = {};  // whose socket it is reached through: a write belongs to it
+};
+
+// A lease's own socket (api.md 1.1): the folders it reaches, `project` and `work`, each with the lease's rights, and
+// nothing else of the service's.
+struct Door {
+  struct Folder {
+    Root root;
+    std::string seen;  // where the lease's runtime has it
+  };
+  std::string lease;
+  std::vector<Folder> folders;  // the first is the one a request that names none is for
+  // What prepare() adds, for threads that reach nothing of the computer's own:
+  std::filesystem::path downloads = {};  // where a subset it downloads is made, and nobody else's is
+  std::string person = {};               // user@host, for the marks of its changes
 };
 
 struct Limits {
@@ -116,7 +131,12 @@ class Service {
   explicit Service(std::string version = "0.0.0-dev");
   ~Service();
 
-  Response handle(const Request& request);
+  // `door`: the lease's socket the request came through, if it came through one, which admit() has taken.
+  Response handle(const Request& request, const Door* door = nullptr);
+  // Before the wall round the threads that answer a lease (reach.hpp); its folder for downloads is the caller's to remove.
+  void prepare(Door& door) const;
+  // Throws where one of its folders is not where it was, or can't be read here.
+  void admit(const Door& door);
 
   // A root registered as POST roots does (the CLI alone, the tests).
   std::string add_root(const std::filesystem::path& dir, bool write = false,
@@ -137,15 +157,16 @@ class Service {
   // Files started and not finished: paperboatd does not retire while there is one. expire() leaves those nobody fed
   // for ten minutes as stopped; the helper calls it as time goes by.
   std::size_t unfinished() const;
+  void leave(const std::string& lease);  // what a lease that ended had not finished is left as stopped
   void expire(AwakeClock::time_point now = AwakeClock::now());
 
   const Limits& limits() const { return limits_; }
   const std::string& version() const { return version_; }
 
  private:
-  Response route(const Request& r);
+  Response route(const Request& r, const Door* door);
   // What a change made for this request is marked with: whose name, and when.
-  Stamp stamp_for(const Request& r) const;
+  Stamp stamp_for(const Request& r, const Door* door) const;
   std::optional<Root> root(const std::string& id) const;
   std::string version_;
   Limits limits_;

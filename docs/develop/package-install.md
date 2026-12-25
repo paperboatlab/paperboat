@@ -20,7 +20,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `unsupported` | A source from a language's registry for a kind that belongs to an app |
 | `unlicensed` | A paid part |
 
-With one of the last five, the package is refused, unless the part is `optional`. It is also refused if a dependency is missing or at another version, if this Paperboat is outside its `paperboat` range, or if you have the package already.
+With one of the last five, the package is refused, unless the part is `optional`. It is also refused if a dependency is missing or at another version, if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
 
 A conflict names the way out, for example:
 
@@ -63,7 +63,7 @@ Python packages are added with everything you have as a constraint, so an additi
 **From a repository.** Julia can take a package from Git. Paperboat asks the repository which commit the tag names and hands Julia the commit, because a tag can move:
 
 ```sh
-paperboat addon add julia-package https://github.com/paperboatlab/JulixPlot.jl@v0.2.3
+paperboat addon add julia-package https://github.com/paperboatlab/JulixPlot.jl@v0.2.4
 ```
 
 A commit in place of the tag works too. Without either, it is the state of the main branch now.

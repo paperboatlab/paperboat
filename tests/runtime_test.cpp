@@ -706,6 +706,46 @@ TEST_CASE("python: a session writes and reads a results file with paperboat.resu
         "('m', [1.0, -0.0], {'tables/main.csv': 'ok'}, 'script')");
 }
 
+TEST_CASE("python: a container's own socket to the pbr service has the lease's rights", "[runtime]") {
+  if (const auto why = unusable("python", "podman"); !why.empty()) SKIP(why);
+  const bool writable = GENERATE(true, false);
+  INFO("writable_project " << writable);
+  Daemon d;
+  const fs::path hub = d.root / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "Data");
+  d.start();
+  auto control = d.client();
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", "podman"}, {"project", hub.string()}, {"policy", {{"writable_project", writable}}}, {"readonly_paths", {".paperboat", "Data"}}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  const json r = rt.request("eval", {{"code", R"py(
+import http.client, json, os, socket
+class Pbr(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(os.environ['PAPERBOAT_PBR'])
+def ask(method, route, body=None, type='application/json'):
+    c = Pbr('pbr')
+    c.request(method, '/pbr/0/' + route, body, {'Paperboat-Pbr': '0', 'Content-Type': type})
+    a = c.getresponse()
+    return a.status, json.loads(a.read() or b'null')
+def save(path, root):
+    s, w = ask('POST', 'write?root=' + root, json.dumps({'kind': 'results', 'path': path, 'manifest': {'origin': {'app': 'test'}, 'results': {}}}))
+    return s if s != 200 else ask('POST', 'write/' + w['id'] + '/finish?root=' + root, '{}')[0]
+roots = ask('GET', 'hello')[1]['roots']
+' '.join(map(str, [os.environ['PAPERBOAT_PBR'], [(x['root'], x['dir'], x['write']) for x in roots], save('run.pbr', 'project'),
+                   save('Data/run.pbr', 'project'), save('.paperboat/run.pbr', 'project'), save('run.pbr', 'r1')]))
+)py"}});
+  const std::string may = writable ? "True" : "False";
+  INFO(text(r));
+  CHECK(text(r).find("/run/pb/pbr.sock [('project', '/work/project', " + may + ")") != std::string::npos);
+  CHECK(text(r).find(writable ? " 200 403 400 403" : " 403 403 403 403") != std::string::npos);
+  CHECK(fs::exists(hub / "run.pbr") == writable);
+  CHECK(fs::is_empty(hub / "Data"));
+  CHECK(fs::is_empty(hub / ".paperboat"));
+  control->call("release", {{"lease", lease["id"]}});
+}
+
 // #74: what `paperboat package add python` installed ($PAPERBOAT_DEPS/venv) is importable from a
 // session and from a station. A first session plants a module in the venv's site-packages for its own
 // interpreter, as pip would; the runtimes started after it import it.
@@ -1136,7 +1176,7 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   git({"add", "."});
   git({"commit", "-q", "-m", "tiny"});
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/Tiny") : tiny.string());
-  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto home = d.cli_env();
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--backend", backend,
                                             "--socket", d.socket.string(), "--json"},
                                            {}, home, 10min);
@@ -1198,7 +1238,7 @@ TEST_CASE("julia: a version added for every folder stays while later adds resolv
   const auto paperboat = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
-    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+    return ProcessRunner::run_sync(args, {}, d.cli_env(), 10min);
   };
   const auto manifest = [&] {
     std::stringstream ss;
@@ -1261,7 +1301,7 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyEvery") : tiny.string());
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyEvery",
                                             "--backend", backend, "--socket", d.socket.string()},
-                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+                                           {}, d.cli_env(), 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   CHECK_THAT(add.stdout_text, ContainsSubstring("TinyEvery"));
@@ -1300,7 +1340,7 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a f
   const auto paperboat = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
-    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+    return ProcessRunner::run_sync(args, {}, d.cli_env(), 10min);
   };
   auto r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep", "--name", "PbDep"});
   INFO(r.stdout_text << r.stderr_text);
@@ -1501,7 +1541,7 @@ TEST_CASE("julia: a package added for the user while a session runs loads in it,
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyLive") : tiny.string());
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyLive",
                                             "--backend", backend, "--socket", d.socket.string()},
-                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+                                           {}, d.cli_env(), 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   CHECK(text(rt.request("eval", {{"code", "using TinyLive; TinyLive.hello()"}})) == "258");  // the same session
@@ -1620,7 +1660,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   // from here the CLI's own commands, still offline: the venv's pip.conf says where the wheels are
   std::ofstream(user / "venv" / "pip.conf") << "[global]\nno-index = true\nfind-links = " << (backend == "podman" ? std::string("/work/deps/wheels") : wheels.string())
                                             << "\n";
-  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto home = d.cli_env();
   const auto pb = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", backend, "--socket", d.socket.string()});

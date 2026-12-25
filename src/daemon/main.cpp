@@ -9,6 +9,7 @@
 // POSIX only for now.
 
 #include "../lib/posix.hpp"
+#include "../pbrd/doors.hpp"
 #include "../lib/text_util.hpp"
 
 #ifdef __APPLE__
@@ -178,8 +179,33 @@ struct PbrService {
   std::atomic<pid_t> pid{-1};
   std::atomic<int> fd{-1};
   std::thread watcher;
+  // The leases that have a socket of their own (docs/pbr/api.md 1.1): the helper is told of each, one started again of
+  // all of them. Guarded by the mutex, with what is said to the helper.
+  std::mutex doors_mutex;
+  std::map<std::string, std::shared_ptr<const LeaseSocket>> doors;
+  int told = -1;  // the end the helper is told on
 };
 PbrService g_pbr;
+
+// With doors_mutex held. A helper that doesn't take what it is told is stuck: it is started again, and told anew.
+void tell_pbr(const std::function<bool(int)>& say) {
+  if (g_pbr.told < 0 || say(g_pbr.told)) return;
+  g_pbr.told = -1;
+  if (const pid_t pid = g_pbr.pid; pid > 0) ::kill(pid, SIGKILL);
+}
+
+// Serves a lease's socket until what this returns goes.
+std::shared_ptr<void> open_door(std::shared_ptr<const LeaseSocket> socket) {
+  const std::string lease = socket->lease;
+  std::lock_guard lock(g_pbr.doors_mutex);
+  tell_pbr([&](int to) { return pbrd::send_door(to, *socket); });
+  g_pbr.doors[lease] = std::move(socket);
+  return {nullptr, [lease](void*) {
+            std::lock_guard held(g_pbr.doors_mutex);
+            g_pbr.doors.erase(lease);
+            tell_pbr([&](int to) { return pbrd::send_line(to, "leave " + lease + "\n"); });
+          }};
+}
 
 // Whether paperboatd may stop now, as nothing runs in it and no one is connected to its pbr service (an upgrade replaced
 // it, or `daemon stop --if-idle`). Once it says yes, every acquire is refused, so no session starts in a daemon that is going: the acquire counts itself
@@ -268,6 +294,11 @@ void watch_pbr(const std::atomic<bool>& stopping) {
     said_cannot = false;
     g_pbr.pid = pid;
     g_pbr.fd = end;
+    {
+      std::lock_guard lock(g_pbr.doors_mutex);
+      g_pbr.told = end;
+      for (const auto& [lease, socket] : g_pbr.doors) tell_pbr([&](int to) { return pbrd::send_door(to, *socket); });
+    }
     // a stop that came before pid and fd were set found nothing to stop: stop it here, or this read never ends
     if (stopping) {
       ::shutdown(end, SHUT_RDWR);
@@ -308,6 +339,10 @@ void watch_pbr(const std::atomic<bool>& stopping) {
     g_pbr.up = false;
     g_pbr.clients = 0;
     g_pbr.fd = -1;
+    {
+      std::lock_guard lock(g_pbr.doors_mutex);
+      g_pbr.told = -1;
+    }
     ::close(end);
     // gone: by our stop, or on its own (a crash), when it is started again, less often each time it fails at once
     for (int i = 0; i < 50 && !reaped; ++i) {
@@ -697,6 +732,7 @@ int main(int argc, char** argv) {
   options.ipc = paths::ipc_dir(socket);  // this daemon's alone, as its lock is, and short enough for a lease's socket (pb#561)
   options.idle_timeout = std::chrono::seconds(idle_timeout);
   options.probe_later = true;  // listen first: podman info and docker info can take 20 s each on a busy host (QA of 0.7.0, P5)
+  if (fs::exists(paths::exe_dir() / "paperboat-pbr")) options.pbr = open_door;
   if (const char* order = std::getenv("PAPERBOAT_BACKENDS")) {  // "native" or "docker,native"
     options.order_given = true;  // obeyed as given, on a Mac too
     options.backend_order.clear();

@@ -263,4 +263,6 @@ paths for native), `{lease}` (the instance name), `{runtime}` (native: the manif
 `<manifest folder>/lib/`, when present, is the runtime library: copied by the daemon and mounted
 read-only at `mounts.lib` (default `/opt/pb`). The runtime gets `PAPERBOAT_IPC`, `PAPERBOAT_MODE`,
 `PAPERBOAT_DEPS` (the project's package volume, or the runtime's shared one; a read-only lease's own), with a project `PAPERBOAT_PROJECT`, with a
-source folder `PAPERBOAT_SOURCE` (natively the host folder), and with a read-only one `PAPERBOAT_READONLY=1`.
+source folder `PAPERBOAT_SOURCE` (natively the host folder), and with a read-only one `PAPERBOAT_READONLY=1`. With a
+project it also gets `PAPERBOAT_PBR`, the lease's own socket to the pbr service, `pbr.sock` in its ipc folder, where the
+lease has one ([pbr/api.md](pbr/api.md), 1).

@@ -73,6 +73,8 @@ results: /home/mei/Documents/paperboat/Furuta Lab/runs/speed.pbr
 runs/speed.csv: 14100 bytes
 ```
 
+Behind `run`, `--var gain=3` gives a variable of the flow another value for this run. [Run a flow from the terminal](pb:simplicial/guides/run/run-from-the-command-line) tries several values one after the other.
+
 The line `set -e` stops the script at the first command that fails. A script can tell from the exit code:
 
 | Exit code | What it means |

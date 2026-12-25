@@ -11,13 +11,13 @@ Every app comes with examples: scripts, models, flows and whole hubs that work a
 
 ## Open one
 
-1. In an app, press {kbd}`Ctrl K`. The search opens.
+1. In an app or in the Launcher, press {kbd}`Ctrl K`. The search opens.
 2. Type `example`. To narrow the list, add a word, for example `example pendulum`.
 3. Choose **Open example:** with the name you want.
 
-An example opens in the app it is made for, which need not be the one you are in. At the end of the list are examples of packages that you don't have. When you choose one, the app offers to install its package first.
+An example opens in the app it is made for, which need not be the one you are in. At the end of the list are examples of packages that you don't have. When you choose one, you are asked whether to install its package first.
 
-The Launcher shows examples too: **Packages** has them on the page of the package that brings them, with the key **Open**.
+In the Launcher, **Packages** also has the examples on the page of the package that brings them, with the key **Open**.
 
 [[tutorials/index|Tutorials and examples]] shows pictures of the best ones.
 

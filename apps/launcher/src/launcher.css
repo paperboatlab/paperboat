@@ -183,6 +183,14 @@ body:has(.over-keys) { background: transparent; }
   position: fixed; top: 0; right: calc(var(--gutter) + var(--space-3) + 1px); height: var(--bar-height); display: flex; align-items: center;
   gap: var(--space-2);
 }
+/* the question over an app's window that closes with unsaved work (CloseQuestion): a name or a reason may be long */
+.close-question .dialog-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.close-question ul { margin: 0; padding: 0; list-style: none; font-size: var(--size-sm); }
+.close-question li { display: flex; gap: var(--space-2); }
+.close-question li .file-icon { flex: none; width: 16px; height: 1lh; display: grid; place-items: center; }
+.close-question li.more { padding-left: calc(16px + var(--space-2)); }
+.close-question li, .close-question [role="alert"] { overflow-wrap: anywhere; }
+.close-question > .field-error { color: var(--danger-text); } /* the kit's `.dialog > p` would mute it */
 /* the legend stays beside the pie where a scrollbar takes its share of the card */
 .hubs-ws .pb-hub-legend { flex-basis: 140px; }
 /* a remote hub that can't be shown, in one line: what happened and the key that helps */

@@ -17,6 +17,8 @@ A Paperboat package adds something to your apps: blocks for Simplicial, a Modeli
 3. Read its page. **App packages** lists the parts and the app each part is for. **Needs** names other packages, which are installed with it.
 4. Press **Install**.
 
+{kbd}`Ctrl K` is a shorter way. Type the package, or something in it, such as the block `kalman`: what you don't have stands under **Not installed**, and {kbd}`Enter` asks before it installs the package.
+
 A notification says when it is done. The package is then under **Installed**, and apps that are open can use it. Its examples are on its page: **Open** shows one.
 
 ## Install in a terminal
@@ -39,7 +41,7 @@ To see first what an install would do, add `--dry-run`:
 
 ```text
 $ paperboat package install control --dry-run
-optimization 0.2.3: the plan (a dry run: nothing is installed)
+optimization 0.3.0: the plan (a dry run: nothing is installed)
   toolkit           optimization                          install       → Simplicial toolkits
   julia-package     JulixOptim                            install       → julia 1.11.9 runtime
   example           optimization/opt-01-beam-sizing       install       → Paperboat examples
@@ -61,10 +63,12 @@ Blocks come in *toolkits*. Some toolkits are ready to use, such as `optimization
 | Ubuntu, Debian | `sudo apt install cmake g++` |
 | macOS | `xcode-select --install`, and CMake from [cmake.org](https://cmake.org/download/) |
 
-The dry run tells you when one of them is missing. Its last line then has the command for your system:
+When one of them is missing, nothing is installed, and the message has the command for your system:
 
 ```text
-problem: toolkit control is built on this computer, and CMake isn't here: sudo dnf install cmake
+$ paperboat package install control
+paperboat: control 0.3.0 can't be installed; nothing was changed:
+  toolkit control is built on this computer, and CMake isn't here: sudo dnf install cmake
 ```
 
 [Simplicial's guide](pb:simplicial/guides/run/install-toolkits) shows how to use the blocks afterwards.
@@ -73,7 +77,7 @@ problem: toolkit control is built on this computer, and CMake isn't here: sudo d
 
 | Problem | Cause and fix |
 | --- | --- |
-| *… was not installed*, with a reason | Nothing was changed. Read the reason, and press **Details**, when the message has it, for the rest. Repair the cause and install again |
+| *… can't be installed* or *… was not installed*, with a reason | Nothing was changed. Read the reason, and press **Details**, when the message has it, for the rest. Repair the cause and install again |
 | Some parts are on a tab **Waiting** | They are for an app you don't have. They are installed when you install the app |
 | *… is running; try again when it is done* | One command changes packages at a time. Wait for the other |
 | Something you added by hand is in the way | The message says so. In a terminal, `--replace` puts the package's version in its place |

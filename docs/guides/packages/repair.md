@@ -19,10 +19,11 @@ In a terminal:
 
 ```text
 $ paperboat package doctor
-✗ julixplot 0.2.3 comes with Julix, but isn't marked as its
+✗ julixplot 0.2.4 comes with Julix, but 0.2.3 is installed
     paperboat package doctor --fix installs it
 $ paperboat package doctor --fix
-installed what comes with Julix (julixplot 0.2.3)
+…
+installed what comes with Julix (julixplot 0.2.4)
 $ paperboat package doctor
 Nothing to fix: every app package is where its record says.
 ```

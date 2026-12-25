@@ -45,11 +45,6 @@ std::pair<int, int> major_minor(const Value* v, const std::string& what) {
 
 namespace {
 
-std::string u8(const fs::path& p) {
-  const auto s = p.generic_u8string();
-  return {s.begin(), s.end()};
-}
-
 // A stopped container's text part: its bytes up to the last \n, the rest held back until it is known to be whole.
 class CutStream : public Stream {
  public:
@@ -86,7 +81,8 @@ Container::~Container() = default;
 Container Container::open(const fs::path& source) {
   Container c;
   c.source = source;
-  c.form = fs::is_directory(source) ? "folder" : "zip";
+  c.at_ = std::make_unique<const Beneath>(Beneath::to_read(source));
+  c.form = c.at_->what() == Beneath::What::folder ? "folder" : "zip";
   if (c.form == "folder") c.open_folder();
   else c.open_zip();
   c.read_manifest();
@@ -94,24 +90,15 @@ Container Container::open(const fs::path& source) {
 }
 
 void Container::open_folder() {
-  std::vector<std::string> names;
-  std::vector<fs::path> files;
-  for (auto it = fs::recursive_directory_iterator(source); it != fs::recursive_directory_iterator(); ++it) {
-    const std::string rel = u8(fs::relative(it->path(), source));
-    if (it->is_symlink()) throw Refused("link", rel + " is a symbolic link", rel);
-    if (it->is_regular_file()) {
-      names.push_back(rel);
-      files.push_back(it->path());
-    }
-  }
+  const std::vector<std::string> names = at_->files();
   check_paths(names);
   if (std::find(names.begin(), names.end(), kManifest) == names.end())
     throw Refused("not-container", "no manifest.toml in " + source.string());
-  for (std::size_t i = 0; i < names.size(); ++i) files_[names[i]] = files[i];
+  files_.insert(names.begin(), names.end());
 }
 
 void Container::open_zip() {
-  auto entries = read_zip_directory(source);
+  auto entries = read_zip_directory(*at_);
   std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
   if (entries.empty() || entries.front().name != kManifest)
     throw Refused("not-container", source.string() + ": its first entry is not manifest.toml");
@@ -133,13 +120,12 @@ void Container::open_zip() {
 
 std::unique_ptr<Stream> Container::raw(const std::string& path) const {
   if (form == "folder") {
-    const auto it = files_.find(path);
-    if (it == files_.end()) throw Error("no part " + path);
-    return open_file(it->second);
+    if (!files_.contains(path)) throw Error("no part " + path);
+    return open_file(at_->in(path));
   }
   const auto it = entries_.find(path);
   if (it == entries_.end()) throw Error("no part " + path);
-  return open_zip_entry(source, *it->second);
+  return open_zip_entry(*at_, *it->second);
 }
 
 bool Container::has(std::string_view path) const {
@@ -188,7 +174,7 @@ void Container::read_manifest() {
         if (const Value* path = p.find("path"); path && path->is_string()) listed[path->as_string()] = &p;
   std::vector<std::string> names;
   if (form == "folder")
-    for (const auto& [n, f] : files_) names.push_back(n);
+    names.assign(files_.begin(), files_.end());
   else
     for (const auto& [n, e] : entries_) names.push_back(n);
   for (const auto& n : names) {
@@ -251,9 +237,8 @@ std::unique_ptr<Stream> Container::open_part(const std::string& path) const {
 
 std::uint64_t Container::size(const std::string& path) const {
   if (form == "folder") {
-    const auto it = files_.find(path);
-    if (it == files_.end()) throw Error("no part " + path);
-    return fs::file_size(it->second);
+    if (!files_.contains(path)) throw Error("no part " + path);
+    return at_->in(path).bytes();
   }
   const auto it = entries_.find(path);
   if (it == entries_.end()) throw Error("no part " + path);

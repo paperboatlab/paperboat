@@ -117,9 +117,37 @@ struct Lease {
   fs::path image_in;
   bool image_asked = false;
   bool building = false;                // paperboatd's own lease that builds one: nobody's work, "building" to clients
+  std::shared_ptr<void> pbr;            // its socket to the pbr service, open while this is there (ManagerOptions::pbr)
 };
 
 nlohmann::json to_json(const Lease& l);
+
+// A lease's own socket to the pbr service (docs/pbr/api.md 1.1), which gives its project and its work folder with the
+// lease's rights: the socket itself, listening, and those folders, open, from before its runtime starts.
+struct LeaseSocket {
+  struct Folder {
+    std::string root;  // "project", "work"
+    fs::path dir;
+    std::string seen;  // where the runtime has it
+    bool write = false;
+    std::vector<std::string> readonly_paths = {};
+    int held = -1;  // open (O_PATH), for a wall round it; -1 on a system without one
+  };
+  std::string lease;
+  fs::path socket;
+  int listening = -1;
+  std::vector<Folder> folders;
+  // The runtime itself is held to less than the user's rights, so what serves it must be held to these folders too
+  bool walled = true;
+
+  LeaseSocket() = default;
+  LeaseSocket(const LeaseSocket&) = delete;
+  LeaseSocket& operator=(const LeaseSocket&) = delete;
+  ~LeaseSocket();
+  // None for a lease without a project, one whose container is in a VM, or where a wall is needed and there is none:
+  // its libraries read and write by themselves then, with the runtime's own rights.
+  static std::shared_ptr<const LeaseSocket> make(const Lease& lease, const LaunchSpec& spec);
+};
 
 struct ManagerOptions {
   std::chrono::seconds idle_timeout{300};
@@ -165,6 +193,8 @@ struct ManagerOptions {
   // The daemon listens first: the backends are probed (podman info, docker info: up to 20 s each) by settle(), on a thread
   // of its own, and what needs them waits for it. false: the constructor probes, as a test has it.
   bool probe_later = false;
+  // Serves a lease's socket until what it returns goes, with the lease; none: no lease has one
+  std::function<std::shared_ptr<void>(std::shared_ptr<const LeaseSocket>)> pbr;
 };
 
 class Manager {
