@@ -3,6 +3,7 @@
 #include "paperboat/backend.hpp"
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
+#include "paperboat/trash/trash.hpp"
 #include "said.hpp"
 #include "text.hpp"
 #include "update.hpp"
@@ -8224,6 +8225,104 @@ TEST_CASE("hub new --in: the folder given is the hub, never a home folder or a d
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("is a disk's root, which is never a hub itself"));
   fs::remove_all(home);
+}
+
+TEST_CASE("hub new --in: what the folder's apps had in their own trash is in the hub's, there to put back", "[cli][hub-cli][hub-old-trash]") {
+  const HubSlate slate;
+  const fs::path base = kHome / "hub-old-trash", dir = base / "lab", to = dir / ".paperboat" / "trash";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  const auto text_of = [](const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  // thrown away in an app, as its server does it in a plain folder; where the entry is
+  const auto gone = [&](const std::string& app, const std::string& path, const std::string& text) {
+    put(dir / path, text);
+    const fs::path own = dir / app / "trash";
+    return own / trash::Folder(dir, own, "Ada").put(path)["id"].get<std::string>();
+  };
+  const auto make = [&](std::vector<std::string> more = {}) {
+    std::vector<std::string> args = {"hub", "new", "Furuta Lab", "--in", dir.string()};
+    args.insert(args.end(), more.begin(), more.end());
+    return cli(args);
+  };
+  const std::string warned = "couldn't be moved there: ";
+
+  SECTION("of all three apps, each back where it was") {
+    gone(".simplicial", "models/arm.sls", "arm");
+    gone(".articula", "bodies/Arm.mo", "body");
+    gone(".julix", "runs/step.csv", "1,2");
+    gone(".julix", "trashed.json", "{}");  // kept a folder down in its entry
+    const auto r = make();
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(r.stderr_text.empty());
+    trash::Folder hub(dir, to, "Ada");
+    REQUIRE(hub.list().size() == 4);
+    for (const auto& t : hub.list()) CHECK(hub.restore(t["id"])["path"] == t["path"]);
+    CHECK(text_of(dir / "models/arm.sls") == "arm");
+    CHECK(text_of(dir / "bodies/Arm.mo") == "body");
+    CHECK(text_of(dir / "runs/step.csv") == "1,2");
+    CHECK(text_of(dir / "trashed.json") == "{}");
+    for (const char* app : {".simplicial", ".articula", ".julix"}) CHECK(fs::is_empty(dir / app / "trash"));
+  }
+
+  SECTION("an entry whose id another one has: both are there") {
+    const std::string id = "2026-09-01T10-00-00-000Z-0a1b2c";
+    // the hub's own trash is there already: a hub once, whose hub.toml is gone
+    for (const char* app : {".paperboat", ".simplicial", ".articula", ".julix"}) {
+      put(dir / app / "trash" / id / "notes" / "a.md", app);
+      put(dir / app / "trash" / id / "trashed.json", R"({"path":"notes/a.md","kind":"file","time":"2026-09-01T10:00:00.000Z","actor":"Ada","seq":1})");
+    }
+    REQUIRE(make().ok());
+    const trash::Folder hub(dir, to, "Ada");
+    REQUIRE(hub.list().size() == 4);
+    std::set<std::string> held;
+    for (const auto& t : hub.list()) held.insert(text_of(hub.held(t["id"])));
+    CHECK(held == std::set<std::string>{".paperboat", ".simplicial", ".articula", ".julix"});
+    CHECK(text_of(to / id / "notes" / "a.md") == ".paperboat");  // the one that was there keeps its id
+  }
+
+  SECTION("what can't be moved stays and is named, all in one warning") {
+    if (::geteuid() == 0) SKIP("root moves any folder");
+    const fs::path a = gone(".simplicial", "a.sls", "a"), b = gone(".julix", "b.jl", "b");
+    gone(".articula", "c.mo", "c");
+    for (const auto& p : {a, b}) fs::permissions(p, fs::perms::owner_read | fs::perms::owner_exec);
+    const auto r = make({"--json"});
+    for (const auto& p : {a, b}) fs::permissions(p, fs::perms::owner_all);
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    const std::string why = "permission is denied", left_a = a.lexically_relative(dir).string(), left_b = b.lexically_relative(dir).string();
+    CHECK(r.stderr_text.ends_with(warned + left_a + " (" + why + "), " + left_b + " (" + why + ")\n"));
+    CHECK(std::ranges::count(r.stderr_text, '\n') == 1);
+    CHECK(json::parse(r.stdout_text)["trashLeft"] == json::array({{{"path", left_a}, {"why", why}}, {{"path", left_b}, {"why", why}}}));
+    CHECK(text_of(a / "a.sls") == "a");
+    CHECK(text_of(b / "b.jl") == "b");
+    CHECK(trash::Folder(dir, to, "Ada").list().size() == 1);
+  }
+
+  SECTION("never through a link, nor what is no entry") {
+    const fs::path a = gone(".simplicial", "a.sls", "a"), out = base / "elsewhere";
+    put(out / "trash" / "2026-09-01T10-00-00-000Z-0a1b2c" / "mine.md", "mine");
+    fs::create_directory_symlink(out, dir / ".julix");                                     // an app's folder that is a link
+    fs::create_directory_symlink(out / "trash", dir / ".simplicial" / "trash" / "linked");  // an entry that is one
+    put(dir / ".simplicial" / "trash" / "notes.txt", "a file");
+    fs::create_directories(dir / ".paperboat");
+    fs::create_directory_symlink(out, to);  // and the hub's trash
+    const auto r = make();
+    REQUIRE(r.ok());
+    CHECK(r.stderr_text.ends_with(warned + ".simplicial/trash (.paperboat/trash isn't a folder of the hub's own)\n"));
+    CHECK(text_of(a / "a.sls") == "a");
+    fs::remove(to);
+    fs::remove(dir / ".paperboat" / "hub.toml");
+    REQUIRE(make().stderr_text.empty());
+    CHECK(trash::Folder(dir, to, "Ada").list().size() == 1);
+    CHECK(fs::is_symlink(dir / ".simplicial" / "trash" / "linked"));
+    CHECK(text_of(dir / ".simplicial" / "trash" / "notes.txt") == "a file");
+    CHECK(text_of(out / "trash" / "2026-09-01T10-00-00-000Z-0a1b2c" / "mine.md") == "mine");
+  }
+  fs::remove_all(base, ec);
 }
 
 TEST_CASE("hub history and restore: versions read, and a file or the hub put back, as Malachite's History does", "[cli][hub-cli][hub-safe]") {
