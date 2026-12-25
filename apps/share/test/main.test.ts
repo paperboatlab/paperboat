@@ -4,7 +4,7 @@ import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import {dirname, join} from 'node:path';
@@ -392,9 +392,27 @@ test('of two shares of a hub started at once, one starts and the other says why 
   assert.deepEqual(said.sort(), ['paperboat share: This hub is shared already. Stop that share first.\n', 'started']);
 });
 
-test('a hub is shared also where the socket cannot be made', async t => {
-  const s = await share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'});
-  assert.match(s.err, /^Your own windows don't join the live editing: /);
+test('a share that can’t make its socket stops and says why: nothing else would keep a second one out', async t => {
+  await assert.rejects(share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'}), /This hub can't be shared: .*socket can't be made.*\/dev\/null/);
+});
+
+test('a copy of a hub’s folder is not shared beside it: the two would write one file of who is in', async t => {
+  const s = await share(t);
+  const copy = join(dirname(s.root), 'copy');
+  mkdirSync(copy);
+  const probe = net.createServer().listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const {port} = probe.address() as net.AddressInfo;
+  probe.close();
+  const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), copy], {
+    env: {...process.env, PAPERBOAT_RUNTIME_DIR: s.run, PAPERBOAT_HOME: s.home, PAPERBOAT_SHARE_PORT: String(port)},
+  });
+  t.after(() => second.kill());
+  let err = '';
+  second.stderr.on('data', d => (err += d));
+  const [status] = await once(second, 'close', {signal: AbortSignal.timeout(20_000)});
+  assert.equal(status, 1);
+  assert.match(err, /A hub with this id is shared already, from another folder\./);
   await signIn(s.origin, 'Ada');
 });
 

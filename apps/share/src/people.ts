@@ -208,15 +208,21 @@ export class PeopleStore {
     this.#now = now;
   }
 
+  /** `<home>/shared/` and the hub's folder in it, made where they are not. Throws `PeopleUnreadable`. */
+  static folders(home: string, hub: string) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(hub)) throw Error('Invalid hub');
+    mkdirSync(home, {recursive: true});
+    const folders = [join(home, 'shared'), join(home, 'shared', hub)];
+    for (const path of folders) folder(path);
+    return folders;
+  }
+
   /**
    * The people of the hub `hub`, in `<home>/shared/<hub>/`, for the one process that writes them. Throws
    * `PeopleUnreadable`; nothing is written here.
    */
   static open(home: string, hub: string, now: () => number = Date.now) {
-    if (!/^[a-zA-Z0-9_-]+$/.test(hub)) throw Error('Invalid hub');
-    mkdirSync(home, {recursive: true});
-    const folders = [join(home, 'shared'), join(home, 'shared', hub)];
-    for (const path of folders) folder(path);
+    const folders = PeopleStore.folders(home, hub);
     // what a crash left of a write: the codes are in it in clear
     for (const name of readdirSync(folders[1]))
       if (/^people\.json\.[0-9a-f]{16}$/.test(name)) rmSync(join(folders[1], name), {force: true});

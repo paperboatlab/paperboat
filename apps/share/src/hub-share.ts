@@ -25,6 +25,21 @@ const host = '127.0.0.1';
 
 const malachite = (name: string) => import(pathToFileURL(join(process.env.PAPERBOAT_HOME!, 'apps/malachite/server', name + '.ts')).href);
 
+/**
+ * The share's socket for `folder`, which one process holds at a time; `taken` is what a second one says. Without it nothing
+ * would keep a second share out, so it doesn't go on.
+ */
+async function take(hub: string, folder: string, taken: string) {
+  try {
+    const door = await openDoor({runtimeDir: runtimeDir(), hub, root: folder});
+    process.once('exit', door.close);
+    return door;
+  } catch (error) {
+    if (error instanceof SharedAlready) throw Error(taken);
+    throw Error(`This hub can't be shared: the share's socket can't be made: ${(error as Error).message}`);
+  }
+}
+
 /** The hub in the folder `root`, as Malachite reads it. */
 export async function peekHub(root: string): Promise<{id: string; name: string; author?: string}> {
   const {peek} = await malachite('hub');
@@ -57,6 +72,8 @@ export class HubShare {
   private stations: StationLifecycle | undefined;
   // The share's own socket, for the apps of the user who shares: their windows join the guests in an open file.
   private door: Door | undefined;
+  // and one on the folder of the hub's people, so that one share alone writes them
+  private peopleDoor: Door | undefined;
   private shareHome: string | undefined;
   private closing: Promise<void> | undefined;
 
@@ -75,13 +92,10 @@ export class HubShare {
     const {ensureCode, readCode, spoken, codeFile} = await malachite('shareCode');
     const hub = await peekHub(root);
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
-    try {
-      this.door = await openDoor({runtimeDir: runtimeDir(), hub: hub.id, root});
-      process.once('exit', this.door.close);
-    } catch (error) {
-      if (error instanceof SharedAlready) throw Error('This hub is shared already. Stop that share first.');
-      console.error("Your own windows don't join the live editing:", (error as Error).message);
-    }
+    this.door = await take(hub.id, root, 'This hub is shared already. Stop that share first.');
+    // Two folders may hold a hub with one id, as a copy does, and an id has one file of who is in: one share writes it.
+    const [, kept] = PeopleStore.folders(process.env.PAPERBOAT_HOME!, hub.id);
+    this.peopleDoor = await take(hub.id, kept, 'A hub with this id is shared already, from another folder. Stop that share first.');
     // before anything starts: a file of who is in that can't be read is named, and left as it is
     const people = PeopleStore.open(process.env.PAPERBOAT_HOME!, hub.id);
     const packages = await provision(how.stations, root, hub.id);
@@ -277,6 +291,7 @@ export class HubShare {
         ),
       ]);
       late.abort();
+      this.peopleDoor?.close();
       this.door?.close();
       this.removeShareHome();
     })();
