@@ -38,7 +38,7 @@ async function start() {
     stopping = true;
     void share.close().then(() => process.exit(status));
   };
-  const share: HubShare = new HubShare(root, {runCode, stations, julix, port, fault: () => stop(1)});
+  const share: HubShare = new HubShare(root, {runCode, codeRuns: runCode, stations, julix, port, fault: () => stop(1)});
   process.once('SIGTERM', () => stop(0));
   process.once('SIGINT', () => stop(0));
   try {

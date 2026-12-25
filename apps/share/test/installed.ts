@@ -39,7 +39,8 @@ export async function mountShared(root, grant, authenticate) {
 }
 `;
 
-export type More = {articula?: number; example?: boolean};
+// `before`: told the share's home before the share starts, to put people in its hub.
+export type More = {articula?: number; example?: boolean; before?: (home: string) => void};
 // 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
 export type Julix = 'leaves' | 'new' | 'old';
 export function installed(julix: Julix, more: More) {
@@ -81,7 +82,9 @@ http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[p
   );
   // Simplicial's server writes down what it is told of running code
   const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
-  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
+  // a test breaks its next start by a file
+  const broken = `if (require('node:fs').existsSync(${JSON.stringify(join(seen, 'break-engine'))})) process.exit(1);\n`;
+  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + broken + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
   put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
   put(
     'julix/server/gateway.ts',
@@ -98,5 +101,6 @@ export async function mountShared(root: string, grant: unknown) {
 `,
   );
   const said = (file: string) => (existsSync(join(seen, file)) ? readFileSync(join(seen, file), 'utf8') : undefined);
+  more.before?.(home);
   return {dir, home, root, run: join(dir, 'run'), said, remove};
 }

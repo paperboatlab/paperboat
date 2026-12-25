@@ -489,6 +489,18 @@ TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   REQUIRE(r.exit_code == 0);
   CHECK(share.of("socket") == (mine / "paperboat" / "share.sock").string());
 }
+
+// the apps' windows look for the hub folder's socket there, whatever shell the share was started from
+TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the user's folder under /run/user", "[cli]") {
+  const ShareStandIn share;
+  share.stub("node", "printf '%s' \"$XDG_RUNTIME_DIR\" > \"$FAKE_OWN/runtime\"\n");
+  const fs::path users = share.own / "run-user", mine = users / std::to_string(::getuid());
+  fs::create_directories(mine);
+  const auto r = share.run({"share", share.hub.string()}, {{"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK(share.of("runtime") == mine.string());
+}
 #endif
 
 // two at once: the one that gives up would switch the service off under the other

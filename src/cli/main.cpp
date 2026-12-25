@@ -11545,8 +11545,7 @@ int share_hub(Args& a) {
   }
   if (open) return share::share(script, {a.pos.front(), a.get("--open"), a.json_out});
   const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
-  ::setenv("PAPERBOAT_BIN", (paths::exe_dir() / "paperboat").c_str(), 1);
-  ::setenv("PAPERBOAT_HOME", paths::home().c_str(), 1);
+  share::set_environment();
   ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
   return no_server();
 }

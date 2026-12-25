@@ -12,6 +12,7 @@ import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
+import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
 
@@ -23,7 +24,8 @@ type Running = {
   entry: SharedHub;
   name: string;
   share?: HubShare;
-  server?: ReturnType<typeof gateway>;
+  /** The gateway serves it. */
+  served?: boolean;
   code?: string;
   codeFile?: string;
   error?: string;
@@ -75,17 +77,21 @@ export async function serve(terminal = false) {
       );
   };
 
-  const at = (url = '') => hubs.get(/^\/h\/([A-Za-z0-9_-]+)(?=[/?]|$)/.exec(url)?.[1] ?? '')?.server;
-  const front = http.createServer((req, res) => {
-    const server = at(req.url);
-    if (server) server.emit('request', req, res);
-    else res.writeHead(403).end();
-  });
-  front.on('upgrade', (req, socket, head) => {
-    const server = at(req.url);
-    if (server) server.emit('upgrade', req, socket, head);
-    else socket.destroy();
-  });
+  // One gateway serves every hub, so that the address, a link and the count of wrong codes are one for all of them. It is
+  // made when the address is known, before anything can be asked of it.
+  let gate: ReturnType<typeof gateway> | undefined;
+  const front = http.createServer((req, res) => void gate!.emit('request', req, res));
+  front.on('upgrade', (req, socket, head) => void gate!.emit('upgrade', req, socket, head));
+
+  /** Whether a link's code is good for a hub of the list that isn't served yet: its people are in Paperboat's home. */
+  const away = (code: string) =>
+    [...hubs.values()].some(running => {
+      try {
+        return !running.served && !!PeopleStore.linkIn(home, running.entry.id, code);
+      } catch {
+        return false; // a file that can't be read knows no code
+      }
+    });
 
   /** Starts the wait again: a request, or a share that is over. */
   function rest() {
@@ -100,6 +106,7 @@ export async function serve(terminal = false) {
     control.close();
     front.close();
     front.closeAllConnections();
+    gate?.emit('close'); // ends its timer, and what waits for an app
     await Promise.all(
       [...hubs.values()].map(running => {
         clearTimeout(running.retry);
@@ -116,7 +123,9 @@ export async function serve(terminal = false) {
     if (id !== entry.id) throw Error('Its folder holds another hub now.');
     let up = false;
     const share = new HubShare(entry.folder, {
-      runCode: false,
+      // who may run code is People's to say; whoever comes with the developer code may only edit
+      runCode: true,
+      codeRuns: false,
       julix: true,
       port,
       // while it starts, open() says what is wrong
@@ -129,8 +138,9 @@ export async function serve(terminal = false) {
     running.share = share;
     try {
       const opened = await share.open();
-      running.server = gateway([opened.hub], origin);
-      opened.door?.open({live: opened.live, ...running.server.door(id)});
+      gate!.add(opened.hub);
+      opened.door?.open({live: opened.live, ...gate!.door(id)});
+      running.served = true;
       running.code = opened.code;
       running.codeFile = opened.codeFile;
       delete running.error;
@@ -149,7 +159,7 @@ export async function serve(terminal = false) {
 
   /** A hub of the list: one that can't be shared now says why, once, and is tried again. */
   async function attempt(running: Running) {
-    if (ending || hubs.get(running.entry.id) !== running || running.server) return;
+    if (ending || hubs.get(running.entry.id) !== running || running.served) return;
     try {
       await start(running);
     } catch (error) {
@@ -164,7 +174,7 @@ export async function serve(terminal = false) {
   async function drop(running: Running) {
     clearTimeout(running.retry);
     hubs.delete(running.entry.id);
-    running.server?.emit('close'); // ends the gateway's own timer
+    gate?.remove(running.entry.id); // whoever is in is let go, and stays in People
     await running.share?.close();
   }
 
@@ -187,7 +197,7 @@ export async function serve(terminal = false) {
         await drop(elsewhere); // its folder was moved: this one takes its place
       }
       const running = (!elsewhere && known) || {entry: {id, folder: root, open, address: origin}, name};
-      if (!running.server) {
+      if (!running.served) {
         clearTimeout(running.retry);
         hubs.set(id, running);
         try {
@@ -213,10 +223,10 @@ export async function serve(terminal = false) {
         version: 1,
         paperboat: process.env.PAPERBOAT_SHARE_VERSION ?? '',
         service: runs,
-        hubs: [...hubs.values()].map(({entry, name, server, error}) => ({
+        hubs: [...hubs.values()].map(({entry, name, served, error}) => ({
           ...entry,
           name,
-          running: !!server,
+          running: !!served,
           ...(error ? {error} : {}),
         })),
       };
@@ -257,6 +267,7 @@ export async function serve(terminal = false) {
     }
     port = (front.address() as AddressInfo).port;
     origin = 'http://' + host + ':' + port;
+    gate = gateway([], origin, {away});
     if (!terminal) {
       const list = readHubs(home);
       unused = list.unused;

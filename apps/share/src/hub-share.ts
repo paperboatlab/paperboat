@@ -13,6 +13,10 @@ import {articulaShares, startArticula, type Articula} from './articula.ts';
 import type {Hub} from './gateway.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {keep} from './keeper.ts';
+import {checkDoor, hold} from './lock.ts';
+import type {Older} from './older.ts';
+import {answered, ended} from './restart.ts';
+import {PeopleStore} from './people.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
@@ -21,6 +25,22 @@ import {freePorts} from './ports.ts';
 const host = '127.0.0.1';
 
 const malachite = (name: string) => import(pathToFileURL(join(process.env.PAPERBOAT_HOME!, 'apps/malachite/server', name + '.ts')).href);
+
+// programs that could not be started: each is said once, however often it is tried, and once when it starts again
+const unstarted = new Set<string>();
+
+/**
+ * A socket of the share, which one process holds at a time; `taken` is what a second one says. Without it nothing would
+ * keep a second share out, so it doesn't go on.
+ */
+async function take<T>(socket: () => Promise<T>, taken: string) {
+  try {
+    return await socket();
+  } catch (error) {
+    if (error instanceof SharedAlready) throw Error(taken);
+    throw Error(`This hub can't be shared: the share's socket can't be made: ${(error as Error).message}`);
+  }
+}
 
 /** The hub in the folder `root`, as Malachite reads it. */
 export async function peekHub(root: string): Promise<{id: string; name: string; author?: string}> {
@@ -31,8 +51,10 @@ export async function peekHub(root: string): Promise<{id: string; name: string; 
 }
 
 export type How = {
-  /** Guests may run code: `--run-code`. */
+  /** Somebody may be given the right to run code: `--run-code`, and the service. Nobody in a read-only example. */
   runCode: boolean;
+  /** Who comes in with the developer code has that right: `--run-code`. */
+  codeRuns: boolean;
   /** The operator's private station bindings (station.ts). */
   stations?: string;
   /** False: Julix is left out, the host still sets a setting that is gone. */
@@ -47,11 +69,15 @@ export class HubShare {
   readonly root: string;
   private readonly how: How;
   private readonly children = new Set<ChildProcess>();
+  // stopped to be started again: their end is not a fault
+  private readonly replaced = new WeakSet<ChildProcess>();
   private julix: Julix | undefined;
   private articula: Articula | undefined;
   private stations: StationLifecycle | undefined;
   // The share's own socket, for the apps of the user who shares: their windows join the guests in an open file.
   private door: Door | undefined;
+  // and what holds the folder of the hub's people, so that one share alone writes them
+  private peopleLock: {close: () => void} | undefined;
   private shareHome: string | undefined;
   private closing: Promise<void> | undefined;
   // what is done if the process ends before `close` has
@@ -72,13 +98,21 @@ export class HubShare {
     const {ensureCode, readCode, spoken, codeFile} = await malachite('shareCode');
     const hub = await peekHub(root);
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
-    try {
-      this.door = await openDoor({runtimeDir: runtimeDir(), hub: hub.id, root});
-      this.onExit(this.door.close);
-    } catch (error) {
-      if (error instanceof SharedAlready) throw Error('This hub is shared already. Stop that share first.');
-      console.error("Your own windows don't join the live editing:", (error as Error).message);
-    }
+    this.onExit(() => {
+      this.door?.close();
+      this.peopleLock?.close();
+    });
+    const taken = 'This hub is shared already. Stop that share first.';
+    this.door = await take(() => (checkDoor(runtimeDir(), root), openDoor({runtimeDir: runtimeDir(), hub: hub.id, root})), taken);
+    // That socket is in the runtime folder, and of the folder alone. What keeps the people lies with them: a share that
+    // looks elsewhere, or one of a copy of the folder, which has its id, writes the same file of who is in.
+    const [, kept] = PeopleStore.folders(process.env.PAPERBOAT_HOME!, hub.id);
+    this.peopleLock = await take(
+      () => hold(hub.id, kept),
+      'A hub with this id is shared already, perhaps from a copy of its folder. Stop that share first.',
+    );
+    // before anything starts: a file of who is in that can't be read is named, and left as it is
+    const people = PeopleStore.open(process.env.PAPERBOAT_HOME!, hub.id);
     const packages = await provision(how.stations, root, hub.id);
     const shareHome = (this.shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!));
     // on the way out, however the share ends; what can't be removed now goes at a later share's start
@@ -101,9 +135,12 @@ export class HubShare {
           throw Error('Expected a current private token-protected station');
       }
     }
-    const {runCode} = how;
     const example = exampleAbove(root);
-    if (runCode && example) throw Error('A read-only example runs no code for guests.');
+    if (how.codeRuns && example) throw Error('A read-only example runs no code for guests.');
+    const runCode = how.runCode && !example;
+    // An app that doesn't know each person's right has what it is started with for everybody: the right to run only while
+    // everybody in People may run.
+    const execute = runCode && people.everyGuestMayRun();
     // a read-only example is not shared in the apps that write its files through a server of their own
     const julixThere = how.julix && !example && existsSync(join(apps, 'julix/server/gateway.ts'));
     const installed = julixThere ? await installedJulix(apps) : undefined;
@@ -111,10 +148,10 @@ export class HubShare {
     if (!example && articulaShares(apps)) {
       // a file has one live copy, and a .mo file's is Articula's: a Julix beside it has to leave them to it
       if (installed && !installed.leaves) console.error('Articula is not shared. Update Julix to share it too.');
-      else this.articula = await startArticula(apps, root, hub.id, runCode, shareHome);
+      else this.articula = await startArticula(apps, root, hub.id, execute, shareHome);
     }
     const articula = this.articula;
-    const grant = {execute: runCode, home: shareHome, ...(articula ? {leave: ['mo']} : {})};
+    const grant = {execute, home: shareHome, ...(articula ? {leave: ['mo']} : {})};
     if (installed) this.julix = await startJulix(installed, root, hub.id, grant);
     const julix = this.julix;
     const token = randomBytes(32).toString('hex');
@@ -136,33 +173,84 @@ export class HubShare {
       });
       this.children.add(child);
       keep(child);
+      child.once('spawn', () => {
+        if (unstarted.delete(program)) console.error('Started again:', program);
+      });
       child.on('error', () => {
         this.children.delete(child);
-        console.error('Could not start', program);
-        how.fault(program);
+        if (!unstarted.has(program)) console.error('Could not start', program);
+        unstarted.add(program);
+        if (!this.replaced.has(child)) how.fault(program);
       });
       child.once('exit', () => {
         this.children.delete(child);
-        if (!this.closing) how.fault(program);
+        if (!this.closing && !this.replaced.has(child)) how.fault(program);
       });
+      return child;
     };
-    run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true, {
-      PAPERBOAT_SHARE_CELLS: runCode ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
-    });
-    run(join(simp, 'bin/simplicial-engine'), ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root], true, {
-      PAPERBOAT_SHARE_RUN_CODE: runCode ? '1' : undefined,
-    });
-    run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
-    for (const address of [...Object.values(ports), station]) {
-      for (let i = 0; ; i++) {
-        const reply = await fetch('http://' + host + ':' + address + '/', {redirect: 'manual', signal: AbortSignal.timeout(1000)}).catch(
-          () => null,
-        );
-        if (reply?.status === 403) break;
-        if (reply || i >= 100) throw Error('Both installed apps must support shared hub sign-in.');
-        await delay(100);
-      }
+    const starts = {
+      malachite: (execute: boolean) =>
+        run(process.execPath, [join(mal, 'server/main.ts'), root, '--port', String(ports.malachite)], true, {
+          PAPERBOAT_SHARE_CELLS: execute ? JSON.stringify({root, hub: hub.id, execute: 'julia'}) : undefined,
+        }),
+      simplicial: (execute: boolean) =>
+        run(
+          join(simp, 'bin/simplicial-engine'),
+          ['web', 'start', '--host', host, '--port', String(ports.simplicial), '--folder', root],
+          true,
+          {PAPERBOAT_SHARE_RUN_CODE: execute ? '1' : undefined},
+        ),
+    };
+    const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute)};
+    const scratchpad = run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
+    // those that don't know each person's right are started again whenever who may run code changes
+    const older: Older[] = [];
+    for (const name of ['malachite', 'simplicial'] as const) {
+      if (await answered(ports[name], running[name])) continue;
+      older.push({
+        name,
+        execute,
+        restart: async execute => {
+          this.replaced.add(running[name]);
+          await ended(running[name]);
+          if (this.closing) return;
+          const child = (running[name] = starts[name](execute));
+          // its end while it starts fails this start alone, which is tried again
+          this.replaced.add(child);
+          try {
+            await answered(ports[name], child);
+          } catch (error) {
+            await ended(child);
+            throw error;
+          }
+          this.replaced.delete(child);
+          if (child.exitCode !== null || child.signalCode !== null) throw Error('its server ended');
+        },
+      });
     }
+    await answered(station, scratchpad);
+    if (julix && !julix.rights)
+      older.push({
+        name: 'julix',
+        execute,
+        restart: async execute => {
+          julix.close();
+          Object.assign(julix, await startJulix(installed!, root, hub.id, {...grant, execute}));
+          if (this.closing) julix.close();
+        },
+      });
+    if (articula && !articula.rights)
+      older.push({
+        name: 'articula',
+        execute,
+        restart: async execute => {
+          articula.close();
+          Object.assign(articula, await startArticula(apps, root, hub.id, execute, shareHome));
+          if (this.closing) articula.close();
+        },
+      });
+    // the folder is another hub's by now, or none: nothing that was loaded for this one answers
+    const moved = () => !!(julix || articula || packages.length) && peek(root)?.id !== hub.id;
     const gatewayHub: Hub = {
       id: hub.id,
       name: hub.name,
@@ -179,7 +267,12 @@ export class HubShare {
         scrubRoots: [root, ...(process.env.PAPERBOAT_HOME ? [process.env.PAPERBOAT_HOME] : [])],
       },
       author: hub.author,
-      readCode: () => ((julix || articula || packages.length) && peek(root)?.id !== hub.id ? null : readCode(root)),
+      people,
+      runCode,
+      codeRuns: how.codeRuns,
+      older,
+      locked: moved,
+      readCode: () => (moved() ? null : readCode(root)),
     };
     const code: string = ensureCode(root);
     return {
@@ -231,6 +324,7 @@ export class HubShare {
         ),
       ]);
       late.abort();
+      this.peopleLock?.close();
       this.door?.close();
       this.removeShareHome();
       // a share that was closed leaves the process nothing to hold on to
