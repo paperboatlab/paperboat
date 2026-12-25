@@ -1,0 +1,51 @@
+# Connect to a remote hub
+
+A remote hub is a hub that somebody else shares from their computer or from a server. Connect the Launcher to it, and its apps open in windows on your desktop as if the files were here. The files stay on the other computer, and the code runs there too.
+
+You need the address of the hub and its developer code from the person who shares it. [[guides/hubs/share|Share a hub]] shows their side.
+
+![The dialog with the address, a label, the developer code and a name.](../../shots/paperboat-connect-remote-dialog-light.webp)
+
+*The label is only for your own list. The name is what the others see.*
+
+## Connect
+
+1. In the Launcher, click the button in the middle of the bar. In the Hubs window press **Connect to remote hub…**, the last of the three keys above the list.
+2. Paste the address. It ends in `/h/` and the hub's number or name.
+3. Type a label for your list, or leave it empty.
+4. Type the developer code. It is hidden as you type. A field for your name appears below it.
+5. Press **Connect**.
+
+The hub is now under **Remote hubs** in the list and in use: the bar shows its name and address. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.
+
+## Work in it
+
+**Open** on the **Apps** page opens an app on the remote hub. You see in the window's bar who else is there. Several people can type in one note or script at a time.
+
+Everything that would change the other computer is off in the Launcher: installing and removing apps and packages, stopping runtimes, renaming stations. The **Console** runs only commands that read:
+
+| Command | What it shows |
+| --- | --- |
+| `about` | The versions on the server |
+| `app list`, `runtime list`, `station list`, `example list` | What is there |
+| `runtime ps` | What computes for this hub |
+| `package status`, `package check` | The packages of this hub |
+| `hub show` | What the hub holds |
+
+## Leave it
+
+**Close hub** in the Hubs window goes back to your own computer; the hub stays in the list. **Forget…** removes the saved address. Nothing changes on the server.
+
+## Troubleshooting
+
+| Problem | Cause and fix |
+| --- | --- |
+| **Sign in…** appears on the hub | The sign-in is over after a week, or the code has changed. Press it and type the code again |
+| The hub doesn't answer | The other person has stopped sharing, or the tunnel is closed. Then press **Try again** |
+| *The server could not read what it has* | The other computer couldn't list its packages or stations. Go to another page and back, and the Launcher asks again. If the message stays, tell the person who shares the hub |
+| *Julix isn't shared on this hub* | The app isn't installed there, or its version can't share |
+
+## See also
+
+- **Topics:** [[guides/hubs/share|Share a hub]], [[guides/hubs/open|Open and close a hub]]
+- **Reference:** [[reference/launcher#connect-to-remote-hub|The dialog Connect to remote hub]]

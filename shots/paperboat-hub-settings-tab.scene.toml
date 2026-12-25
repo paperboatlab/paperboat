@@ -1,0 +1,32 @@
+# paperboat-hub-settings-tab: take it with shots/take.sh paperboat-hub-settings-tab
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-hub-settings-tab"
+
+[shots.crop]
+on = { help = "launcher.dialog.hubs" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/settings/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Use this hub" }
+
+[[step]]
+click = { text = "Settings", in = { help = "launcher.dialog.hubs" } }
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"

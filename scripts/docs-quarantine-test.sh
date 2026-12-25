@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# The quarantine lines of docs/user/install.md (Known limitations) run without an error on macOS, from the folder
+# The quarantine lines of docs/guides/install/macos.md run without an error on macOS, from the folder
 # the files were saved in, whether or not they carry the quarantine attribute (a browser sets it; curl, gh and
 # `paperboat update` don't), and they clear it. Run on macOS: scripts/docs-quarantine-test.sh
 set -euo pipefail
 [ "$(uname)" = Darwin ] || { echo "skip: macOS only"; exit 0; }
-here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.md
-# the xattr lines of the fenced block, the doc's own text
-lines=$(awk '/^  ```sh/{f=1;next} /^  ```/{f=0} f&&/xattr/{sub(/^  /,"");print}' "$guide")
+here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/guides/install/macos.md
+# the xattr lines of the fenced blocks, the doc's own text
+lines=$(awk '/^```sh/{f=1;next} /^```/{f=0} f&&/xattr/' "$guide")
 files=$(grep -c . <<<"$lines" || true)
 [ "$files" = 2 ] || { echo "FAIL: expected 2 xattr lines in $guide, got $files"; exit 1; }
-grep -q '^ *cd ' <(awk '/^  ```sh/{f=1;next} /^  ```/{f=0} f' "$guide") || { echo "FAIL: the doc doesn't cd to where the files were saved"; exit 1; }
+grep -q '^cd ' <(awk '/^```sh/{f=1;next} /^```/{f=0} f' "$guide") || { echo "FAIL: the doc doesn't cd to where the files were saved"; exit 1; }
 grep -q '~/Downloads' <<<"$lines" && { echo "FAIL: the doc's lines assume ~/Downloads"; exit 1; }
 first=$(sed -n 1p <<<"$lines") second=$(sed -n 2p <<<"$lines")
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT

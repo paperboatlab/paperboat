@@ -1,0 +1,73 @@
+# paperboat-interface-bar: take it with shots/take.sh paperboat-interface-bar
+# cut-bottom 78
+version = 1
+app = "julix"
+name = "paperboat-interface-bar"
+
+[shots.crop]
+on = [{ text = "Julix", nth = 1 }, { label = "Panels: show or hide" }, { text = "design.jl", nth = 2 }, { text = "Files" }, { text = "Debug" }]
+pad = 12
+
+[open]
+launch = "julix"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "Julix", nth = 1 }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { label = "Menus" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { label = "Hub: Furuta Lab · close" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { label = "Runtimes" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { css = "button[aria-label^=Notifications]" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 6
+on = { label = "Board (Alt B)" }
+place = "bottom"
+dy = 6
+
+[[mark]]
+kind = "number"
+n = 7
+on = { label = "Panels: show or hide" }
+place = "bottom"
+dy = 6

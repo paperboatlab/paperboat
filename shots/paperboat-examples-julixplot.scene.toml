@@ -1,0 +1,24 @@
+# paperboat-examples-julixplot: take it with shots/take.sh paperboat-examples-julixplot
+version = 1
+app = "julix"
+name = "paperboat-examples-julixplot"
+
+[open]
+launch = "julix"
+folder = "sets/ex/julixplot"
+wait = { text = "main.jl", nth = 1 }
+
+[[step]]
+click = { text = "main.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3

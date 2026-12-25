@@ -1,0 +1,40 @@
+# paperboat-examples-copy: take it with shots/take.sh paperboat-examples-copy
+version = 1
+app = "julix"
+name = "paperboat-examples-copy"
+
+# only the top of the window: the bar, the line of the example and the first lines of the script
+[shots.crop]
+on = [{ css = "header" }, { css = ".cm-line", nth = 13 }]
+pad = 12
+
+[open]
+launch = "julix"
+folder = "sets/organise/pendulum"
+wait = { css = "body" }
+
+[[step]]
+sleep = 8
+
+# from a window with no folder, the key offers any folder
+[[step]]
+click = { text = "File", nth = 1 }
+
+[[step]]
+click = { text = "Close folder" }
+
+[[step]]
+sleep = 3
+
+# what "Open example: 02 Notebook" does, taking the answer's address in this window in place of a new one
+[[step]]
+eval = "(async () => { const r = await (await fetch('/api/examples/open', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({id: 'julix/02-notebook'})})).json(); const u = r.url || r.open || (r.result && r.result.url); if (!u) throw new Error(JSON.stringify(r)); setTimeout(() => { location.href = u }, 100) })()"
+
+[[step]]
+sleep = 25
+
+[[step]]
+click = { text = "main.jl", nth = 1 }
+
+[[step]]
+sleep = 4
