@@ -1,9 +1,11 @@
-// Files opened beneath a folder, never through a link (beneath.hpp).
-#include "beneath.hpp"
+// Files opened beneath a folder, never through a link (files.hpp).
+#include "paperboat/files/files.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <mutex>
+#include <random>
 #include <set>
 #include <system_error>
 #include <utility>
@@ -18,9 +20,7 @@
 #include <stdio.h>  // renameatx_np
 #endif
 
-#include "internal.hpp"
-
-namespace paperboat::pbr {
+namespace paperboat::files {
 
 namespace fs = std::filesystem;
 
@@ -32,7 +32,7 @@ constexpr int kWalk = O_PATH | O_DIRECTORY | O_CLOEXEC;  // a folder one may onl
 constexpr int kWalk = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
 #endif
 constexpr int kList = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
-constexpr int kDeepest = 256;  // folders in folders: more than any path of container.md 1.2 has
+constexpr int kDeepest = 256;  // folders in folders: more than a path has names
 
 // The folders of no_links_in.
 struct Kept {
@@ -127,6 +127,7 @@ class Beneath::Handle {
   }
   int get() const { return fd_; }
   explicit operator bool() const { return fd_ >= 0; }
+  bool close() { return ::close(std::exchange(fd_, -1)) == 0; }  // what a disk says only now
   // The open file by a name of its own, for a stream to open: what it is, whatever its folder holds by then.
   std::string name() const { return "/dev/fd/" + std::to_string(fd_); }
 
@@ -151,6 +152,12 @@ std::optional<Beneath> Beneath::in_kept(const fs::path& path) {
   const fs::path folder = kept_above(given);
   if (folder.empty()) return std::nullopt;
   return from(folder, given);
+}
+
+Beneath Beneath::under(const fs::path& folder, const std::string& path) {
+  auto handle = std::make_shared<const Handle>(::open(folder.c_str(), kWalk));
+  if (!*handle) throw fs::filesystem_error("cannot open", folder, std::error_code(errno, std::generic_category()));
+  return Beneath(std::move(handle), folder, {}).in(path);
 }
 
 Beneath Beneath::to_write(const fs::path& path) {
@@ -245,6 +252,20 @@ std::ifstream Beneath::read() const {
   return in;
 }
 
+std::string Beneath::whole(std::uint64_t most) const {
+  const Handle file = open(O_RDONLY);
+  std::string text;
+  for (char some[1 << 16]; file && text.size() < most;) {
+    const ssize_t n = ::read(file.get(), some, static_cast<std::size_t>(std::min<std::uint64_t>(sizeof some, most - text.size())));
+    if (n == 0) return text;
+    if (n > 0) text.append(some, static_cast<std::size_t>(n));
+    else if (errno != EINTR)
+      throw Error("cannot read " + at_.string());
+  }
+  if (!file) throw Error("cannot read " + at_.string());
+  return text;
+}
+
 std::ofstream Beneath::write(bool on) const {
   const Handle file = open(O_WRONLY | O_CREAT | (on ? O_APPEND : O_TRUNC));
   std::ofstream out;
@@ -316,6 +337,29 @@ namespace {
   throw fs::filesystem_error(what, at, to, std::error_code(errno, std::generic_category()));
 }
 
+// 1: moved to where nothing was. 0: something is there. -1, and errno: it can't be.
+int move_new(int from, const char* name, int onto, const char* to) {
+#if defined(__linux__) && defined(SYS_renameat2)
+  constexpr unsigned kNoReplace = 1;
+  if (::syscall(SYS_renameat2, from, name, onto, to, kNoReplace) == 0) return 1;
+#elif defined(__APPLE__)
+  if (::renameatx_np(from, name, onto, to, RENAME_EXCL) == 0) return 1;
+#else
+  errno = ENOSYS;
+#endif
+  if (errno == EEXIST) return 0;
+  if (errno != EINVAL && errno != ENOSYS && errno != ENOTSUP) return -1;
+  // a file system that has no such step: a second name for the file, which is refused where one is, then the first goes
+  if (::linkat(from, name, onto, to, 0) == 0) {
+    ::unlinkat(from, name, 0);
+    return 1;
+  }
+  if (errno == EEXIST) return 0;
+  // nor second names (a memory stick), or it is a folder
+  if (type_at(onto, to) != 0) return 0;
+  return ::renameat(from, name, onto, to) == 0 ? 1 : -1;
+}
+
 }  // namespace
 
 void Beneath::make_parents() const {
@@ -340,6 +384,69 @@ void Beneath::rename(const Beneath& to) const {
   const Handle from = parent(), onto = to.parent();
   if (!from || !onto || ::renameat(from.get(), names_.back().c_str(), onto.get(), to.names_.back().c_str()) != 0)
     failed("rename", at_, to.at_);
+}
+
+bool Beneath::rename_new(const Beneath& to) const {
+  const Handle from = parent(), onto = to.parent();
+  if (!from || !onto) failed("rename", at_, to.at_);
+  const int moved = move_new(from.get(), names_.back().c_str(), onto.get(), to.names_.back().c_str());
+  if (moved < 0) failed("rename", at_, to.at_);
+  return moved == 1;
+}
+
+bool Beneath::put(std::string_view bytes, const Put& how) const {
+  const Handle folder = parent();
+  if (!folder) failed("cannot write", at_);
+  const char* name = names_.back().c_str();
+  struct stat was{};
+  const bool there = ::fstatat(folder.get(), name, &was, AT_SYMLINK_NOFOLLOW) == 0;
+  if (!there && errno != ENOENT) failed("cannot write", at_);
+  if (there && S_ISLNK(was.st_mode)) refuse(names_.size() - 1);
+  if (there && how.only_new) return false;
+  if (there && !S_ISREG(was.st_mode)) {
+    errno = S_ISDIR(was.st_mode) ? EISDIR : EINVAL;
+    failed("cannot write", at_);
+  }
+  // another user's file, or a read-only one: the folder alone would let the last step through
+  if (there && ::faccessat(folder.get(), name, W_OK, 0) != 0) failed("cannot write", at_);
+
+  static std::atomic<unsigned> serial{0};
+  static const unsigned seed = std::random_device{}();
+  const std::string made = ".saving-" + std::to_string(seed) + "-" + std::to_string(serial++);
+  Handle out(::openat(folder.get(), made.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666));
+  if (!out) failed("cannot write", at_.parent_path());
+  struct Left {  // it goes, unless it is the file by then
+    int folder;
+    const char* name;
+    ~Left() {
+      if (name) ::unlinkat(folder, name, 0);
+    }
+  } left{folder.get(), made.c_str()};
+  if (there) {  // before the bytes go in: what only its owner reads is never open to others
+    [[maybe_unused]] const int grouped = ::fchown(out.get(), static_cast<uid_t>(-1), was.st_gid);
+    if (::fchmod(out.get(), was.st_mode & 07777) != 0) failed("cannot write", at_);
+  }
+  while (!bytes.empty()) {
+    const ssize_t n = ::write(out.get(), bytes.data(), bytes.size());
+    if (n > 0) bytes.remove_prefix(static_cast<std::size_t>(n));
+    else if (n == 0 || errno != EINTR) {
+      if (n == 0) errno = ENOSPC;
+      failed("cannot write", at_);
+    }
+  }
+  // a file system with no sync says so, and there is nothing to wait for
+  if (::fsync(out.get()) != 0 && errno != EINVAL && errno != ENOTSUP) failed("cannot write", at_);
+  if (!out.close()) failed("cannot write", at_);
+  if (how.still && !how.still()) return false;
+  const int moved = how.only_new                                                      ? move_new(folder.get(), made.c_str(), folder.get(), name)
+                    : ::renameat(folder.get(), made.c_str(), folder.get(), name) == 0 ? 1
+                                                                                      : -1;
+  if (moved < 0) failed("cannot write", at_);
+  if (moved == 0) return false;
+  left.name = nullptr;
+  // the last step, on the disk too; the file is in place whatever this says
+  if (const Handle listed(::openat(folder.get(), ".", kList)); listed) ::fsync(listed.get());
+  return true;
 }
 
 bool Beneath::exchange([[maybe_unused]] const Beneath& with) const {
@@ -372,4 +479,4 @@ void Beneath::mode_of(const Beneath& was) const {
   [[maybe_unused]] const int done = ::fchmod(now.get(), st.st_mode & 07777);  // what cannot be kept is no reason to fail
 }
 
-}  // namespace paperboat::pbr
+}  // namespace paperboat::files
