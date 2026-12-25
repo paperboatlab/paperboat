@@ -130,7 +130,8 @@ async function send(address: string, path: string, how: {json?: unknown; cookie?
   });
   const text = await reply.text();
   const said = reply.headers.get('content-type')?.startsWith('application/json') ? JSON.parse(text) : undefined;
-  return {status: reply.status, said, cookie: reply.headers.get('set-cookie')?.split(';')[0] ?? ''};
+  const after = reply.headers.get('retry-after');
+  return {status: reply.status, said, after, cookie: reply.headers.get('set-cookie')?.split(';')[0] ?? ''};
 }
 
 /** A browser that comes in with a new host link: its cookie, or nothing where there is no link to give. */
@@ -159,6 +160,52 @@ test('a link of every hub is taken at the one address, and one of a hub no longe
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_other')).status, 204);
   assert.deepEqual(await join(spare), [409, {state: 'off'}]);
   assert.deepEqual((await send(address, '/join/look', {json: {code: spare}})).said, {state: 'off'});
+});
+
+test('a code of a hub that is listed and not served is not a wrong one: it is to be tried again', async t => {
+  const s = setup(t);
+  const port = await freePort();
+  // the drive of one hub isn't there; its people are in Paperboat's home all the same
+  const gone = PeopleStore.open(s.home, 'h_gone').hostLink().code;
+  const hubs = [
+    {id: 'h_gone', folder: join(s.dir, 'Gone'), open: 'tailscale', address: ''},
+    {id: 'h_test', folder: s.root, open: 'tailscale', address: ''},
+  ];
+  writeFileSync(join(s.home, 'shared', 'hubs.json'), JSON.stringify({version: 1, hubs}));
+  await s.serve(port);
+  const tried = async (path: string, link: string) => {
+    const {status, said, after} = await send('http://127.0.0.1:' + port, path, {
+      json: path === '/join' ? {code: link, name: 'Mika'} : {code: link},
+    });
+    return [status, said, after];
+  };
+  // more often than a wrong code may be tried
+  for (let i = 0; i < 6; i++) for (const path of ['/join/look', '/join']) assert.deepEqual(await tried(path, gone), [503, undefined, '10']);
+  // a code that no hub knows is wrong as ever: the tenth is the last one that is looked at
+  for (let i = 0; i < 10; i++) assert.deepEqual(await tried('/join/look', 'AAAA-AAAA-AAAA'), [200, {state: 'off'}, null]);
+  assert.equal((await tried('/join/look', 'AAAA-AAAA-AAAA'))[0], 429);
+  await delay(1100);
+  // no longer shared: off
+  assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
+  assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
+});
+
+test('an app that can’t be started is said once, and once when it starts again', async t => {
+  const s = setup(t);
+  const service = await s.serve(await freePort());
+  const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
+  const share = async () => (await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status;
+  renameSync(engine, engine + '.away');
+  for (let i = 0; i < 3; i++) assert.equal(await share(), 409);
+  renameSync(engine + '.away', engine);
+  assert.equal(await share(), 200);
+  assert.deepEqual(
+    service
+      .err()
+      .split('\n')
+      .filter(line => /Could not start|Started again/.test(line)),
+    ['Could not start ' + engine, 'Started again: ' + engine],
+  );
 });
 
 test('on a hub the service shares, people come in by links, and People says who may run code', async t => {

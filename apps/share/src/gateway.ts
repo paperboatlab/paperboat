@@ -114,8 +114,9 @@ async function form(req: IncomingMessage) {
 export function gateway(
   hubs: Hub[],
   origin: string,
-  // `starting`: how long a request waits for an app that is being started again
-  {lifetime = week, starting = 20_000}: {lifetime?: number; starting?: number} = {},
+  // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
+  // for a hub that is shared and not among these yet
+  {lifetime = week, starting = 20_000, away = () => false}: {lifetime?: number; starting?: number; away?: (code: string) => boolean} = {},
 ) {
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
@@ -921,7 +922,7 @@ export function gateway(
     return {handle, sweep, upgrade, door, link, close, stop: older.stop, ports: portsOf(hub)};
   }
   for (const hub of hubs) add(hub);
-  const links = linkRequests(() => [...contexts.values()].map(c => c.link), wrong, address);
+  const links = linkRequests(() => [...contexts.values()].map(c => c.link), wrong, address, away);
   function route(req: IncomingMessage) {
     if (req.headers.host !== expected.host || !req.url?.startsWith('/') || req.url.includes('\\')) return;
     if (

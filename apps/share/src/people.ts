@@ -231,6 +231,16 @@ export class PeopleStore {
     return new PeopleStore(folders, data, now);
   }
 
+  /**
+   * What the code is good for in the hub `hub`, for who doesn't hold its people: nothing is made, written or removed,
+   * since another process may be writing them. Throws `PeopleUnreadable`.
+   */
+  static linkIn(home: string, hub: string, code: string, now: () => number = Date.now) {
+    const folder = join(home, 'shared', hub);
+    const data = read(join(folder, 'people.json'));
+    return data && new PeopleStore([folder], data, now).link(code);
+  }
+
   /** Beside and renamed, so that the file is always whole, and never through a link. */
   #write(data: Data) {
     const beside = this.#file + '.' + randomBytes(8).toString('hex');

@@ -117,14 +117,24 @@ export type LinkHub = {
   end: (hash: string) => void;
 };
 
-/** `GET /join`, `POST /join/look` and `POST /join`: anybody's, and the same whatever hubs there are. */
-export function linkRequests(hubs: () => Iterable<LinkHub>, wrong: WrongCodes, address: (req: IncomingMessage) => string) {
+/**
+ * `GET /join`, `POST /join/look` and `POST /join`: anybody's, and the same whatever hubs there are. `away`: whether the
+ * code is good for a hub that is shared and not served just now.
+ */
+export function linkRequests(
+  hubs: () => Iterable<LinkHub>,
+  wrong: WrongCodes,
+  address: (req: IncomingMessage) => string,
+  away: (code: string) => boolean,
+) {
+  /** The hub the code is good for; `away`: one that can't be reached just now. */
   function find(code: string | undefined) {
     if (!code) return;
     for (const hub of hubs()) {
-      const link = !hub.locked() && hub.people.link(code);
-      if (link) return {hub, link, code};
+      const link = hub.people.link(code);
+      if (link) return hub.locked() ? 'away' : {hub, link, code};
     }
+    if (away(code)) return 'away';
   }
   return async (req: IncomingMessage, res: ServerResponse, path: string) => {
     if (path === '/join' && (req.method === 'GET' || req.method === 'HEAD')) return sendJoinPage(res);
@@ -136,6 +146,8 @@ export function linkRequests(hubs: () => Iterable<LinkHub>, wrong: WrongCodes, a
     const wait = wrong.wait(from);
     if (wait) return void res.writeHead(429, {'retry-after': String(wait)}).end();
     const found = find(linkCode(body.code));
+    // the link is good: it is not counted as a wrong code, and can be tried again
+    if (found === 'away') return void res.writeHead(503, {'retry-after': '10'}).end();
     if (!found) {
       wrong.wrong(from);
       return sendJson(res, look ? 200 : 409, {state: 'off'});

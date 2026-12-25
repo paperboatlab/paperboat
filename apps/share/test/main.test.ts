@@ -3,8 +3,9 @@
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import {dirname, join} from 'node:path';
@@ -410,7 +411,13 @@ test('a hub’s people are written by one share: not by one of a copy of its fol
   await signIn(s.origin, 'Ada');
 });
 
-async function refused(t: TestContext, home: string, root: string, run: string) {
+async function refused(
+  t: TestContext,
+  home: string,
+  root: string,
+  run: string,
+  why = /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./,
+) {
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const {port} = probe.address() as net.AddressInfo;
@@ -418,13 +425,22 @@ async function refused(t: TestContext, home: string, root: string, run: string) 
   const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), root], {
     env: {...process.env, PAPERBOAT_RUNTIME_DIR: run, PAPERBOAT_HOME: home, PAPERBOAT_SHARE_PORT: String(port)},
   });
-  t.after(() => second.kill());
+  t.after(() => second.kill('SIGKILL'));
   let err = '';
   second.stderr.on('data', d => (err += d));
   const [status] = await once(second, 'close', {signal: AbortSignal.timeout(20_000)});
   assert.equal(status, 1);
-  assert.match(err, /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./);
+  assert.match(err, why);
 }
+
+test('what is in the way of the hub folder’s socket is named, never waited on', async t => {
+  const apps = installed('new', {});
+  t.after(apps.remove);
+  const file = join(apps.run, 'shares', createHash('sha256').update(realpathSync(apps.root)).digest('hex').slice(0, 16) + '-1.sock');
+  mkdirSync(dirname(file), {recursive: true, mode: 0o700});
+  writeFileSync(file, 'left over');
+  await refused(t, apps.home, apps.root, apps.run, new RegExp(file + ' is in the way: remove it\\.'));
+});
 
 /** A link for the host and one for a guest who may only edit, in the people of the hub before the share reads them. */
 function links() {

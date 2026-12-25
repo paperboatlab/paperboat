@@ -12,7 +12,7 @@ import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
-import type {PeopleStore} from './people.ts';
+import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
 
@@ -82,6 +82,16 @@ export async function serve(terminal = false) {
   let gate: ReturnType<typeof gateway> | undefined;
   const front = http.createServer((req, res) => void gate!.emit('request', req, res));
   front.on('upgrade', (req, socket, head) => void gate!.emit('upgrade', req, socket, head));
+
+  /** Whether a link's code is good for a hub of the list that isn't served yet: its people are in Paperboat's home. */
+  const away = (code: string) =>
+    [...hubs.values()].some(running => {
+      try {
+        return !running.served && !!PeopleStore.linkIn(home, running.entry.id, code);
+      } catch {
+        return false; // a file that can't be read knows no code
+      }
+    });
 
   /** Starts the wait again: a request, or a share that is over. */
   function rest() {
@@ -264,7 +274,7 @@ export async function serve(terminal = false) {
     }
     port = (front.address() as AddressInfo).port;
     origin = 'http://' + host + ':' + port;
-    gate = gateway([], origin);
+    gate = gateway([], origin, {away});
     if (!terminal) {
       const list = readHubs(home);
       unused = list.unused;
