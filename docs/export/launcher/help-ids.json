@@ -109,6 +109,11 @@
       "title": "Restore a hub's version"
     },
     {
+      "id": "launcher.dialog.unsaved",
+      "kind": "dialog",
+      "title": "Save changes?"
+    },
+    {
       "id": "launcher.msg.command-running",
       "kind": "message",
       "title": "{title}"

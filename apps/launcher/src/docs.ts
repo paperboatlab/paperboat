@@ -35,6 +35,7 @@ export const INTERFACE = [
   {id: 'launcher.dialog.rename-hub', kind: 'dialog', title: 'Rename a hub'},
   {id: 'launcher.dialog.remove-hub', kind: 'dialog', title: 'Take a hub off the list'},
   {id: 'launcher.dialog.restore-version', kind: 'dialog', title: "Restore a hub's version"},
+  {id: 'launcher.dialog.unsaved', kind: 'dialog', title: 'Save changes?'},
 ] as const satisfies readonly HelpEntry[];
 
 const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__ : undefined, ids: INTERFACE, messages: MESSAGES});
