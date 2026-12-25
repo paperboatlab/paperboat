@@ -111,7 +111,12 @@ async function form(req: IncomingMessage) {
   }
   return new URLSearchParams(body);
 }
-export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetime?: number} = {}) {
+export function gateway(
+  hubs: Hub[],
+  origin: string,
+  // `starting`: how long a request waits for an app that is being started again
+  {lifetime = week, starting = 20_000}: {lifetime?: number; starting?: number} = {},
+) {
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
   const contexts = new Map<string, ReturnType<typeof context>>();
@@ -646,8 +651,9 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       const app = match[1] as App | keyof typeof own,
         mount = base + '/' + app;
       const mounted = app === 'julix' || app === 'articula' ? own[app] : undefined;
-      const port = app === 'julix' || app === 'articula' ? mounted?.port : hub.ports[app];
-      if (!port) return deny(res, 404);
+      // an app that is started again may have another port
+      const portNow = () => (app === 'julix' || app === 'articula' ? mounted?.port : hub.ports[app]);
+      if (!portNow()) return deny(res, 404);
       if (!match[2]) return redirect(res, mount + '/' + url.search);
       const path = match[2];
       if (path.startsWith('//') || decodeURIComponent(path).startsWith('/_paperboat/')) return deny(res);
@@ -708,6 +714,14 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           stationPort = selected.port;
         }
       }
+      // An app that is being started again is waited for, so that a page asked for meanwhile is not an empty 503.
+      if (!older.open(app)) {
+        if (!(await older.ready(app, starting))) return void res.writeHead(503, {'retry-after': '10'}).end();
+        if (res.closed) return;
+        // and whoever has gone or been taken out meanwhile gets nothing
+        if (s !== author && lookup(req).s !== s) return deny(res, 401);
+      }
+      const port = portNow()!;
       const headers = pick(req.headers, [
         'content-type',
         'content-length',
@@ -733,7 +747,6 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         headers['X-Paperboat-Gateway'] = mounted.token;
         headers.Origin = 'http://' + host + ':' + port;
       }
-      if (!older.open(app)) return deny(res, 503);
       const upstream = http.request({agent, host, port, method: req.method, path: path + url.search, headers}, r => {
         if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
           void listPackages(r, res, packages, hub.stations)
@@ -901,10 +914,11 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     };
     /** The hub is no longer shared: everybody is let go, and stays in People. */
     function close() {
+      older.stop();
       for (const s of sessions.values()) end(s);
       for (const stop of author.close) stop();
     }
-    return {handle, sweep, upgrade, door, link, close, ports: portsOf(hub)};
+    return {handle, sweep, upgrade, door, link, close, stop: older.stop, ports: portsOf(hub)};
   }
   for (const hub of hubs) add(hub);
   const links = linkRequests(() => [...contexts.values()].map(c => c.link), wrong, address);
@@ -948,7 +962,10 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
   const timer = setInterval(() => {
     for (const h of contexts.values()) h.sweep();
   }, 1000).unref();
-  server.once('close', () => clearInterval(timer));
+  server.once('close', () => {
+    clearInterval(timer);
+    for (const h of contexts.values()) h.stop();
+  });
   return Object.assign(server, {
     /** What `openDoor` (paperboat-collab's share.ts) hands on for a hub. */
     door: (id: string) => contexts.get(id)!.door,

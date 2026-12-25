@@ -44,6 +44,7 @@ export async function mount<Backend extends {port: number; close(): void}>(
     if (typeof id === 'string' && req.headers['x-paperboat-gateway'] === token && req.headers['x-paperboat-hub-id'] === hub)
       return lookup?.(id);
   });
+  let closed = false;
   const mounted: Mounted = {
     port: backend.port,
     token,
@@ -54,6 +55,8 @@ export async function mount<Backend extends {port: number; close(): void}>(
     // whatever the module does on the way out, the share goes on to stop its other apps
     close() {
       lookup = undefined;
+      if (closed) return;
+      closed = true;
       try {
         backend.close();
       } catch (error) {
@@ -61,9 +64,13 @@ export async function mount<Backend extends {port: number; close(): void}>(
       }
     },
   };
+  // a slow start is not a failed one; one that does fail is not left running
   const response = await fetch('http://127.0.0.1:' + backend.port + '/access', {
     redirect: 'manual',
-    signal: AbortSignal.timeout(1000),
+    signal: AbortSignal.timeout(60_000),
+  }).catch(error => {
+    mounted.close();
+    throw error;
   });
   await response.body?.cancel();
   mounted.rights = response.headers.get('x-paperboat-rights') === '1';

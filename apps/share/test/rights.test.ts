@@ -3,6 +3,7 @@ import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import http, {type IncomingHttpHeaders} from 'node:http';
 import type {Duplex} from 'node:stream';
+import {setTimeout as delay} from 'node:timers/promises';
 import type {Hub} from '../src/gateway.ts';
 import type {Julix} from '../src/julix.ts';
 import {mount} from '../src/mounted.ts';
@@ -191,7 +192,8 @@ test('an app that does not know the right runs code only while everybody may, an
   t.mock.method(console, 'error', (...all: unknown[]) => said.push(all.join(' ')));
   const malachite = restarts();
   const older: Older[] = [{name: 'malachite', execute: true, restart: malachite.restart}];
-  const at = await shared(t, {runCode: true, a: () => ({older})});
+  // a page asked for while the app starts is waited for only a moment here
+  const at = await shared(t, {runCode: true, starting: 50, a: () => ({older})});
   const mika = await at.hostOf(at.a);
   const jonas = await at.comeIn((await at.invite(mika, {may: 'run'})).code, 'Jonas');
   const reach = async (cookie: string, of = 'malachite') => (await at.ask(`/h/a/${of}/`, {cookie})).status;
@@ -203,15 +205,22 @@ test('an app that does not know the right runs code only while everybody may, an
   await until(() => open.ended && malachite.calls.length === 1);
   assert.equal(malachite.calls[0].execute, false);
   for (const cookie of [ada, jonas, mika]) assert.equal(await reach(cookie), 503);
+  assert.equal((await at.ask('/h/a/malachite/', {cookie: mika})).headers['retry-after'], '10');
   assert.equal(await reach(ada, 'simplicial'), 200); // the other knows the right
   assert.match(said.join('\n'), /Malachite doesn't know who may run code.*Update Malachite\./);
   assert.equal(said.length, 1);
   malachite.calls[0].done();
   assert.equal(await reach(ada), 200);
-  // everybody may again: started once more, with the right
+  // everybody may again: started once more, with the right, ten minutes later
   const adaId = at.a.people.people().find(p => p.name === 'Ada')!.id;
   const change = (may: string) => at.ask('/h/a/auth/people/' + adaId, {method: 'PATCH', cookie: mika, json: {may}});
+  const real = Date.now.bind(Date);
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
   await change('run');
+  assert.deepEqual([malachite.calls.length, await reach(mika)], [1, 200]);
+  ahead = 10 * 60_000;
+  assert.equal(await reach(jonas, 'simplicial'), 200); // any request looks again
   assert.deepEqual(
     malachite.calls.map(call => call.execute),
     [false, true],
@@ -226,6 +235,28 @@ test('an app that does not know the right runs code only while everybody may, an
   await until(() => said.some(line => line.includes('did not start again: no such file')));
   assert.equal(await reach(ada), 503);
   assert.equal(await reach(mika), 503);
+});
+
+test('a page asked for while its app starts waits for it, and is not answered for who has gone meanwhile', async t => {
+  t.mock.method(console, 'error', () => {});
+  const malachite = restarts();
+  const older: Older[] = [{name: 'malachite', execute: true, restart: malachite.restart}];
+  const at = await shared(t, {runCode: true, a: () => ({older})});
+  const mika = await at.hostOf(at.a);
+  const link = (await at.invite(mika, {may: 'edit', many: true})).code;
+  const ada = await at.comeIn(link, 'Ada');
+  const jonas = await at.comeIn(link, 'Jonas');
+  await until(() => malachite.calls.length === 1);
+  const answers: Record<string, number> = {};
+  const page = async (who: string, cookie: string) => (answers[who] = (await at.ask('/h/a/malachite/', {cookie})).status);
+  const asked = [page('mika', mika), page('ada', ada), page('jonas', jonas)];
+  await delay(100);
+  assert.deepEqual(answers, {});
+  const jonasId = at.a.people.people().find(p => p.name === 'Jonas')!.id;
+  await at.ask('/h/a/auth/people/' + jonasId, {method: 'DELETE', cookie: mika, headers: json});
+  malachite.calls[0].done();
+  await Promise.all(asked);
+  assert.deepEqual(answers, {mika: 200, ada: 200, jonas: 401});
 });
 
 test('a share that gives no right to run starts no app again and says nothing', async t => {
@@ -247,7 +278,7 @@ test('an app in this process that is started again is bound again, and answers n
   const starts = restarts();
   const older: Older[] = [{name: 'julix', execute: true, restart: starts.restart}];
   const hub = (): Partial<Hub> => ({julix, older});
-  const at = await shared(t, {runCode: true, a: hub});
+  const at = await shared(t, {runCode: true, starting: 50, a: hub});
   const mika = await at.hostOf(at.a);
   const session = (await at.ask('/h/a/julix/', {cookie: mika})).body['x-paperboat-session-id'];
   assert.equal(bound.length, 1);

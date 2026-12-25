@@ -81,7 +81,9 @@ http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[p
   );
   // Simplicial's server writes down what it is told of running code
   const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
-  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
+  // a test breaks its next start by a file
+  const broken = `if (require('node:fs').existsSync(${JSON.stringify(join(seen, 'break-engine'))})) process.exit(1);\n`;
+  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + broken + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
   put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
   put(
     'julix/server/gateway.ts',

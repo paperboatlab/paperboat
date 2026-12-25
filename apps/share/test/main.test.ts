@@ -4,7 +4,7 @@ import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdirSync} from 'node:fs';
+import {existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import {dirname, join} from 'node:path';
@@ -62,7 +62,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     child.kill('SIGKILL');
     await ended;
   };
-  return {out, err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
+  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
 }
 
 /** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
@@ -449,7 +449,7 @@ const soon = async (done: () => Promise<boolean>) => {
   assert.ok(await done());
 };
 
-test('apps that do not know who may run code are started again without the right, and with it again', async t => {
+test('apps that do not know who may run code are started again without the right, and keep without it for a while', async t => {
   const {codes, before} = links();
   const s = await share(t, ['--run-code'], {}, 'leaves', {articula: 401, before});
   const given = () => [
@@ -476,15 +476,35 @@ test('apps that do not know who may run code are started again without the right
     body: '{"may":"run"}',
   });
   assert.equal(changed.status, 200);
-  await soon(() => up(jonas));
-  assert.deepEqual(given(), [true, true, true, true]);
+  // it comes back ten minutes later (older.test.ts), not at once: nothing is started again now
+  await delay(1500);
+  assert.ok(await up(jonas));
+  assert.deepEqual(given(), [false, false, false, false]);
+  assert.equal(Number(s.said('malachite.pid')), second);
   // the module in this process is asked again who is there, and hears what they may
   const told = await (await fetch(s.origin + '/h/h_test/articula/', {headers: {cookie: jonas}})).json();
   assert.equal((told as {person: {may: string}}).person.may, 'run');
   // what was started again ends with the share
-  const last = Number(s.said('malachite.pid'));
   assert.equal(await s.stop(), 0);
-  await soon(async () => !alive(second) && !alive(last));
+  await soon(async () => !alive(second));
+});
+
+test('an app whose new start ends is started again after a while, and the share goes on', async t => {
+  const {codes, before} = links();
+  const s = await share(t, ['--run-code'], {}, 'leaves', {before});
+  const broken = join(dirname(s.root), 'seen', 'break-engine');
+  const mika = await comeIn(s.origin, codes.host, 'Mika');
+  writeFileSync(broken, '');
+  await comeIn(s.origin, codes.edit, 'Jonas');
+  await soon(async () => /Simplicial did not start again: its server ended\./.test(s.log()));
+  rmSync(broken);
+  // the request waits for the next start
+  const reply = await fetch(s.origin + '/h/h_test/simplicial/', {headers: {cookie: mika}});
+  assert.equal(reply.status, 403);
+  assert.equal(s.said('engine'), 'none');
+  await soon(async () => /Simplicial runs again\./.test(s.log()));
+  assert.equal(s.log().match(/Simplicial did not start again/g)!.length, 1);
+  assert.equal(await s.stop(), 0);
 });
 
 test('without --run-code nothing is started again, whoever comes', async t => {

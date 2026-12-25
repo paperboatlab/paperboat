@@ -163,7 +163,7 @@ export class HubShare {
       child.on('error', () => {
         this.children.delete(child);
         console.error('Could not start', program);
-        how.fault(program);
+        if (!this.replaced.has(child)) how.fault(program);
       });
       child.once('exit', () => {
         this.children.delete(child);
@@ -185,11 +185,11 @@ export class HubShare {
         ),
     };
     const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute)};
-    run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
+    const scratchpad = run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
     // those that don't know each person's right are started again whenever who may run code changes
     const older: Older[] = [];
     for (const name of ['malachite', 'simplicial'] as const) {
-      if (await answered(ports[name])) continue;
+      if (await answered(ports[name], running[name])) continue;
       older.push({
         name,
         execute,
@@ -197,12 +197,21 @@ export class HubShare {
           this.replaced.add(running[name]);
           await ended(running[name]);
           if (this.closing) return;
-          running[name] = starts[name](execute);
-          await answered(ports[name]);
+          const child = (running[name] = starts[name](execute));
+          // its end while it starts fails this start alone, which is tried again
+          this.replaced.add(child);
+          try {
+            await answered(ports[name], child);
+          } catch (error) {
+            await ended(child);
+            throw error;
+          }
+          this.replaced.delete(child);
+          if (child.exitCode !== null || child.signalCode !== null) throw Error('its server ended');
         },
       });
     }
-    await answered(station);
+    await answered(station, scratchpad);
     if (julix && !julix.rights)
       older.push({
         name: 'julix',

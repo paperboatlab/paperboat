@@ -39,7 +39,7 @@ export async function listen(t: TestContext, server: http.Server) {
 /** `a`: shared with a developer code and with links; `b`: with links alone. */
 export async function shared(
   t: TestContext,
-  more: {home?: string; runCode?: boolean; code?: () => string; origin?: string; a?: (hub: Hub) => Partial<Hub>} = {},
+  more: {home?: string; runCode?: boolean; code?: () => string; origin?: string; starting?: number; a?: (hub: Hub) => Partial<Hub>} = {},
 ) {
   const home = more.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'join-')));
   if (!more.home) t.after(() => rmSync(home, {recursive: true, force: true}));
@@ -79,7 +79,8 @@ export async function shared(
   await once(held, 'listening');
   const {port} = held.address() as AddressInfo;
   const origin = more.origin ?? `http://${host}:${port}`;
-  const server = gateway([a, b], origin);
+  // how long a request waits for an app that is being started
+  const server = gateway([a, b], origin, {starting: more.starting});
   server.listen(held);
   await once(server, 'listening');
   t.after(() => {
