@@ -88,7 +88,9 @@ std::optional<std::string> systemctl(std::vector<std::string> args) {
   return r.stdout_text;
 }
 
-enum class Systemd { none, no_unit, ready };
+enum class Systemd { none,
+                     no_unit,
+                     ready };
 
 Systemd systemd_here() {
 #ifdef __APPLE__
@@ -177,7 +179,9 @@ class Here {
 
 std::string listed(const std::vector<std::string>& names) {
   std::string out;
-  for (std::size_t i = 0; i < names.size(); ++i) out += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+  for (std::size_t i = 0; i < names.size(); ++i) out += (i == 0 ? "" : i + 1 == names.size() ? " and "
+                                                                                             : ", ") +
+                                                        names[i];
   return out;
 }
 
@@ -218,7 +222,8 @@ int share(const fs::path& script, const Asked& asked) {
   if (!said) {
     if (here) {
       const int code = here->wait();
-      return g_interrupted ? 130 : code ? code : 1;  // it said why
+      return g_interrupted ? 130 : code ? code
+                                        : 1;  // it said why
     }
     throw said::error("paperboat.msg.share-not-started", {{"why", "journalctl --user -u paperboat-share says why"}});
   }
