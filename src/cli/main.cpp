@@ -39,6 +39,8 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <future>
+#include <mutex>
 #include <cctype>
 #include <atomic>
 #include <deque>
@@ -302,7 +304,7 @@ std::vector<toml::table> entries(const toml::table& t, const char* key) {
 
 // Whether this command wrote something `paperboat list` is made of; each place that writes one calls list_touched(), and
 // report_list() tells the open apps at the command's end.
-bool g_list_touched = false;
+std::atomic<bool> g_list_touched = false;  // several asks of GitHub at once write it
 void list_touched() { g_list_touched = true; }
 
 fs::path app_dir(const std::string& app) { return paths::home() / "apps" / app; }
@@ -1278,6 +1280,8 @@ json read_json(const fs::path& f) {
 // Whole or not at all: another paperboat reading it at that moment (the Launcher polls app list from two places) reads the old
 // one or the new one, never an empty one it would take for no back-off. A cache: what can't be kept is asked for again.
 void put_json(const fs::path& f, const json& j) {
+  static std::mutex one;  // one write at a time: the temporary file is named by the process (several asks of GitHub at once)
+  const std::lock_guard lock(one);
   try {
     write_whole(f, j.dump());
   } catch (const Failure&) {}
@@ -1303,6 +1307,8 @@ json address_back_off() {
   return all.value("api", std::string()) == github_api() ? all : json::object();
 }
 
+std::atomic<int> g_github_asks = 0;  // how many this command has made
+
 // One ask of GitHub: what it answered. `ran`: curl got an answer. `again`: GitHub's limit, asked again then.
 struct GithubAnswer {
   bool ran = false;
@@ -1312,6 +1318,7 @@ struct GithubAnswer {
 };
 
 GithubAnswer github_ask(Curl curl) {
+  ++g_github_asks;
   const std::time_t now = std::time(nullptr);
   curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
   const auto r = network::curl(curl.args, curl.wait, curl.input);
@@ -1351,6 +1358,10 @@ GithubAnswer github_ask(Curl curl) {
   return a;
 }
 
+// github_kept's `max_age` for what is kept alone, however old: GitHub is never asked (paperboat#994)
+constexpr std::chrono::seconds kKeptOnly{-1};
+thread_local bool t_ask_quietly = false;  // one of several asks at once: another says that they wait
+
 // GitHub's releases of `repo` (a GitHub URL or owner/name), kept in <home>/cache/releases: `app list` asks on every
 // Launcher poll, so it takes what is younger than `max_age` (0: always ask). The kept file's time is when GitHub last
 // answered: a 304 to its ETag renews it (with a token, a 304 doesn't count against GitHub's limit; without one it does), a failed ask never touches it (#104) but waits
@@ -1369,7 +1380,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const fs::path all_file = address_marker();
   const std::string api = github_api();
   json all = address_back_off();
-  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
+  static std::atomic<bool> down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
@@ -1378,12 +1389,15 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     return have ? read_json(kept) : json(nullptr);
   };
   const auto backing = [&](const json& b) { return b.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || b.value("limit", false)); };
-  // fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
-  if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) {
+  const auto still_late = [&] {
     if (stale)
       for (const json* b : std::initializer_list<const json*>{&ask, &all})
         if (b->value("retry", std::time_t{0}) > now) *stale = {{"reason", b->value("limit", false) ? "limit" : "offline"}, {"retry", (*b)["retry"]}};
-    return read_json(kept);
+  };
+  // what is kept alone, or fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
+  if (max_age == kKeptOnly || (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age)) {
+    still_late();
+    return have ? read_json(kept) : json(nullptr);
   }
   // backing off: a poll doesn't ask again, nor does --refresh while GitHub's limit is known to be hit (it asks again when the limit ends)
   for (const json* b : std::initializer_list<const json*>{&ask, &all})
@@ -1393,6 +1407,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   // a poll shows what it has without it, as one with a list kept does
   auto curl = github_curl(path, "application/vnd.github+json", have || max_age.count() > 0 ? network::with_copy() : network::without_copy());
   if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
+  if (t_ask_quietly) curl.wait.say = false;
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
   const int status = r.status;
@@ -1400,7 +1415,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
     ask.erase("retry");
     put_json(ask_file, ask);
-    fs::remove(all_file, ec);  // GitHub answered
+    if (!all.empty()) fs::remove(all_file, ec);  // GitHub answered: the back-off found before this ask goes, not one found beside it
     return read_json(kept);
   }
   if (r.again) return failed(true, r.again);
@@ -1415,7 +1430,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   list_touched();       // an app that isn't here may have its first release for this computer
   ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
   put_json(ask_file, ask);
-  fs::remove(all_file, ec);  // GitHub answered
+  if (!all.empty()) fs::remove(all_file, ec);  // as above
   return out;
 }
 
@@ -2292,16 +2307,49 @@ json app_icon(const std::string& app, const toml::table& e, const json& inst) {
   return nullptr;
 }
 
+// The releases of each of `repos` ({releases or null, stale or null}), asked at the same time, not one after the other. The
+// first that has to ask goes alone: at GitHub's limit, or with the address out of reach, it keeps that for all of them and
+// the others don't ask (#625 R2, R3).
+std::map<std::string, std::pair<json, json>> releases_together(const std::vector<std::string>& repos, std::chrono::seconds max_age) {
+  const auto one = [max_age](const std::string& repo, bool quietly) {
+    t_ask_quietly = quietly;
+    std::pair<json, json> got{nullptr, nullptr};
+    try {
+      got.first = releases_of(repo, max_age, &got.second);
+    } catch (const Failure&) {
+    }
+    t_ask_quietly = false;
+    return got;
+  };
+  std::map<std::string, std::pair<json, json>> out;
+  std::size_t i = 0;
+  for (const int before = g_github_asks; i < repos.size() && g_github_asks == before; ++i) out[repos[i]] = one(repos[i], false);
+  std::vector<std::pair<std::string, std::future<std::pair<json, json>>>> rest;
+  for (; i < repos.size(); ++i)
+    if (!out.contains(repos[i])) rest.emplace_back(repos[i], std::async(std::launch::async, one, repos[i], !rest.empty()));
+  for (auto& [repo, got] : rest) out[repo] = got.get();  // a signal ends each curl, and is thrown on here
+  return out;
+}
+
 // `--refresh`: the Launcher on open, and its Check for update, ask GitHub again (a 304 to the kept ETag keeps the list);
 // a poll takes what is under an hour old. GitHub out of reach or at its limit: the kept list, as `stale` says.
+// `--kept`: what this computer has, however old, never the network (paperboat#994): what is shown before anything is
+// asked, and the answer to what is installed.
 int app_list(Args& a) {
-  const auto max_age = a.has("--refresh") ? std::chrono::seconds(0) : std::chrono::seconds(std::chrono::hours(1));
+  const bool kept = a.has("--kept");
+  const auto max_age = kept ? kKeptOnly : a.has("--refresh") ? std::chrono::seconds(0)
+                                                             : std::chrono::seconds(std::chrono::hours(1));
   json out = json::array();
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
-  index_apps(true);  // the indexes refreshed first, as package install does: each app's newest version is its index's
+  index_apps(!kept);  // the indexes refreshed first, as package install does: each app's newest version is its index's
   if (no_index_read()) say_no_index("only the apps installed and this Paperboat's own list are shown");
-  for (const auto& e : app_entries()) {
+  const std::vector<toml::table> entries_here = app_entries();
+  std::vector<std::string> repos;
+  for (const auto& e : entries_here)
+    if (const std::string repo = e["repo"].value_or(std::string()); !repo.empty()) repos.push_back(repo);
+  const auto releases = releases_together(repos, max_age);
+  for (const auto& e : entries_here) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
     const auto from_index = index_app(name);
@@ -2314,15 +2362,16 @@ int app_list(Args& a) {
     json available = nullptr, stale = nullptr, newest = nullptr, no_build = json::array();  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     const std::string ch = channel();
     std::vector<json> list;  // its releases, as GitHub last gave them
-    try {
-      if (!repo.empty()) {
-        list = releases_list(repo, max_age, &stale);
+    if (!repo.empty()) {
+      const auto& [all, late] = releases.at(repo);
+      stale = late;
+      if (all.is_array()) {  // else never answered, with nothing kept: null
+        list = listed(all);
         newest = newest_by_channel(with_build(name, list));  // a newer release with no build for this machine isn't the newest here (#624)
         for (const auto& r : list)
           if (!has_archive(name, r, host_platform())) no_build.push_back(r["version"]);
         available = newest[ch].is_null() ? json(false) : newest[ch];
       }
-    } catch (const Failure&) {
     }
     if (from_index && ch == "release") {
       available = from_index->version;
@@ -8970,7 +9019,7 @@ int index_update(Args& a) {
 int package_index_search(Args& a) {
   const std::string want = lower(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
-  const auto indexes = load_indexes();
+  const auto indexes = load_indexes(!a.has("--kept"));  // --kept: the copies here, never the network (#994)
   for (const auto& li : indexes) {
     std::set<std::string> names;
     for (const auto& e : li.index.entries) names.insert(e.name());

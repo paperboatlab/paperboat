@@ -4,7 +4,7 @@
 // of this computer after another loads in the same window.
 
 import {type BrowserWindow, dialog, ipcMain} from 'electron';
-import type {RemoteHubConnection} from '@paperboat/client';
+import {keptApps, type RemoteHubConnection} from '@paperboat/client';
 
 /** Where the window goes: a folder of this computer, a saved remote hub, or the app with no hub. */
 export type To = {kind: 'local'; path: string} | {kind: 'remote'; url: string} | {kind: 'none'};
@@ -49,7 +49,9 @@ const origin = (url: string) => new URL(url).origin;
 type ListedApp = {name: string; label?: string; installed?: unknown};
 type ListedHub = {name: string; path: string; missing?: unknown; notHub?: unknown; problem?: unknown};
 
-const appOnThisComputer = async (x: Windows, name: string) => ((await x.cli(['app', 'list'])) as ListedApp[]).find(a => a.name === name);
+// what is installed: never a question for the network (paperboat#994)
+const appOnThisComputer = async (x: Windows, name: string) =>
+  ((await keptApps(argv => x.cli(argv))) as ListedApp[]).find(a => a.name === name);
 
 export function switching(x: Windows) {
   /** The window a new one is about to replace, and the new one: given up when the old one is kept. */

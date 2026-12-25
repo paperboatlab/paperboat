@@ -205,17 +205,19 @@ struct Scratch {
 // `target` written whole or not at all: beside it under a hidden name, then renamed over it. Answers its size and hash.
 std::pair<std::uint64_t, std::string> write_whole(const fs::path& target, const std::string& path, const Body& body) {
   static std::atomic<std::uint64_t> made{0};
-  fs::create_directories(target.parent_path());
-  const fs::path part =
-      target.parent_path() / ("." + std::to_string(::getpid()) + "-" + std::to_string(++made) + ".export");
+  const pbr::Beneath whole = pbr::Beneath::to_write(target);
+  whole.make_parents();
+  const pbr::Beneath part = whole.beside("." + std::to_string(::getpid()) + "-" + std::to_string(++made) + ".export");
+  std::ofstream out = part.write();
   struct Gone {
-    fs::path at;
+    const pbr::Beneath& part;
     ~Gone() {
-      std::error_code ec;
-      fs::remove(at, ec);
+      try {
+        part.remove();
+      } catch (const std::exception&) {
+      }
     }
   } gone{part};
-  std::ofstream out(part, std::ios::binary | std::ios::trunc);
   pbr::Sha256 h;
   std::uint64_t bytes = 0;
   body([&](std::string_view s) {
@@ -226,7 +228,7 @@ std::pair<std::uint64_t, std::string> write_whole(const fs::path& target, const 
   });
   out.close();
   if (!out.good()) throw ApiError(500, "io", "could not write " + path);
-  fs::rename(part, target);
+  part.rename(whole);
   return {bytes, h.hex()};
 }
 

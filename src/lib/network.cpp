@@ -1,5 +1,6 @@
 #include "paperboat/network.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
@@ -11,7 +12,7 @@ namespace {
 
 using std::chrono::seconds;
 
-bool g_silent = false;  // a host said nothing to this command
+std::atomic<bool> g_silent = false;  // a host said nothing to this command
 
 // The host of a URL, or of git's own form (git@host:path); a path or a name as it is.
 std::string host_of(const std::string& url) {

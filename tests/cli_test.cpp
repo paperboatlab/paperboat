@@ -8806,8 +8806,9 @@ TEST_CASE("hub move: the list, the trust and the packages' record follow all tog
   const auto found = cli({"hub", "move", h.id, to.string()});
   INFO(found.stderr_text);
   REQUIRE(found.ok());
-  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
-  CHECK(trusted_hubs()[0]["path"] == fs::canonical(to).string());
+  const json listed = json::parse(cli({"hub", "list", "--json"}).stdout_text)[0];
+  CHECK(listed["path"] == fs::weakly_canonical(to).string());
+  CHECK(listed["trusted"] == false);  // trusted in the folder it was in: this one is only named
   CHECK(toml::parse_file(record.string())["package"][0]["hub_path"].value_or(std::string()) == fs::weakly_canonical(to).string());
   fs::remove(record);
 }
@@ -8920,7 +8921,11 @@ TEST_CASE("a hub move that was killed: the next command says where the hub is, a
   const std::string point = "paperboat hub move " + h.id + " " + to.string();
   CHECK_THAT(cli({"hub", "list"}).stderr_text, ContainsSubstring(point));
   CHECK_THAT(cli({"hub", "show", h.id}).stderr_text, ContainsSubstring(point));
-  REQUIRE(cli({"hub", "move", h.id, to.string()}).ok());
+  const auto pointed = cli({"hub", "move", h.id, to.string()});
+  REQUIRE(pointed.ok());
+  CHECK_THAT(pointed.stdout_text, !ContainsSubstring("isn't trusted"));
+  CHECK(trusted_hubs().size() == 1);  // the folder that was moved: its trust is with it
+  CHECK(trusted_hubs()[0]["path"] == to.string());
   whole(to);
 
   // the list says the new folder, and the original isn't gone: it is named, and stays
@@ -9056,7 +9061,118 @@ TEST_CASE("hub move: the command that points to a hub which couldn't go back wor
   const std::string said = moved.stderr_text;
   REQUIRE(std::regex_search(said, m, std::regex("· paperboat (hub move .*) points to it")));
   REQUIRE(cli_sh(R"(eval "\"\$1\" $2")", {m[1].str()}).ok());
-  CHECK(json::parse(cli({"hub", "list", "--json"}).stdout_text)[0]["path"] == fs::weakly_canonical(to).string());
+  const json listed = json::parse(cli({"hub", "list", "--json"}).stdout_text)[0];
+  CHECK(listed["path"] == fs::weakly_canonical(to).string());
+  CHECK(listed["trusted"] == true);  // it is the folder that was moved
+}
+
+TEST_CASE("a hub is trusted only in the folder where a person trusted it, and one that paperboat moves keeps its trust", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("trustplace");
+  const fs::path base = fs::canonical(h.base), lab = base / "lab", other = base / "other";
+  const auto listed = [] {
+    const json list = json::parse(cli({"hub", "list", "--json"}).stdout_text);
+    REQUIRE(list.size() == 1);
+    return list[0];
+  };
+  const auto is = [&](const fs::path& at, bool trusted) {
+    const json now = listed();
+    CHECK(now["path"] == at.string());
+    CHECK(now["trusted"] == trusted);
+    const json shown = json::parse(cli({"hub", "show", at.string(), "--json"}).stdout_text);
+    CHECK(shown["trusted"] == trusted);
+  };
+  is(lab, true);  // made here
+
+  // moved by paperboat, on one disk or to another: still trusted, there and nowhere else
+  for (const bool other_disk : {false, true}) {
+    INFO("another disk: " << other_disk);
+    std::vector<std::pair<std::string, std::string>> env;
+    if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+    REQUIRE(cli({"hub", "move", h.id, other.string()}, {}, env).ok());
+    is(other, true);
+    CHECK(trusted_hubs().size() == 1);
+    REQUIRE(cli({"hub", "move", h.id, lab.string()}, {}, env).ok());
+    is(lab, true);
+    CHECK(trusted_hubs().size() == 1);
+  }
+
+  // the folder is gone and another is named as the hub's: not trusted, and the command says so
+  json trust = json::parse(slurp(kHome / "trusted-hubs.json"));
+  trust["asked"] = json::array({{{"id", h.id}, {"path", lab.string()}, {"name", "mytools"}, {"version", "0.1.0"}}});
+  put(kHome / "trusted-hubs.json", trust.dump());
+  fs::copy(lab, other, fs::copy_options::recursive);
+  fs::remove_all(lab);
+  auto named = cli({"hub", "move", h.id, other.string()});
+  INFO(named.stderr_text);
+  REQUIRE(named.ok());
+  CHECK_THAT(named.stdout_text, ContainsSubstring("It isn't trusted in its new folder yet: its own packages ask before they install"));
+  is(other, false);
+  CHECK(trusted_hubs().empty());  // nor in the folder it left
+  const json asked = json::parse(slurp(kHome / "trusted-hubs.json"))["asked"];
+  REQUIRE(asked.size() == 1);  // what it was asked is not asked again
+  CHECK(asked[0]["path"] == other.string());
+
+  // the same, as an app asks it; one that wasn't trusted says nothing of it
+  fs::rename(other, lab);
+  named = cli({"hub", "move", h.id, lab.string(), "--json"});
+  REQUIRE(named.ok());
+  CHECK(json::parse(named.stdout_text)["trusted"] == false);
+  CHECK_FALSE(json::parse(named.stdout_text).contains("missing"));
+  fs::rename(lab, other);
+  CHECK_THAT(cli({"hub", "move", h.id, other.string()}).stdout_text, !ContainsSubstring("trusted"));
+
+  // a hub moved to a place the list has from before brings what it had, not what the place had
+  for (const bool other_disk : {false, true}) {
+    INFO("another disk: " << other_disk);
+    std::vector<std::pair<std::string, std::string>> env;
+    if (other_disk) env.emplace_back("PAPERBOAT_TEST_EXDEV", "1");
+    json before = json::parse(slurp(kHome / "trusted-hubs.json"));
+    before["hubs"] = json::array({{{"id", h.id}, {"path", lab.string()}, {"at", 1}}, {{"id", "h_bench"}, {"path", lab.string()}, {"at", 1}}, {{"id", "h_bench"}, {"path", "/bench"}, {"at", 1}}});
+    put(kHome / "trusted-hubs.json", before.dump());
+    is(other, false);
+    REQUIRE(cli({"hub", "move", h.id, lab.string()}, {}, env).ok());
+    is(lab, false);
+    REQUIRE(trusted_hubs().size() == 1);  // the other hubs keep theirs
+    CHECK(trusted_hubs()[0]["path"] == "/bench");
+    REQUIRE(cli({"hub", "move", h.id, other.string()}, {}, env).ok());
+    is(other, false);
+  }
+
+  // nor does a move that is undone, or one that can't begin
+  if (::geteuid() != 0) {
+    const auto place_known = [&] {
+      put(kHome / "trusted-hubs.json", json{{"version", 1}, {"hubs", json::array({{{"id", h.id}, {"path", lab.string()}, {"at", 1}}})}, {"asked", json::array()}}.dump());
+    };
+    place_known();
+    const fs::path record = kHome / "packages" / "installed.toml";
+    put(record, "[[package]]\nname = \"p\"\nversion = \"1.0.0\"\nhub = \"" + h.id + "\"\nhub_name = \"Furuta Lab\"\nhub_path = \"" + other.string() + "\"\n");
+    fs::permissions(record, fs::perms::owner_read);
+    CHECK(cli({"hub", "move", h.id, lab.string()}).exit_code == 1);
+    fs::permissions(record, fs::perms::owner_read | fs::perms::owner_write);
+    fs::remove(record);
+    CHECK_FALSE(fs::exists(lab));
+    is(other, false);
+
+    place_known();
+    fs::permissions(kHome / "trusted-hubs.json", fs::perms::owner_read);
+    const auto stays = cli({"hub", "move", h.id, lab.string()});
+    fs::permissions(kHome / "trusted-hubs.json", fs::perms::owner_read | fs::perms::owner_write);
+    CHECK(stays.exit_code == 1);
+    CHECK_THAT(stays.stderr_text, ContainsSubstring("Furuta Lab couldn't be moved") && ContainsSubstring("it stays where it was"));
+    CHECK_FALSE(fs::exists(lab));
+    is(other, false);
+  }
+
+  // a copy is another folder, on the list or not
+  put(kHome / "trusted-hubs.json", json{{"version", 1}, {"hubs", json::array({{{"id", h.id}, {"path", other.string()}, {"at", 1}}})}, {"asked", json::array()}}.dump());
+  fs::copy(other, lab, fs::copy_options::recursive);
+  CHECK(json::parse(cli({"hub", "show", lab.string(), "--json"}).stdout_text)["trusted"] == false);
+  REQUIRE(cli({"hub", "add", lab.string()}).ok());
+  is(lab, false);
+  CHECK(json::parse(cli({"hub", "show", other.string(), "--json"}).stdout_text)["trusted"] == true);
+  REQUIRE(cli({"hub", "rename", lab.string(), "Bench"}).ok());
+  is(lab, false);
 }
 
 TEST_CASE("hub move across disks: what is saved in the original after the copy was checked is not removed with it", "[cli][hub-cli][hub-safe]") {
@@ -13001,7 +13117,8 @@ struct Beside {
     fs::remove(pid_file), fs::remove(err);
     args.insert(args.begin(), {"/bin/sh", "-c", "echo $$ > \"$0.t\" && mv \"$0.t\" \"$0\"; e=$1; shift; exec \"$@\" 2> \"$e\"", pid_file.string(), err.string(),
                                std::string(PAPERBOAT_BIN_DIR) + "/paperboat"});
-    env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data_dir(data)}});
+    // first, so the test's own wins: sh keeps the last of two
+    env.insert(env.begin(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""}, {"PAPERBOAT_GITHUB_API", "file:///nowhere"}, {"PAPERBOAT_TOOL_DIRS", ""}, {"PAPERBOAT_DATA_DIR", data_dir(data)}});
     result = std::async(std::launch::async, [args, env] { return ProcessRunner::run_sync(args, {}, env, std::chrono::seconds(45)); });
   }
   void signal(int sig) {
@@ -13164,6 +13281,136 @@ TEST_CASE("Ctrl C while an index is fetched: no git and no folder is left, and t
   CHECK_FALSE(fetching_left());
   const auto r = cli({"package", "search", "control", "--json"}, data);  // it answered: asked again at once
   CHECK(json::parse(r.stdout_text)[0]["version"] == "0.4.0");
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app list --kept: what is here, however old, and never the network (#994)", "[cli][index][network]") {
+  SilentServer server;  // takes every connection and says nothing: GitHub's and the index's
+  const fs::path data = far_index(server.url + "/far.git"), releases = kHome / "cache" / "releases";
+  put(releases / "example_later.json", R"([{"tag_name":"v1.2.0","assets":[]}])");
+  fs::last_write_time(releases / "example_later.json", fs::file_time_type::clock::now() - std::chrono::hours(48));
+  put(kHome / "apps" / "later.toml", "version = \"1.0.0\"\nfrom = \"\"\n");
+  const std::vector<std::pair<std::string, std::string>> env = {{"PAPERBOAT_GITHUB_API", server.url}, {"PAPERBOAT_EXAMPLES_DIR", ""}};
+  const auto kept = [&] {
+    const auto began = std::chrono::steady_clock::now();
+    const auto r = cli({"app", "list", "--kept", "--json"}, data, env);
+    INFO(r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));  // a list that asks waits 4 s at least
+    return json::parse(r.stdout_text)[0];
+  };
+  json app = kept();
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["available"] == "1.2.0");
+  CHECK(app["stale"].is_null());
+  CHECK(server.asked == 0);
+  // nor do the indexes' packages: Packages' Available takes the copy first
+  const auto search = cli({"package", "search", "--kept", "--json"}, data, env);
+  INFO(search.stdout_text << search.stderr_text);
+  REQUIRE(search.ok());
+  CHECK(json::parse(search.stdout_text)[0]["name"] == "control");
+  CHECK(server.asked == 0);
+  // the other lists a page shows ask nothing either
+  CHECK(cli({"package", "status", "--json"}, data, env).ok());
+  CHECK(cli({"runtime", "list", "--json"}, data, env).ok());
+  CHECK(server.asked == 0);
+
+  // a back-off that stands is still said, so a kept list is not taken for an answer (#623)
+  put(releases / ".github.ask", json{{"retry", std::time(nullptr) + 600}, {"limit", true}, {"api", server.url}}.dump());
+  CHECK(kept()["stale"]["reason"] == "limit");
+
+  // nothing kept at all: the installed app all the same, with nothing to offer
+  fs::remove_all(kHome / "cache");
+  app = kept();
+  CHECK(app["installed"]["version"] == "1.0.0");
+  CHECK(app["available"].is_null());
+  CHECK(server.asked == 0);
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("app list asks for the apps' releases together, the first alone (#994)", "[cli][network]") {
+  fs::remove_all(kHome);
+  const fs::path data = kHome / "data", stub = kHome / "together.py", port = kHome / "port", asks = kHome / "asks", mode = kHome / "mode", most = kHome / "most";
+  std::string apps;
+  for (const char* name : {"one", "two", "three", "four"}) apps += "[[apps]]\nname = \"" + std::string(name) + "\"\nrepo = \"x/" + name + "\"\n";
+  put(data / "apps.toml", apps);
+  // every answer takes a second; `most`: how many waited at once. Mode `limit`: x/three is at GitHub's limit, at once.
+  // Mode `hang`: the first answers, the others never do
+  put(stub,
+      "import http.server, socketserver, sys, threading, time\n"
+      "lock, now, top, n = threading.Lock(), 0, 0, 0\n"
+      "class H(http.server.BaseHTTPRequestHandler):\n"
+      "  def do_GET(self):\n"
+      "    global now, top, n\n"
+      "    mode = open(sys.argv[3]).read()\n"
+      "    with lock:\n"
+      "      now, n = now + 1, n + 1\n"
+      "      top = max(top, now)\n"
+      "      mine = n\n"
+      "      open(sys.argv[2], 'a').write(self.path + '\\n')\n"
+      "      open(sys.argv[4], 'w').write(str(top))\n"
+      "    if mode == 'limit' and '/x/three/' in self.path:\n"
+      "      self.send_response(403); self.send_header('X-RateLimit-Remaining', '41'); self.send_header('Retry-After', '600'); self.end_headers()\n"
+      "    else:\n"
+      "      time.sleep(60 if mode == 'hang' and mine > 1 else 1)\n"
+      "      body = b'[{\"tag_name\": \"v1.2.0\"}]'\n"
+      "      self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+      "    with lock: now -= 1\n"
+      "  def log_message(self, *a): pass\n"
+      "class Server(socketserver.ThreadingMixIn, socketserver.TCPServer): daemon_threads = True\n"
+      "s = Server(('127.0.0.1', 0), H)\n"
+      "open(sys.argv[1] + '.t', 'w').write(str(s.server_address[1]))\n"
+      "import os; os.replace(sys.argv[1] + '.t', sys.argv[1])\n"
+      "s.serve_forever()\n");
+  put(mode, "");
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), port.string(), asks.string(), mode.string(), most.string()})};
+  wait_for(port);
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "http://127.0.0.1:" + slurp(port)}};
+  const auto asked = [&] {
+    const std::string all = fs::exists(asks) ? slurp(asks) : std::string();
+    return std::ranges::count(all, '\n');
+  };
+  const auto list = [&] {
+    const auto r = cli({"app", "list", "--refresh", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+
+  json l = list();
+  CHECK(asked() == 4);
+  CHECK(slurp(most) == "3");  // the first alone, then the other three at once
+  for (const json& app : l) CHECK(app["available"] == "1.2.0");
+
+  // the limit, met by one of those asked together, is kept although another answers after it
+  put(mode, "limit");
+  l = list();
+  CHECK(l[2]["stale"]["reason"] == "limit");
+  CHECK(l[2]["available"] == "1.2.0");  // the list kept
+  const auto after = asked();
+  CHECK(fs::exists(kHome / "cache" / "releases" / ".github.ask"));
+  list();
+  CHECK(asked() == after);
+
+  // Ctrl C while several wait: the command ends, and no curl of it is left
+  fs::remove_all(kHome / "cache");
+  fs::remove(asks);
+  put(mode, "hang");
+  ProcessRunner::kill_pid(server.pid);  // a new one: its count of asks starts again
+  fs::remove(port);
+  const Server hanging{ProcessRunner::run_detached({"python3", stub.string(), port.string(), asks.string(), mode.string(), most.string()})};
+  wait_for(port);
+  const std::string url = "http://127.0.0.1:" + slurp(port);
+  Beside command({"app", "list", "--refresh"}, data, {{"PAPERBOAT_GITHUB_API", url}});
+  REQUIRE(within(std::chrono::seconds(20), [&] { return asked() == 4; }));
+  const auto began = std::chrono::steady_clock::now();
+  command.signal(SIGINT);
+  CHECK(command.result.get().exit_code == 128 + SIGINT);
+  CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(3));
+  CHECK(within(std::chrono::seconds(2), [&] { return !ProcessRunner::run_sync({"pgrep", "-f", url + "/repos/"}).ok(); }));
   fs::remove_all(kHome);
 }
 

@@ -582,10 +582,11 @@ void ResultsWriter::source(const std::string& path, std::string_view data, const
 }
 
 void ResultsWriter::source_file(const std::string& path, const std::filesystem::path& file, const std::string& role) {
-  if (std::filesystem::file_size(file) <= copy_limit_) return source(path, open_file(file)->read_all(), {}, role);
+  const Beneath at = Beneath::to_read(file);
+  if (at.bytes() <= copy_limit_) return source(path, open_file(at)->read_all(), {}, role);
   Sha256 h;
   std::int64_t n = 0;
-  auto in = open_file(file);
+  auto in = open_file(at);
   char buf[1 << 16];
   while (const std::size_t got = in->read(buf, sizeof buf)) h.add(buf, got), n += static_cast<std::int64_t>(got);
   Value& entry = source_entry(path, role);
@@ -631,22 +632,15 @@ void ResultsWriter::events(const std::vector<Event>& rows) {
   if (!begun) {
     f << format_row(header);
   } else if (column_added) {
-    // The column comes to the rows written before it: they are read back one at a time and written beside the folder,
-    // and the new file takes the old one's place.
-    f.close();
-    const auto at = w_->folder() / "events.csv";
-    const auto made = w_->folder().parent_path() / (w_->folder().filename().string() + ".events");
-    std::ofstream out(made, std::ios::binary | std::ios::trunc);
-    out << format_row(header);
-    Rows was("events.csv", open_file(at));
-    for (Row row; was.next(row);) {
-      row.emplace_back();
-      out << format_row(row);
-    }
-    out.close();
-    if (!out) throw Error("cannot write events.csv");
-    std::filesystem::rename(made, at);
-    f.open(at, std::ios::binary | std::ios::app);
+    // The column comes to the rows written before it, read back one at a time.
+    w_->again("events.csv", [&](std::unique_ptr<Stream> was, std::ostream& out) {
+      out << format_row(header);
+      Rows rows_before("events.csv", std::move(was));
+      for (Row row; rows_before.next(row);) {
+        row.emplace_back();
+        out << format_row(row);
+      }
+    });
   }
   for (const auto& e : rows) put(e);
   f.flush();

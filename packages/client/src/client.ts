@@ -64,8 +64,9 @@ export interface Client {
   /** Re-read the lists; `runtimes` too (it starts paperboatd if it is not running); `instances`: only the running instances;
    * `packages`: what is installed (read again on its own once asked, after each packages event and job); `check`: the apps'
    * releases are asked of GitHub again (`app list --refresh`: the Launcher on open, and Check for update), else the
-   * CLI's list under an hour old is taken, as a poll does. */
-  refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean; check?: boolean}): Promise<void>;
+   * CLI's list under an hour old is taken, as a poll does. A client of this computer takes what is kept, however old,
+   * and doesn't wait for that list; `kept`: that alone, for a `check` to follow. */
+  refresh(opts?: {runtimes?: boolean; instances?: boolean; packages?: boolean; check?: boolean; kept?: boolean}): Promise<void>;
   /** Run a command line; resolves with the finished job (failed jobs resolve too), after the lists are read again.
    * `text`: the result is the CLI's own words (a terminal shows them as they are). `onDone`: called with the finished
    * job at once, before those lists (`app list` may wait on GitHub for a minute): what must follow the job, such as a
@@ -78,8 +79,14 @@ export interface Client {
   watch(): () => void;
 }
 
-export function createClient(t: Transport): Client {
-  let state = emptyState();
+/** `app list` as this computer has it, never the network (paperboat#994). A CLI older than this doesn't know `--kept`
+ *  and is asked as before. */
+export const keptApps = (call: (argv: string[]) => Promise<unknown>) => call(['app', 'list', '--kept']).catch(() => call(['app', 'list']));
+
+/** `computer`: the client of this computer, not of a remote hub: its apps show from what is kept, and the network is asked
+ *  after. `from`: the lists it starts with. */
+export function createClient(t: Transport, {computer = false, from = {}}: {computer?: boolean; from?: Partial<State>} = {}): Client {
+  let state = {...emptyState(), ...from};
   const listeners = new Set<() => void>();
   let nextJob = 1;
   const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -93,9 +100,14 @@ export function createClient(t: Transport): Client {
     return over <= 0 ? jobs : jobs.filter(j => j.state === 'running' || over-- <= 0);
   };
 
-  const load = async <K extends keyof State['errors']>(key: K, argv: string[], pick: (j: unknown) => State[K]) => {
+  const load = async <K extends keyof State['errors']>(
+    key: K,
+    argv: string[],
+    pick: (j: unknown) => State[K],
+    ask = () => t.call(argv),
+  ) => {
     try {
-      const value = pick(await t.call(argv));
+      const value = pick(await ask());
       set(s => ({[key]: value, errors: {...s.errors, [key]: undefined}}) as Partial<State>);
     } catch (e) {
       set(s => ({errors: {...s.errors, [key]: (e as Error).message}}));
@@ -112,9 +124,17 @@ export function createClient(t: Transport): Client {
       return () => listeners.delete(l);
     },
     async refresh(opts = {}) {
+      const argv = ['app', 'list', ...(opts.check ? ['--refresh'] : [])];
+      const pick = (j: unknown) => j as App[];
+      const apps = async () => {
+        if (opts.check || !computer) return load('apps', argv, pick);
+        await load('apps', argv, pick, () => keptApps(a => t.call(a)));
+        // the network after what is here, not waited for: a connection may hang for as long as it likes
+        if (!opts.kept) void load('apps', argv, pick);
+      };
       await Promise.all([
         load('commands', ['help'], j => j as Command[]),
-        load('apps', ['app', 'list', ...(opts.check ? ['--refresh'] : [])], j => j as App[]),
+        apps(),
         load('sessions', ['session', 'list'], j => j as Session[]),
         ...(opts.runtimes ? [load('runtimes', ['runtime', 'list'], j => j as RuntimeList)] : []),
         ...(opts.runtimes || opts.instances ? [refreshInstances()] : []),

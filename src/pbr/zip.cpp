@@ -54,9 +54,8 @@ const unsigned char* bytes(const std::string& s) { return reinterpret_cast<const
 
 class FileStream : public Stream {
  public:
-  FileStream(const fs::path& file, std::uint64_t offset, std::optional<std::uint64_t> length)
-      : f_(file, std::ios::binary), left_(length.value_or(UINT64_MAX)) {
-    if (!f_) throw Error("cannot read " + file.string());
+  FileStream(const Beneath& file, std::uint64_t offset, std::optional<std::uint64_t> length)
+      : f_(file.read()), left_(length.value_or(UINT64_MAX)) {
     f_.seekg(static_cast<std::streamoff>(offset));
   }
   std::size_t read(char* out, std::size_t n) override {
@@ -138,19 +137,22 @@ class EntryStream : public Stream {
 
 }  // namespace
 
-std::unique_ptr<Stream> open_file(const fs::path& file, std::uint64_t offset, std::optional<std::uint64_t> length) {
+std::unique_ptr<Stream> open_file(const Beneath& file, std::uint64_t offset, std::optional<std::uint64_t> length) {
   return std::make_unique<FileStream>(file, offset, length);
 }
 
-std::vector<ZipEntry> read_zip_directory(const fs::path& zip) {
-  std::ifstream f(zip, std::ios::binary);
-  if (!f) throw Error("cannot read " + zip.string());
+std::unique_ptr<Stream> open_file(const fs::path& file, std::uint64_t offset, std::optional<std::uint64_t> length) {
+  return open_file(Beneath::to_read(file), offset, length);
+}
+
+std::vector<ZipEntry> read_zip_directory(const Beneath& zip) {
+  std::ifstream f = zip.read();
   f.seekg(0, std::ios::end);
   const auto size = static_cast<std::uint64_t>(f.tellg());
   const std::uint64_t tail_at = size > 65557 ? size - 65557 : 0;
   const std::string tail = read_at(f, tail_at, static_cast<std::size_t>(size - tail_at));
   const auto not_zip = [&](const std::string& why) {
-    return Refused("not-container", zip.string() + ": not a zip: " + why);
+    return Refused("not-container", zip.at().string() + ": not a zip: " + why);
   };
   std::optional<std::size_t> end;
   for (std::size_t i = tail.size() >= 22 ? tail.size() - 22 + 1 : 0; i-- > 0;)
@@ -216,8 +218,8 @@ std::vector<ZipEntry> read_zip_directory(const fs::path& zip) {
   return out;
 }
 
-std::unique_ptr<Stream> open_zip_entry(const fs::path& zip, const ZipEntry& e) {
-  std::ifstream f(zip, std::ios::binary);
+std::unique_ptr<Stream> open_zip_entry(const Beneath& zip, const ZipEntry& e) {
+  std::ifstream f = zip.read();
   const std::string local = read_at(f, e.offset, 30);
   if (local.size() < 30 || u32(bytes(local)) != kLocal) throw Error(e.name + ": no local header where the zip says");
   const std::uint64_t data = e.offset + 30 + u16(bytes(local) + 26) + u16(bytes(local) + 28);
@@ -225,7 +227,7 @@ std::unique_ptr<Stream> open_zip_entry(const fs::path& zip, const ZipEntry& e) {
 }
 
 std::vector<ZipInfo> list_zip(const fs::path& zip) {
-  auto entries = read_zip_directory(zip);
+  auto entries = read_zip_directory(Beneath::to_read(zip));
   std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
   std::vector<ZipInfo> out;
   for (const auto& e : entries) out.push_back({e.name, e.method, e.flags, e.dos_time, e.dos_date});
@@ -235,25 +237,23 @@ std::vector<ZipInfo> list_zip(const fs::path& zip) {
 // ---- writing ----
 
 void zip_folder(const fs::path& folder, const fs::path& target, const std::map<std::string, std::string>& types) {
-  std::vector<std::string> names;
-  for (const auto& entry : fs::recursive_directory_iterator(folder))
-    if (entry.is_regular_file()) {
-      const auto rel = fs::relative(entry.path(), folder).generic_u8string();
-      names.emplace_back(rel.begin(), rel.end());
-    }
+  zip_folder(Beneath::to_read(folder), Beneath::to_write(target), types);
+}
+
+void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types) {
+  std::vector<std::string> names = folder.files();
   std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
     if ((a == kManifest) != (b == kManifest)) return a == kManifest;
     return a < b;
   });
-  std::fstream out(target, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
-  if (!out) throw Error("cannot write " + target.string());
+  std::fstream out = target.remake();
   constexpr std::uint16_t kDate = (1 << 5) | 1;  // 1980-01-01, 00:00
   std::string central;
   std::uint64_t count = 0;
   std::vector<char> in_buf(std::size_t{1} << 16), out_buf(std::size_t{1} << 16);
   for (const auto& name : names) {
-    const fs::path src = folder / fs::path(std::u8string(name.begin(), name.end()));
-    const std::uint64_t size = fs::file_size(src);
+    const Beneath src = folder.in(name);
+    const std::uint64_t size = src.bytes();
     const auto t = types.find(name);
     const bool stored = name == kManifest || (t != types.end() && !is_text(t->second));
     const std::uint16_t method = stored ? 0 : 8;
@@ -281,8 +281,7 @@ void zip_folder(const fs::path& folder, const fs::path& target, const std::map<s
     }
     out.write(local.data(), static_cast<std::streamsize>(local.size()));
 
-    std::ifstream in(src, std::ios::binary);
-    if (!in) throw Error("cannot read " + src.string());
+    std::ifstream in = src.read();
     mz_ulong crc = MZ_CRC32_INIT;
     std::uint64_t compressed = 0;
     if (stored) {
@@ -401,7 +400,7 @@ void zip_folder(const fs::path& folder, const fs::path& target, const std::map<s
   put16(end, 0);
   out.write(end.data(), static_cast<std::streamsize>(end.size()));
   out.close();
-  if (!out) throw Error("cannot write " + target.string());
+  if (!out) throw Error("cannot write " + target.at().string());
 }
 
 }  // namespace paperboat::pbr
