@@ -9,6 +9,7 @@ How a program of yours can talk to Paperboat: from a script, from an app, from P
 | Bring a new language | A runtime |
 | Write an app with a window | An app server |
 | Read and write results | `paperboat.results` in Python and C++ |
+| Work with files and the trash in C++ | [The C++ libraries](#c-libraries) |
 
 ## The command line
 
@@ -111,10 +112,40 @@ $ python3 ask.py
 - The session belongs to the connection `control`. When the script ends, Paperboat stops it.
 - While code runs, more frames arrive: what it prints (`stream`), its figures (`display`) and messages (`log`). The script skips them.
 - If the code fails, `ok` is `false`, and `error` has the message and where it happened.
+- The code finds the folder at `/work/project` and starts in `/`. It can read the folder but not write to it, unless `args` has `"policy": {"writable_project": True}` as well.
 
 ## An app server
 
 An app is a program that `paperboat` starts with a folder and a port, and that serves its page there. [[develop/writing-an-app|Write an app]] says what it must do, and [the contract](https://github.com/paperboatlab/paperboat/blob/main/docs/apps.md) everything it may ask for.
+
+## C++ libraries
+
+The package `paperboat-devel` has the C++ libraries that Paperboat and its apps are built with. `find_package(paperboat)` gives four targets for CMake:
+
+| Target | What it is for |
+| --- | --- |
+| `paperboat::pbr` | Results files. `client.hpp` asks the service that writes them, and `relay.hpp` lets the page of an app do so |
+| `paperboat::files` | Files in a folder that other programs write to as well, such as a hub |
+| `paperboat::trash` | The trash that all apps share: put a file in, list what is there, bring it back |
+| `paperboat::runtime` | Asking `paperboatd` for a runtime, and running code in it: the first two protocols of this page |
+
+The first three have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. Those of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`.
+
+This program adds a line to a note in a hub:
+
+```cpp
+#include <paperboat/files/files.hpp>
+
+int main() {
+  using paperboat::files::Beneath;
+  const auto note = Beneath::under("Furuta Lab", "notes/levels.md");
+  note.put(note.whole() + "Pump 2 is repaired.\n");
+}
+```
+
+`put` writes the file whole, in one step, so nobody ever reads half of it. `Beneath` never follows a link out of the folder. If `levels.md` is one, it stops with *notes/levels.md is a symbolic link*. For a file that two programs may change at the same moment, `Hold` keeps the other one waiting between reading and writing.
+
+[[develop/results#read-and-write-in-c|Results in Python and C++]] has a whole program with its `CMakeLists.txt`.
 
 ## Results files
 
