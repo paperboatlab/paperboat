@@ -1,0 +1,25 @@
+# paperboat-switch-app-list: take it with shots/take.sh paperboat-switch-app-list
+version = 1
+app = "julix"
+name = "paperboat-switch-app-list"
+
+[shots.crop]
+on = { css = "dialog[open], [role=dialog]" }
+pad = 48
+
+[open]
+launch = "julix"
+folder = "sets/switch/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 4
+
+[[step]]
+press = "Alt+a"
+
+[[step]]
+sleep = 4
