@@ -36,7 +36,12 @@ const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i; // http://, https://, //host
 // what Malachite 0.7.0's reader still asks wrongly (a gap, listed for malachite; not a regression): moved from a page to
 // one in a folder, it keeps the favicon's link as the first page wrote it, so it asks <folder>/reader/icon.png
 const KNOWN_404 = /\/[^/]+\/reader\/icon\.png$/;
-const SCRIPT_TEXT = [/^http:\/\/www\.w3\.org\//, /^https:\/\/react\.dev\/errors\//, /^https:\/\/paperboatlab\.org\/docs\//];
+const SCRIPT_TEXT = [
+  /^http:\/\/www\.w3\.org\//,
+  /^https:\/\/react\.dev\/errors\//,
+  /^https:\/\/paperboatlab\.org\/docs\//,
+  /^http:\/\/127\.0\.0\.1\/$/, // the base an address is made with where there is no page
+];
 
 // --- 1. the files ---------------------------------------------------------------------------------------------------
 const files: string[] = [];

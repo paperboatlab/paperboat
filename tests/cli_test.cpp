@@ -8,7 +8,10 @@
 #include "text.hpp"
 #include "update.hpp"
 
+#include <catch2/catch_test_case_info.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 #include <toml++/toml.hpp>
@@ -66,6 +69,25 @@ namespace {
 
 const fs::path kHome = fs::temp_directory_path() / ("pb-cli-test-" + std::to_string(std::random_device{}()));
 
+// kHome, gone. A package's examples are read-only, so made writable first.
+void empty_home() {
+  std::error_code ec;
+  for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
+    if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
+  fs::remove_all(kHome, ec);
+}
+
+// The cases share kHome and run in any order (pb#395), and what one left there, a loose add-on or an unpacked package,
+// was for the next to trip over: each starts from an empty home.
+struct FromEmptyHome : Catch::EventListenerBase {
+  using Catch::EventListenerBase::EventListenerBase;
+  void testCaseStarting(const Catch::TestCaseInfo&) override {
+    empty_home();
+    fs::create_directories(kHome);
+  }
+};
+CATCH_REGISTER_LISTENER(FromEmptyHome)
+
 // A Mac's tar puts a `._` file beside each member that has extended attributes, so an archive a test makes would hold
 // more than its one folder (pb#776). This leaves them out; GNU tar doesn't read it.
 [[maybe_unused]] const int kPlainArchives = ::setenv("COPYFILE_DISABLE", "1", 1);
@@ -110,6 +132,15 @@ ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std:
               << log.substr(log.size() - std::min<std::size_t>(log.size(), 4000)) << "\n";
   }
   return r;
+}
+
+// kHome as the user's own home, whose apps are in their menu: $XDG_DATA_HOME/paperboat is it, by a link. The entries
+// are then in kHome/own-data/applications.
+std::vector<std::pair<std::string, std::string>> own_home() {
+  const fs::path data = kHome / "own-data";
+  fs::create_directories(data);
+  if (!fs::is_symlink(data / "paperboat")) fs::create_directory_symlink(kHome, data / "paperboat");
+  return {{"XDG_DATA_HOME", data.string()}};
 }
 
 // An index with a toolkit package of each name, as paperboatlab's has its toolkits, and `data`'s indexes.toml naming it.
@@ -1300,7 +1331,7 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   std::ofstream(data / "apps.toml") << "";
   const fs::path src = app_folder("patio", 27250, "opens = [\"rosbag\"]\nuses = [\"julia-package\"]\n", "patio-go");
   CHECK(cli({"patio-go", "x"}, data).exit_code == 2);  // not installed: no such word
-  const auto i = cli({"app", "install", "patio", "--from", src.string(), "--json"}, data);
+  const auto i = cli({"app", "install", "patio", "--from", src.string(), "--json"}, data, own_home());
   INFO(i.stdout_text << i.stderr_text);
   REQUIRE(i.ok());
   const json app = app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "patio");
@@ -1327,7 +1358,7 @@ TEST_CASE("app.toml: an app no apps.toml lists installs from its folder, opens, 
   CHECK_THAT(s["url"].get<std::string>(), ContainsSubstring(":27250/"));
 #ifdef __linux__
   std::stringstream desktop;
-  desktop << std::ifstream(kHome / "xdg" / "applications" / "paperboat-patio.desktop").rdbuf();
+  desktop << std::ifstream(kHome / "own-data" / "applications" / "paperboat-patio.desktop").rdbuf();
   CHECK_THAT(desktop.str(), ContainsSubstring("Icon=" + fs::canonical(src / "icon.png").string()));  // its app.toml's icon
 #endif
   CHECK(json::parse(cli({"about", "--json"}, data).stdout_text)["apps"][0]["name"] == "patio");
@@ -3087,7 +3118,8 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   std::ofstream(checkout / "bin" / "fail") << "#!/bin/sh\necho cannot start: no hub here\nexit 3\n";
   fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
   fs::permissions(checkout / "bin" / "fail", fs::perms::owner_all);
-  auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
+  const auto mine = own_home();  // whose apps are in the menu
+  auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, mine); };
 
   CHECK(run({"app", "open", "demo", p1.string(), "--no-open"}).exit_code == 2);  // not installed
   CHECK(run({"app", "install", "demo", "--from", p1.string()}).exit_code == 2);  // not a checkout of demo
@@ -3096,7 +3128,7 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK_THAT(installed.stderr_text, ContainsSubstring("nope@1 skipped: this Paperboat doesn't offer it"));  // not in the catalog: no pull
   CHECK(json::parse(run({"apps", "--json"}).stdout_text)[0]["installed"]["from"] == fs::canonical(checkout).string());
 #ifdef __linux__
-  const fs::path entry = kHome / "xdg" / "applications" / "paperboat-demo.desktop";  // an app of the desktop
+  const fs::path entry = kHome / "own-data" / "applications" / "paperboat-demo.desktop";  // an app of the desktop
   std::stringstream text;
   text << std::ifstream(entry).rdbuf();
   CHECK_THAT(text.str(), ContainsSubstring("app open demo --start"));
@@ -3263,6 +3295,29 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   fs::remove_all(kHome);
 }
 
+// With PAPERBOAT_HOME elsewhere (a test, a trial) the entry was written all the same: it started the user's own
+// Paperboat, with an icon that went when that home did
+TEST_CASE("a home of its own writes and removes no entry in the user's menu", "[cli]") {
+  const fs::path data = kHome / "data", entry = kHome / "xdg" / "applications" / "paperboat-patio.desktop";  // the user's, by cli()'s $XDG_DATA_HOME
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "";
+  const fs::path src = app_folder("patio", 27250, "", "patio-go");
+  const auto text = [&] {
+    std::stringstream s;
+    s << std::ifstream(entry).rdbuf();
+    return s.str();
+  };
+  REQUIRE(cli({"app", "install", "patio", "--from", src.string()}, data).ok());
+  CHECK_FALSE(fs::exists(entry));
+  REQUIRE(cli({"app", "uninstall", "patio"}, data).ok());
+  fs::create_directories(entry.parent_path());
+  std::ofstream(entry) << "theirs\n";
+  REQUIRE(cli({"app", "install", "patio", "--from", src.string()}, data).ok());
+  CHECK(text() == "theirs\n");
+  REQUIRE(cli({"app", "uninstall", "patio"}, data).ok());
+  CHECK(text() == "theirs\n");
+}
+
 // A session's stop ends all its server started, also what left its process group for a session of its own (setsid), as
 // Simplicial's scratchpad does: it ran on after Stop all (QA of 0.5.0, S1). Never what the session didn't start, and
 // never the paperboatd, Launcher or other app's session a session's server had started: those serve on.
@@ -3271,7 +3326,7 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
   fs::create_directories(data);
   fs::create_directories(checkout / "bin");
   fs::create_directories(p1);
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 27230\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 27232\n";
   std::ofstream(checkout / "bin" / "serve")
       << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setsid()\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
          "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
@@ -3789,7 +3844,7 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   fs::remove_all(kHome);
   fs::create_directories(data);
   fs::create_directories(rel / "demo-1.0.0" / "bin");
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27220\nruntimes = [\"omc@1.27\"]\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27222\nruntimes = [\"omc@1.27\"]\n";
   std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   fs::permissions(rel / "demo-1.0.0" / "bin" / "serve", fs::perms::owner_all);
   fs::create_directories(kHome / "folder");
@@ -5242,6 +5297,7 @@ TEST_CASE("package update builds its own over an app's add-on it took over from 
   CHECK_THAT(slurp(log), !ContainsSubstring(yours));
   REQUIRE(cli({"package", "remove", "taker"}).ok());
   CHECK(record("kit-a")["owner"] == "loose");  // one you had: it stays when the package goes
+  REQUIRE(cli({"addon", "remove", "demo-kit", "kit-a"}).ok());
   remove_app("demo");
 }
 
@@ -8191,21 +8247,21 @@ ProcessResult cli_tty(std::vector<std::string> args, const fs::path& data, const
   while (std::chrono::steady_clock::now() < deadline) {
     pollfd fds{master, POLLIN | POLLHUP, 0};
     ::poll(&fds, 1, 100);
+    bool more = false;  // there may be more to read
     if (fds.revents & (POLLIN | POLLHUP)) {
       char buffer[2048];
       const ssize_t got = ::read(master, buffer, sizeof buffer);
       if (got > 0) output.append(buffer, static_cast<std::size_t>(got));
       else if (got < 0 && errno != EIO && errno != EINTR) break;
+      more = got > 0 || (got < 0 && errno == EINTR);
     }
     if (!sent && (output.find("[Y/n]") != std::string::npos || output.find("[y/N]") != std::string::npos)) {
       if (::write(master, answer.data(), answer.size()) != static_cast<ssize_t>(answer.size())) break;
       sent = true;
     }
-    const pid_t got = ::waitpid(pid, &status, WNOHANG);
-    if (got == pid) {
-      exited = true;
-      if (!(fds.revents & POLLIN)) break;
-    }
+    // ended, and all it wrote is read. A Mac's poll goes on saying POLLIN | POLLHUP then, and read gives 0; Linux's, EIO
+    if (exited && !more) break;
+    if (!exited) exited = ::waitpid(pid, &status, WNOHANG) == pid;
   }
   if (!exited) {
     ::kill(pid, SIGTERM);
@@ -14330,14 +14386,8 @@ std::map<std::string, std::string> all_installed() {
 struct HalfWay {
   fs::path data;
   std::vector<std::pair<std::string, std::string>> env = web();
-  static void clear() {  // a package's examples are read-only
-    std::error_code ec;
-    for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
-      if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
-    fs::remove_all(kHome);
-  }
   explicit HalfWay(bool versioned) {
-    clear();
+    empty_home();
     data = no_apps();
     env.insert(env.end(), kNative.begin(), kNative.end());
     handler_app("demo-kit");
@@ -14376,7 +14426,7 @@ struct HalfWay {
   }
   ~HalfWay() {
     cli({"daemon", "stop"});
-    clear();
+    empty_home();
   }
   ProcessResult run(std::vector<std::string> args, const std::string& die = "") const {
     auto e = env;
@@ -14611,7 +14661,28 @@ TEST_CASE("an install killed at any step: a command that only reads says so, the
   REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
   fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
   REQUIRE(all_installed() == before);
-  for (const auto& at : kills) h.killed(at, at.ends_with(":1"));
+  // Each kill in a run of these tests of its own, so in a home of its own, all side by side: a kill takes mostly its
+  // commands waiting for paperboatd to see that a script has ended, which it looks for every 2 s
+  std::vector<std::future<ProcessResult>> runs;
+  for (const auto& at : kills)
+    runs.push_back(std::async(std::launch::async, [at] {
+      return ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/tests/paperboat_cli_tests", "an install killed at one step"}, {},
+                                     {{"PB_CLI_TEST_KILL_AT", at}}, std::chrono::minutes(10));
+    }));
+  for (std::size_t i = 0; i < kills.size(); ++i) {
+    const auto r = runs[i].get();
+    INFO(kills[i] << "\n"
+                  << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+  }
+}
+
+// Run by the case above, once for each step it kills the install at; hidden, so nothing else runs it
+TEST_CASE("an install killed at one step", "[.][kill-step]") {
+  const char* at = std::getenv("PB_CLI_TEST_KILL_AT");
+  if (!at) SKIP("run by the case above, which says where");
+  const HalfWay h(true);
+  h.killed(at, std::string_view(at).ends_with(":1"));
 }
 
 TEST_CASE("an install killed as it changes a library: the version you had is back, where a runtime keeps one at a time", "[cli][index][install-cut-short]") {
@@ -16094,20 +16165,20 @@ TEST_CASE("an app installed from its release: at the index's version it is adopt
 
 TEST_CASE("an app installed from its release, at a version the index hasn't: said, and app update installs its package; uninstall works as it is", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  const fs::path data = release_apps("demoapp", 30482), lab = index_folder("lab"), project = kHome / "project";
+  app_entry(lab, "demoapp", "1.0.0", 30482);
   const auto listed = [&] { REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok()); };
   const auto unlisted = [&] { REQUIRE(cli({"index", "remove", "lab"}, data).ok()); };
 
   // uninstalled as it is, before anything records or adopts it
-  release_install(data, "demoapp", "0.9.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30482);
   listed();
   REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
   CHECK(record("demoapp").is_null());
 
   unlisted();
-  release_install(data, "demoapp", "0.9.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30482);
   const std::string session = open_project(data, "demoapp", project);
   listed();
   auto r = cli({"package", "doctor", "--fix"}, data, web());
@@ -16147,7 +16218,7 @@ TEST_CASE("an app installed from its release, at a version the index hasn't: sai
 
   // the first package command adopts one too, though it changes nothing of the app's
   unlisted();
-  release_install(data, "demoapp", "1.0.0", 30475);
+  release_install(data, "demoapp", "1.0.0", 30482);
   listed();
   const fs::path other = package_folder("other", "[[addon]]\nkind = \"zed-kind\"\nname = \"z\"\nsource = { path = \"kits/kit-a\" }\n");  // waits
   r = cli({"package", "install", "--from", other.string()}, data, web());
@@ -16212,10 +16283,10 @@ TEST_CASE("package update: what can't be downloaded or installed changes nothing
 
 TEST_CASE("package install: a release's copy at another version gives way to the package's, all or nothing", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path data = release_apps("demoapp", 30483), lab = index_folder("lab"), project = kHome / "project";
   const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
-  release_install(data, "demoapp", "0.9.0", 30475);
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30483);
+  app_entry(lab, "demoapp", "1.0.0", 30483);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
   const std::string session = open_project(data, "demoapp", project);
 
@@ -16268,15 +16339,15 @@ TEST_CASE("package install: a release's copy at another version gives way to the
 
 TEST_CASE("an app older than its package's record says: doctor finds it and puts the package's in place, as app update does", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path data = release_apps("demoapp", 30484), lab = index_folder("lab"), project = kHome / "project";
   const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  app_entry(lab, "demoapp", "1.0.0", 30484);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
   REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
   // what a Paperboat that adopted a loose app at another version left: the package at 1.0.0, the release's copy on disk
   const auto left_behind = [&] {
     fs::remove_all(kHome / "apps" / "demoapp");
-    fs::copy(app_release("demoapp", "0.9.0", 30475), kHome / "apps" / "demoapp", fs::copy_options::recursive);
+    fs::copy(app_release("demoapp", "0.9.0", 30484), kHome / "apps" / "demoapp", fs::copy_options::recursive);
     fs::remove(kHome / "apps" / "demoapp" / "app.toml");
     std::ofstream(stamp) << "installed from its release\n";
     std::ofstream(kHome / "apps" / "demoapp.toml") << "version = \"0.9.0\"\n";
@@ -16319,7 +16390,7 @@ TEST_CASE("an app older than its package's record says: doctor finds it and puts
   CHECK_FALSE(fs::exists(stamp));
   // and when the package has a newer one by then, the update takes it
   left_behind();
-  app_entry(lab, "demoapp", "1.1.0", 30475);
+  app_entry(lab, "demoapp", "1.1.0", 30484);
   r = cli({"app", "update", "demoapp"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
