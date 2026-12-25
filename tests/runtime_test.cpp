@@ -706,6 +706,46 @@ TEST_CASE("python: a session writes and reads a results file with paperboat.resu
         "('m', [1.0, -0.0], {'tables/main.csv': 'ok'}, 'script')");
 }
 
+TEST_CASE("python: a container's own socket to the pbr service has the lease's rights", "[runtime]") {
+  if (const auto why = unusable("python", "podman"); !why.empty()) SKIP(why);
+  const bool writable = GENERATE(true, false);
+  INFO("writable_project " << writable);
+  Daemon d;
+  const fs::path hub = d.root / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "Data");
+  d.start();
+  auto control = d.client();
+  const json lease = control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", "podman"}, {"project", hub.string()}, {"policy", {{"writable_project", writable}}}, {"readonly_paths", {".paperboat", "Data"}}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  const json r = rt.request("eval", {{"code", R"py(
+import http.client, json, os, socket
+class Pbr(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(os.environ['PAPERBOAT_PBR'])
+def ask(method, route, body=None, type='application/json'):
+    c = Pbr('pbr')
+    c.request(method, '/pbr/0/' + route, body, {'Paperboat-Pbr': '0', 'Content-Type': type})
+    a = c.getresponse()
+    return a.status, json.loads(a.read() or b'null')
+def save(path, root):
+    s, w = ask('POST', 'write?root=' + root, json.dumps({'kind': 'results', 'path': path, 'manifest': {'origin': {'app': 'test'}, 'results': {}}}))
+    return s if s != 200 else ask('POST', 'write/' + w['id'] + '/finish?root=' + root, '{}')[0]
+roots = ask('GET', 'hello')[1]['roots']
+' '.join(map(str, [os.environ['PAPERBOAT_PBR'], [(x['root'], x['dir'], x['write']) for x in roots], save('run.pbr', 'project'),
+                   save('Data/run.pbr', 'project'), save('.paperboat/run.pbr', 'project'), save('run.pbr', 'r1')]))
+)py"}});
+  const std::string may = writable ? "True" : "False";
+  INFO(text(r));
+  CHECK(text(r).find("/run/pb/pbr.sock [('project', '/work/project', " + may + ")") != std::string::npos);
+  CHECK(text(r).find(writable ? " 200 403 400 403" : " 403 403 403 403") != std::string::npos);
+  CHECK(fs::exists(hub / "run.pbr") == writable);
+  CHECK(fs::is_empty(hub / "Data"));
+  CHECK(fs::is_empty(hub / ".paperboat"));
+  control->call("release", {{"lease", lease["id"]}});
+}
+
 // #74: what `paperboat package add python` installed ($PAPERBOAT_DEPS/venv) is importable from a
 // session and from a station. A first session plants a module in the venv's site-packages for its own
 // interpreter, as pip would; the runtimes started after it import it.

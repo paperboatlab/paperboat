@@ -39,6 +39,7 @@ struct Writes::Write {
   std::unique_ptr<pbr::ResultsWriter> w;  // none once it is finished, dropped or left
   std::map<std::string, Table> tables;
   Time fed;  // guarded by Writes::mutex_
+  std::string lease;     // whose socket it came through, if a lease's
   std::size_t keep = 0;  // a kept run: how many runs its app keeps; 0 for a file in a folder
 };
 
@@ -400,11 +401,14 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
 
   auto write = std::make_shared<Write>();
   write->root = root.dir;
+  write->lease = root.lease;
   write->path = path;
   write->keep = keep;
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
+  if (!root.lease.empty() && std::count_if(writes_.begin(), writes_.end(), [&](const auto& w) { return w.second->lease == root.lease; }) >= kOfALease)
+    throw ApiError(413, "limit", "a session writes " + std::to_string(kOfALease) + " files at once: finish one first");
   for (const auto& [id, other] : writes_)
     if (other->folder == write->folder) throw ApiError(409, "conflict", path + " is being written");
   if (there(write->folder))
@@ -449,8 +453,8 @@ void Writes::release(const Root& root, const std::string& path) {
 std::shared_ptr<Writes::Write> Writes::find(const std::string& id, const Root& root) {
   std::lock_guard lock(mutex_);
   const auto it = writes_.find(id);
-  // a write is its root's: another folder's caller does not reach it
-  if (it == writes_.end() || it->second->root != root.dir) missing("no write " + id);
+  // a write is its root's, and its lease's: another folder's caller does not reach it
+  if (it == writes_.end() || it->second->root != root.dir || it->second->lease != root.lease) missing("no write " + id);
   it->second->fed = AwakeClock::now();
   return it->second;
 }
@@ -470,12 +474,28 @@ std::size_t Writes::unfinished() const {
   return writes_.size();
 }
 
+void Writes::leave(const std::string& lease) {
+  std::vector<std::shared_ptr<Write>> left;
+  {
+    std::lock_guard lock(mutex_);
+    std::erase_if(writes_, [&](const auto& w) {
+      if (w.second->lease != lease) return false;
+      left.push_back(w.second);
+      return true;
+    });
+  }
+  for (const auto& write : left) {  // one being fed is let go when that request ends
+    const std::lock_guard busy(write->mutex);
+    write->w.reset();  // its folder stays
+  }
+}
+
 void Writes::expire(Time now) {
   std::lock_guard lock(mutex_);
   for (auto it = writes_.begin(); it != writes_.end();) {
     const std::shared_ptr<Write> write = it->second;  // outlives the lock on its mutex
     const std::unique_lock busy(write->mutex, std::try_to_lock);
-    if (busy && now - write->fed >= kIdle) {
+    if (busy && write->lease.empty() && now - write->fed >= kIdle) {  // a lease's lasts until its lease ends
       write->w.reset();  // its folder stays
       it = writes_.erase(it);
     } else {

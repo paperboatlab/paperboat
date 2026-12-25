@@ -35,6 +35,11 @@ paperboatd starts the service (a helper process it starts, watches and stops wit
 `paperboat-control/0`'s `hello` (`features` has `pbr`, and `pbr: { socket, version }`), and counts an open pbr
 connection or an unfinished write as a client for its idle exit.
 
+A lease with a project has a socket of its own from before its runtime starts until it ends; it stays the same one when
+the service is started again. There is none, and no `PAPERBOAT_PBR`, without a project, for a container in a VM (a Mac,
+Windows), and where the lease has less than the user's rights and the system can't hold the service to them (6): the
+runtime's library then works alone, with the runtime's own rights. A socket that answers 503 is the same to a library.
+
 ### 1.1 Who reaches it, and with what root
 
 | Caller | Path to the service | Root it may use |
@@ -53,8 +58,14 @@ it is opened beneath its root, never through a link, never a hidden name (but th
 
 - A trusted caller registers a root once: `POST roots` `{ "dir": "/home/me/hub", "write": true, "readonly_paths":
   [".paperboat"] }` answers `{ "root": "r1" }`; `GET roots` lists them, `DELETE roots/{id}` drops one. It then
-  passes `root=r1` to each route. A relay or a lease socket fixes the root for every request that comes through it,
-  ignores `root` and refuses `roots` (403).
+  passes `root=r1` to each route. A relay fixes the root for every request that comes through it, ignores `root` and
+  refuses `roots` (403).
+- A lease's socket has two roots, `project` (the one meant when a request names none) and `work`, and its `hello` lists
+  them: `"roots": [{ "root": "project", "dir": "/work/project", "write": true, "readonly_paths": [".paperboat"] }, …]`,
+  each `dir` as the runtime has it. Any other `root`, `roots` and a `spool` are 403 there. A write is its lease's: no
+  other caller feeds or finishes it, and one that is unfinished when the lease ends is left as a stopped one. A lease
+  has 32 connections and 64 unfinished writes at once (413 `limit`), and 64 MiB in one body (an import of a larger file
+  names it with `from`). `X-Paperboat-Person-Name` is not heard on it.
 - Two roots are the service's own: `spool:<app>` (each app's kept runs, `<home>/cache/pbr/spool/<app>/`, never
   synced) and, on the server install, `upload:<session>` (files from the browser's computer, until imported).
 - A root without `write`, an example's root and a read-only lease are read-only (403 on every write);
@@ -145,7 +156,7 @@ Views, the title, the solver and the run come with `manifest`.
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries] }`; then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
-| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count |
+| `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
 
 A write and its id belong to the root it was started in.
 
@@ -343,7 +354,9 @@ spec's later kinds are added as they are specified, and every other kind goes th
   it only reads. It can't be confined to each root: roots are added at run time (`POST roots`), and Landlock only
   narrows a process once it is set, never adds a folder later. So a root outside these is refused by its name (403
   `refused`, "… may not write there") when it is asked for, and a hub added there later is reached after the service
-  starts again. A kernel without it runs the service unconfined, with a line in its log.
+  starts again. A kernel without it runs the service unconfined, with a line in its log. What answers a lease's socket is
+  held to that lease's own folders, opened before its runtime starts, and to where a download is made. A lease that is a
+  container, or read-only, has no socket on a kernel without it.
 - **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
   4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
   the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,

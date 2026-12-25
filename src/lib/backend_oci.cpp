@@ -210,6 +210,7 @@ class OciBackend final : public Backend {
     for (auto& f : isolation_flags(spec, engine_, selinux_, rootless_)) a.push_back(std::move(f));
     for (const auto& [k, v] : m.env) a.insert(a.end(), {"-e", k + "=" + v});
     a.insert(a.end(), {"-e", "PAPERBOAT_IPC=" + m.mounts.at("ipc"), "-e", "PAPERBOAT_MODE=" + spec.mode});
+    if (spec.pbr) a.insert(a.end(), {"-e", "PAPERBOAT_PBR=" + m.mounts.at("ipc") + "/" + kPbrSocket});
     if (!spec.project.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_PROJECT=" + m.mounts.at("project")});
     if (spec.readonly) a.insert(a.end(), {"-e", "PAPERBOAT_READONLY=1"});
     if (!spec.deps.empty()) a.insert(a.end(), {"-e", "PAPERBOAT_DEPS=" + m.mounts.at("deps")});
