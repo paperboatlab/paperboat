@@ -2,6 +2,7 @@
 // asks (`…/auth/people`, `…/auth/invitations`, `…/auth/leave`). Who is asking is the gateway's to say; what is kept is
 // the store's (people.ts).
 import type {IncomingMessage, ServerResponse} from 'node:http';
+import {isIPv6} from 'node:net';
 import {linkCode, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
 import {sendJoinPage} from './join-page.ts';
 
@@ -49,6 +50,25 @@ const string = (v: unknown) => typeof v === 'string';
 const INVITATION: Fields = {many: oneOf(true, false), may: oneOf('edit', 'run'), days: oneOf(1, 7, 30, null)};
 
 /**
+ * What wrong codes are counted by: an IPv4 address, or the /64 of an IPv6 one, which one machine may have all of. An IPv4
+ * address written as an IPv6 one is itself.
+ */
+function network(address: string) {
+  const bare = address.split('%')[0];
+  if (!isIPv6(bare)) return address;
+  // a URL writes every IPv6 address the same way, all in hexadecimal
+  const [head, tail] = new URL(`http://[${bare}]`).hostname.slice(1, -1).split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right];
+  if (groups.slice(0, 6).join(':') !== '0:0:0:0:0:ffff') return groups.slice(0, 4).join(':') + '::/64';
+  return groups
+    .slice(6)
+    .flatMap(group => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255])
+    .join('.');
+}
+
+/**
  * Wrong codes, by the address they came from: after the tenth within a minute that address waits, 1 s and twice as long
  * after each further one, up to 30 s. Nobody else's right code waits for it.
  */
@@ -56,9 +76,10 @@ export function wrongCodes(now: () => number = Date.now) {
   const addresses = new Map<string, {wrong: number[]; until: number}>();
   return {
     /** The seconds `address` has to wait before a code of its is looked at. */
-    wait: (address: string) => Math.max(0, Math.ceil(((addresses.get(address)?.until ?? 0) - now()) / 1000)),
+    wait: (address: string) => Math.max(0, Math.ceil(((addresses.get(network(address))?.until ?? 0) - now()) / 1000)),
     wrong(address: string) {
       const at = now();
+      address = network(address);
       const from = addresses.get(address) ?? {wrong: [], until: 0};
       from.wrong = [...from.wrong.filter(t => at - t < 60_000), at].slice(-20);
       if (from.wrong.length >= 10) from.until = at + Math.min(30, 2 ** (from.wrong.length - 10)) * 1000;

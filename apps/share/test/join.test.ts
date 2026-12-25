@@ -266,6 +266,20 @@ test('ten wrong codes hold up only the address they came from', async t => {
   await signIn('Ada'); // the wait is short
 });
 
+test('wrong codes from one IPv6 network are counted together', async t => {
+  const {ask, server} = await shared(t);
+  const proxy = await listen(t, server.proxied());
+  const wrong = async (address: string) =>
+    (await ask('/join/look', {json: {code: 'AAAA-BBBB-CCCC'}, headers: {'x-forwarded-for': address}, port: proxy})).status;
+  for (let i = 0; i < 10; i++) assert.equal(await wrong(`2001:db8:1:2::${i + 1}`), 200);
+  assert.equal(await wrong('2001:DB8:0001:0002:ffff:ffff:ffff:ffff'), 429);
+  assert.equal(await wrong('2001:db8:1:3::1'), 200);
+  // an IPv4 address written as an IPv6 one is counted as itself
+  for (let i = 0; i < 10; i++) assert.equal(await wrong('::ffff:198.51.100.7'), 200);
+  assert.equal(await wrong('198.51.100.7'), 429);
+  assert.equal(await wrong('::ffff:198.51.100.8'), 200);
+});
+
 test('ten wrong developer codes are counted with the links, and a right one never waits for another', async t => {
   const {ask, server} = await shared(t);
   const proxy = await listen(t, server.proxied());
