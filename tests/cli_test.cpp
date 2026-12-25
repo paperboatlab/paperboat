@@ -6788,6 +6788,17 @@ TEST_CASE("example check: each [[check]] run headless against its golden file; -
   const json e = json::parse(slurp(ex / "station" / "expected.json"));
   CHECK(e["signals"]["n1"] == json::array({0.5, 0.01}));
   CHECK(e["logs"] == json::array({"never said"}));
+  // a signal without a tolerance is written as the run gave it, so the next check passes; and with no file yet, one is made
+  put(ex / "station" / "expected.json", "{\"signals\": {\"n1\": 0}}\n");
+  manifest(ex / "fine",
+           "[[check]]\nrun = [\"sh\", \"-c\", \"echo '{\\\"type\\\":\\\"signal\\\",\\\"node\\\":\\\"n1\\\",\\\"v\\\":0.1234567891}'; "
+           "echo '{\\\"type\\\":\\\"run.finished\\\",\\\"status\\\":\\\"done\\\"}'\"]\noutput = \"simplicial\"\ngolden = \"expected.json\"\n");
+  auto u = cli({"example", "check", (ex / "fine").string(), "--update"});
+  INFO(u.stdout_text << u.stderr_text);
+  REQUIRE(u.ok());
+  CHECK(json::parse(slurp(ex / "fine" / "expected.json")) == json{{"status", "done"}, {"signals", {{"n1", 0.1234567891}}}});
+  CHECK(cli({"example", "check", (ex / "fine").string()}).ok());
+  fs::remove_all(ex / "fine");
   CHECK(cli({"example", "check", (ex / "json").string(), "--list"}).stdout_text.find("Demo · d") != std::string::npos);
   manifest(ex / "bad", "");
   fs::remove(ex / "bad" / "example.toml");

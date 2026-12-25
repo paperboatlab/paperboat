@@ -34,7 +34,7 @@ Commands are argument lists, run without a shell. In any word, `{dir}` is the ch
 
 | `output` | Results | Golden file |
 | --- | --- | --- |
-| `simplicial` | The protocol messages a station prints with `--run` (JSON lines ending in `run.finished`): the status, each signal's last number, the log lines | `expected.json`, the file `simplicial check` reads: `{"status", "signals": {node: value \| [value, tolerance]}, "logs": [a substring of a line]}`. `--update` rewrites the values and keeps each tolerance and the logs |
+| `simplicial` | The protocol messages a station prints with `--run` (JSON lines ending in `run.finished`): the status, each signal's last number, the log lines | `expected.json`, the file `simplicial check` reads: `{"status", "signals": {node: value \| [value, tolerance]}, "logs": [a substring of a line]}`. `--update` rewrites the values and keeps each tolerance and the logs; with no file yet, it writes the status and every signal |
 | `csv` | The named columns of a CSV with a header row (OpenModelica's `<Model>_res.csv`), each a list of numbers | JSON, one result per line |
 | `json`, `toml` | The named entries of a JSON or TOML file the run writes, or of what it prints when there is no `file` (a `--json` command) | JSON, one result per line |
 | `exit` | Nothing: the check passes when every command exits 0 | none |

@@ -3685,9 +3685,9 @@ std::vector<std::string> compare_simplicial(const ojson& got, const ojson& want)
 ojson update_simplicial(const ojson& got, ojson want) {
   if (want.contains("signals"))
     for (auto& [node, w] : want["signals"].items())
-      if (got["signals"].contains(node)) {
-        const double v = std::round(got["signals"][node].get<double>() * 1e6) / 1e6;
-        w = w.is_array() ? ojson::array({v, w[1]}) : ojson(v);
+      if (got["signals"].contains(node)) {  // as the run gave it: a rounded one could miss its own tolerance
+        const ojson& v = got["signals"][node];
+        w = w.is_array() ? ojson::array({v, w[1]}) : v;
       }
   return want;
 }
@@ -3758,8 +3758,12 @@ std::vector<std::string> run_golden_check(const fs::path& example, const fs::pat
   const fs::path golden = example / golden_name;
   if (update) {
     if (kind == "simplicial") {
-      std::ifstream in(golden);
-      got = update_simplicial(got, ojson::parse(std::string(std::istreambuf_iterator<char>(in), {})));
+      if (std::error_code no; fs::is_regular_file(golden, no)) {
+        std::ifstream in(golden);
+        got = update_simplicial(got, ojson::parse(std::string(std::istreambuf_iterator<char>(in), {})));
+      } else {
+        got.erase("logs");  // a new one: the status and every signal; which log lines matter is for its author to say
+      }
     }
     std::ofstream(golden) << dump_results(got) << "\n";
     return {};
