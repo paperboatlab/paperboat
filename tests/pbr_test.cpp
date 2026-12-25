@@ -1666,6 +1666,77 @@ TEST_CASE("pbr: a password in a setting stays out of every part of a results fil
   CHECK(said == without);
 }
 
+TEST_CASE("pbr: a value removed for its name stays out of what is written after it", "[pbr]") {
+  using V = pbr::Value;
+  TempDir tmp;
+  const fs::path file = tmp.path / "a.pbr";
+  const std::string key = std::string("k3y-") + "7f2a9c1e4b", longer = key + "-00ff";
+  V origin, m, results, table, signals = V::array({});
+  origin.set("app", "app");
+  table.set("id", "main");
+  table.set("kind", "changes");
+  for (const char* id : {"state", "api_token", "echo"}) {
+    V s;
+    s.set("id", id);
+    s.set("table", "main");
+    s.set("type", "text");
+    signals.push_back(s);
+  }
+  results.set("table", V::array({table}));
+  results.set("signal", signals);
+  m.set("origin", origin);
+  m.set("title", "run of " + key);
+  m.set("results", results);
+  pbr::ResultsWriter w(file, m);
+
+  auto& rows = w.open_table("main", {"t", "state", "api_token", "echo"});
+  rows.append({0.0, "x " + key + " y", std::string("letters-only"), std::string("letters-only")});
+  rows.append({1.0, "x " + key + " y", key, "sent " + key});  // the column's name removes it; what comes after goes too
+  rows.append({2.0, "x " + key + " y", longer, longer + " " + key});  // one looked at before is looked at again
+  w.add("extensions/app/run.json",
+        "{\"nodes\": [{\"id\": \"" + key + "\", \"params\": {\"value\": \"at " + key + "\"}}], \"edges\": [{\"from\": [\"" +
+            key + "\"]}], \"" + key + "\": 1}",
+        "application/json", "extension");
+  w.add("extensions/app/lines.txt", "GET /" + key + "/state\nstarting\n", "text/plain", "extension");
+  w.source("models/run.py", "post('" + key + "')\n");
+  w.parameters({{"parameter", "value", std::string("hunter2"), {}, {}, "mail_password.value", {}},
+                {"parameter", "subject", std::string("hello"), {}, {}, "mail_password.subject", {}},
+                {"parameter", "value", std::string("hunter2"), {}, {}, "echo.value", {}}});
+  w.close();
+
+  const auto r = pbr::Results::open(file);
+  CHECK(r.manifest().at("title").as_string() == "run of [removed]");
+  CHECK(r.container.read("tables/main.csv") ==
+        "t,state,api_token,echo\n"
+        "0,x " +
+            key +
+            " y,[removed],letters-only\n"
+            "1,x " +
+            key +
+            " y,[removed],sent [removed]\n"
+            "2,x [removed] y,[removed],[removed] [removed]\n");
+  CHECK(r.container.read("extensions/app/run.json") ==
+        "{\"nodes\": [{\"id\": \"" + key + "\", \"params\": {\"value\": \"at [removed]\"}}], \"edges\": [{\"from\": [\"" +
+            key + "\"]}], \"" + key + "\": 1}");
+  CHECK(r.container.read("extensions/app/lines.txt") == "GET /[removed]/state\nstarting\n");
+  CHECK_FALSE(r.container.parts.contains("sources/models/run.py"));
+  CHECK(r.container.read("parameters.csv") ==
+        "kind,name,value,type,unit,path,description\n"
+        "parameter,value,[removed],text,,mail_password.value,\n"
+        "parameter,subject,[removed],text,,mail_password.subject,\n"
+        "parameter,value,hunter2,text,,echo.value,\n");
+
+  // an edit goes by the path too
+  pbr::ResultsEdit edit;
+  edit.ops.push_back(pbr::SetParameter{"subject", std::string("plain")});
+  const fs::path edited = tmp.path / "b.pbr";
+  pbr::edit_results(file, edited, edit, {.app = "app"});
+  CHECK(pbr::Results::open(edited).container.read("parameters.csv").find("plain") == std::string::npos);
+
+  for (const char* name : {"password", "DB_PASSWD", "api_token", "x.apikey"}) CHECK(pbr::names_secret(name));
+  for (const char* name : {"value", "tokens", "secret_of", ""}) CHECK_FALSE(pbr::names_secret(name));
+}
+
 TEST_CASE("pbr: an edit leaves a password out of what it writes", "[pbr]") {
   TempDir tmp;
   const fs::path file = tmp.path / "a.pbr";

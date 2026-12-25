@@ -2253,6 +2253,15 @@ TEST_CASE("pbr service: parts and sources, and what only the service writes refu
   CHECK(a["bytes"] == 5);
   CHECK(a["sha256"] == "sha256:" + pbr::sha256_hex("flow\n"));
   CHECK(w.ok("POST", write + "/source", {}, {{"from", "flows/key.py"}})["copied"].is_null());  // it holds a token
+  // one sent with its bytes may be called by a hidden name, or lie in a part that is read-only: no file is written there
+  const std::string held = w.service.add_root(w.root.path, true, {"flows"});
+  const json other = w.ok("POST", "write",
+                          ojson{{"kind", "results"}, {"path", "held.pbr"}, {"manifest", {{"created", "2026-12-09T14:00:01Z"}, {"origin", {{"app", "a"}}}}}}
+                              .dump(),
+                          {{"root", held}});
+  for (const char* path : {".env", "flows/a.psf"})
+    CHECK(w.ok("POST", "write/" + other["id"].get<std::string>() + "/source", "n = 1\n", {{"root", held}, {"path", path}})["path"] ==
+          path);
   const json big = w.ok("POST", write + "/source", {}, {{"from", "flows/big.csv"}});
   CHECK(big["copied"].is_null());
   CHECK(big["bytes"] == pbr::kCopyLimit + 1);
