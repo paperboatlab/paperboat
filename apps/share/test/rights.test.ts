@@ -131,8 +131,13 @@ test('a share that gives no right to run tells nobody they have it, whatever Peo
   );
   assert.equal((await at.change(at.adaId, 'run')).body.may, 'edit');
   assert.equal((await at.heard(at.ada))['x-paperboat-person-may'], 'edit');
-  const {code} = await at.invite(at.mika, {may: 'run'});
-  assert.equal((await at.ask('/join/look', {json: {code}})).body.may, 'edit');
+  const made = await at.invite(at.mika, {may: 'run'});
+  assert.equal(made.may, 'edit');
+  assert.deepEqual(
+    (await at.people(at.mika)).invitations.map((i: any) => i.may),
+    ['edit'],
+  );
+  for (const code of [made.code, at.a.people.hostLink().code]) assert.equal((await at.ask('/join/look', {json: {code}})).body.may, 'edit');
 });
 
 test('where People says who runs code, the developer code gives nobody the right', async t => {

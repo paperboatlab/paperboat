@@ -174,7 +174,7 @@ const invitation = (hub: MemberHub, {id, code, many, may, until, used, looked}: 
   id,
   link: hub.origin + '/join#' + code,
   many,
-  may,
+  may: hub.may(may),
   until,
   used: used.length,
   looked: !!looked,

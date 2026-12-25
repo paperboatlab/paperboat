@@ -421,8 +421,13 @@ test('a restart keeps everybody signed in; who came with a code goes when it or 
   assert.deepEqual(await Promise.all([mika, ada, jonas].map(cookie => signedIn(without, cookie))), ['Mika', 'Ada', undefined]);
   const back = await without.signIn('Jonas');
   assert.equal(without.a.people.people().find(p => p.name === 'Jonas')!.may, 'edit');
+  // and with it again: a session made without it is over too
+  const on = await shared(t, {home: first.home, runCode: true});
+  assert.equal(await signedIn(on, back), undefined);
+  const after = await shared(t, {home: first.home});
+  const still = await after.signIn('Jonas');
   const changed = await shared(t, {home: first.home, code: () => 'k'.repeat(25)});
-  assert.equal(await signedIn(changed, back), undefined);
+  assert.equal(await signedIn(changed, still), undefined);
   assert.equal(await signedIn(changed, ada), 'Ada');
   assert.deepEqual(
     changed.a.people.people().map(p => p.name),
