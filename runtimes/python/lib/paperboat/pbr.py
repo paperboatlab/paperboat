@@ -654,7 +654,7 @@ class Container:
                 rel = os.path.relpath(p, self.source).replace(os.sep, '/')
                 if os.path.islink(p):
                     raise Refused('link', f'{rel} is a symbolic link', path=rel)
-                if n in files:
+                if n in files and rel != WRITER:
                     names.append(rel)
         check_paths(names)
         if MANIFEST not in names:
@@ -840,6 +840,33 @@ class _Entry(zipfile.ZipInfo):
         return self.filename.encode('utf-8'), self.flag_bits | 0x800
 
 
+try:
+    import fcntl
+except ImportError:  # Windows: no mark, as before
+    fcntl = None
+WRITER = '.writer'  # in a run's folder while a Writer writes into it: its lock and its computer's name, no part
+
+
+def _mark(folder):
+    """The mark of a run being written, locked until it is closed; None where there is no such lock."""
+    if fcntl is None:
+        return None
+    path = os.path.join(folder, WRITER)
+    try:
+        f = builtins.open(path, 'x', encoding='utf-8')
+    except OSError:
+        return None
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX)  # waited for: a reader that asks who writes holds it for a moment
+        f.write(socket.gethostname())
+        f.flush()
+    except OSError:
+        f.close()
+        os.remove(path)
+        return None
+    return f
+
+
 def zip_folder(folder, target, types=None):
     """The zip of a folder form: the manifest first and stored, then every part in path order, deflated, stored when
     its media type (`types`, by path) is binary; every entry dated 1980-01-01 00:00."""
@@ -886,6 +913,7 @@ class Writer:
                            'remove it')
         os.makedirs(self.folder)
         self._open = {}
+        self._writer = _mark(self.folder)
         self.write_manifest()
 
     def _full(self, state, parts):
@@ -959,6 +987,9 @@ class Writer:
             full.update((k, v) for k, v in entry.items() if k not in full)
             parts.append(full)
         self.write_manifest('complete', parts)
+        if self._writer is not None:
+            os.remove(os.path.join(self.folder, WRITER))  # before its lock goes: no reader finds it left
+        self._unlock()
         if form == 'folder':
             if os.path.isdir(self.target):  # a folder written again in place: the old one goes once the new is there
                 parent, name = os.path.split(self.target)
@@ -977,12 +1008,18 @@ class Writer:
         else:
             raise PbrError(f'form {form!r}: zip or folder')
 
+    def _unlock(self):
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
+
     def abort(self):
         """Stop without a file: the folder is removed."""
         for f in self._open.values():
             f.close()
         self._open = {}
-        shutil.rmtree(self.folder, ignore_errors=True)
+        shutil.rmtree(self.folder, ignore_errors=True)  # the mark with it
+        self._unlock()
 
 
 def rewrite(source, target, edit=None, replace=None, form='zip', add=None):

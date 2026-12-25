@@ -140,7 +140,7 @@ Response Index::find(const Root& root, const Request& r, const Limits& limits, c
     const std::string created = created_of(head);
     if (!kind.empty() && head["kind"] != kind) continue;
     if (!app.empty() && head["origin"].value("app", std::string()) != app) continue;
-    if (!state.empty() && head["state"] != state) continue;
+    if (!state.empty() && head.value("state", std::string()) != state) continue;
     if (edited && head["edited"] != *edited) continue;
     if (!source.empty() && std::find(e.sources.begin(), e.sources.end(), source) == e.sources.end()) continue;
     if ((since || until) && created.empty()) continue;

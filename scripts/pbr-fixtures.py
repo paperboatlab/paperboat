@@ -396,7 +396,7 @@ def check_parts(case, form, manifest, errors):
             if ok != (want['hash'] == 'ok'):
                 errors.append(f'{where}: the hash is {"right" if ok else "wrong"}, expected.json says {want["hash"]}')
     for path in files:
-        if path != 'manifest.toml' and path not in expected.get('parts', {}):
+        if path not in ('manifest.toml', '.writer') and path not in expected.get('parts', {}):  # container.md 1.6
             errors.append(f'{os.path.relpath(case, ROOT)}: {path} is not in expected.json\'s parts')
 
 

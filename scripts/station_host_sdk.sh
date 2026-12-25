@@ -67,11 +67,14 @@ checkout() {  # <folder> <commit>: Simplicial at that commit
 }
 checkout "$src" "$SIMPLICIAL_COMMIT"
 
-if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_sha" ]; then
+# paperboat::runtime, which the host links beside the SDK, leaves nlohmann_json's release out of its namespace: the SDK
+# must name it the same way
+json_name=-DNLOHMANN_JSON_NAMESPACE_NO_VERSION=1
+if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_sha $json_name" ]; then
   rm -rf "$dir/sdk" "$dir/sdk-build"
   with_retries nice -n 15 cmake -S "$src/engine" -B "$dir/sdk-build" -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DPAPERBOAT_BUILD_TOOLS=OFF \
     -DPAPERBOAT_SHARED_LIBS=OFF -DPAPERBOAT_INSTALL=ON -DCMAKE_INSTALL_PREFIX="$dir/sdk" ${CMAKE_OSX_DEPLOYMENT_TARGET:+-DCMAKE_OSX_DEPLOYMENT_TARGET=$CMAKE_OSX_DEPLOYMENT_TARGET} \
-    -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src"
+    -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src" -DCMAKE_CXX_FLAGS="$json_name"
   nice -n 15 cmake --build "$dir/sdk-build" >&2
   nice -n 15 cmake --install "$dir/sdk-build" >&2
   # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
@@ -79,7 +82,7 @@ if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_
   # its sources are in ixwebsocket-src-<hash of the SDK's patch> (ixwebsocket-src in an SDK that patched nothing)
   mkdir -p "$doc/ixwebsocket" && cp "$dir"/sdk-build/_deps/ixwebsocket-src*/LICENSE.txt "$doc/ixwebsocket/"
   echo "$toml_sha" > "$dir/sdk/tomlplusplus.sha256"
-  echo "$SIMPLICIAL_COMMIT $toml_sha" > "$dir/sdk.stamp"
+  echo "$SIMPLICIAL_COMMIT $toml_sha $json_name" > "$dir/sdk.stamp"
 fi
 args=(-DPAPERBOAT_SIMPLICIAL_SDK="$dir/sdk" -DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS="$toml_src")
 

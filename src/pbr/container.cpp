@@ -90,7 +90,8 @@ Container Container::open(const fs::path& source) {
 }
 
 void Container::open_folder() {
-  const std::vector<std::string> names = at_->files();
+  std::vector<std::string> names = at_->files();
+  std::erase(names, std::string(kWriterMark));  // the writer's, no part of the container
   check_paths(names);
   if (std::find(names.begin(), names.end(), kManifest) == names.end())
     throw Refused("not-container", "no manifest.toml in " + source.string());

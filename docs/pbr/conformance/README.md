@@ -170,6 +170,7 @@ reader and pass `unzip -t`; the zip's own bytes are not compared (each deflate d
 | `read/results/gaps` | cells missing in the middle of a signal: a line drawn of it breaks there |
 | `read/results/made-of` | sources (a flow, a station's text files, its module not copied), components, seeds (one past i64), the environment, `parameters.csv`, `log.csv`, two views, a title and a multi-line description, an extension |
 | `read/results/crashed` | the folder form, `writing`, `running`, a last row cut short |
+| `read/results/crashed-marked` | that folder with its writer's `.writer` (container.md 1.6): no part, and a reader skips it |
 | `read/results/series` | results 1.1: a held series with per-signal events (`events.csv`'s `signal` column, plus a run-wide event), a vector with `labels`, and a signal with `start_date` |
 | `read/results/newer-minor` | results 1.2: an unknown key, part, table kind, column and signal type, an extension: read, kept, counted |
 | `read/container/edited` | container 1.1: a data mark and a meta mark, in force, the undo part and its fragment: shows as Edited |

@@ -5,6 +5,7 @@ import datetime
 import math
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import unittest
@@ -86,6 +87,21 @@ class Library(unittest.TestCase):
         self.assertEqual(r.run['start'], 0.0)
         self.assertFalse(os.path.exists(target))
         w.abort()
+
+    @unittest.skipUnless(os.name == 'posix', 'flock')
+    def test_a_writer_holds_its_mark_while_it_writes(self):
+        import fcntl
+        w = results.ResultsWriter(self.path('live.pbr'), dict(MANIFEST))
+        with open(self.path('.live.pbr.writing/.writer')) as f:
+            self.assertEqual(f.read(), socket.gethostname())
+            with self.assertRaises(BlockingIOError):  # what tells find that the run is being written (container.md 1.6)
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with pbr.open(self.path('.live.pbr.writing')) as container:
+            self.assertNotIn('.writer', container.parts)
+        w.close()
+        self.assertEqual(os.listdir(self.tmp), ['live.pbr'])
+        with pbr.open(self.path('live.pbr')) as container:
+            self.assertNotIn('.writer', container.parts)
 
     def test_live_then_closed(self):
         target = self.path('live.pbr')

@@ -6,6 +6,12 @@
 
 #include "internal.hpp"
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 namespace paperboat::pbr {
 
 namespace fs = std::filesystem;
@@ -31,6 +37,23 @@ fs::path again_folder(const fs::path& target) {
   return target.parent_path() / ("." + name + ".rewriting-" + id);
 }
 
+// kWriterMark made in `folder` and locked: its descriptor, or -1 where the disk has no such lock (then there is no mark).
+int hold_mark(const fs::path& folder) {
+#ifndef _WIN32
+  const fs::path at = folder / kWriterMark;
+  const int fd = ::open(at.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0) return -1;
+  const std::string host = this_host();
+  // waited for: a reader that asks who writes holds it for a moment
+  if (::flock(fd, LOCK_EX) == 0 && ::write(fd, host.data(), host.size()) == static_cast<ssize_t>(host.size())) return fd;
+  ::close(fd);
+  ::unlink(at.c_str());
+#else
+  (void)folder;
+#endif
+  return -1;
+}
+
 }  // namespace
 
 Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writing writing)
@@ -46,16 +69,43 @@ Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writin
   folder_at_ = std::make_unique<const Beneath>(target_at_->beside(folder_.filename().string()));
   if (!folder_at_->make_folder())
     throw Error(folder_.string() + " is there: a write that stopped. Open it (it reads as a container) or remove it");
+  if (writing_ != Writing::again) mark_ = hold_mark(folder_);  // a file written again is listed by no folder of its own
   try {
     write_manifest();
   } catch (...) {  // nothing was written: no folder stays to stand in the way of the next write
     folder_at_->remove();
+    unlock();
     throw;
   }
 }
 
 Writer::~Writer() {
   for (auto& [p, f] : open_) f.close();
+  unlock();  // a mark still in the folder stays there with nobody's lock: a write that stopped
+}
+
+void Writer::unlock() {
+#ifndef _WIN32
+  if (mark_ >= 0) ::close(mark_);
+  mark_ = -1;
+#endif
+}
+
+std::string writer_state(const fs::path& folder) {
+#ifndef _WIN32
+  const int fd = ::open((folder / kWriterMark).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd >= 0) {
+    const bool held = ::flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    char name[256] = {};
+    const auto n = held ? 0 : ::read(fd, name, sizeof name - 1);
+    ::close(fd);
+    if (held) return "writing";
+    if (std::string(name, n > 0 ? static_cast<std::size_t>(n) : 0) != this_host()) return "";
+  }
+#else
+  (void)folder;
+#endif
+  return "stopped";
 }
 
 void cannot_write(const std::filesystem::path& file) {
@@ -181,6 +231,8 @@ void Writer::close(Form form) {
     parts.push_back(std::move(full_entry));
   }
   write_manifest("complete", parts);
+  if (mark_ >= 0) folder_at_->in(std::string(kWriterMark)).remove();  // before its lock goes: no reader finds it left
+  unlock();
   try {
     place(form, types);
   } catch (...) {
@@ -241,7 +293,8 @@ void Writer::place(Form form, const std::map<std::string, std::string>& types) {
 void Writer::abort() {
   for (auto& [p, f] : open_) f.close();
   open_.clear();
-  folder_at_->remove();
+  folder_at_->remove();  // the mark with it
+  unlock();
   done_ = true;
 }
 
