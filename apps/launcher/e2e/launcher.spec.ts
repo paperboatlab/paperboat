@@ -1183,6 +1183,14 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
   await f1('launcher.dialog.settings');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
+
+  // a page of the guide, from Ctrl K: the docs site too, while the Launcher has no docs window of its own
+  const n = (await opened()).length;
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('go back to an earlier version');
+  await page.getByRole('option', {name: /Go back to an earlier version/}).click();
+  await expect.poll(async () => (await opened()).length).toBe(n + 1);
+  expect((await opened()).at(-1)).toMatch(/^https:\/\/paperboatlab\.org\/docs\/paperboat\/(next|\d[\w.-]*)\/guides\/hubs\/history\.html$/);
 });
 
 // QA of 0.6.0, N5 and N9: the Launcher grants its own window without a picker (displayMedia.ts), so its capture dialog
