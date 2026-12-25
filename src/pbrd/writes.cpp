@@ -669,9 +669,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     if (given.contains("part") || given.contains("rows")) invalid("a table's part and rows are the service's to write");
     if (given.contains("dt") && !given["dt"].is_number()) invalid("dt is a number");
 
-    Value& section = *w.manifest().find("results");
     std::set<std::string> taken = {"t"};
-    for (const auto& s : section.at("signal").items()) taken.insert(s.string_or("id"));
+    for (const auto& s : w.manifest().at("results").at("signal").items()) taken.insert(s.string_or("id"));
     std::vector<Value> signals;
     Write::Table t;
     t.ids = {"t"};
@@ -720,8 +719,10 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     }
     Value declared = from_json(given);
     declared.set("kind", kind);
-    section.find("table")->push_back(std::move(declared));
-    for (auto& s : signals) section.find("signal")->push_back(std::move(s));
+    if (body.contains("manifest")) merge_manifest(w.manifest(), given_manifest(body["manifest"]));
+    Value& results = *w.manifest().find("results");  // looked for again: a key before it may have come
+    results.find("table")->push_back(std::move(declared));
+    for (auto& s : signals) results.find("signal")->push_back(std::move(s));
     pbr::make_doubles(w.manifest());
     t.rows = &w.open_table(table, t.ids);
     const ojson columns = t.ids;

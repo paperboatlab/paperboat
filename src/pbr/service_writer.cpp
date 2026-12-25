@@ -1,10 +1,14 @@
-// A run written through the pbr service: ResultsWriter's calls as requests on write/{id} (docs/pbr/api.md 2.3). Rows go
-// as columns frames, a batch at a time; the manifest is kept here, and what changed in it goes with the last request.
+// A run written through the pbr service: ResultsWriter's calls as requests on write/{id} (docs/pbr/api.md 2.3). Tables
+// and their rows, which come while a run goes, are sent by a thread of the writer's; every other call waits for its
+// answer. Rows go as columns frames, a batch at a time; the manifest is kept here, and what changed in it goes with the
+// next table and with the last request.
 #include <paperboat/pbr/service_writer.hpp>
 
 #include <bit>
 #include <cmath>
 #include <condition_variable>
+#include <deque>
+#include <exception>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -22,6 +26,7 @@ namespace {
 constexpr std::size_t kBatchRows = 65536;                    // the most rows of a table in one request,
 constexpr std::size_t kBatchBytes = std::size_t{4} << 20;    // about their bytes,
 constexpr std::size_t kRecordsBytes = std::size_t{1} << 20;  // and those of an events, parameters or log request
+constexpr std::size_t kWaitingBytes = std::size_t{64} << 20;  // of rows made faster than the service writes them: then a flush waits
 
 // The container's keys the service writes itself.
 bool services_own(const std::string& key) {
@@ -130,7 +135,7 @@ struct ServiceWriter::State {
       }
       text_.clear();
       held_ = 0;
-      writer_.send("POST", "results/rows", std::move(body), {{"table", id_}}, csv_ ? "text/csv" : "application/vnd.paperboat.columns");
+      writer_.later({"POST", "results/rows", std::move(body), {{"table", id_}}, csv_ ? "text/csv" : "application/vnd.paperboat.columns"});
     }
 
     std::int64_t rows() const override { return rows_; }
@@ -162,42 +167,99 @@ struct ServiceWriter::State {
     std::int64_t rows_ = 0;
   };
 
+  struct Call {
+    std::string method, what;  // what: after write/{id}/
+    std::string body = {};
+    std::vector<std::pair<std::string, std::string>> query = {};
+    std::string type = "application/json";
+  };
+
   Client service;
   bool kept = false;
   std::string root = {}, id = {}, path = {};
   Value manifest = {}, told = {};  // told: as the service was given it
   std::map<std::string, std::unique_ptr<Rows>> tables = {};
 
-  // The thread that says this writer is still there
+  // The thread that sends what a run's own must not wait for, and says that this writer is still there
   std::mutex mutex = {};
-  std::condition_variable over = {};
+  std::condition_variable change = {};
+  std::deque<Call> calls = {};     // to send, in order; the first may be on its way
+  std::size_t waiting = 0;         // the bytes of their bodies
+  std::exception_ptr wrong = {};   // why one of them was not taken: none after it is sent
   bool ended = false;
-  std::thread alive = {};
+  std::thread sender = {};
 
   explicit State(Client s) : service(std::move(s)) {}
   ~State() { end(); }
 
-  void end() {
+  void work(std::chrono::milliseconds alive) {
+    std::unique_lock lock(mutex);
+    while (true) {
+      const bool any = change.wait_for(lock, alive, [&] { return ended || !calls.empty(); });
+      if (any && calls.empty()) return;
+      Call call = any ? std::move(calls.front()) : Call{"POST", ""};
+      const std::size_t bytes = call.body.size();
+      lock.unlock();
+      std::exception_ptr why;
+      try {
+        ask(std::move(call));
+      } catch (const std::exception&) {
+        if (any) why = std::current_exception();  // else the next call says what is wrong
+      }
+      lock.lock();
+      if (!any) continue;
+      waiting -= bytes;
+      calls.pop_front();
+      if (why) wrong = why, calls.clear(), waiting = 0;
+      change.notify_all();
+    }
+  }
+
+  // Sent by the thread, after what is to be sent already; an Error of one before it, which may be long past.
+  void later(Call call) {
+    std::unique_lock lock(mutex);
+    if (ended) {
+      lock.unlock();
+      ask(std::move(call));
+      return;
+    }
+    change.wait(lock, [&] { return wrong || waiting < kWaitingBytes; });
+    if (wrong) std::rethrow_exception(wrong);
+    waiting += call.body.size();
+    calls.push_back(std::move(call));
+    change.notify_all();
+  }
+
+  // Sent now, once all before it has been; its answer.
+  std::string send(Call call) {
+    {
+      std::unique_lock lock(mutex);
+      change.wait(lock, [&] { return calls.empty(); });
+      if (wrong) std::rethrow_exception(wrong);
+    }
+    return ask(std::move(call));
+  }
+
+  void end() {  // when all of it has been sent
     {
       const std::lock_guard lock(mutex);
       ended = true;
     }
-    over.notify_all();
-    if (alive.joinable()) alive.join();
+    change.notify_all();
+    if (sender.joinable()) sender.join();
   }
 
-  std::string send(const std::string& method, const std::string& what, std::string body = {},
-                   std::vector<std::pair<std::string, std::string>> query = {}, const std::string& type = "application/json") const {
-    if (!root.empty()) query.emplace_back("root", root);
-    return service.take({method, "write/" + id + (what.empty() ? "" : "/" + what), std::move(query), {{"content-type", type}}, std::move(body)});
+  std::string ask(Call call) const {
+    if (!root.empty()) call.query.emplace_back("root", root);
+    return service.take({call.method, "write/" + id + (call.what.empty() ? "" : "/" + call.what), std::move(call.query), {{"content-type", call.type}}, std::move(call.body)});
   }
 
-  void records(const std::string& what, std::size_t n, const std::function<ojson(std::size_t)>& row) const {
+  void records(const std::string& what, std::size_t n, const std::function<ojson(std::size_t)>& row) {
     std::size_t i = 0;
     do {  // one request for no rows, too: the part is then there, with its header
       std::string body = R"({"rows":[)";
       for (const std::size_t first = i; i < n && body.size() < kRecordsBytes; ++i) body += (i > first ? "," : "") + text(row(i));
-      send("POST", what, body + "]}");
+      send({"POST", what, body + "]}"});
     } while (i < n);
   }
 
@@ -212,7 +274,12 @@ struct ServiceWriter::State {
       if (s.string_or("table") == table && std::ranges::any_of(elements, [&](const auto& e) { return columns.contains(e); }))
         signals.push_back(said(s, "results.signal"));
     }
-    send("POST", "results/table", text({{"table", said_table(entry)}, {"signals", std::move(signals)}, {"columns", ids}}));
+    ojson body = {{"table", said_table(entry)}, {"signals", std::move(signals)}, {"columns", ids}};
+    ojson news = changes();  // so that a run that stops has it, as the library's writer leaves one
+    news.erase("results");
+    if (!news.empty()) body["manifest"] = news;
+    later({"POST", "results/table", text(body)});
+    for (const auto& [key, value] : news.items()) told.set(key, manifest.at(key));
     entry.set("part", part);
     return *(tables[table] = std::make_unique<Rows>(*this, table, ids, std::move(types)));
   }
@@ -269,18 +336,7 @@ ServiceWriter::ServiceWriter(Client service, Place place, Value manifest, std::c
   const auto made = ojson::parse(s.service.take({"POST", "write", std::move(query), {}, text(body)}));
   s.id = made.at("id").get<std::string>();
   s.path = made.at("path").get<std::string>();
-  s.alive = std::thread([&s, alive] {
-    std::unique_lock lock(s.mutex);
-    while (!s.over.wait_for(lock, alive, [&] { return s.ended; })) {
-      lock.unlock();
-      try {
-        s.send("POST", "");
-      } catch (const Error&) {
-        // the writer's own next call says what is wrong
-      }
-      lock.lock();
-    }
-  });
+  s.sender = std::thread([&s, alive] { s.work(alive); });
 }
 
 ServiceWriter::~ServiceWriter() = default;
@@ -303,7 +359,7 @@ void ServiceWriter::source(const std::string& path, std::string_view data, const
   std::vector<std::pair<std::string, std::string>> query = {{"path", path}};
   if (!copied.empty()) query.emplace_back("copied", copied);
   if (!role.empty()) query.emplace_back("role", role);
-  const auto said = ojson::parse(state_->send("POST", "source", std::string(data), std::move(query), "application/octet-stream"));
+  const auto said = ojson::parse(state_->send({"POST", "source", std::string(data), std::move(query), "application/octet-stream"}));
   Value& entry = source_entry(state_->manifest, path, role);
   entry.set("sha256", said.at("sha256").get<std::string>());
   entry.set("bytes", said.at("bytes").get<std::int64_t>());
@@ -314,11 +370,11 @@ void ServiceWriter::source(const std::string& path, std::string_view data, const
 void ServiceWriter::add(const std::string& path, std::string_view data, const std::string& type, const std::string& role) {
   std::vector<std::pair<std::string, std::string>> query = {{"part", path}, {"type", type}};
   if (!role.empty()) query.emplace_back("role", role);
-  state_->send("PUT", "part", std::string(data), std::move(query), "application/octet-stream");
+  state_->send({"PUT", "part", std::string(data), std::move(query), "application/octet-stream"});
 }
 
 void ServiceWriter::append(const std::string& path, std::string_view data) {
-  state_->send("POST", "append", std::string(data), {{"part", path}}, "application/octet-stream");
+  state_->send({"POST", "append", std::string(data), {{"part", path}}, "application/octet-stream"});
 }
 
 void ServiceWriter::events(const std::vector<Event>& rows) {
@@ -354,13 +410,17 @@ void ServiceWriter::close(Form form) {
   }
   make_doubles(s.manifest);
   s.end();
-  s.send("POST", "finish", text({{"manifest", s.changes()}}));
+  s.send({"POST", "finish", text({{"manifest", s.changes()}})});
 }
 
 void ServiceWriter::abort() {
+  {
+    const std::lock_guard lock(state_->mutex);
+    if (state_->calls.size() > 1) state_->calls.resize(1);  // the first may be on its way
+  }
   state_->end();
   try {
-    state_->send("DELETE", "");
+    state_->ask({"DELETE", ""});
   } catch (const Error&) {
     // it went with the service, or was closed
   }
