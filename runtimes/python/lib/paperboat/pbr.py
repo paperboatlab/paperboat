@@ -118,16 +118,20 @@ def parse_bool(text):
     raise PbrError(f'not a bool (0 or 1): {text!r}')
 
 
+_OFFSET_TIME = re.compile(r'\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d(\.\d+)?([Zz]|[+-]\d\d:\d\d)')
+
+
 def format_time(value):
-    """A date and time as RFC 3339 with Z (container.md 3.3); text is taken as it is."""
+    """A date and time, or its RFC 3339 text, as a writer spells it (container.md 2.7): in UTC with Z, whole seconds
+    without a fraction, else milliseconds as three digits. One without an offset has no Z; any other text is as it is."""
     if isinstance(value, str):
-        return value
+        if not _OFFSET_TIME.fullmatch(value):
+            return value
+        value = datetime.datetime.fromisoformat(value.upper().replace('Z', '+00:00'))
     if value.tzinfo is not None:
         value = value.astimezone(datetime.timezone.utc)
-    s = value.strftime('%Y-%m-%dT%H:%M:%S')
-    if value.microsecond:
-        s += ('.%06d' % value.microsecond).rstrip('0')
-    return s + ('Z' if value.tzinfo is not None else '')
+    ms = value.microsecond // 1000
+    return value.strftime('%Y-%m-%dT%H:%M:%S') + (f'.{ms:03}' if ms else '') + ('Z' if value.tzinfo is not None else '')
 
 
 # ---- the CSV dialect (container.md 3.1, 3.4) ----

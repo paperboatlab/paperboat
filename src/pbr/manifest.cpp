@@ -3,7 +3,6 @@
 #include <paperboat/pbr/pbr.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <set>
 
@@ -223,20 +222,12 @@ std::string time_text(const toml::time& t) {
 
 std::string date_text(const toml::date& d) { return two(d.year, 4) + "-" + two(d.month) + "-" + two(d.day); }
 
-// A date and time as RFC 3339: with an offset, in UTC with Z (as the other libraries give it); local, as it is.
-std::string datetime_text(toml::date_time dt) {
-  if (dt.offset && dt.offset->minutes != 0) {
-    using namespace std::chrono;
-    const sys_days day{year{dt.date.year} / month{dt.date.month} / std::chrono::day{dt.date.day}};
-    const auto t = day + hours{dt.time.hour} + minutes{dt.time.minute} - minutes{dt.offset->minutes};
-    const auto d = floor<days>(t);
-    const year_month_day ymd{d};
-    const hh_mm_ss hms{t - d};
-    dt.date = {static_cast<int>(ymd.year()), static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day())};
-    dt.time.hour = static_cast<std::uint8_t>(hms.hours().count());
-    dt.time.minute = static_cast<std::uint8_t>(hms.minutes().count());
-  }
-  return date_text(dt.date) + "T" + time_text(dt.time) + (dt.offset ? "Z" : "");
+// A date and time as it is; Value::datetime spells one with an offset in UTC.
+std::string datetime_text(const toml::date_time& dt) {
+  const std::string s = date_text(dt.date) + "T" + time_text(dt.time);
+  if (!dt.offset) return s;
+  const int minutes = std::abs(static_cast<int>(dt.offset->minutes));
+  return s + (dt.offset->minutes < 0 ? "-" : "+") + two(minutes / 60) + ":" + two(minutes % 60);
 }
 
 Value convert(const toml::node& n);
