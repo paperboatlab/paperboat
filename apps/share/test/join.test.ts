@@ -372,6 +372,7 @@ test('a code of a hub whose folder is not that hub just now is not a wrong one',
     const reply = await ask('/join/look', {json: {code: link}});
     assert.deepEqual([reply.status, reply.headers['retry-after']], [503, '10']);
   }
+  assert.equal((await ask('/join/ticket', {json: {code: link}})).status, 503);
   moved = false;
   assert.equal((await ask('/join/look', {json: {code: link}})).body.state, 'open');
 });
@@ -400,6 +401,60 @@ test('a name with the letters of a script tag is only text everywhere', async t 
   assert.doesNotMatch(out.text, /<Bench>/);
 });
 
+test('a ticket stands for the code in a link that opens the app: once, for a minute, with the name typed', async t => {
+  const {a, ask, hostOf, invite, people} = await shared(t);
+  const mika = await hostOf(a);
+  const {code: link} = await invite(mika);
+  const ticket = async (name?: string) => (await ask('/join/ticket', {json: {code: link, name}})).body.ticket as string;
+  const redeem = (of: string) => ask('/join/code', {json: {ticket: of}});
+  const first = await ticket(' Ada  Obi ');
+  assert.match(first, /^[A-Za-z0-9_-]{22}$/);
+  const got = await redeem(first);
+  assert.deepEqual([got.status, got.body, got.headers['cache-control']], [200, {code: link, name: 'Ada Obi'}, 'no-store']);
+  const again = await redeem(first);
+  assert.deepEqual([again.status, again.body], [410, {state: 'off'}]);
+  // without a name, and with one that is none
+  for (const name of [undefined, '  ']) assert.deepEqual((await redeem(await ticket(name))).body, {code: link});
+  // handing the code to an app is no look at the link
+  assert.equal((await people(mika)).invitations[0].looked, false);
+  const old = await ticket();
+  const real = Date.now.bind(Date);
+  t.mock.method(Date, 'now', () => real() + 61_000);
+  assert.equal((await redeem(old)).status, 410);
+});
+
+test('only so many tickets are kept: the oldest goes', async t => {
+  const {a, ask, hostOf, invite} = await shared(t);
+  const {code: link} = await invite(await hostOf(a), {many: true});
+  const tickets: string[] = [];
+  for (let i = 0; i <= 1000; i++) tickets.push((await ask('/join/ticket', {json: {code: link}})).body.ticket);
+  const status = async (ticket: string) => (await ask('/join/code', {json: {ticket}})).status;
+  assert.deepEqual([await status(tickets[0]), await status(tickets[1]), await status(tickets[1000])], [410, 200, 200]);
+});
+
+test('a ticket is given only for a link that lets one in, and what is wrong counts as a wrong code', async t => {
+  const {a, ask, comeIn, hostOf, invite} = await shared(t);
+  const mika = await hostOf(a);
+  const {code: link} = await invite(mika);
+  const ada = await comeIn(link, 'Ada');
+  const tried = (json: object, more: {cookie?: string; headers?: Record<string, string>} = {}) => ask('/join/ticket', {json, ...more});
+  // used: what a look says. Who is in may open it in the app all the same.
+  assert.deepEqual((await tried({code: link})).body, {state: 'used', for: 'guest', hub: {name: 'Furuta Lab'}, by: 'Mika'});
+  assert.ok((await tried({code: link}, {cookie: ada})).body.ticket);
+  assert.deepEqual((await tried({code: 'AAAA-AAAA-AAAA'})).body, {state: 'off'});
+  // refused as the other requests are, before anything is counted
+  const other = {origin: 'https://other.invalid'};
+  assert.equal((await tried({code: link}, {headers: other})).status, 403);
+  assert.equal((await ask('/join/code', {json: {ticket: 'x'}, headers: other})).status, 403);
+  const form = {body: 'ticket=x', headers: {'content-type': 'application/x-www-form-urlencoded'}};
+  assert.equal((await ask('/join/code', form)).status, 415);
+  assert.equal((await ask('/join/code', {json: {ticket: 'x', code: link}})).status, 400);
+  assert.equal((await ask('/join/ticket')).status, 405);
+  // the wrong code above and nine wrong tickets are ten: now this address waits
+  for (let i = 0; i < 9; i++) assert.equal((await ask('/join/code', {json: {ticket: 'x'.repeat(22)}})).status, 410);
+  assert.equal((await ask('/join/code', {json: {ticket: 'x'.repeat(22)}})).status, 429);
+});
+
 test('codes and tokens stand in no log, error or file in clear, but the invitations’ codes in people.json', async t => {
   const said: string[] = [];
   for (const name of ['log', 'error', 'warn', 'info'] as const)
@@ -417,8 +472,12 @@ test('codes and tokens stand in no log, error or file in clear, but the invitati
     await ask('/join', {json: {code: open.code, name: 'Eve', extra: open.code}}),
     await ask('/h/a/auth/people', {cookie: 'pb_a=' + 'x'.repeat(43)}),
   ];
+  // a ticket too, which is kept in memory alone
+  const {ticket} = (await ask('/join/ticket', {json: {code: open.code}})).body;
+  assert.equal((await ask('/join/code', {json: {ticket}})).status, 200);
+  answers.push(await ask('/join/code', {json: {ticket}}));
   const tokens = [mika, ada, jonas].map(cookie => cookie.slice('pb_a='.length));
-  const secrets = [link, link.replaceAll('-', ''), ...tokens, code];
+  const secrets = [link, link.replaceAll('-', ''), ...tokens, code, ticket];
   for (const text of [...said, ...answers.map(answer => answer.text)])
     for (const secret of [...secrets, open.code]) assert.ok(!text.includes(secret), text);
   const files = readdirSync(home, {recursive: true, encoding: 'utf8'}).filter(name => statSync(join(home, name)).isFile());
