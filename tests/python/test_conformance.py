@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -217,10 +218,11 @@ class Write(unittest.TestCase):
             for p in c.parts:
                 self.assertEqual(c.read(p), want[p], p)
                 self.assertEqual(c.check(p), 'ok', p)
-            first = sorted(c._zip.infolist(), key=lambda i: i.header_offset)[0]
-            self.assertEqual((first.filename, first.compress_type), ('manifest.toml', 0))
-            for info in c._zip.infolist():
-                self.assertEqual((info.date_time, info.flag_bits & 0x800), ((1980, 1, 1, 0, 0, 0), 0x800), info.filename)
+        with zipfile.ZipFile(path) as z:
+            infos = sorted(z.infolist(), key=lambda i: i.header_offset)
+        self.assertEqual((infos[0].filename, infos[0].compress_type), ('manifest.toml', 0))
+        for info in infos:
+            self.assertEqual((info.date_time, info.flag_bits & 0x800), ((1980, 1, 1, 0, 0, 0), 0x800), info.filename)
         if shutil.which('unzip'):
             subprocess.run(['unzip', '-tq', path], check=True, capture_output=True)
 

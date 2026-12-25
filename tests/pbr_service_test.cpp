@@ -1865,6 +1865,61 @@ TEST_CASE("pbr service: a new file is named by its name and the time, a taken na
   CHECK(head["origin"]["saved"] == "auto");
 }
 
+TEST_CASE("pbr service: a table's columns have the order asked, and a finish can say its signals again",
+          "[pbr-service][said-again]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json table = json::parse(R"({"table":{"id":"main"},"signals":[{"id":"p","table":"main","shape":[2]},{"id":"n","table":"main","type":"i64"}],
+                               "columns":["t","n","p[2]","p[1]"]})");
+  for (const auto& columns : {json({"t", "n", "p[2]"}), json({"n", "t", "p[2]", "p[1]"}), json({"t", "n", "p[2]", "p[2]"}),
+                              json({"t", "n", "p[2]", "q"}), json({"t", "n", "p[2]", "p[1]", "p[1]"}), json("t"), json::array(), json({1, 2, 3, 4})}) {
+    json other = table;
+    other["columns"] = columns;
+    CAPTURE(columns.dump());
+    CHECK(w.refused("POST", "write/" + id + "/results/table", "columns are t", other.dump()) == 422);
+  }
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table.dump())["columns"] == json({"t", "n", "p[2]", "p[1]"}));
+  w.rows(id, "0,1,0.2,0.1\n");
+
+  const json n = {{"id", "n"}, {"table", "main"}, {"type", "i64"}, {"unit", "1"}}, p = {{"id", "p"}, {"name", "Place"}, {"shape", {2}}},
+             main = {{"id", "main"}, {"kind", "variable"}, {"x_mine", 0.5}};
+  const auto finish = [&](const json& tables, const json& signals) {
+    return json{{"manifest", {{"results", {{"table", tables}, {"signal", signals}}}}}}.dump();
+  };
+  const auto with = [](json entry, const char* key, const json& v) {
+    entry[key] = v;
+    return entry;
+  };
+  for (const auto& [tables, signals] : std::vector<std::pair<json, json>>{
+           {json::array({main}), json::array({n})},                                // not every one
+           {json::array({main}), json::array({n, p, {{"id", "p[1]"}, {"table", "main"}}})},  // a column of another's
+           {json::array({main}), json::array({n, n})},
+           {json::array({main}), json::array({with(n, "type", "f64"), p})},        // what its rows are
+           {json::array({main}), json::array({n, with(p, "shape", {1, 2})})},
+           {json::array({main}), json::array({n, with(p, "table", "other")})},
+           {json::array({with(main, "kind", "fixed")}), json::array({n, p})},
+           {json::array({with(main, "part", "tables/other.csv")}), json::array({n, p})},
+           {json::array(), json::array({n, p})},
+           {json(1), json::array({n, p})}}) {
+    CAPTURE(tables.dump(), signals.dump());
+    CHECK(w.call("POST", "write/" + id + "/finish", finish(tables, signals)).status == 422);
+  }
+  const json never = {{"id", "late"}, {"table", "second"}};  // the run stopped before it
+  w.ok("POST", "write/" + id + "/finish", finish(json::array({main}), json::array({n, p, never})));
+
+  const auto c = pbr::Container::open(w.root.path / "a.pbr");
+  CHECK(c.read("tables/main.csv") == "t,n,p[2],p[1]\n0,1,0.2,0.1\n");
+  const auto r = pbr::Results::open(w.root.path / "a.pbr");
+  CHECK(r.signals.size() == 3);
+  const std::string text = c.read("manifest.toml");
+  INFO(text);
+  CHECK(text.find("unit = \"1\"") < text.find("name = \"Place\""));  // in the order of the last word
+  CHECK(text.find("name = \"Place\"") < text.find("id = \"late\""));
+  CHECK(text.find("x_mine = 0.5") != std::string::npos);
+  CHECK(text.find("part = \"tables/main.csv\"") != std::string::npos);
+  CHECK(text.find("rows = 1") != std::string::npos);
+}
+
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
           "[pbr-service]") {
   Writing w;

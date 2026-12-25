@@ -14,6 +14,8 @@ A reader refuses what the container's rules refuse (Refused, its `reason` one of
 path, link, method, version) and flags the rest: a part not listed, a hash that doesn't match, what a newer minor
 added (`unknown`). The kinds this library knows (results, paperboat.results) are read as their kind; any other opens
 as a container only. The standard library only.
+
+In a session ($PAPERBOAT_PBR) a file of the project is read through the pbr service (_service.py): the same values.
 """
 
 import builtins
@@ -21,6 +23,7 @@ import copy
 import datetime
 import hashlib
 import io
+import json
 import math
 import os
 import platform
@@ -608,7 +611,9 @@ class Container:
         self._zip, self._entries = None, {}
         self.form = 'folder' if os.path.isdir(self.source) else 'zip'
         try:
-            if self.form == 'folder':
+            if self._open_session():
+                pass
+            elif self.form == 'folder':
                 self._open_folder()
             else:
                 self._open_zip()
@@ -616,6 +621,25 @@ class Container:
         except BaseException:
             self.close()
             raise
+
+    def _open_session(self):
+        """Through the session's socket to the pbr service, when it reaches the file. What the service refuses the
+        library then refuses itself, with its own reason."""
+        from . import _service  # noqa: PLC0415: it imports this module
+
+        self._session = _service.file(self.source, last_link=True)
+        if not self._session:
+            return False
+        try:
+            self._was = os.stat(self.source)
+            with self._session.of_file('GET', 'manifest', {'as': 'toml'}) as f:
+                self._text = f.read()
+            with self._session.of_file('GET', 'parts') as f:
+                self._entries = {MANIFEST: None} | {p['path']: p for p in json.load(f)['parts']}
+        except (OSError, PbrError):
+            self._session = None
+            return False
+        return True
 
     def _open_folder(self):
         names = []
@@ -660,6 +684,16 @@ class Container:
     def _raw(self, name):
         """A binary stream of an entry's bytes as they are."""
         e = self._entries[name]
+        if self._session:
+            if name == MANIFEST:
+                return io.BytesIO(self._text)
+            stream = self._session.of_file('GET', 'part', {'part': name})
+            now = os.stat(self.source)  # the service opens the file again for each part
+            if self.form == 'zip' and (now.st_ino, now.st_size, now.st_mtime_ns) != \
+                    (self._was.st_ino, self._was.st_size, self._was.st_mtime_ns):
+                stream.close()
+                raise PbrError(f'{self.source} has changed since it was opened: open it again')
+            return stream
         return self._zip.open(e) if self._zip else builtins.open(e, 'rb')
 
     def _read_manifest(self):

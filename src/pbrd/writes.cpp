@@ -151,6 +151,41 @@ void merge_manifest(Value& into, Value from) {
   merge(into, from);
 }
 
+// The tables or the signals a finish gives again (`list`), in the order they are to have and with their last keys: every
+// one that was declared, each still what it was (`fixed`), as its rows are written, and those that got no rows
+// (`empty`), of a run that stopped before them.
+void redeclare(Value& section, const ojson& given, const std::string& list, const std::vector<std::string>& fixed,
+               const std::function<bool(const Value&)>& empty) {
+  if (!given.is_array()) invalid("manifest.results." + list + " is a list");
+  Value& declared = section.get_or_add(list, Value::array());
+  Value now = Value::array();
+  std::map<std::string, const Value*> before;
+  for (const auto& v : declared.items()) before[v.string_or("id")] = &v;
+  std::set<std::string> seen;
+  std::size_t again = 0;
+  for (const auto& entry : given) {
+    const std::string id = entry.is_object() ? text_of(entry, "id") : std::string();
+    const auto was = before.find(id);
+    if (id.empty() || !seen.insert(id).second) invalid("a " + list + " has no id, or is there twice: " + id);
+    Value v = from_json(entry);
+    if (v.contains("start_date")) make_time(v, "start_date");
+    if (was == before.end()) {
+      if (v.contains("part") || v.contains("rows") || !empty(v)) invalid(list + " " + id + " was not declared before its rows");
+      now.push_back(std::move(v));
+      continue;
+    }
+    ++again;
+    for (const auto& key : fixed) {
+      const Value *had = was->second->find(key), *has = v.find(key);
+      if (has && !(had && *had == *has)) invalid(list + " " + id + ": its " + key + " was declared");
+      if (had && !has) v.set(key, *had);
+    }
+    now.push_back(std::move(v));
+  }
+  if (again != declared.size()) invalid("manifest.results." + list + " is every " + list + " that was declared, or not given");
+  declared = std::move(now);
+}
+
 std::optional<std::string> cell_of(const ojson& row, const char* key) {
   if (!row.contains(key) || row[key].is_null()) return std::nullopt;
   if (!row[key].is_string()) invalid(std::string(key) + " is text or null");
@@ -607,6 +642,19 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
       if (t.ids.size() > limits.entries) throw ApiError(413, "limit", "table " + table + " has too many columns");
       signals.push_back(std::move(s));
     }
+    if (body.contains("columns")) {  // the order they have in the table, when it is not the signals'
+      const ojson& order = body["columns"];
+      Write::Table asked;
+      for (const auto& c : order.is_array() ? order : ojson::array())
+        if (const auto at = std::find(t.ids.begin(), t.ids.end(), c.is_string() ? c.get<std::string>() : std::string()); at != t.ids.end()) {
+          asked.ids.push_back(*at);
+          asked.types.push_back(t.types[static_cast<std::size_t>(at - t.ids.begin())]);
+        }
+      const std::set<std::string> once(asked.ids.begin(), asked.ids.end());
+      if (!order.is_array() || order.size() != t.ids.size() || once.size() != t.ids.size() || asked.ids[0] != "t")
+        invalid("columns are t, then each column of the signals once");
+      t = std::move(asked);
+    }
     Value declared = from_json(given);
     declared.set("kind", kind);
     section.find("table")->push_back(std::move(declared));
@@ -681,8 +729,26 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   }
 
   if (what == "finish") {
-    const ojson body = json_body(r, limits);
-    if (body.contains("manifest")) merge_manifest(w.manifest(), given_manifest(body["manifest"]));
+    ojson body = json_body(r, limits);
+    if (body.contains("manifest")) {
+      ojson& given = body["manifest"];
+      if (given.is_object() && given.contains("results") && given["results"].is_object()) {
+        ojson& results = given["results"];
+        Value& section = *w.manifest().find("results");
+        if (results.contains("table"))
+          redeclare(section, results["table"], "table", {"kind", "part"}, [](const Value&) { return true; });
+        if (results.contains("signal"))
+          redeclare(section, results["signal"], "signal", {"table", "type", "shape"}, [&](const Value& s) {
+            const auto t = write->tables.find(s.string_or("table"));
+            const std::string id = s.string_or("id");
+            return t == write->tables.end() || std::none_of(t->second.ids.begin(), t->second.ids.end(), [&](const std::string& column) {
+                     return column == id || column.starts_with(id + "[");
+                   });
+          });
+        results.erase("table"), results.erase("signal");
+      }
+      merge_manifest(w.manifest(), given_manifest(given));
+    }
     pbr::make_doubles(w.manifest());
     try {
       w.close();

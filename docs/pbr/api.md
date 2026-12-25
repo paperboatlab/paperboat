@@ -153,7 +153,7 @@ Views, the title, the solver and the run come with `manifest`.
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
-| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries] }`; then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
+| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
 | `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), so a writer whose run makes nothing through a long step sends one in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |
@@ -169,7 +169,9 @@ A write and its id belong to the root it was started in.
   takes, in order) and `results/rows` `{ table, rows }`, the rows written so far. A batch of rows is written whole or
   not at all; a columns frame holds every column of its table.
 - In `finish`'s `manifest`, tables are merged key by key, a `[[source]]` entry joins the one of its `path`, and
-  everything else is replaced.
+  everything else is replaced. Its `results.table` and `results.signal`, when given, are every one that was declared,
+  in the order the file is to have them and with their last keys (a unit, a name), and may name more that got no
+  rows; a table's `kind` and a signal's `table`, `type` and `shape` stay as they were declared (422 `invalid`).
 
 **The file for each run and the last 20.** After an `auto` file finishes, the service deletes the oldest `auto`
 files of the same app and primary source in that folder past the kind's `retention` (20 for results, owner's answer).

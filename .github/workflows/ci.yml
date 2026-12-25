@@ -405,6 +405,10 @@ jobs:
         run: |
           scripts/apt-install.sh --no-upgrade python3-scipy
           REQUIRE_SCIPY=1 scripts/sandbox.sh -- build/tests/paperboat_pbr_tests -d yes "[scipy]"
+      # The Python library in a session of the build's paperboatd: every fixture and every test of its own again, through
+      # the session's socket to the pbr service (pb#590)
+      - if: matrix.shard == 1
+        run: PBR_BIN=$PWD/build scripts/sandbox.sh -- python3 -W error::ResourceWarning -m unittest discover -s tests/python -p test_service.py -v
       - if: ${{ !cancelled() }}
         run: ccache -s
       - if: ${{ always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
