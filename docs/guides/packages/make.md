@@ -8,7 +8,7 @@ When you copy the same function or model from project to project, make it a pack
 
 ## Make it in a window
 
-In an app, choose the files in **Files** and take **Make a package from these…** from the menu under the right mouse button. Or start in the Launcher: on **Packages**, press the plus at the end of the tabs, choose **Make a package…**, and pick a hub or a folder in the dialog.
+In an app, choose the files in **Files** and take **Make a package from these…** from the menu under the right mouse button. Or start in the Launcher: on **Packages**, press the plus at the end of the tabs, choose **Make a package…**, and pick a hub or a folder in the dialog. The numbers 1 to 5 are those in the picture.
 
 1. Type a **Name**: small letters, digits and hyphens, such as `lab-tools`.
 2. Tick the **Files**. Those that no app can take are grey.

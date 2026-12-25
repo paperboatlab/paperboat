@@ -8,20 +8,11 @@ The parts of the Launcher's window, page by page. How to do things with them is 
 
 ## The window
 
-The bar at the top:
+![The Launcher with the cards of Malachite, Julix, Articula and Simplicial, each with an Install key.](../shots/paperboat-getting-started-launcher-light.webp)
 
-![The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.](../shots/paperboat-getting-started-launcher-light.webp)
+*The Launcher on its Apps page, before the first app is installed.*
 
-*The Launcher on its Apps page. The numbers are those of the table.*
-
-| Part | What it does |
-| --- | --- |
-| **connect**, or the name of a hub | Opens the window [Hubs](#hubs). Rest the pointer on it for the hubs you used lately |
-| The channel and the version, on **Apps** | The channel opens its setting. The version checks for updates, and is yellow when a newer one is out |
-| **Running runtimes** | Lists what is computing now, with a number while something is |
-| **Notifications** | What happened, the newest first, with the keys each message had. **Learn more** opens its entry in [[reference/messages/index\|Messages]] |
-
-The rail at the left:
+The rail at the left has the pages at its head (1), and at its foot the keys for the whole Launcher (7):
 
 | Part | Keys | What it does |
 | --- | --- | --- |
@@ -33,6 +24,17 @@ The rail at the left:
 | **Widen the rail** | {kbd}`Ctrl \` | Shows the names beside the pictures |
 
 On a Mac, press {kbd}`⌘` for {kbd}`Ctrl` and {kbd}`Option` for {kbd}`Alt`.
+
+The bar at the top:
+
+| Part | What it does |
+| --- | --- |
+| **connect** (2), or the name of a hub | Opens the window [Hubs](#hubs). Rest the pointer on it for the hubs you used lately |
+| The channel and the version (3), on **Apps** | The channel opens its setting. The version checks for updates, and is yellow when a newer one is out |
+| **Running runtimes** (4) | Lists what is computing now, with a number while something is |
+| **Notifications**, beside it | What happened, the newest first, with the keys each message had. **Learn more** opens its entry in [[reference/messages/index\|Messages]] |
+
+The middle shows the page that you chose in the rail. On **Apps** that is a card for each app (5), with the key that installs it (6).
 
 ## About Paperboat
 
@@ -48,18 +50,18 @@ A card for each app, and below them the sessions that run.
 
 | On a card | What it says or does |
 | --- | --- |
-| The tag at the top right | *running*, *available*, *in the index*, *no release yet* or *no build* (for your kind of computer) |
-| **From** | Where the app came from: its repository, an index, a folder, or your own checkout |
-| **Version** | Yours, and an arrow to the newer one if there is one |
+| The tag at the top right (1) | *running*, *available*, *in the index*, *no release yet* or *no build* (for your kind of computer) |
+| **From** (2) | Where the app came from: its repository, an index, a folder, or your own checkout |
+| **Version** (3) | Yours, and an arrow to the newer one if there is one |
 | **Runtimes** | The languages it uses, and whether they are downloaded |
-| **Open** | Starts the app, on the hub in use if there is one |
+| **Open** (4) | Starts the app, on the hub in use if there is one |
 | **Stop** | Ends its sessions |
 | **Install**, **Update** | Installs the app, or its newer version |
-| **More** | **Release notes**, **Install from a folder…**, **Uninstall** |
+| **More** (5) | **Release notes**, **Install from a folder…**, **Uninstall** |
 
 An app that you linked from your own checkout is updated with Git, so its card has no **Update**.
 
-**Active sessions** has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three round keys restart it, show its logs and stop it. **Stop all** ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
+**Active sessions** (6) has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three keys beside it restart it, show its logs and stop it. **Stop all** (7) ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
 
 Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See and stop what runs]].
 
@@ -112,11 +114,11 @@ Removes the folder of a station that you installed, after a question. A `.pst` i
 
 ## Packages
 
-What you have installed and what you can get. Only one change runs at a time, but you can look around meanwhile.
+What you have installed and what you can get. The tabs (1) decide what the list shows (3). A click on a package opens its page beside the list. The plus (2) adds a package that isn't in an index, or makes one. Only one change runs at a time, but you can look around meanwhile.
 
 ![The Packages page with its tabs, the list and the page of a package.](../shots/paperboat-launcher-packages-light.webp)
 
-*The plus (2) adds a package that isn't in an index, or makes one.*
+*Two packages are installed: one from the index, and one that came with Julix.*
 
 | Tab | What it lists |
 | --- | --- |
@@ -128,12 +130,12 @@ What you have installed and what you can get. Only one change runs at a time, bu
 
 | On a package's page | What it says or does |
 | --- | --- |
-| **Install**, **Update to …**, **Remove** | Changes it. A package that comes with an app has none of them |
-| **App packages** | Its parts, and what each is for |
-| **Examples** | **Open** shows one, read-only |
+| **Install**, **Update to …**, **Remove** (4) | Changes it. A package that comes with an app has none of them |
+| **App packages** (5) | Its parts, and what each is for |
+| **Examples** (6) | **Open** shows one, read-only |
 | **Package** | What it needs, its source, licence and publisher, whether it is signed, and which apps use it |
 
-The line at the foot names the index and when it was read. **Update index** reads it again. The packages of a remote hub are shown, but can't be changed.
+The line at the foot names the index and how many packages it has. Without a network it says how old the copy on your computer is. **Update index** (7) reads it again. The packages of a remote hub are shown, but can't be changed.
 
 Tasks: [[guides/packages/install|Install a Paperboat package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]].
 
@@ -145,7 +147,7 @@ Task: [[guides/packages/from-git-or-disk|Install a package from Git or disk]].
 
 ## Make a package
 
-Behind the same plus. You choose files from a hub or a folder, and see under **It becomes** what they turn into. **Install it for me now** installs the package too.
+Behind the same plus. You give the package a name (1), choose its files (2) from a hub or a folder, and see under **It becomes** (3) what they turn into. Below are the licence (4) and the place where the package goes (5). **Install it for me now** installs it too.
 
 Task: [[guides/packages/make|Make a package]].
 
@@ -155,7 +157,7 @@ Task: [[guides/packages/make|Make a package]].
 
 ## Runtimes
 
-The languages at the left, each with its version and *ready* or *not downloaded*. Below them, **Where runtimes run** says whether Podman and Docker were found.
+The runtimes at the left (1), each with its version and *ready* or *not downloaded*. `omc` is OpenModelica, and `wasm-build` is the compiler for C++ stations. Below them, **Where runtimes run** (5) says whether Podman and Docker were found. The tabs (2) show the runtime you chose.
 
 ![The Runtimes page with the list of runtimes and the image of Julia.](../shots/paperboat-launcher-runtimes-light.webp)
 
@@ -165,7 +167,7 @@ The languages at the left, each with its version and *ready* or *not downloaded*
 | --- | --- |
 | **Running** | Every running instance: who uses it, its state, processor and memory. **Interrupt** stops a computation, **Logs** shows its output |
 | **Packages** | The packages of the language, with a switch between **Installed** and **Add packages** |
-| **Image** | The exact image, its signature and limits, and under **Sandbox** what code in it can reach. **Remove unused** clears packages kept for folders that are gone |
+| **Image** | The exact image, its signature and limits (3), and under **Sandbox** (4) what code in it can reach. **Remove unused** clears packages kept for folders that are gone |
 | **Events** | What happened since the window was opened |
 
 **Download** fetches a runtime before an app needs it, and **Download again** repairs one.
@@ -174,21 +176,21 @@ Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-p
 
 ## Hubs
 
-The hubs you know, those on this computer above those on others. It opens from the middle of the bar, and in an app from the mark beside the name of its folder.
+The hubs you know (2), those on this computer above those on others, and at the right the one you chose, on three tabs (3). The window opens from the middle of the bar, and in an app from the mark beside the name of its folder.
 
 ![The Hubs window with local and remote hubs, and the overview of Furuta Lab.](../shots/paperboat-launcher-hubs-light.webp)
 
-*The Hubs window.*
+*Furuta Lab is the hub in use. The third hub is on another computer.*
 
 | Part | What it does |
 | --- | --- |
-| **New hub…**, **Add a hub folder…**, **Connect to remote hub…** | The three round keys above the list |
+| **New hub…**, **Add a hub folder…**, **Connect to remote hub…** (1) | The three keys above the list |
 | **Use this hub** | Every app you open from the Launcher works in it. In an app's window, that window goes to the hub. A double-click on the row does the same |
-| **Close hub** | Works without a hub again |
+| **Close hub** (4) | Works without a hub again |
 | **Overview** | Where the hub is, its size, how many notes, models and runs it has, and what changed last |
 | **History** | Its versions. **Only this file or folder…** shortens the list, and **Restore…** brings one back |
 | **Settings** | Its name and author, **Move…**, how long its trash keeps deleted files, what gets no versions, and **Remove from the list** |
-| **Commands** | Shows the command behind each key, for the terminal |
+| **Commands** (5) | Shows the command behind each key, for the terminal |
 
 Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]].
 

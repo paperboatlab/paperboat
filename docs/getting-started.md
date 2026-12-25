@@ -4,7 +4,7 @@ Paperboat runs four apps for technical work: Simplicial for block diagrams, Arti
 
 On this page you install Paperboat, add Julix from the Launcher, and run a first script. It takes about 15 minutes, most of it downloads.
 
-![The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.](shots/paperboat-getting-started-launcher-light.webp)
+![The Launcher with the cards of Malachite, Julix, Articula and Simplicial, each with an Install key.](shots/paperboat-getting-started-launcher-light.webp)
 
 *The Launcher after installing Paperboat. No app is installed yet.*
 
@@ -18,7 +18,7 @@ The numbers are those in the picture.
 4. **Running runtimes and notifications.** The Julia, Python and OpenModelica that compute right now, and what the Launcher told you.
 5. **An app's card.** What the app is, where it comes from and which runtimes it uses.
 6. **Install.** Becomes **Open** once the app is there.
-7. **Commands, settings and help.** {kbd}`Ctrl K` finds a command, a setting, an example or a package by your own words.
+7. **Commands, Settings, Help and About.** The keys at the foot of the rail. {kbd}`Ctrl K` opens **Commands**, which finds a command, a setting, an example or a package by your own words.
 
 ## Install Paperboat
 
