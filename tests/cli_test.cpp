@@ -4475,7 +4475,7 @@ TEST_CASE("an add-on of an app's kind, installed for another version of the app:
   const auto r = cli({"package", "doctor", "--fix", "--json"});
   INFO(r.stdout_text << r.stderr_text);
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed demo-kit kit-a again for demo 0.2.0 (it went in for 0.1.6)"));
-  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit install kit-a --path "));  // its package, from its kept source
+  CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall kit-a\nkit list --json\nkit install kit-a --path "));  // its package, from its kept source
   CHECK(record("kit-a")["owner"] == "tools");
   CHECK(packages_installed().size() == 1);
   j = json::parse(cli({"package", "doctor", "--json"}).stdout_text);
@@ -4539,7 +4539,7 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   auto r = cli({"package", "install", "--from", dir.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
-  CHECK(slurp(log) == "kit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");
+  CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // what the app has, asked first
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
@@ -5901,7 +5901,7 @@ TEST_CASE("two packages share an add-on: installed once, removed with the last o
   const auto plan = json::parse(cli({"package", "install", "--from", two.string(), "--dry-run", "--json"}).stdout_text);
   CHECK(plan["addons"][0]["state"] == "share");
   REQUIRE(cli({"package", "install", "--from", two.string()}).ok());
-  CHECK(slurp(log) == "kit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
+  CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (one / "kits" / "kit-a").string() + "\n");  // once
   CHECK(record("kit-a")["owners"] == json{"share-one", "share-two"});
   REQUIRE(cli({"package", "remove", "share-one"}).ok());
   CHECK_THAT(slurp(log), !ContainsSubstring("uninstall"));  // share-two still needs it
@@ -11419,7 +11419,7 @@ TEST_CASE("package check compares the version a package's add-on was installed a
   {  // the app's install is told the version
     const fs::path bin = kHome / "apps" / "demo" / "bin" / "demo";
     const std::string script = slurp(bin);
-    std::ofstream(bin) << "#!/bin/sh\necho \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n"
+    std::ofstream(bin) << "#!/bin/sh\n[ \"$2\" = install ] && echo \"$PAPERBOAT_ADDON_VERSION\" >> '" << (kHome / "demo-versions").string() << "'\n"
                        << script.substr(script.find('\n') + 1);
     fs::remove(kHome / "demo-versions");
   }
