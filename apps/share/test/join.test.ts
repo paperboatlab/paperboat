@@ -435,6 +435,72 @@ test('a restart keeps everybody signed in; who came with a code goes when it or 
   );
 });
 
+test('while the developer code can’t be read, who came with it is refused and stays in People', async t => {
+  let readable = true;
+  const at = await shared(t, {
+    code: () => {
+      if (!readable) throw Error('EIO');
+      return code;
+    },
+  });
+  const mika = await at.hostOf(at.a);
+  const jonas = await at.signIn('Jonas');
+  const open = await at.stream(jonas);
+  const status = async (cookie: string) => (await at.ask('/h/a/auth/session', {cookie})).status;
+  readable = false;
+  assert.equal(await status(jonas), 401);
+  await until(() => open.ended);
+  assert.equal(await status(mika), 200);
+  assert.deepEqual(
+    (await at.people(mika)).people.map((p: any) => p.name),
+    ['Mika', 'Jonas'],
+  );
+  assert.match(readFileSync(join(at.home, 'shared/a/people.json'), 'utf8'), /Jonas/);
+  readable = true;
+  assert.equal(await status(jonas), 200);
+});
+
+test('a session that is over is refused, also where that can’t be written down', async t => {
+  const said: string[] = [];
+  t.mock.method(console, 'error', (...all: unknown[]) => said.push(all.join(' ')));
+  let current = code;
+  const at = await shared(t, {code: () => current});
+  const mika = await at.hostOf(at.a);
+  const ada = await at.comeIn((await at.invite(mika, {many: true})).code, 'Ada');
+  const out = await at.signIn('Jonas');
+  const week = await at.signIn('Kim');
+  const real = Date.now.bind(Date);
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
+  const status = async (cookie: string) => (await at.ask('/h/a/auth/session', {cookie})).status;
+  at.unwritable();
+  // signed out
+  const left = await at.ask('/h/a/auth/sign-out', {method: 'POST', cookie: out});
+  assert.equal(left.status, 303);
+  assert.match(left.cookies[0], /Max-Age=0/);
+  assert.equal(await status(out), 401);
+  // a week after the developer code
+  assert.equal(await status(week), 200);
+  ahead = 8 * 86_400_000;
+  assert.equal(await status(week), 401);
+  assert.equal(await status(ada), 200);
+  // 400 days with nobody using it
+  at.later(401 * 86_400_000);
+  assert.equal(await status(ada), 401);
+  assert.equal(said.length, 1);
+});
+
+test('who came with a developer code that has changed is refused, also where that can’t be written down', async t => {
+  t.mock.method(console, 'error', () => {});
+  let current = code;
+  const at = await shared(t, {code: () => current});
+  await at.hostOf(at.a);
+  const jonas = await at.signIn('Jonas');
+  at.unwritable();
+  current = 'k'.repeat(25);
+  assert.equal((await at.ask('/h/a/auth/session', {cookie: jonas})).status, 401);
+});
+
 test("the host's own window has the host's requests through the share's socket", async t => {
   const {a, ask, comeIn, hostOf, server} = await shared(t, {runCode: true});
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));

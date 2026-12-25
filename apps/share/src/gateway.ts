@@ -332,20 +332,31 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
         const raw = hub.readCode?.()?.trim();
         if (raw && /^[a-z0-9]{5}(?:-?[a-z0-9]{5}){4}$/i.test(raw)) return codeBytes(raw);
       } catch {
-        /* A missing code signs out whoever came with it. */
+        /* Whoever came with a code that can't be read is refused. */
       }
     }
     // what a developer code's session is kept with: it is over when the code changes, or what the code lets one do
     const codeMark = (bytes: Buffer) => bytes.toString('base64url') + (hub.codeRuns ? '.run' : '');
+    // the mark of the code as it is now; none while it can't be read
+    let current: string | undefined;
+    const weekUp = (s: {made: string}) => Date.parse(s.made) + lifetime <= Date.now();
+    /** Who a token's hash is signed in as. What is over isn't, whether or not that could be written down. */
+    function signedIn(hash: string) {
+      const found = hub.people.session(hash);
+      if (!found) return;
+      const {code} = found.session;
+      return code !== undefined && (code !== current || weekUp(found.session)) ? undefined : found;
+    }
     function sweep() {
       const now = Date.now(),
-        bytes = code(),
-        current = bytes && codeMark(bytes);
-      // who came with the developer code goes with it, and after a week at the latest
-      keep(() => hub.people.prune(s => s.code !== undefined && (s.code !== current || Date.parse(s.made) + lifetime <= now)));
-      // what the store no longer has is signed out, and what was opened under another right is closed
+        bytes = code();
+      current = bytes && codeMark(bytes);
+      // Who came with the developer code goes with it, and after a week at the latest. A code that can't be read just now
+      // has not changed by that: they are refused until it can be, and stay.
+      keep(() => hub.people.prune(s => s.code !== undefined && (weekUp(s) || (current ? s.code !== current : !hub.readCode))));
+      // who isn't signed in any more is let go, and what was opened under another right is closed
       for (const s of sessions.values()) {
-        const person = hub.people.session(s.hash)?.person;
+        const person = signedIn(s.hash)?.person;
         if (!person) end(s);
         else if (s.may !== mayOf(person.may)) {
           s.may = mayOf(person.may);
@@ -393,7 +404,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
           ?.slice(cookie.length + 1) ?? '';
       const hash = token ? digest(token) : '';
       let s: Session | undefined;
-      const person = hash && !hub.locked?.() ? hub.people.session(hash)?.person : undefined;
+      const person = hash && !hub.locked?.() ? signedIn(hash)?.person : undefined;
       if (person) {
         s = sessions.get(hash) ?? {
           id: random(),
@@ -414,7 +425,7 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
     const cookies = (token: string) => cookieSet(token, IDLE / 1000);
     const signedOut = cookieSet('', 0);
     function leave(hash: string) {
-      hub.people.end(hash);
+      keep(() => hub.people.end(hash));
       sweep();
     }
     const by = () => hub.people.host()?.name ?? ownName;
@@ -456,15 +467,16 @@ export function gateway(hubs: Hub[], origin: string, {lifetime = week}: {lifetim
       if (!params) return deny(res, 400);
       const next = params.get('next') ?? '';
       const name = personName(params.get('name') ?? '');
-      const current = code(),
+      const bytes = code(),
         from = address(req),
         wait = wrong.wait(from),
-        right = !!current && timingSafeEqual(current, codeBytes(params.get('code') ?? ''));
+        right = !!bytes && timingSafeEqual(bytes, codeBytes(params.get('code') ?? ''));
       let joined: ReturnType<PeopleStore['guest']> | undefined;
       if (!wait && !right) wrong.wrong(from);
       else if (!wait && name) {
-        if (s) leave(s.hash);
-        joined = hub.people.guest(name, hub.codeRuns ? 'run' : 'edit', via(req), codeMark(current!));
+        joined = hub.people.guest(name, hub.codeRuns ? 'run' : 'edit', via(req), codeMark(bytes!));
+        // only once the new one is in: who can't be written down keeps what they had
+        if (typeof joined === 'object' && s) leave(s.hash);
         sweep();
       }
       if (typeof joined !== 'object')

@@ -3,7 +3,7 @@
 import type {TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync} from 'node:fs';
 import http, {type IncomingHttpHeaders} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -153,7 +153,17 @@ export async function shared(
     return state;
   };
   const later = (ms: number) => (clock += ms);
-  return {home, origin, port, server, a, b, ask, comeIn, hostOf, invite, people, signIn, stream, cookieOf, later, revoked};
+  /** From now on no change of a hub's people can be written; what is returned puts the file back. */
+  const unwritable = (id = 'a') => {
+    const file = join(home, 'shared', id, 'people.json');
+    renameSync(file, file + '.aside');
+    mkdirSync(join(file, 'in the way'), {recursive: true});
+    return () => {
+      rmSync(file, {recursive: true});
+      renameSync(file + '.aside', file);
+    };
+  };
+  return {unwritable, home, origin, port, server, a, b, ask, comeIn, hostOf, invite, people, signIn, stream, cookieOf, later, revoked};
 }
 export const until = async (done: () => boolean) => {
   for (let i = 0; i < 200 && !done(); i++) await delay(10);

@@ -56,6 +56,8 @@ export type Joined = {person: Person; token: string};
 
 /** The file is there and can't be taken at its word, so it stays as it is. The message names it. */
 export class PeopleUnreadable extends Error {}
+/** A change could not be written, so nothing of it was made. */
+export class PeopleUnwritten extends Error {}
 
 export const DAY = 86_400_000;
 /** A session that nobody has used for so long is over. */
@@ -186,6 +188,8 @@ export class PeopleStore {
   #now: () => number;
   /** When each session was last used; the file has it to the day. */
   #used = new Map<string, number>();
+  /** Signed out, and still in the file because that could not be written. */
+  #ended = new Set<string>();
 
   private constructor(folders: string[], data: Data, now: () => number) {
     this.#folders = folders;
@@ -206,9 +210,9 @@ export class PeopleStore {
 
   /** Beside and renamed, so that the file is always whole, and never through a link. */
   #write(data: Data) {
-    for (const path of this.#folders) folder(path);
     const beside = this.#file + '.' + randomBytes(8).toString('hex');
     try {
+      for (const path of this.#folders) folder(path);
       const fd = openSync(beside, 'wx', 0o600);
       try {
         writeFileSync(fd, JSON.stringify(data));
@@ -218,8 +222,11 @@ export class PeopleStore {
       }
       renameSync(beside, this.#file);
     } catch (error) {
-      rmSync(beside, {force: true});
-      throw error;
+      try {
+        rmSync(beside, {force: true});
+      } catch {}
+      const {code, message} = error as NodeJS.ErrnoException;
+      throw new PeopleUnwritten(code ? `Who is in the hub could not be written to ${this.#file} (${code}).` : message);
     }
     // the new name itself; where a folder can't be opened so (Windows), the system sees to it
     try {
@@ -266,11 +273,19 @@ export class PeopleStore {
     return this.#data.people.every(p => p.may === 'run');
   }
 
-  /** The person and the session that has this hash (`digest` of the token). */
+  #idle(s: Session) {
+    return this.#now() - Math.max(Date.parse(s.seen), this.#used.get(s.hash) ?? 0) > IDLE;
+  }
+
+  /**
+   * The person and the session that has this hash (`digest` of the token); none once it was signed out or nobody used it
+   * for 400 days, whether or not that could be written down.
+   */
   session(hash: string) {
+    if (this.#ended.has(hash)) return;
     for (const person of this.#data.people) {
       const found = person.sessions.find(s => s.hash === hash);
-      if (found) return {person, session: found};
+      if (found) return this.#idle(found) ? undefined : {person, session: found};
     }
   }
 
@@ -470,14 +485,16 @@ export class PeopleStore {
 
   /** Signs one session out. */
   end(hash: string) {
-    this.#end(s => s.hash === hash);
+    this.#ended.add(hash);
+    this.#end(s => this.#ended.has(s.hash));
+    this.#ended.clear();
   }
 
   /** Lets go of what ran out: links, sessions nobody used for 400 days, and the sessions that `over` says are over. */
   prune(over: (s: Session) => boolean = () => false) {
     const now = this.#now();
-    const idle = (s: Session) => now - Math.max(Date.parse(s.seen), this.#used.get(s.hash) ?? 0) > IDLE;
-    this.#end(s => idle(s) || over(s));
+    this.#end(s => this.#ended.has(s.hash) || this.#idle(s) || over(s));
+    this.#ended.clear();
     const ran = (l: {until: string | null}) => l.until !== null && Date.parse(l.until) <= now;
     if (this.#data.invitations.some(ran) || this.#data.hostLinks.some(ran))
       this.#change(data => {

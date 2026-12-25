@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {DAY, digest, linkCode, PeopleStore, PeopleUnreadable, personName, type Joined} from '../src/people.ts';
+import {DAY, digest, linkCode, PeopleStore, PeopleUnreadable, PeopleUnwritten, personName, type Joined} from '../src/people.ts';
 
 function home(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'people-')));
@@ -129,7 +129,7 @@ test('a link put in the way while the hub is shared gets nothing written through
   assert.equal(readFileSync(join(elsewhere, 'theirs'), 'utf8'), 'theirs'); // the name was replaced, not followed
   rmSync(join(dir, 'shared', 'h_furuta'), {recursive: true});
   symlinkSync(elsewhere, join(dir, 'shared', 'h_furuta'));
-  assert.throws(() => invite(people), PeopleUnreadable);
+  assert.throws(() => invite(people), PeopleUnwritten);
   assert.deepEqual(readdirSync(elsewhere), ['theirs']);
 });
 
