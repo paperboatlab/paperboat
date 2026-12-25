@@ -134,6 +134,9 @@ class Backend {
   virtual std::string logs(const std::string& name, int tail = 200) = 0;
   // Deliver a signal to the runtime process (SIGINT interrupts a session's running cell).
   virtual bool signal(const std::string& name, int sig) = 0;
+  // What blocks until the instance ends, so that an exec runtime's end is seen at once and not only by the next list().
+  // Run on a thread of its own, which may outlive the backend: it holds all it needs. {} when there is none.
+  virtual std::function<void()> waiter(const std::string& /*instance*/) { return {}; }
   // The command a cleaner runs to remove an instance after the daemon is gone.
   virtual std::vector<std::string> remove_command(const Instance& i) const = 0;
   // The exec transport: whether a session's or a station's socket is reached through `exec` (LaunchSpec::relayed).

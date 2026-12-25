@@ -525,13 +525,17 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   std::string lease;
   int code = -1;
   bool ended = false;
+  std::map<std::string, int> exits;  // by lease: a command this short can end before acquire answers
   c.on_event = [&](const json& e) {
     if (e["event"] == "runtime.pulling" && !a.json_out) std::cerr << "pulling " << e["runtime"].get<std::string>() << "…\n";
     say_engine(e, a);
-    if (e["event"] == "runtime.exited" && e["lease"] == lease) {
-      code = e["exit_code"].get<int>();
-      ended = true;
-      return false;
+    if (e["event"] == "runtime.exited") {
+      exits[e["lease"].get<std::string>()] = e["exit_code"].get<int>();
+      if (e["lease"] == lease) {
+        code = e["exit_code"].get<int>();
+        ended = true;
+        return false;
+      }
     }
     return true;
   };
@@ -541,10 +545,16 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   const json got = c.call("acquire", req);
   lease = got["id"].get<std::string>();
   if (acquired) *acquired = got;
-  c.listen();
+  if (const auto it = exits.find(lease); it != exits.end()) {
+    code = it->second;
+    ended = true;
+  } else {
+    c.listen();
+  }
   if (!ended) throw say("paperboat.msg.daemon-gone");
   const std::string out = c.call("logs", {{"lease", lease}, {"tail", 2000}})["text"].get<std::string>();
   c.call("release", {{"lease", lease}});
+  c.on_event = {};  // it holds this call's variables
   return {code, out};
 }
 
