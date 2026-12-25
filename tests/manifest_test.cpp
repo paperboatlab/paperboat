@@ -37,7 +37,8 @@ station = ["tiny", "--serve", "{ipc}/control.sock", "--lease={lease}"]
 
 bool has(const std::vector<std::string>& v, const std::string& s) { return std::ranges::find(v, s) != v.end(); }
 
-// The CLI's package commands before they moved into runtime.toml (pb main 9ad60aa), verbatim: the manifests must give the same.
+// The CLI's package commands before they moved into runtime.toml (pb main 9ad60aa), verbatim but for what changed since:
+// the manifests must give the same. A remove of what isn't there is done, and Julia's list says what was deleted by hand.
 std::pair<std::vector<std::string>, json> before(const std::string& lang, const std::string& op, const std::string& name, const std::string& version, bool url) {
   json policy = json::object();
   std::vector<std::string> cmd;
@@ -52,11 +53,12 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
                   : freed + "Pkg.add(Pkg.PackageSpec(name=" + n + (version.empty() ? ")); " : ", version=\"" + version + "\")); Pkg.pin(" + n + "); ");
       policy = {{"network", true}, {"writable_project", true}};
     } else if (op == "remove") {
-      body += "Pkg.offline(true); Pkg.rm(\"" + name + "\"); ";
+      body += "Pkg.offline(true); haskey(Pkg.project().dependencies, \"" + name + "\") && Pkg.rm(\"" + name + "\"); ";
       policy = {{"writable_project", true}};
     }
     body +=
         "for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println(\"PKG \", p.name, \" \", something(p.version, \"\")); "
+        "(p.source === nothing || isdir(p.source)) || println(\"GONE \", p.name); "
         "p.is_tracking_path && println(\"FROM \", p.name, \" folder \", p.source); "
         "p.is_tracking_repo && println(\"FROM \", p.name, \" git \", something(p.git_source, \"\")); end";
     cmd = {"julia", "--startup-file=no", "-e", body};
@@ -70,7 +72,7 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
       policy = {{"network", true}};
     } else if (op == "remove") {
       const std::string glob = "\"$L/" + name + " " + version + "\"*";
-      body += "ls -d " + glob + " >/dev/null 2>&1 || { echo 'no " + name + (version.empty() ? "" : " " + version) + " installed'; exit 1; }; rm -rf " + glob + " || exit 1; ";
+      body += "rm -rf " + glob + " || exit 1; ";
     }
     // since pb#257: a folder with no library lists none, not "*" (the glob that matched nothing)
     body += "[ -d \"$L\" ] && for d in \"$L\"/*/; do [ -d \"$d\" ] || continue; d=${d%/}; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; exit 0";
@@ -83,7 +85,17 @@ std::pair<std::vector<std::string>, json> before(const std::string& lang, const 
               name + (version.empty() ? "" : "==" + version) + "\" || exit 1; ";
       policy = {{"network", true}};
     } else if (op == "remove") {
-      body += "\"$V/bin/python\" -m pip uninstall -y -q \"" + name + "\" || exit 1; ";
+      // and one whose venv's Python can't be asked says where the files still are, and fails
+      std::string remove = R"sh(if [ -x "$V/bin/python" ] && "$V/bin/python" -m pip --version >/dev/null 2>&1; then "$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; fi
+n=$(echo "{name}" | tr 'A-Z_.' 'a-z--')
+for d in "$V"/lib/python*/site-packages/*.dist-info; do
+  b=${d##*/}; b=${b%.dist-info}; [ -d "$d" ] && [ "$(echo "${b%-*}" | tr 'A-Z_.' 'a-z--')" = "$n" ] || continue
+  left=; [ -f "$d/RECORD" ] || left=1
+  [ -n "$left" ] || while IFS=, read -r f rest; do case $f in ""|..*|*.pyc|*.dist-info/*) ;; *) [ ! -e "${d%/*}/$f" ] || left=1 ;; esac; done < "$d/RECORD"
+  [ -z "$left" ] || { echo "{name} still stands in $V, whose Python can't take it out: delete that folder (paperboat package doctor --fix installs the others again), then remove it again"; exit 1; }
+done; )sh";
+      for (auto at = remove.find("{name}"); at != std::string::npos; at = remove.find("{name}", at + name.size())) remove.replace(at, 6, name);
+      body += remove;
     }
     body += "[ -x \"$V/bin/python\" ] && \"$V/bin/python\" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0";
     cmd = {"sh", "-c", body};
@@ -596,6 +608,50 @@ TEST_CASE("omc: the user's libraries after the project's on its library path; na
   fs::create_directories(home / ".openmodelica" / "libraries" / "Modelica 4.0.0");
   CHECK(ProcessRunner::run_sync(list, {}, {{"HOME", home.string()}}).stdout_text == "PKG Modelica 4.0.0\n");
   fs::remove_all(home);
+}
+
+// Pkg goes on listing a package whose folder was deleted by hand, so the list says GONE; and removing one that isn't there
+// is done (Pkg.rm refuses a name its project doesn't have). Only where julia is on PATH; the environment is written by hand,
+// so nothing is resolved or fetched.
+TEST_CASE("julia: a package whose folder was deleted is said GONE, and removing one that isn't there is done", "[catalog]") {
+  if (!ProcessRunner::run_sync({"julia", "--version"}, {}, {}, std::chrono::minutes(1)).ok()) SKIP("no julia on PATH");
+  Catalog c;
+  c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
+  const Manifest* m = c.resolve("julia");
+  REQUIRE(m);
+  const fs::path depot = fs::temp_directory_path() / ("pb-julia-gone-" + std::to_string(::getpid()));
+  const fs::path paperboat = depot / "environments" / "paperboat", probe = depot / "dev" / "PbProbe";
+  const std::string uuid = "6f9a3b1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+  fs::remove_all(depot);
+  fs::create_directories(paperboat);
+  fs::create_directories(probe / "src");
+  std::ofstream(paperboat / "Project.toml") << "[deps]\nPbProbe = \"" << uuid << "\"\n";
+  std::ofstream(paperboat / "Manifest.toml") << "julia_version = \"1.11.9\"\nmanifest_format = \"2.0\"\n\n[[deps.PbProbe]]\npath = \"../../dev/PbProbe\"\nuuid = \""
+                                             << uuid << "\"\nversion = \"0.1.0\"\n";
+  std::ofstream(probe / "Project.toml") << "name = \"PbProbe\"\nuuid = \"" << uuid << "\"\nversion = \"0.1.0\"\n";
+  std::ofstream(probe / "src" / "PbProbe.jl") << "module PbProbe\nend\n";
+  const auto run = [&](const std::string& op, const std::string& name) {
+    const auto r = ProcessRunner::run_sync(package_command(*m->packages, op, name, "", false, true).first, {},
+                                           {{"JULIA_DEPOT_PATH", depot.string() + ":"}, {"JULIA_PKG_OFFLINE", "true"}, {"JULIA_PKG_SERVER", ""}, {"JULIA_PKG_PRECOMPILE_AUTO", "0"}, {"JULIA_PKG_GC_AUTO", "false"}},
+                                           std::chrono::minutes(5));
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  auto r = run("list", "");
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("PKG PbProbe 0.1.0\n"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("GONE"));
+
+  fs::remove_all(probe);
+  r = run("list", "");
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("GONE PbProbe\n"));
+
+  CHECK(run("remove", "PbProbe").ok());  // listed still, so it comes out
+  r = run("remove", "PbProbe");          // not there any more: done all the same
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("PbProbe"));
+  fs::remove_all(depot);
 }
 
 // Python's user scope (pb#158): one venv in Python's user volume, on every session's path after the folder's own; its
