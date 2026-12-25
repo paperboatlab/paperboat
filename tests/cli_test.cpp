@@ -148,28 +148,30 @@ TEST_CASE("help lists every command of the registry", "[cli]") {
 TEST_CASE("share says what --run-code gives", "[cli]") {
   const auto help = cli({"help", "share"});
   REQUIRE(help.ok());
-  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share <hub folder> [--run-code]\n"));
-  CHECK_THAT(help.stdout_text, ContainsSubstring("\n  --run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user.\n"));
-  CHECK(cli({"share"}).exit_code == 2);
+  CHECK_THAT(help.stdout_text, ContainsSubstring("paperboat share [<hub folder>]\n"));
+  CHECK_THAT(help.stdout_text, ContainsSubstring("guests may run any code on this computer, as your user.\n"));
+  CHECK(cli({"share", "--run-code"}).exit_code == 2);
 }
 
 namespace {
 
-// `paperboat share --open` from a folder of its own, whose share server, Node, systemctl and loginctl are stand-ins (a
-// test never reaches this computer's systemd). The server answers on the service's socket and writes down what it was
-// asked; a file of that folder changes how the stand-ins answer. It ends itself after a minute, whatever happens.
+// `paperboat share` from a folder of its own, with the apps as if installed, a hub "Furuta Lab", and stand-ins for the
+// share server, Node, systemctl and loginctl (a test never reaches this computer's systemd). The server answers on the
+// service's socket and writes down what it was asked; a file of that folder changes how the stand-ins answer. It ends
+// itself after a minute, whatever happens.
 struct ShareStandIn {
   const fs::path own = kHome / "s", hub = own / "Furuta Lab";
 
   // a folder that the command takes for a hub
   static void make_hub(const fs::path& folder) {
     fs::create_directories(folder / ".paperboat");
-    std::ofstream(folder / ".paperboat" / "hub.toml") << "id = \"h_furuta\"\n";
+    std::ofstream(folder / ".paperboat" / "hub.toml") << "id = \"h_furuta\"\nname = \"Furuta Lab\"\n";
   }
 
   ShareStandIn() {
-    for (const auto& dir : {own / "bin", own / "stubs", own / "share/paperboat/share", own / "home", hub}) fs::create_directories(dir);
+    for (const auto& dir : {own / "bin", own / "stubs", own / "share/paperboat/share", own / "home", own / "paperboat/apps"}) fs::create_directories(dir);
     make_hub(hub);
+    for (const char* app : {"malachite", "julix", "simplicial", "articula"}) std::ofstream(own / "paperboat/apps" / (std::string(app) + ".toml")) << "version = \"1.0.0\"\n";
     fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboat", own / "bin" / "paperboat", fs::copy_options::overwrite_existing);
     std::ofstream(own / "share/paperboat/share/main.mjs") << "";
     std::ofstream(own / "server.py") << R"py(import http.server, json, os, signal, socket, socketserver, struct, sys, time
@@ -193,9 +195,22 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        self.answer(200, {'version': 1, 'paperboat': '0.0.0' if has('old') else os.environ['PAPERBOAT_SHARE_VERSION'], 'service': runs, 'hubs': hubs})
+        shown = hubs
+        if has('starting'):  # for as many answers as it says
+            left = int(said('starting')) - 1
+            if left: open(os.path.join(own, 'starting'), 'w').write(str(left))
+            else: os.unlink(os.path.join(own, 'starting'))
+            shown = [dict(h, running=False) for h in hubs]
+        self.answer(200, {'version': 1, 'paperboat': '0.0.0' if has('old') else os.environ['PAPERBOAT_SHARE_VERSION'], 'service': runs, 'hubs': shown})
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        sent = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        if self.path.endswith('/host-link'):
+            asked('POST ' + self.path)
+            joined = int(open(os.path.join(own, 'joined')).read()) if has('joined') else 0
+            self.answer(200, {'link': 'https://example.test/join#AAAA-BBBB-CCCC', 'until': '2030-01-01T00:00:00.000Z', 'people': joined})
+            if has('once'): self.server.done = True
+            return
+        body = json.loads(sent)
         asked('POST %s %s %s' % (self.path, body['open'], body['folder']))
         with open(os.path.join(own, 'path'), 'w') as f: f.write(body.get('path', ''))
         if has('hangup'):
@@ -205,11 +220,14 @@ class H(http.server.BaseHTTPRequestHandler):
             peer = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
             os.kill(struct.unpack('3i', peer)[0], int(said('signal')))
             time.sleep(1)
+        if has('slow'): time.sleep(2)
         if has('refuse'): return self.answer(409, {'error': "an app didn't start"})
-        hub = 'h_%d' % len(hubs)
-        hubs.append({'id': hub, 'name': os.path.basename(body['folder']), 'folder': body['folder']})
-        self.answer(200, {'id': hub, 'name': hubs[-1]['name'], 'address': 'https://example.test', 'code': 'ABCD-EFGH', 'codeFile': '/nowhere/code'})
-        if has('once'): self.server.done = True
+        known = [h for h in hubs if h['folder'] == body['folder']]
+        if not known:
+            hubs.append({'id': 'h_%d' % len(hubs), 'name': os.path.basename(body['folder']), 'folder': body['folder'],
+                         'address': 'https://example.test', 'running': True})
+            known = hubs[-1:]
+        self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
     def do_DELETE(self):
         asked('DELETE ' + self.path)
         gone = self.path.split('/')[2:]
@@ -217,6 +235,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(204)
         if not hubs: self.server.done = True
 os.makedirs(run, exist_ok=True)
+if has('slow-start'): time.sleep(2)
 if os.path.exists(sock): os.unlink(sock)
 server = socketserver.UnixStreamServer(sock, H)
 server.done = False
@@ -241,6 +260,43 @@ os.unlink(sock)
          "echo \"$*\" >> \"$FAKE_OWN/loginctl\"\ncase \"$2\" in\n"
          "  show-user) if [ -e \"$FAKE_OWN/lingers\" ]; then echo Linger=yes; else echo Linger=no; fi ;;\n"
          "  *) [ ! -e \"$FAKE_OWN/no-linger\" ] ;;\nesac\n");
+    // a person at a terminal: waits for what is shown, types, and says what was shown, without the cursor's moves
+    std::ofstream(own / "person.py") << R"py(import json, os, pty, re, select, sys, time
+steps, command = json.loads(sys.argv[1]), sys.argv[2:]
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execv(command[0], command)
+shown, seen, end = b'', 0, time.time() + 40
+def more():
+    global shown
+    if not select.select([terminal], [], [], max(0, end - time.time()))[0]:
+        os.kill(pid, 9)
+        sys.exit('nothing came: ' + shown.decode(errors='replace'))
+    try:
+        read = os.read(terminal, 4096)
+    except OSError:
+        read = b''
+    shown += read
+    return bool(read)
+def asked(line):
+    try:
+        with open(os.path.join(os.environ['FAKE_OWN'], 'asked')) as f: return line in f.read()
+    except OSError:
+        return False
+for wait, typed in steps:
+    # words on the terminal, or ('asked:…') a request the stand-in server got
+    while wait.startswith('asked:') and not asked(wait[6:]) and time.time() < end:
+        time.sleep(0.05)
+    while not wait.startswith('asked:') and wait.encode() not in shown[seen:]:
+        if not more(): sys.exit('ended early: ' + shown.decode(errors='replace'))
+    seen = len(shown)
+    time.sleep(0.1)
+    os.write(terminal, typed.encode())
+while more(): pass
+status = os.waitpid(pid, 0)[1]
+sys.stdout.write(re.sub(r'\x1b\[[0-9;?]*[A-Za-z]|\r', '', shown.decode()))
+sys.exit(os.waitstatus_to_exitcode(status))
+)py";
   }
 
   ~ShareStandIn() { fs::remove_all(own); }
@@ -253,8 +309,10 @@ os.unlink(sock)
 
   void flag(const std::string& name) const { std::ofstream(own / name) << ""; }
 
-  ProcessResult run(std::vector<std::string> args, const std::vector<std::pair<std::string, std::string>>& more = {}) const {
+  /** `typed`: run at a terminal, a person typing each once its words are shown. `more`: what its environment has beside. */
+  ProcessResult run(std::vector<std::string> args, const json& typed = nullptr, const std::vector<std::pair<std::string, std::string>>& more = {}) const {
     args.insert(args.begin(), (own / "bin" / "paperboat").string());
+    if (!typed.is_null()) args.insert(args.begin(), {"python3", (own / "person.py").string(), typed.dump()});
     std::vector<std::pair<std::string, std::string>> env = {{"PATH", (own / "stubs").string() + ":" + std::getenv("PATH")},
                                                             {"FAKE_OWN", own.string()},
                                                             {"HOME", (own / "home").string()},
@@ -262,7 +320,11 @@ os.unlink(sock)
                                                             {"XDG_DATA_HOME", (own / "xdg").string()},
                                                             {"PAPERBOAT_HOME", (own / "paperboat").string()},
                                                             {"PAPERBOAT_RUNTIME_DIR", (own / "run").string()},
-                                                            {"PAPERBOAT_DATA_DIR", data_dir()}};
+                                                            {"PAPERBOAT_DATA_DIR", data_dir()},
+                                                            {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // a missing app is never fetched
+                                                            {"PAPERBOAT_TOOL_DIRS", ""},
+                                                            {"PAPERBOAT_LAUNCHER_SOCKET", ""},
+                                                            {"NO_COLOR", "1"}};
     for (const auto& [name, value] : more) {
       // the runner passes a name twice as two entries, and which one is read is the reader's choice
       std::erase_if(env, [&](const auto& set) { return set.first == name; });
@@ -282,58 +344,69 @@ os.unlink(sock)
 
 }  // namespace
 
-TEST_CASE("share --open runs in the terminal where the computer has no systemd for the user", "[cli]") {
+TEST_CASE("share runs in the terminal where the computer has no systemd for the user", "[cli]") {
   const ShareStandIn share;
   share.flag("no-systemd");
   share.flag("once");  // the server ends once it has answered: this command waits for it
+  fs::remove(share.own / "paperboat/apps/julix.toml");  // and can't be installed here: the hub is shared without it
   const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
   INFO(r.stderr_text);
   REQUIRE(r.exit_code == 0);
   CHECK(r.stdout_text ==
+        "✓ https://example.test\n"
         "✓ Furuta Lab is running while this terminal stays open (Ctrl C ends it): this computer has no systemd for your user.\n"
-        "\n  https://example.test/h/h_0/\n  Developer code in /nowhere/code\n");
+        "Open this link on your own computer. It works once and makes you the host.\n\n  https://example.test/join#AAAA-BBBB-CCCC\n");
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Julix couldn't be installed, so the hub is shared without it"));
   // the terminal's own service, which keeps no list
-  CHECK(share.of("asked") == "serve --terminal\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\n");
+  CHECK(share.of("asked") == "serve --terminal\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\nPOST /hubs/h_0/host-link\n");
   CHECK(share.of("loginctl").empty());
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable"));
 }
 
-TEST_CASE("share --open refuses what it can't share", "[cli]") {
+TEST_CASE("share refuses what it can't share", "[cli]") {
   const ShareStandIn share;
   const std::string hub = share.hub.string();
   const auto network = share.run({"share", hub, "--open", "network"});
   CHECK(network.exit_code == 1);
   CHECK_THAT(network.stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not network"));
-  const auto word = share.run({"share", hub, "--open", "public"});
-  CHECK(word.exit_code == 1);
-  CHECK_THAT(word.stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not public"));
+  CHECK_THAT(share.run({"share", hub, "--open", "public"}).stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not public"));
   CHECK(share.run({"share", (share.own / "nowhere").string(), "--open", "anywhere"}).exit_code == 1);
-  const auto plain = share.run({"share", (share.own / "home").string(), "--open", "anywhere"});
-  CHECK(plain.exit_code == 1);
-  CHECK_THAT(plain.stderr_text, ContainsSubstring("is not a hub"));
+  CHECK_THAT(share.run({"share", (share.own / "home").string(), "--open", "anywhere"}).stderr_text, ContainsSubstring("is not a hub"));
+  // without a terminal nothing is asked
+  CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share"));
+  CHECK_THAT(share.run({"share", "--open", "anywhere"}).stderr_text, ContainsSubstring("say which hub to share"));
+  CHECK_THAT(share.run({"share", "--name", "Pendulum"}).stderr_text, ContainsSubstring("say who may reach the hub"));
+  CHECK_THAT(share.run({"share", "--name", "../x", "--open", "anywhere"}).stderr_text, ContainsSubstring("can't be a hub's name"));
   for (const auto& args : std::vector<std::vector<std::string>>{{"share", hub, "--open"},
+                                                                {"share", "--name"},
+                                                                {"share", hub, "--name", "Pendulum"},
                                                                 {"share", hub, "--open", "anywhere", "--run-code"},
                                                                 {"share", hub, "--json"},
-                                                                {"share", "--open", "anywhere"},
                                                                 {"share", "--stop", "--serve"},
                                                                 {"share", "--stop", hub, hub},
                                                                 {"share", hub, "--serve"}})
     CHECK(share.run(args).exit_code == 2);
+  // an app that is needed and can't be installed: nothing is made or started
+  fs::remove(share.own / "paperboat/apps/malachite.toml");
+  const auto missing = share.run({"share", "--name", "Pendulum", "--open", "anywhere"});
+  CHECK(missing.exit_code == 1);
+  CHECK_THAT(missing.stderr_text, ContainsSubstring("Malachite couldn't be installed"));
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
   CHECK(share.of("asked").empty());  // nothing was started
-  CHECK(share.of("systemctl").empty());  // or switched on
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable"));
 }
 
 #ifdef __linux__
-TEST_CASE("share --open switches the user's service on, and --stop switches it off", "[cli]") {
+TEST_CASE("share switches the user's service on, says who is in, and --stop switches it off", "[cli]") {
   const ShareStandIn share;
-  const fs::path second = share.own / "Pendulum";
-  ShareStandIn::make_hub(second);
+  const fs::path second = share.own / "home/Hubs/Pendulum";
   const auto first = share.run({"share", share.hub.string(), "--open", "tailscale"});
   INFO(first.stderr_text);
   REQUIRE(first.exit_code == 0);
   CHECK(first.stdout_text ==
-        "✓ Furuta Lab is running, and starts again with this computer.\n\n  https://example.test/h/h_0/\n"
-        "  Developer code in /nowhere/code\n");
+        "✓ https://example.test\n✓ Furuta Lab is running, and starts again with this computer.\n"
+        "Open this link on your own computer. It works once and makes you the host.\n\n"
+        "  https://example.test/join#AAAA-BBBB-CCCC\n");
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user daemon-reload\n--user enable paperboat-share.service\n--user restart paperboat-share.service\n"));
   CHECK_THAT(share.of("loginctl"), ContainsSubstring("--no-ask-password enable-linger "));
   CHECK(share.of("path").starts_with((share.own / "stubs").string() + ":"));  // for the apps the service starts
@@ -341,25 +414,33 @@ TEST_CASE("share --open switches the user's service on, and --stop switches it o
   CHECK_THAT(drop_in, ContainsSubstring("[Service]\nEnvironment=\"PATH=" + (share.own / "stubs").string() + ":"));
   CHECK_THAT(drop_in, ContainsSubstring("Environment=\"PAPERBOAT_HOME=" + (share.own / "paperboat").string() + "\"\n"));
 
-  // a second hub joins the service that runs, which isn't started again
+  // --name makes the hub in ~/Hubs and joins the service that runs, which isn't started again
   share.flag("no-linger");
-  const auto again = share.run({"share", second.string(), "--open", "anywhere", "--json"});
-  INFO(again.stderr_text);
-  REQUIRE(again.exit_code == 0);
-  CHECK(json::parse(again.stdout_text) ==
-        json{{"id", "h_1"}, {"name", "Pendulum"}, {"url", "https://example.test/h/h_1/"}, {"service", "systemd"}, {"codeFile", "/nowhere/code"}});
+  const auto made = share.run({"share", "--name", "Pendulum", "--open", "anywhere", "--json"});
+  INFO(made.stderr_text);
+  REQUIRE(made.exit_code == 0);
+  CHECK(json::parse(made.stdout_text) == json{{"id", "h_1"}, {"name", "Pendulum"}, {"url", "https://example.test/h/h_1/"}, {"link", "https://example.test/join#AAAA-BBBB-CCCC"}, {"until", "2030-01-01T00:00:00.000Z"}, {"people", 0}, {"service", "systemd"}});
+  CHECK(fs::exists(second / ".paperboat/hub.toml"));
   const std::string calls = share.of("systemctl");
   CHECK(calls.find("--user restart") == calls.rfind("--user restart"));
 
-  // one that an upgrade left running is started again; where lingering is refused, the command says what that means
+  // typed again: who is in, and a new link for each hub; where lingering is refused, what that means
+  std::ofstream(share.own / "joined") << "1";
+  std::ofstream(share.own / "starting") << "3";  // a service that has just started: its hubs aren't served at once
+  const auto again = share.run({"share"});
+  INFO(again.stderr_text);
+  REQUIRE(again.exit_code == 0);
+  CHECK_THAT(again.stdout_text, ContainsSubstring("✓ Furuta Lab is running. 1 person has joined.\n"
+                                                  "A link for another computer of yours. It works once and makes you the host there.\n\n"
+                                                  "  https://example.test/join#AAAA-BBBB-CCCC\n\n✓ Pendulum is running. 1 person has joined.\n"));
+  CHECK_THAT(again.stdout_text, ContainsSubstring("It runs while you are signed in here: an administrator keeps it running with loginctl enable-linger "));
+
+  // one that an upgrade left running is started again
   share.flag("old");
-  const auto upgraded = share.run({"share", second.string(), "--open", "anywhere"});
-  INFO(upgraded.stderr_text);
-  REQUIRE(upgraded.exit_code == 0);
-  CHECK_THAT(upgraded.stdout_text, ContainsSubstring("It runs while you are signed in here: an administrator keeps it running with loginctl enable-linger "));
+  REQUIRE(share.run({"share", second.string(), "--open", "anywhere"}).exit_code == 0);
   CHECK(share.of("systemctl").find("--user restart") != share.of("systemctl").rfind("--user restart"));
 
-  REQUIRE(share.run({"share", share.hub.string(), "--open", "anywhere"}).exit_code == 0);  // the new one holds nothing yet
+  REQUIRE(share.run({"share", share.hub.string(), "--open", "anywhere"}).exit_code == 0);  // the new one holds Pendulum alone
   const auto unknown = share.run({"share", "--stop", share.own.string()});
   CHECK(unknown.exit_code == 1);
   CHECK_THAT(unknown.stderr_text, ContainsSubstring(share.own.filename().string() + " is not shared"));
@@ -371,6 +452,50 @@ TEST_CASE("share --open switches the user's service on, and --stop switches it o
   INFO(all.stderr_text);
   CHECK(json::parse(all.stdout_text) == json{{"stopped", {"Furuta Lab"}}});
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+}
+
+TEST_CASE("share asks for the hub and who may reach it, and Ctrl C leaves nothing half made", "[cli]") {
+  const ShareStandIn share;
+  const fs::path made = share.own / "home/Hubs/Pendulum";
+  // Ctrl C at a question
+  const auto at_name = share.run({"share"}, json::array({json::array({"Enter  next", "Pen\x03"})}));
+  INFO(at_name.stdout_text);
+  CHECK(at_name.exit_code == 130);
+  CHECK_THAT(at_name.stdout_text, ContainsSubstring("^C"));
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK(share.of("asked").empty());
+  // Ctrl C while the service starts, or while it shares the hub: the share is taken back, and the hub made for it
+  const auto answers = [](std::initializer_list<std::pair<const char*, const char*>> steps) {
+    json typed = json::array();
+    for (const auto& [wait, keys] : steps) typed.push_back(json::array({wait, keys}));
+    return typed;
+  };
+  const auto nothing_left = [&](const ProcessResult& r) {
+    INFO(r.stdout_text);
+    CHECK(r.exit_code == 130);
+    CHECK_FALSE(fs::exists(made));
+    CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+    const std::string lingering = share.of("loginctl");
+    CHECK((lingering.find(" enable-linger ") == std::string::npos) == (lingering.find(" disable-linger ") == std::string::npos));
+    CHECK_THAT(share.run({"hub", "list"}).stdout_text, !ContainsSubstring("Pendulum"));
+    fs::remove(share.own / "systemctl");
+    fs::remove(share.own / "loginctl");
+  };
+  share.flag("slow-start");
+  nothing_left(share.run({"share"}, answers({{"Enter  next", "Pendulum\r"}, {"Enter  share", "\r"}, {"Starting Pendulum", "\x03"}})));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST"));
+  fs::remove(share.own / "slow-start");
+  share.flag("slow");
+  nothing_left(share.run({"share"}, answers({{"Enter  next", "Pendulum\r"}, {"Enter  share", "\r"}, {"asked:POST /hubs", "\x03"}})));
+  fs::remove(share.own / "slow");
+  // answered: the name as typed, the second choice
+  const auto r = share.run({"share"}, answers({{"Enter  next", "Pendulum"}, {"Pendulum", "\r"}, {"Enter  share", "\x1b[B"}, {"● people in your", "\r"}}));
+  INFO(r.stdout_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Hub      Pendulum\nFolder   ~/Hubs/Pendulum\nOpen to  people in your Tailscale network\n"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("✓ Pendulum is running, and starts again with this computer.\n"));
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs tailscale " + fs::canonical(made).string() + "\n"));
+  REQUIRE(share.run({"share", "--stop"}).exit_code == 0);
 }
 #endif
 
@@ -429,6 +554,10 @@ TEST_CASE("a share that fails leaves the service and lingering as they were", "[
   CHECK(share.run(args).exit_code == 1);
   CHECK(times("systemctl", "--user disable --now") == 2);
   CHECK(times("loginctl", " disable-linger ") == 1);
+  // and a hub made for a share that fails goes again
+  CHECK(share.run({"share", "--name", "Pendulum", "--open", "anywhere"}).exit_code == 1);
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK_THAT(share.run({"hub", "list"}).stdout_text, !ContainsSubstring("Pendulum"));
   // a request that gets no answer is said as that
   share.flag("hangup");
   CHECK_THAT(share.run(args).stderr_text, ContainsSubstring("the share service stopped answering on "));
@@ -483,7 +612,7 @@ TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   share.flag("once");
   const fs::path users = share.own / "run-user", mine = users / std::to_string(::getuid());
   fs::create_directories(mine);
-  const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"},
+  const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"}, nullptr,
                            {{"PAPERBOAT_RUNTIME_DIR", ""}, {"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
   INFO(r.stderr_text);
   REQUIRE(r.exit_code == 0);
@@ -496,7 +625,7 @@ TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the
   share.stub("node", "printf '%s' \"$XDG_RUNTIME_DIR\" > \"$FAKE_OWN/runtime\"\n");
   const fs::path users = share.own / "run-user", mine = users / std::to_string(::getuid());
   fs::create_directories(mine);
-  const auto r = share.run({"share", share.hub.string()}, {{"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
+  const auto r = share.run({"share", share.hub.string()}, nullptr, {{"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
   INFO(r.stderr_text);
   REQUIRE(r.exit_code == 0);
   CHECK(share.of("runtime") == mine.string());
@@ -525,17 +654,18 @@ TEST_CASE("a share waits for the one before it to be served", "[cli]") {
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
   const ShareStandIn share;
   share.flag("no-systemd");
-  const fs::path second = share.own / "Pendulum", listed = share.own / "Arm";
+  const fs::path second = share.own / "Pendulum", third = share.own / "Cart", listed = share.own / "Arm";
   ShareStandIn::make_hub(second);
+  ShareStandIn::make_hub(third);
   fs::create_directories(listed);
   auto first = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
-  for (int i = 0; i < 200 && share.of("asked").find("POST") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  for (int i = 0; i < 200 && share.of("asked").find("host-link") == std::string::npos; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
   const auto joined = share.run({"share", second.string(), "--open", "anywhere", "--json"});
   INFO(joined.stderr_text);
   REQUIRE(joined.exit_code == 0);
   CHECK(json::parse(joined.stdout_text)["service"] == "terminal");
-  CHECK_THAT(share.run({"share", second.string(), "--open", "anywhere"}).stdout_text,
-             ContainsSubstring("✓ Pendulum is running while the terminal that started sharing stays open.\n"));
+  CHECK_THAT(share.run({"share", third.string(), "--open", "anywhere"}).stdout_text,
+             ContainsSubstring("✓ Cart is running while the terminal that started sharing stays open.\n"));
   // what an earlier `share --serve` listed is taken out too: the terminal's service doesn't keep the list
   fs::create_directories(share.list().parent_path());
   std::ofstream(share.list()) << json{{"version", 1}, {"hubs", {{{"id", "h_9"}, {"folder", fs::canonical(listed).string()}, {"open", "anywhere"}, {"address", ""}}}}}.dump();

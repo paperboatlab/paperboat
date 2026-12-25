@@ -12,6 +12,7 @@ import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
+import type {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
 
@@ -25,8 +26,8 @@ type Running = {
   share?: HubShare;
   /** The gateway serves it. */
   served?: boolean;
-  code?: string;
-  codeFile?: string;
+  /** Who is in: what a host link is made in. */
+  people?: PeopleStore;
   error?: string;
   retry?: NodeJS.Timeout;
 };
@@ -112,9 +113,10 @@ export async function serve(terminal = false) {
     if (id !== entry.id) throw Error('Its folder holds another hub now.');
     let up = false;
     const share = new HubShare(entry.folder, {
-      // who may run code is People's to say; whoever comes with the developer code may only edit
+      // who may run code is People's to say, and people come in by links
       runCode: true,
       codeRuns: false,
+      developerCode: false,
       julix: true,
       port,
       // while it starts, open() says what is wrong
@@ -130,8 +132,7 @@ export async function serve(terminal = false) {
       gate!.add(opened.hub);
       opened.door?.open({live: opened.live, ...gate!.door(id)});
       running.served = true;
-      running.code = opened.code;
-      running.codeFile = opened.codeFile;
+      running.people = opened.hub.people;
       delete running.error;
       up = true;
     } catch (error) {
@@ -202,7 +203,7 @@ export async function serve(terminal = false) {
       }
       running.entry.open = open;
       save();
-      return {id, name, address: running.entry.address, code: running.code, codeFile: running.codeFile};
+      return {id, name, address: running.entry.address};
     });
 
   const control = await listenControl(runtimeDir(), {
@@ -229,6 +230,13 @@ export async function serve(terminal = false) {
         shares--;
         rest();
       }
+    },
+    hostLink: (id: string) => {
+      const running = hubs.get(id);
+      if (!running) return undefined;
+      if (!running.served) throw Error(running.name + " isn't served yet.");
+      const {code, until} = running.people!.hostLink();
+      return {link: running.entry.address + '/join#' + code, until, people: running.people!.summary().people};
     },
     stop: (id?: string) =>
       serial(async () => {

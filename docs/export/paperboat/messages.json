@@ -1458,6 +1458,33 @@
       "fix": "Give anywhere or tailscale."
     },
     {
+      "id": "paperboat.msg.share-name",
+      "level": "error",
+      "from": "server",
+      "title": "\"{name}\" can't be a hub's name",
+      "params": {
+        "name": "what --name was given"
+      },
+      "meaning": "A hub's name is a word for people: it has no slash, backslash, quote or line break.",
+      "fix": "Give a name such as --name \"Furuta Lab\"."
+    },
+    {
+      "id": "paperboat.msg.share-say-name",
+      "level": "error",
+      "from": "server",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale",
+      "meaning": "paperboat share asks for the hub and who may reach it, which it can only do on a terminal.",
+      "fix": "Give --name and --open, or run paperboat share in a terminal."
+    },
+    {
+      "id": "paperboat.msg.share-say-open",
+      "level": "error",
+      "from": "server",
+      "title": "say who may reach the hub: --open anywhere|tailscale",
+      "meaning": "paperboat share asks who may reach the hub, which it can only do on a terminal.",
+      "fix": "Give --open anywhere or --open tailscale."
+    },
+    {
       "id": "paperboat.msg.share-not-a-hub",
       "level": "error",
       "from": "server",
@@ -1466,7 +1493,7 @@
         "folder": "the folder"
       },
       "meaning": "Only a hub can be shared.",
-      "fix": "paperboat hub new <name> --in <folder> makes a folder one."
+      "fix": "paperboat share asks for a hub's name and makes the hub; paperboat hub new <name> --in <folder> makes a folder one."
     },
     {
       "id": "paperboat.msg.share-not-started",

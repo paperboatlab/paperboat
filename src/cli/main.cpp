@@ -11472,17 +11472,22 @@ fs::path share_script() {
 }
 
 int share_hub(Args& a) {
-  const bool serve = a.has("--serve"), stop = a.has("--stop"), open = a.has("--open");
+  const bool serve = a.has("--serve"), stop = a.has("--stop"), open = a.has("--open"), name = a.has("--name");
   const auto usage = [] {
-    std::cerr << "usage: paperboat share <hub folder> [--run-code]\n"
-                 "       paperboat share <hub folder> --open anywhere|tailscale\n"
+    std::cerr << "usage: paperboat share [--name <name>] [--open anywhere|tailscale] [--json]\n"
+                 "       paperboat share <hub folder> --open anywhere|tailscale [--json]\n"
+                 "       paperboat share <hub folder> [--run-code]\n"
                  "       paperboat share --stop [<hub folder>]\n";
     return 2;
   };
-  if (serve + stop + open > 1 || ((serve || stop || open) && a.has("--run-code"))) return usage();
+  if (serve + stop > 1 || ((serve || stop) && (open || name)) || ((serve || stop || open || name) && a.has("--run-code"))) return usage();
   if (stop) return a.pos.size() > 1 ? usage() : share::stop(a.arg(0), a.json_out);
-  if (open && a.pos.size() == 1 && a.get("--open") == "1") return usage();
-  if (serve ? !a.pos.empty() || a.json_out : a.pos.size() != 1 || (a.json_out && !open)) return usage();
+  if ((open && a.get("--open") == "1") || (name && a.get("--name") == "1")) return usage();
+  // `share <hub folder>` alone, or with --run-code, is the share of this terminal, with its developer code
+  const bool folder_alone = a.pos.size() == 1 && !open && !serve;
+  if (a.pos.size() > 1 || (serve && (!a.pos.empty() || a.json_out)) || (name && !a.pos.empty()) || (folder_alone && a.json_out) ||
+      (a.has("--run-code") && a.pos.empty()))
+    return usage();
   const fs::path script = share_script();
   const auto no_server = [] {
     std::cerr << "paperboat: sharing needs the shared hub server and Node 22.18 or later\n";
@@ -11493,7 +11498,14 @@ int share_hub(Args& a) {
     share::serve(script);
     return no_server();
   }
-  if (open) return share::share(script, {a.pos.front(), a.get("--open"), a.json_out});
+  if (!folder_alone) {
+    share::Asked asked;
+    if (!a.pos.empty()) asked.folder = a.pos.front();
+    if (name) asked.name = a.get("--name");
+    if (open) asked.open = a.get("--open");
+    asked.json = a.json_out;
+    return share::share(script, asked);
+  }
   const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
   share::set_environment();
   ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
