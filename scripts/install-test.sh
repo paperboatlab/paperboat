@@ -2,7 +2,7 @@
 # usage: scripts/install-test.sh [<tag>] : install a release's packages on this fresh system the way
 # docs/user/install.md says, then smoke-test a first run (pb#82). Linux: as root in a fresh container
 # (scripts/install-test-container.sh starts one); macOS: with sudo, on a machine with no Paperboat yet.
-# <tag> defaults to the newest beta. INSTALL_TEST_FROM=<tag>|previous (Linux): that release's packages first, so the
+# <tag> defaults to the newest release with packages. INSTALL_TEST_FROM=<tag>|previous (Linux): that release's packages first, so the
 # guide's install is an upgrade from it (dnf and apt must order them before <tag>'s). Each step runs even when one before it failed; the table at the end says
 # which passed. Paperboat runs with its own PAPERBOAT_HOME and PAPERBOAT_RUNTIME_DIR, its daemon stopped at the end.
 # In a container runtimes run natively (scripts/install-test-container.sh): podman is not covered there.
@@ -14,8 +14,10 @@ fi
 here=$(cd "$(dirname "$0")" && pwd) guide=$(dirname "$here")/docs/user/install.md
 repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
 api() { curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/$repo/$1"; }
-tag=${1:-$(api 'releases?per_page=30' | grep -o '"tag_name": *"v[^"]*-beta[^"]*"' | head -1 | cut -d'"' -f4)}
-[ -n "$tag" ] || { echo "install-test.sh: no beta release found" >&2; exit 2; }
+# the newest release of any kind that has packages: releases come newest first, and a tag may have no release
+tag=${1:-$(api 'releases?per_page=30' | grep -oE '"browser_download_url": *"[^"]*/releases/download/v[^"/]*/[^"]*\.(rpm|deb|pkg)"' |
+  head -1 | sed 's|.*/releases/download/||; s|/.*||')}
+[ -n "$tag" ] || { echo "install-test.sh: no release with packages found" >&2; exit 2; }
 version=${tag#v}
 work=$(mktemp -d) && cd "$work"
 export PAPERBOAT_HOME=$work/home PAPERBOAT_RUNTIME_DIR=$work/run

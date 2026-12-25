@@ -1136,7 +1136,7 @@ TEST_CASE("julia: package add takes a git URL", "[runtime]") {
   git({"add", "."});
   git({"commit", "-q", "-m", "tiny"});
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/Tiny") : tiny.string());
-  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto home = d.cli_env();
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "package", "add", "julia", url, "--backend", backend,
                                             "--socket", d.socket.string(), "--json"},
                                            {}, home, 10min);
@@ -1198,7 +1198,7 @@ TEST_CASE("julia: a version added for every folder stays while later adds resolv
   const auto paperboat = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
-    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+    return ProcessRunner::run_sync(args, {}, d.cli_env(), 10min);
   };
   const auto manifest = [&] {
     std::stringstream ss;
@@ -1261,7 +1261,7 @@ TEST_CASE("julia: a package added for every folder loads in every folder's sessi
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyEvery") : tiny.string());
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyEvery",
                                             "--backend", backend, "--socket", d.socket.string()},
-                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+                                           {}, d.cli_env(), 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   CHECK_THAT(add.stdout_text, ContainsSubstring("TinyEvery"));
@@ -1300,7 +1300,7 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a f
   const auto paperboat = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", "podman", "--socket", d.socket.string()});
-    return ProcessRunner::run_sync(args, {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+    return ProcessRunner::run_sync(args, {}, d.cli_env(), 10min);
   };
   auto r = paperboat({"addon", "add", "julia-package", "file:///work/deps/src/PbDep", "--name", "PbDep"});
   INFO(r.stdout_text << r.stderr_text);
@@ -1501,7 +1501,7 @@ TEST_CASE("julia: a package added for the user while a session runs loads in it,
   const std::string url = "file://" + (backend == "podman" ? std::string("/work/deps/src/TinyLive") : tiny.string());
   const auto add = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "addon", "add", "julia-package", url, "--name", "TinyLive",
                                             "--backend", backend, "--socket", d.socket.string()},
-                                           {}, {{"PAPERBOAT_HOME", (d.root / "home").string()}}, 10min);
+                                           {}, d.cli_env(), 10min);
   INFO(add.stdout_text << add.stderr_text);
   REQUIRE(add.ok());
   CHECK(text(rt.request("eval", {{"code", "using TinyLive; TinyLive.hello()"}})) == "258");  // the same session
@@ -1620,7 +1620,7 @@ with zipfile.ZipFile(f"{out}/{name}-{version}-py3-none-any.whl", "w") as z:
   // from here the CLI's own commands, still offline: the venv's pip.conf says where the wheels are
   std::ofstream(user / "venv" / "pip.conf") << "[global]\nno-index = true\nfind-links = " << (backend == "podman" ? std::string("/work/deps/wheels") : wheels.string())
                                             << "\n";
-  const std::vector<std::pair<std::string, std::string>> home = {{"PAPERBOAT_HOME", (d.root / "home").string()}};
+  const auto home = d.cli_env();
   const auto pb = [&](std::vector<std::string> args) {
     args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
     args.insert(args.end(), {"--backend", backend, "--socket", d.socket.string()});

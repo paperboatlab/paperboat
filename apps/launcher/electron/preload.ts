@@ -42,6 +42,13 @@ const bridge: Bridge = {
   goToHub: to => ipcRenderer.invoke('view:go', to),
   closeView: () => ipcRenderer.send('view:close'),
   viewDrawn: () => ipcRenderer.send('view:drawn'),
+  closeQuestion: () => ipcRenderer.invoke('ask:question'),
+  onCloseQuestion(fn) {
+    const on = (_e: unknown, q: Parameters<typeof fn>[0]) => fn(q);
+    ipcRenderer.on('ask:changed', on);
+    return () => void ipcRenderer.off('ask:changed', on);
+  },
+  answerClose: answer => ipcRenderer.send('ask:answer', answer),
   openDocs: version => ipcRenderer.send('launcher:docs', version),
   hubStateGet: () => ipcRenderer.invoke('hub:state:get'),
   hubStateSetActive: scope => ipcRenderer.invoke('hub:state:set-active', scope),

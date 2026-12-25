@@ -48,6 +48,9 @@ let locked = false; // the share asks for a sign-in again
 let breaks: RegExp | null = null; // the requests the server answers with a 500
 let holds: RegExp | null = null; // the requests the server leaves unanswered
 const code = 'abcde-fghij-klmno-pqrst-uvwxy';
+// the share asks `paperboat hub show` for the overview; what else it asks gets an empty answer
+const runCli = async (argv: string[]) =>
+  argv[0] === 'hub' ? JSON.parse(execFileSync(bin, [...argv, '--json'], {env, timeout: 30_000}).toString()) : [];
 
 const listen = async (s: http.Server | https.Server, at = 0) => {
   s.listen(at, '127.0.0.1');
@@ -132,7 +135,7 @@ test.beforeAll(async () => {
     token: 'z'.repeat(64),
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => (locked ? null : code),
-    launcher: {root, scrubRoots: [root, home], runCli: async () => []},
+    launcher: {root, scrubRoots: [root, home], runCli},
   });
   const probe = http.createServer();
   port = await listen(probe);

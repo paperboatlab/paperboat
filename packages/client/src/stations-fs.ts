@@ -1,15 +1,7 @@
-// Node-only hub metadata, overview fallback, and file-wise custom `.pst` station discovery.
-import {existsSync, lstatSync, readdirSync, readFileSync, realpathSync, type Dirent, type Stats} from 'node:fs';
+// Node-only hub metadata and file-wise custom `.pst` station discovery.
+import {existsSync, lstatSync, readdirSync, readFileSync, realpathSync, type Dirent} from 'node:fs';
 import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
-import {
-  HUB_META_DIR,
-  HUB_TOML_NAME,
-  type HubFileCategory,
-  type HubFileTypes,
-  type HubMetadata,
-  type HubOverview,
-  type HubRecentChange,
-} from './hub.ts';
+import {HUB_META_DIR, HUB_TOML_NAME, type HubMetadata} from './hub.ts';
 import type {DiscoveredPstStation} from './stations.ts';
 
 const SKIP_DIRS = new Set(['.paperboat', '.git', 'node_modules']);
@@ -179,45 +171,6 @@ export function discoverHubPstFiles(
   return out;
 }
 
-const MEDIA_EXTS = [
-  '.png',
-  '.webp',
-  '.svg',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.avif',
-  '.bmp',
-  '.mp4',
-  '.m4v',
-  '.webm',
-  '.mov',
-  '.ogv',
-  '.mp3',
-  '.m4a',
-  '.wav',
-  '.ogg',
-  '.oga',
-  '.flac',
-];
-
-/**
- * Strictly mutually-exclusive 5-category priority order per #732 / #591 (case-insensitive POSIX path):
- * 1. runs   : /(?:^|\/)runs\/.+/i or .pbr
- * 2. notes  : .md
- * 3. models : .mo, .psf, .pst, .pss
- * 4. media  : images, video, audio (incl. .diagram.svg)
- * 5. others : all remaining visible files
- */
-export function classifyHubFileCategory(posixRel: string): HubFileCategory {
-  const lower = posixRel.toLowerCase();
-  if (/(?:^|\/)runs\/.+/i.test(lower) || lower.endsWith('.pbr')) return 'runs';
-  if (lower.endsWith('.md')) return 'notes';
-  if (lower.endsWith('.mo') || lower.endsWith('.psf') || lower.endsWith('.pst') || lower.endsWith('.pss')) return 'models';
-  if (MEDIA_EXTS.some(ext => lower.endsWith(ext))) return 'media';
-  return 'others';
-}
-
 /** A name as the hub's history has it: an accent that a Mac writes as a character of its own is one with its letter there. */
 const composed = (name: string) => (process.platform === 'darwin' ? name.normalize('NFC') : name);
 
@@ -275,112 +228,5 @@ export function hubIgnoreTest(patterns: string, above = true, folding = false): 
       for (let i = 1; i < parts.length; i++) if (one(parts.slice(0, i).join('/'), true)) return true;
     }
     return one(rel, dir);
-  };
-}
-
-/** What the hub leaves out of Important files and so out of its overview: Malachite's `NOT_IMPORTANT` (server/hub.ts), word for word. */
-const NOT_IMPORTANT =
-  '.paperboat/ Project.toml Manifest.toml JuliaProject.toml JuliaManifest.toml station.toml descriptor.toml views/*.toml example.toml ' +
-  'build/ out/ __pycache__/ *.pyc *.tmp *.lock package-lock.json';
-
-/** `golden = "<file>"` of the root example.toml: the files an example's harness makes, not the person's. */
-function exampleGoldens(root: string): string {
-  let text: string;
-  try {
-    text = readFileSync(join(root, 'example.toml'), 'utf8');
-  } catch {
-    return '';
-  }
-  return [...text.matchAll(/^\s*golden\s*=\s*"([^"]+)"/gm)].map(m => ` /${m[1]}`).join('');
-}
-
-/** The run a file is in, as the totals line always counted them: the folder (or single file) straight under runs/ at the root. */
-function runOf(rel: string): string | undefined {
-  return rel.startsWith('runs/') ? rel.split('/')[1] : undefined;
-}
-
-// What a JavaScript Date holds, in milliseconds either way from 1970; a file dated more than an hour ahead of the clock says
-// nothing about when it changed (a clock set wrong, an archive made with future times). Either is counted, never listed as recent.
-const DATE_MAX = 8.64e15;
-const FUTURE_MS = 60 * 60 * 1000;
-
-/**
- * Read-only hub overview, for a hub the CLI can't read (`paperboat hub show` is the first choice): one rule with the CLI's
- * (src/cli/hub.cpp) and Malachite's overview (server/overview.ts), and tests/data/hub-overview.json holds the three to it. A
- * file counts once, when it is a regular file (a link is never followed or counted) and none of these leaves it out: a name that
- * starts with a dot (.paperboat/ with the history and the trash, .git, .DS_Store), node_modules, or a name ending .tmp as typed;
- * a folder called deps; the hub's `ignore`; what the hub treats as minor (NOT_IMPORTANT, the goldens of a root example.toml);
- * a folder it can't read; a file it can't stat. A file whose date is no date, or lies more than an hour ahead, is counted and
- * never listed. No file count cap, no host path in the answer.
- */
-export function readHubOverviewFallback(hubRoot: string, opts: {recentLimit?: number; now?: number} = {}): HubOverview {
-  const checked = resolveHubRoot(hubRoot);
-  if (!checked.ok) throw new Error(`Not a valid hub (${checked.reason})`);
-  const {root, meta} = checked;
-  const ignored = hubIgnoreTest(meta.ignore, false, folds(root));
-  const minor = hubIgnoreTest(NOT_IMPORTANT + exampleGoldens(root), false);
-  const limit = Number.isFinite(opts.recentLimit) ? Math.min(100, Math.max(1, Math.trunc(opts.recentLimit as number))) : 20;
-  const latest = (opts.now ?? Date.now()) + FUTURE_MS;
-
-  const fileTypes: HubFileTypes = {notes: 0, models: 0, runs: 0, media: 0, others: 0};
-  const listed: {path: string; category: HubFileCategory; mtime: number; size: number}[] = [];
-  const runs = new Set<string>();
-  let files = 0;
-  let notes = 0;
-  let models = 0;
-  let bytes = 0;
-
-  const walk = (dir: string, relDir: string) => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(dir, {withFileTypes: true});
-    } catch {
-      return; // a folder it can't read: its files aren't seen
-    }
-    for (const entry of entries) {
-      const name = entry.name;
-      if (name.startsWith('.') || name === 'node_modules' || name.endsWith('.tmp')) continue;
-      const rel = relDir ? `${relDir}/${name}` : name;
-      const isDir = entry.isDirectory();
-      if (!isDir && !entry.isFile()) continue; // a link, a socket, a pipe: not a person's file
-      if ((isDir && name === 'deps') || ignored(rel, isDir) || minor(rel, isDir)) continue;
-      if (isDir) {
-        walk(join(dir, name), rel);
-        continue;
-      }
-      let st: Stats;
-      try {
-        st = lstatSync(join(dir, name));
-      } catch {
-        continue;
-      }
-      if (!st.isFile()) continue;
-      const category = classifyHubFileCategory(rel);
-      files++;
-      bytes += st.size;
-      fileTypes[category]++;
-      if (rel.endsWith('.md')) notes++;
-      if (/\.(mo|psf|pst)$/.test(rel)) models++;
-      const run = runOf(rel);
-      if (run !== undefined) runs.add(run);
-      const mtime = st.mtimeMs;
-      if (Number.isFinite(mtime) && Math.abs(mtime) <= DATE_MAX && mtime <= latest)
-        listed.push({path: rel, category, mtime, size: st.size});
-    }
-  };
-  walk(root, '');
-  // the newest first, one row a file; the same instant by path, in code unit order
-  listed.sort((a, b) => (a.mtime !== b.mtime ? b.mtime - a.mtime : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const recent: HubRecentChange[] = listed
-    .slice(0, limit)
-    .map(({path, category, mtime, size}) => ({path, category, modifiedAt: new Date(mtime).toISOString(), size}));
-
-  return {
-    hub: meta,
-    // the totals line, as it always was: .md files, the runs straight under runs/ (a run of 30 files is one run), the .mo, .psf and
-    // .pst files, and the overview's own files and bytes. The five categories are fileTypes, and are not repeated here.
-    holds: {notes, runs: runs.size, models, files, bytes},
-    fileTypes,
-    recent,
   };
 }

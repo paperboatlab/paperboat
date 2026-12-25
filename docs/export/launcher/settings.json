@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-settings/1",
   "app": "launcher",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "settings": [
     {
       "key": "theme",
