@@ -15,6 +15,8 @@
 #include <cstring>
 #include <random>
 
+#include <sys/stat.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -2016,4 +2018,155 @@ TEST_CASE("pbr: Import › MAT reads arrays as shapes, and Booleans and integers
   CHECK_THROWS_WITH(pbr::import_dsres(past.bytes(), {}, out), "x[2]: dataInfo points past data_2");
   CHECK_FALSE(fs::exists(out));
   CHECK_FALSE(fs::exists(tmp.path / ".no.pbr.writing"));
+}
+
+// ---- files are opened beneath their folder, never through a link ----
+
+namespace {
+
+struct Places {  // a folder the library works in, and one it has nothing to do in
+  TempDir tmp;
+  fs::path in = fs::canonical(tmp.path) / "in", out = fs::canonical(tmp.path) / "out";
+  Places() {
+    fs::create_directories(in / "runs");
+    fs::create_directories(out / "tables");
+    std::ofstream(out / "own.txt") << "own";
+    std::ofstream(out / "tables/main.csv") << "own";
+  }
+  void untouched() const {
+    CHECK(slurp(out / "own.txt") == "own");
+    CHECK(slurp(out / "tables/main.csv") == "own");
+    CHECK(std::distance(fs::directory_iterator(out), fs::directory_iterator()) == 2);
+    CHECK(std::distance(fs::directory_iterator(out / "tables"), fs::directory_iterator()) == 1);
+  }
+};
+
+pbr::Value small_manifest() {
+  return pbr::parse_manifest(
+      "kind = \"results\"\nkind_version = \"1.0\"\ncreated = 2026-12-09T14:42:09Z\n[origin]\napp = \"test\"\n[results]\n");
+}
+
+void replace_by_link(const fs::path& at, const fs::path& to) {
+  fs::remove_all(at);
+  fs::create_symlink(to, at);
+}
+
+}  // namespace
+
+TEST_CASE("pbr: a file is written beneath its folder, through no link", "[pbr][beneath]") {
+  const Places p;
+  const fs::path file = p.in / "runs/r.pbr", folder = p.in / "runs/.r.pbr.writing";
+  const auto link = [](const std::string& name) {
+    return Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(name + " is a symbolic link"));
+  };
+  for (const auto form : {pbr::Form::zip, pbr::Form::folder}) {
+    pbr::Writer w(file, small_manifest());
+    w.append("tables/main.csv", "text/csv", "table") << "t,x\n0,1\n";
+
+    SECTION("the manifest" + std::string(form == pbr::Form::zip ? "" : ", as a folder")) {
+      replace_by_link(folder / "manifest.toml", p.out / "own.txt");
+      CHECK_THROWS_MATCHES(w.write_manifest(), pbr::Refused, link("manifest.toml"));
+      CHECK_THROWS_AS(w.close(form), pbr::Refused);
+    }
+    SECTION("a part" + std::string(form == pbr::Form::zip ? "" : ", as a folder")) {
+      fs::create_symlink(p.out / "own.txt", folder / "note.txt");
+      CHECK_THROWS_MATCHES(w.add("note.txt", "new", "text/plain"), pbr::Refused, link("note.txt"));
+      CHECK_THROWS_AS(w.append("note.txt", "text/plain"), pbr::Refused);
+    }
+    SECTION("a folder of parts" + std::string(form == pbr::Form::zip ? "" : ", as a folder")) {
+      replace_by_link(folder / "tables", p.out / "tables");
+      CHECK_THROWS_MATCHES(w.add("tables/other.csv", "new", "text/csv"), pbr::Refused, link("tables"));
+      CHECK_THROWS_AS(w.close(form), pbr::Refused);
+    }
+    SECTION("the folder it is written in" + std::string(form == pbr::Form::zip ? "" : ", as a folder")) {
+      replace_by_link(folder, p.out);
+      CHECK_THROWS_MATCHES(w.write_manifest(), pbr::Refused, link(".r.pbr.writing"));
+      CHECK_THROWS_AS(w.close(form), pbr::Refused);
+    }
+    w.abort();
+    p.untouched();
+    CHECK_FALSE(fs::exists(file));
+    CHECK_FALSE(fs::exists(folder));
+  }
+}
+
+TEST_CASE("pbr: what is no part of a file is not packed into it", "[pbr][beneath]") {
+  const Places p;
+  pbr::Writer w(p.in / "r.pbr", small_manifest());
+  w.add("note.txt", "a note", "text/plain");
+  fs::create_symlink(p.out / "own.txt", p.in / ".r.pbr.writing/other.txt");
+  CHECK_THROWS_AS(w.close(), pbr::Refused);
+  CHECK_FALSE(fs::exists(p.in / "r.pbr"));
+  CHECK_FALSE(fs::exists(p.in / ".r.pbr.zipping"));
+  CHECK(slurp(p.in / ".r.pbr.writing/note.txt") == "a note");  // what was written stays, to be read
+
+  // nor is a pipe waited for
+  REQUIRE(::mkfifo((p.in / ".r.pbr.writing/pipe.txt").c_str(), 0600) == 0);
+  CHECK_THROWS_AS(w.add("pipe.txt", "x", "text/plain"), pbr::Error);
+  p.untouched();
+}
+
+TEST_CASE("pbr: a file is put in the folder it was begun in", "[pbr][beneath]") {
+  const Places p;
+  SECTION("a folder whose place another took") {
+    pbr::Writer w(p.in / "runs/r.pbr", small_manifest());
+    fs::rename(p.in / "runs", p.in / "moved");
+    fs::create_symlink(p.out, p.in / "runs");
+    w.close();
+    CHECK(fs::exists(p.in / "moved/r.pbr"));
+  }
+  SECTION("in a folder where no link is followed") {
+    pbr::no_links_in(p.in);
+    pbr::Writer w(p.in / "runs/r.pbr", small_manifest());
+    replace_by_link(p.in / "runs", p.out);
+    CHECK_THROWS_AS(w.close(), pbr::Refused);
+    CHECK_THROWS_AS(pbr::Writer(p.in / "runs/s.pbr", small_manifest()), pbr::Refused);
+    CHECK_THROWS_AS(pbr::zip_folder(p.in / "runs", p.in / "z.pbr"), pbr::Refused);
+  }
+  SECTION("the names it takes on the way") {
+    pbr::Writer w(p.in / "r.pbr", small_manifest());
+    fs::create_symlink(p.out / "own.txt", p.in / ".r.pbr.zipping");
+    CHECK_THROWS_AS(w.close(), pbr::Refused);
+  }
+  p.untouched();
+}
+
+TEST_CASE("pbr: a file is read beneath its folder, through no link", "[pbr][beneath]") {
+  const Places p;
+  pbr::no_links_in(p.in);
+  for (const char* name : {"runs/zip.pbr", "runs/folder.pbr"}) {
+    pbr::Writer w(p.in / name, small_manifest());
+    w.add("note.txt", "a note", "text/plain");
+    w.close(std::string(name).ends_with("zip.pbr") ? pbr::Form::zip : pbr::Form::folder);
+  }
+  const auto zip = pbr::Container::open(p.in / "runs/zip.pbr"), folder = pbr::Container::open(p.in / "runs/folder.pbr");
+  CHECK(zip.read("note.txt") == "a note");
+  CHECK(folder.read("note.txt") == "a note");
+
+  replace_by_link(p.in / "runs/folder.pbr/note.txt", p.out / "own.txt");
+  CHECK_THROWS_AS(folder.read("note.txt"), pbr::Refused);
+  CHECK_THROWS_AS(pbr::Container::open(p.in / "runs/folder.pbr"), pbr::Refused);
+
+  fs::rename(p.in / "runs", p.out / "runs");
+  fs::create_symlink(p.out / "runs", p.in / "runs");
+  CHECK_THROWS_AS(zip.read("note.txt"), pbr::Refused);
+  CHECK_THROWS_AS(pbr::Container::open(p.in / "runs/zip.pbr"), pbr::Refused);
+  fs::remove(p.in / "runs");
+  fs::rename(p.out / "runs", p.in / "runs");
+  CHECK(zip.read("note.txt") == "a note");
+  p.untouched();
+}
+
+TEST_CASE("pbr: a person's own links lead to their files as before", "[pbr][beneath]") {
+  const Places p;
+  fs::create_symlink(p.in / "runs", p.in / "latest");
+  {
+    pbr::Writer w(p.in / "latest/deep/er/r.pbr", small_manifest());
+    w.add("note.txt", "a note", "text/plain");
+    w.close();
+  }
+  CHECK(fs::exists(p.in / "runs/deep/er/r.pbr"));
+  fs::create_symlink(p.in / "runs/deep/er/r.pbr", p.in / "last.pbr");
+  CHECK(pbr::Container::open(p.in / "last.pbr").read("note.txt") == "a note");
+  CHECK(pbr::Container::open(p.in / "latest/deep/er/r.pbr").read("note.txt") == "a note");
 }
