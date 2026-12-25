@@ -10677,10 +10677,13 @@ TEST_CASE("the runtime package add command reports the same package lookup for a
 TEST_CASE("a package that can't be built on this computer is offered with what is missing, and an install of it changes nothing", "[cli][index][package-offer]") {
   const fs::path log = direct_component_app();
   const fs::path addons = kHome / "apps" / "demo" / "addons.toml";
-  std::string kinds = slurp(addons);
-  const auto at = kinds.find("kind = \"demo-kit\"");
+  // a second kind, which builds nothing and has install words of its own: one that two kinds share is nobody's
+  const std::string kinds = slurp(addons);
+  std::string plain = kinds;
+  plain.replace(plain.find("demo-kit"), 8, "demo-plain");
+  plain.replace(plain.find("\"install\", \"{name}\""), 9, "\"put\"");
   std::ofstream(addons) << kinds << "builds = [\"c++\"]\n"
-                        << kinds.replace(at, 17, "kind = \"demo-plain\"");
+                        << plain;
   const fs::path data = kHome / "offer-builds-data", index = index_folder("offers-builds");
   fs::create_directories(data);
   std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-builds\"\nsource = \"" << index.generic_string() << "\"\n";
