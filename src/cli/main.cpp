@@ -2044,8 +2044,7 @@ int run_as_session(const Command& c, const std::vector<std::string>& raw) {
   ::setpgid(0, 0);            // stop_session ends a session by its process group
   ::signal(SIGPIPE, SIG_IGN);  // nobody reads once the Launcher has closed
   const char* hub = std::getenv("PAPERBOAT_ACTIVE_HUB");  // a hub in use lists the sessions of its folders
-  std::ofstream(record) << json{{"id", id}, {"app", c.app}, {"run", run}, {"project", hub ? hub : ""}, {"port", 0}, {"url", ""},
-                                {"pid", ::getpid()}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}}.dump(2);
+  std::ofstream(record) << json{{"id", id}, {"app", c.app}, {"run", run}, {"project", hub ? hub : ""}, {"port", 0}, {"url", ""}, {"pid", ::getpid()}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}}.dump(2);
   std::vector<std::string> argv{c.exec.string()};
   argv.insert(argv.end(), raw.begin(), raw.end());
   const auto say_line = [&](std::string_view stream, std::string_view line) {
