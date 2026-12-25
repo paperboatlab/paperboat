@@ -417,6 +417,11 @@ void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
   ++rows_;
 }
 
+void ResultsWriter::TableRows::flush() {
+  out_->flush();
+  if (!*out_) cannot_write("tables/" + id_ + ".csv");
+}
+
 void ResultsWriter::set_version() {
   const bool needs_1_1 = event_signals_ || uses_results_1_1(manifest_);
   if (!caller_kind_version_)
@@ -628,7 +633,7 @@ void ResultsWriter::append(const std::string& path, std::string_view data) {
   auto& f = w_->append(path, media_type(path), {});
   f.write(data.data(), static_cast<std::streamsize>(data.size()));
   f.flush();
-  if (!f) throw Error("cannot write " + path);
+  if (!f) cannot_write(path);
 }
 
 void ResultsWriter::events(const std::vector<Event>& rows) {

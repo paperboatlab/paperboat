@@ -4,13 +4,17 @@
 #include <paperboat/process.hpp>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
+#include <system_error>
 #include <thread>
 
 #include <catch2/catch_test_macros.hpp>
@@ -49,10 +53,11 @@ struct Service {
   TempDir dir;
   fs::path home = dir.path / "home", hub = dir.path / "hub", socket = dir.path / "pbr.sock";
   int pid = -1;
-  Service() {
+  // `from`: a program that starts it, given as its last arguments
+  explicit Service(std::vector<std::string> from = {}) {
     fs::create_directories(hub);
-    pid = paperboat::ProcessRunner::run_detached({(fs::path(PAPERBOAT_BIN_DIR) / "paperboat-pbr").string(), "--socket", socket.string()}, {},
-                                                 {{"PAPERBOAT_HOME", home.string()}}, dir.path / "pbr.log");
+    for (const std::string& arg : {(fs::path(PAPERBOAT_BIN_DIR) / "paperboat-pbr").string(), std::string("--socket"), socket.string()}) from.push_back(arg);
+    pid = paperboat::ProcessRunner::run_detached(from, {}, {{"PAPERBOAT_HOME", home.string()}}, dir.path / "pbr.log");
     REQUIRE(pid > 0);
     for (int i = 0; i < 100 && !fs::exists(socket); ++i) std::this_thread::sleep_for(50ms);
     REQUIRE(fs::exists(socket));
@@ -230,6 +235,36 @@ TEST_CASE("pbr writer: an app's run is the same bytes alone and through the serv
   CHECK_FALSE(want.contains("sources/motor/key.txt"));
 }
 
+TEST_CASE("pbr writer: a run that stops leaves the same alone and through the service", "[pbr-writer]") {
+  const Service service;
+  const auto stops = [](pbr::RunWriter& w) {
+    using V = pbr::Value;
+    w.source("motor.pbflow", "flow = 1\n", {}, "flow");
+    // known after the start, and before the first table
+    w.manifest().get_or_add("seed", V::array()).push_back(table_of({{"path", V("noise.seed")}, {"value", V(std::int64_t{7})}}));
+    w.manifest().find("source")->push_back(table_of({{"path", V("in.csv")}, {"role", V("data")}, {"bytes", V(std::int64_t{3})}}));
+    w.manifest().find("results")->get_or_add("signal", V::array()).push_back(table_of({{"id", V("x")}, {"table", V("main")}, {"unit", V("m")}}));
+    auto& rows = w.open_table("main", {"t", "x"});
+    for (int i = 0; i < 3; ++i) rows.append({i * 0.5, 1.0 * i});
+    rows.flush();
+    rows.append({9.0, 9.0});
+  };
+  {
+    pbr::ResultsWriter alone(service.dir.path / "alone.pbr", begun());
+    stops(alone);
+    pbr::ServiceWriter w(service.client(), {.spool = "app", .path = "run.pbr", .keep = 3}, begun());
+    stops(w);
+  }
+  const auto left = parts_of(service.kept(".run.pbr.writing"));
+  CHECK(left.at("manifest.toml").find("noise.seed") != std::string::npos);
+  // the row that was not flushed is the library's to write as it ends, and not the service's
+  auto alone = parts_of(service.dir.path / ".alone.pbr.writing");
+  CHECK(alone.at("tables/main.csv").starts_with(left.at("tables/main.csv")));
+  CHECK(pbr::Results::open(service.kept(".run.pbr.writing")).columns("main").at(0).values.size() == 3);
+  alone["tables/main.csv"] = left.at("tables/main.csv");
+  same(left, alone);
+}
+
 TEST_CASE("pbr writer: a file is named in the folder, and one that is given up is gone", "[pbr-writer]") {
   const Service service;
   const std::string root = service.root();
@@ -286,6 +321,92 @@ TEST_CASE("pbr writer: what the service can't be told is an error, not another v
   CHECK_THROWS_AS(pbr::ServiceWriter(service.client(), {.root = root, .path = "run.pbr"}, begun()), pbr::ServiceError);  // it is being written
   service.stop();
   CHECK_THROWS_AS(w.close(), pbr::Error);
+}
+
+TEST_CASE("pbr writer: a run does not wait for the service to take its rows, and hears later what went wrong", "[pbr-writer]") {
+  // a service that takes no rows until it is told to
+  TempDir dir;
+  const fs::path socket = dir.path / "pbr.sock";
+  std::mutex mutex;
+  std::condition_variable told;
+  bool take = false, refuse = false;
+  std::vector<std::string> took;
+  httplib::Server server;
+  server.set_address_family(AF_UNIX);
+  server.Post("/pbr/0/write", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content(R"({"id":"w1","path":"a.pbr","root":"r"})", "application/json");
+  });
+  server.Post("/pbr/0/write/w1/(.*)", [&](const httplib::Request& req, httplib::Response& res) {
+    std::unique_lock lock(mutex);
+    told.wait(lock, [&] { return take; });
+    const std::string what = req.matches[1];
+    took.push_back(what == "results/rows" ? json::parse(req.body.substr(0, req.body.find('\n')))["rows"].dump() : what);
+    if (refuse && what == "results/rows") res.status = 507;
+    res.set_content(res.status == 507 ? R"({"error":{"code":"internal","message":"the disk is full"}})" : "{}", "application/json");
+  });
+  const auto until = [&](bool taken, bool refused) {
+    const std::lock_guard lock(mutex);
+    take = taken, refuse = refused;
+    told.notify_all();
+  };
+  std::thread serving([&] { server.listen(socket.string(), 80); });
+  server.wait_until_ready();
+  const auto feed = [](pbr::ServiceWriter& w) {
+    auto& rows = w.open_table("main", {"t", "x"});
+    for (int n = 1; n <= 3; ++n) {
+      for (int i = 0; i < n; ++i) rows.append({n + i * 0.1, 1.0});
+      rows.flush();
+    }
+  };
+  {
+    pbr::ServiceWriter w(pbr::Client(socket), {.root = "r", .path = "a.pbr"}, begun());
+    feed(w);  // it is back, and nothing has been taken
+    {
+      const std::lock_guard lock(mutex);
+      CHECK(took.empty());
+    }
+    until(true, false);
+    w.close();
+    CHECK(took == std::vector<std::string>{"results/table", "1", "2", "3", "finish"});  // in their order
+  }
+  took.clear();
+  {
+    until(false, false);
+    pbr::ServiceWriter w(pbr::Client(socket), {.root = "r", .path = "a.pbr"}, begun());
+    feed(w);
+    until(true, true);
+    std::string why;
+    try {
+      w.close();
+    } catch (const pbr::ServiceError& e) {
+      why = e.what();
+    }
+    CHECK(why == "the disk is full");
+    CHECK_THROWS_AS(w.events({}), pbr::ServiceError);
+    CHECK(took == std::vector<std::string>{"results/table", "1"});  // none after the one that was not taken
+  }
+  server.stop();
+  serving.join();
+}
+
+TEST_CASE("pbr writer: a disk that takes no more ends the run's file, and says so of the file", "[pbr-writer]") {
+  // files of 64 KiB at most stand in for a full disk
+  const Service service({"/bin/sh", "-c", "trap '' XFSZ; ulimit -f 64 || exit 1; [ \"$(ulimit -f)\" = 64 ] || exit 1; exec \"$@\"", "sh"});
+  pbr::ServiceWriter w(service.client(), {.spool = "app", .path = "run.pbr", .keep = 3}, begun());
+  auto& rows = w.open_table("main", {"t", "x"});
+  std::string why;
+  try {
+    for (int n = 0; n < 20000; ++n) {
+      rows.append({n * 1e-3, n / 7.0});
+      if (n % 1000 == 999) rows.flush();
+    }
+    w.close(pbr::Form::folder);
+  } catch (const pbr::ServiceError& e) {
+    why = e.code + " " + e.what();
+  }
+  CHECK(why == "io run.pbr: " + std::generic_category().message(EFBIG));
+  CHECK_FALSE(fs::exists(service.kept("run.pbr")));
+  CHECK(pbr::Results::open(service.kept(".run.pbr.writing")).columns("main").at(0).values.size() > 1000);
 }
 
 TEST_CASE("pbr writer: a run that makes nothing says that it is still there, until it ends", "[pbr-writer]") {

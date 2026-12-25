@@ -103,7 +103,7 @@ libraries' reason codes and the status that fits:
 | `code` | Status | Means |
 | --- | --- | --- |
 | `path` | 400 | a path or name that breaks container.md 1.2, or outside the root |
-| `refused` | 403 | read-only root or `readonly_paths`; a file that is read-only on the disk; a route the caller's socket may not use; a missing `Paperboat-Pbr` |
+| `refused` | 403 | read-only root or `readonly_paths`; a file or a folder that is read-only on the disk (`<path>: this folder is read-only`); a route the caller's socket may not use; a missing `Paperboat-Pbr` |
 | `missing` | 404 | no such file, part, table, signal, edit, write or root |
 | `conflict` | 409 | the file is being written; an undo that is not allowed (container.md 2.8) |
 | `exists` | 409 | a file is there, and the request says not to write over one (`subset`'s `over: false`) |
@@ -111,7 +111,7 @@ libraries' reason codes and the status that fits:
 | `limit` | 413 | over a limit (`GET limits`) |
 | `version` | 422 | a newer container major; a kind route on a file of an unknown kind or a newer kind major (the message names the app that wrote it) |
 | `invalid` | 422 | a body that doesn't fit the route; an op that can't apply (a row that isn't there); a file a reader must refuse (container.md 1.2, 1.5) |
-| `io` | 500 | the disk |
+| `io` | 500 | what the disk said, of the path that was asked for: `<path>: the disk is full` |
 
 ## 2. The routes
 
@@ -155,7 +155,7 @@ Views, the title, the solver and the run come with `manifest`.
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
 | `POST write/{id}/source?path=&copied=&role=` | the same of a source that is not in the root, as a kept run's never is: the body is its bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
-| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
+| `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer. `results/table` takes `manifest` too, what the run knows by then that it did not at its start (its seeds, a file it read), as `finish` does, so that a run that stops has it |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
 | `DELETE write/{id}` | stops without a file. A write nobody feeds for 10 minutes, or whose writer died, is left as the spec's crashed folder: readable, shown `stopped`. The 10 minutes count from the last request on `write/{id}`, an empty batch included (`{"rows":[]}`, or no CSV rows), and `POST write/{id}` alone, which changes nothing: a writer whose run makes nothing through a long step sends it in time; the time the computer sleeps does not count. A session's write, by its lease's socket (1.1), has no such limit: it is left so when the lease ends |

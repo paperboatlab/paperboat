@@ -210,6 +210,13 @@ void check_may_change(const Root& root, const std::string& path) {
     throw ApiError(403, "refused", path + " is read-only");
 }
 
+void not_written(const std::string& path, const std::error_code& why) {
+  if (why == std::errc::permission_denied || why == std::errc::operation_not_permitted || why == std::errc::read_only_file_system)
+    throw ApiError(403, "refused", path + ": this folder is read-only");
+  if (why == std::errc::no_space_on_device || why.value() == EDQUOT) throw ApiError(500, "io", path + ": the disk is full");
+  throw ApiError(500, "io", path + ": " + why.message());
+}
+
 File results_file(const Root& root, const std::string& path, const Limits& limits) {
   File f = open_file(root, path, limits);
   if (f.c->opens != pbr::Opens::kind || f.c->kind != "results") not_kind(*f.c);
@@ -271,7 +278,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
         patch.extensions[app] = from_json(table);
       }
     }
-    return changed(root, path, limits, pbr::patch_results(f.at, f.at, patch, change, form));
+    return changed(root, path, limits, writing_to(path, [&] { return pbr::patch_results(f.at, f.at, patch, change, form); }));
   }
 
   if (r.route == "edit") {
@@ -279,7 +286,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
     edit.summary = text_of(body, "summary");
     const pbr::Results res = pbr::Results::open(f.at);
     for (const auto& op : list_of(body, "ops")) edit.ops.push_back(op_of(op, res));
-    return changed(root, path, limits, pbr::edit_results(f.at, f.at, edit, change, form));
+    return changed(root, path, limits, writing_to(path, [&] { return pbr::edit_results(f.at, f.at, edit, change, form); }));
   }
 
   int mark = 0;
@@ -288,7 +295,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
       if (std::to_string(m.n) == n) mark = m.n;
     if (mark == 0) missing("no edit " + n + " in " + path);
   }
-  return changed(root, path, limits, pbr::undo_results(f.at, f.at, mark, change, form));
+  return changed(root, path, limits, writing_to(path, [&] { return pbr::undo_results(f.at, f.at, mark, change, form); }));
 }
 
 Response Changes::subset(const Root& root, const Request& r, const Limits& limits, const Stamp& stamp,
@@ -375,7 +382,11 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
   check_may_change(root, to);
   if (!subset.over && is_there(target)) throw ApiError(409, "exists", to + " is there already");
   if (before_) before_(root, to, false);
-  pbr::subset_results(source.at, target, subset);
+  try {
+    writing_to(to, [&] { pbr::subset_results(source.at, target, subset); });
+  } catch (const pbr::Exists&) {  // it came since
+    throw ApiError(409, "exists", to + " is there already");
+  }
 
   const File made = open_file(root, to, limits);
   Response out = json_answer(head_json(made));

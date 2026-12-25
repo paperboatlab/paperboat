@@ -13,8 +13,10 @@
 
 namespace paperboat::pbr {
 
-// The manifest is this program's until close() sends what changed in it. An Error, or the service's ServiceError, from
-// any call but abort() means that the service holds the run no further than the call before.
+// A run's thread does not wait for the service: a table and its rows are sent by a thread of this writer's, in their
+// order, and what goes wrong with them is thrown by a later call, close() at the latest. Any other call returns once the
+// service has what it says. After an Error, or the service's ServiceError, the service holds the run as far as it got.
+// The manifest is this program's: what changed in it is sent with the next table, and by close().
 class ServiceWriter : public RunWriter {
  public:
   // Where the run goes: beneath a root (its id, from `POST roots`), or into an app's kept runs. At `path`, or named by

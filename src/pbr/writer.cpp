@@ -1,4 +1,5 @@
 // Writing a container (container.md 1.6, 2.5, 5.1): the folder form while it writes, then the zip or the folder.
+#include <cerrno>
 #include <cstdio>
 #include <random>
 #include <system_error>
@@ -57,6 +58,11 @@ Writer::~Writer() {
   for (auto& [p, f] : open_) f.close();
 }
 
+void cannot_write(const std::filesystem::path& file) {
+  const int why = errno;  // of the last call that failed, which is this write's
+  throw std::filesystem::filesystem_error("cannot write", file, std::error_code(why ? why : EIO, std::generic_category()));
+}
+
 Value Writer::full(const std::string& state, const Value& parts) const {
   Value m;
   m.set("format", "paperboat");
@@ -75,7 +81,8 @@ void Writer::write_manifest(const std::string& state, const Value& parts) {
   if (text.size() > kManifestLimit) throw Error("the manifest is over 1 MiB");
   std::ofstream f = folder_at_->in(std::string(kManifest)).write();
   f.write(text.data(), static_cast<std::streamsize>(text.size()));
-  if (!f) throw Error("cannot write " + (folder_ / "manifest.toml").string());
+  f.close();
+  if (!f) cannot_write(folder_ / "manifest.toml");
 }
 
 void Writer::write_manifest() {
@@ -111,7 +118,8 @@ void Writer::add(const std::string& path, std::string_view data, const std::stri
                  const Value& extra) {
   std::ofstream f = file(path).write();
   f.write(data.data(), static_cast<std::streamsize>(data.size()));
-  if (!f) throw Error("cannot write " + path);
+  f.close();
+  if (!f) cannot_write(path);
   entry(path, type, role, extra);
 }
 
@@ -130,7 +138,8 @@ std::ofstream& Writer::append(const std::string& path, const std::string& type, 
 void Writer::keep(const std::string& path, std::string_view data, const std::optional<Value>& entry_) {
   std::ofstream f = file(path).write();
   f.write(data.data(), static_cast<std::streamsize>(data.size()));
-  if (!f) throw Error("cannot write " + path);
+  f.close();
+  if (!f) cannot_write(path);
   if (entry_) as_is_[path] = *entry_;
 }
 
@@ -142,7 +151,7 @@ void Writer::again(const std::string& path,
   std::ofstream out = made.write();
   make(open_file(part), out);
   out.close();
-  if (!out) throw Error("cannot write " + path);
+  if (!out) cannot_write(path);
   made.rename(part);
   f = part.write(true);
 }
@@ -150,7 +159,7 @@ void Writer::again(const std::string& path,
 void Writer::close(Form form) {
   for (auto& [p, f] : open_) {
     f.close();
-    if (!f) throw Error("cannot write " + p);
+    if (!f) cannot_write(p);
   }
   open_.clear();
   Value parts = Value::array();

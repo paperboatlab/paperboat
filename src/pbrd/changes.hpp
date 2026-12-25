@@ -9,6 +9,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <system_error>
 
 namespace paperboat::pbrd {
 
@@ -21,6 +23,17 @@ bool is_there(const std::filesystem::path& path);  // a link or a file, whatever
 void check_match(const Request& request, const File& file);  // If-Match, when given
 void check_not_written(const Root& root, const std::string& path, const Writes& writes);
 void check_may_change(const Root& root, const std::string& path);  // not a file its owner made read-only
+// `write` makes the file at `path`; what the disk refuses is said of that path, in words for who asked: a write goes by
+// temporary names, which are nobody's.
+[[noreturn]] void not_written(const std::string& path, const std::error_code& why);
+template <class Write>
+auto writing_to(const std::string& path, Write&& write) {
+  try {
+    return write();
+  } catch (const std::filesystem::filesystem_error& e) {
+    not_written(path, e.code());
+  }
+}
 File results_file(const Root& root, const std::string& path, const Limits& limits);
 void add_etag(Response& out, const File& file);
 

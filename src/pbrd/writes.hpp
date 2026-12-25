@@ -44,6 +44,8 @@ class Writes {
 
  private:
   struct Write;
+  Response feed(const Root& root, const Request& request, const Limits& limits, const std::string& id, const std::string& what,
+                const std::shared_ptr<Write>& write);
   std::shared_ptr<Write> find(const std::string& id, const Root& root);
   void drop(const std::string& id);
   std::string free_path(const Root& root, const std::string& dir, const std::string& name, const std::string& created,

@@ -228,7 +228,7 @@ std::pair<std::uint64_t, std::string> write_whole(const fs::path& target, const 
     return out.good();
   });
   out.close();
-  if (!out.good()) throw ApiError(500, "io", "could not write " + path);
+  if (!out.good()) pbr::cannot_write(path);
   part.rename(whole);
   return {bytes, h.hex()};
 }
@@ -356,7 +356,7 @@ Response Exports::export_into(const Root& root, const Request& r, const Limits& 
   std::error_code ec;
   if (fs::equivalent(source, target, ec)) invalid("an export is a new file: target is not its source");
   const File f = results_file(root, path, limits);
-  const auto [bytes, hash] = write_whole(target, to, converted(f, what, limits, now));
+  const auto [bytes, hash] = writing_to(to, [&] { return write_whole(target, to, converted(f, what, limits, now)); });
   return json_answer({{"path", to}, {"bytes", bytes}, {"sha256", "sha256:" + hash}});
 }
 
@@ -403,18 +403,17 @@ Response Exports::import_file(const Root& root, const Request& r, const Limits& 
   }
   if (as == "csv") {
     if (before_) before_(root, to, false);
-    pbr::import_csv(
-        [&]() -> std::unique_ptr<pbr::Stream> {
-          if (source.empty()) return std::make_unique<Borrowed>(r.body);
-          return pbr::open_file(source);
-        },
-        target, options);
+    const auto bytes = [&]() -> std::unique_ptr<pbr::Stream> {
+      if (source.empty()) return std::make_unique<Borrowed>(r.body);
+      return pbr::open_file(source);
+    };
+    writing_to(to, [&] { pbr::import_csv(bytes, target, options); });
   } else {
     std::string read, xml;
     if (!source.empty()) read = whole(source);
     if (!init.empty()) xml = whole(input(root, init, kInitBytes, limits));
     if (before_) before_(root, to, false);
-    pbr::import_dsres(source.empty() ? std::string_view(r.body) : std::string_view(read), xml, target, options);
+    writing_to(to, [&] { pbr::import_dsres(source.empty() ? std::string_view(r.body) : std::string_view(read), xml, target, options); });
   }
 
   const File made = open_file(root, to, limits);

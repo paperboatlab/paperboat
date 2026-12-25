@@ -472,7 +472,7 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
     if (other->folder == write->folder) throw ApiError(409, "conflict", path + " is being written");
   if (there(write->folder))
     throw ApiError(409, "conflict", path + ": a write that stopped left it: open it, or remove it first");
-  write->w = std::make_unique<pbr::ResultsWriter>(target, std::move(manifest));
+  write->w = writing_to(path, [&] { return std::make_unique<pbr::ResultsWriter>(target, std::move(manifest)); });
   write->fed = AwakeClock::now();
 
   std::random_device entropy;
@@ -602,8 +602,12 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
   const std::lock_guard lock(write->mutex);
   if (!write->w) missing("no write " + id);
   if (under(write->path, root.readonly_paths)) throw ApiError(403, "refused", write->path + " is in a read-only path");
-  pbr::ResultsWriter& w = *write->w;
+  return writing_to(write->path, [&] { return feed(root, r, limits, id, what, write); });
+}
 
+Response Writes::feed(const Root& root, const Request& r, const Limits& limits, const std::string& id, const std::string& what,
+                      const std::shared_ptr<Write>& write) {
+  pbr::ResultsWriter& w = *write->w;
   if (r.method == "DELETE" && what.empty()) {
     w.abort();
     write->w.reset();
@@ -669,9 +673,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     if (given.contains("part") || given.contains("rows")) invalid("a table's part and rows are the service's to write");
     if (given.contains("dt") && !given["dt"].is_number()) invalid("dt is a number");
 
-    Value& section = *w.manifest().find("results");
     std::set<std::string> taken = {"t"};
-    for (const auto& s : section.at("signal").items()) taken.insert(s.string_or("id"));
+    for (const auto& s : w.manifest().at("results").at("signal").items()) taken.insert(s.string_or("id"));
     std::vector<Value> signals;
     Write::Table t;
     t.ids = {"t"};
@@ -720,8 +723,10 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     }
     Value declared = from_json(given);
     declared.set("kind", kind);
-    section.find("table")->push_back(std::move(declared));
-    for (auto& s : signals) section.find("signal")->push_back(std::move(s));
+    if (body.contains("manifest")) merge_manifest(w.manifest(), given_manifest(body["manifest"]));
+    Value& results = *w.manifest().find("results");  // looked for again: a key before it may have come
+    results.find("table")->push_back(std::move(declared));
+    for (auto& s : signals) results.find("signal")->push_back(std::move(s));
     pbr::make_doubles(w.manifest());
     t.rows = &w.open_table(table, t.ids);
     const ojson columns = t.ids;
@@ -805,9 +810,9 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
         if (results.contains("signal"))
           redeclare(section, results["signal"], "signal", {"table", "type", "shape"}, [&](const Value& s) {
             const auto t = write->tables.find(s.string_or("table"));
-            const std::string id = s.string_or("id");
+            const std::string signal = s.string_or("id");
             return t == write->tables.end() || std::none_of(t->second.ids.begin(), t->second.ids.end(), [&](const std::string& column) {
-                     return column == id || column.starts_with(id + "[");
+                     return column == signal || column.starts_with(signal + "[");
                    });
           });
         results.erase("table"), results.erase("signal");

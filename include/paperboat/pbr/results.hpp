@@ -151,7 +151,7 @@ class ResultsWriter : public RunWriter {
   class TableRows : public RunWriter::TableRows {
    public:
     void append(const std::vector<Datum>& row) override;
-    void flush() override { out_->flush(); }
+    void flush() override;  // filesystem_error when the disk does not take them
     std::int64_t rows() const override { return rows_; }
 
    private:
