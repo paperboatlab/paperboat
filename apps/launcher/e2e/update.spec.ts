@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {connect, type Socket} from 'node:net';
 import {join} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -348,4 +348,33 @@ test('a check GitHub does not answer: why, said once, and a restart that waits o
     await page.waitForTimeout(600); // the toasts' and the theme's transitions, for the picture
     await shot(`failed-${theme}`);
   }
+});
+
+test('"When none run" with a hub in use: the restart comes once the last app window has ended', async () => {
+  // a session as `app open` records it, on the app's Start page (no folder): a process that runs until it is ended
+  const window_ = spawn('sleep', ['300']);
+  mkdirSync(join(home, 'run/sessions'), {recursive: true});
+  writeFileSync(
+    join(home, 'run/sessions/demo-30600.json'),
+    JSON.stringify({id: 'demo-30600', app: 'demo', project: '', port: 30600, pid: window_.pid, url: 'http://127.0.0.1:30600/', started: 0}),
+  );
+  await app.evaluate(() => void ((globalThis as {relaunched?: boolean}).relaunched = false));
+  type Api = {paperboat: {hubStateSetActive: (scope: unknown) => Promise<unknown>}};
+  await page.evaluate(
+    path => (window as unknown as Api).paperboat.hubStateSetActive({kind: 'local', hub: {id: 'lab', name: 'lab', path}}),
+    project,
+  );
+  const before = checked();
+  await page.reload();
+  // the quiet check 10 s after the start reads the lists again: it has to be over before the window ends
+  await expect.poll(checked).toBeGreaterThan(before);
+
+  await button().click(); // GitHub still doesn't answer: the restart that waits is offered
+  await page.locator('.toast', {hasText: 'Paperboat 99.0.1 is installed'}).getByRole('button', {name: 'Restart'}).click();
+  const ask = page.getByRole('dialog', {name: 'Restart for Paperboat 99.0.1'});
+  await expect(ask.locator('li')).toContainText(['the demo window']);
+  await ask.getByRole('button', {name: 'When none run'}).click();
+  await page.waitForTimeout(3000); // the checks' own reads of the lists are over
+  window_.kill();
+  await expect.poll(() => app.evaluate(() => (globalThis as {relaunched?: boolean}).relaunched ?? false), {timeout: 45_000}).toBe(true);
 });
