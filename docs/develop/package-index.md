@@ -23,7 +23,7 @@ An entry is left out, with a warning, if
 
 The rest of the index stays usable. An `index.toml` that is a link refuses the index as a whole. Paperboat stops reading after 64 MiB.
 
-Versions of Paperboat before 0.15.0 read only `packages`. The entries of apps are in `packages-2`, so that those versions don't stumble over newer keys in them.
+In the index of Paperboat Lab, the entries of apps are in `packages-2`. An older Paperboat reads only `packages`, and so doesn't stumble over newer keys in them.
 
 ## Use one
 
