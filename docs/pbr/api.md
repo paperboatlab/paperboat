@@ -123,7 +123,7 @@ answers 422 `version`.
 
 | Route | Answers |
 | --- | --- |
-| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], features, limits }`: `served` is true for the kinds with routes (results only in 1.0). `features` names what an earlier service may not serve, `difference` (`results/difference`), `export` and `import` (`dir=` and `name=` among them): a client offers none of these where the name, or the key, is missing |
+| `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], features, limits }`: `served` is true for the kinds with routes (results only in 1.0). `features` names what an earlier service may not serve, `difference` (`results/difference`), `export` and `import` (`dir=` and `name=` among them), `runs` (what 2.3 says of kept runs but their number): a client offers none of these where the name, or the key, is missing |
 | `GET head?path=` | `{ path, form: "zip"\|"folder", kind, label, icon, title, state: "complete"\|"writing"\|"stopped", created, version, kind_version, origin: { app, app_version, saved }, opens, edited, edits: { marks, data }, etag, bytes }`; reads only the first zip entry. `opens` is the app it opens in (the kind's `opens`), `edits.data` counts the `data` and `subset` marks, `edited` is container.md 2.8's rule |
 | `POST heads` | `{ paths: […] }` → `{ heads: [head or { path, error }] }`, for Files' listings and the Launcher |
 | `GET manifest?path=&as=` | the manifest as JSON, or with `as=toml` its exact text. `ETag: "sha256:…"` is the hash of `manifest.toml`'s bytes, which edits take as `If-Match` |
@@ -149,10 +149,11 @@ Views, the title, the solver and the run come with `manifest`.
 
 | Route | Does |
 | --- | --- |
-| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool, keep }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root (`root` is then not given). Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
+| `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool, keep, group }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root (`root` is then not given). Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
 | `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
 | `POST write/{id}/append?part=` | bytes appended to a text part |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
+| `POST write/{id}/source?path=&copied=&role=` | the same for a kept run, whose sources are not in the spool: the body is the source's bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer |
 | `POST write/{id}/results/events`, `POST write/{id}/results/parameters`, `POST write/{id}/results/log` | `{ rows: [object] }`, as `records` gives them; the log is kept as container.md 4.5 says, with secrets removed (4.2) |
 | `POST write/{id}/finish` | `{ manifest }` the last changes (the run's status and times, views, title); then every hash, the canonical manifest, the zip, one rename; then the retention rule. Answers the head |
@@ -180,11 +181,23 @@ that carries an edit mark ([container.md](container.md) 2.8), a quiet one too: a
 a view in it or corrected a value has put work in it. It is passed over and is not counted among the 20. The spool's
 kept runs, below, go by their number alone.
 
-**Kept runs:** each app's last runs live in its spool, the root `spool:<app>` (`<app>` of `a-z 0-9 - _`), one folder
-with no folders under it. A write there takes `keep`, how many runs the app keeps (1 to 1000), and a run has a name, no
-`dir`. Starting a run and finishing one delete all but the newest `keep`, a stopped run among them, one being written
-never. Every route takes `root=spool:<app>`; *Save results…* is a `subset` from the spool into a root (2.4), with
-`source: { spool: "<app>", run: "<its name>" }`.
+**Kept runs:** each app's last runs live in its spool, the root `spool:<app>` (`<app>` of `a-z 0-9 - _`), the folder
+`<home>/cache/pbr/spool/<app>/`. A write there takes `keep`, how many runs the app keeps (1 to 1000), and a run has a
+name, no `dir`. Starting a run and finishing one delete all but the newest `keep`, a stopped run among them, one being
+written never. A finished run stays in the folder form, so it is there at once, however large. Every route takes
+`root=spool:<app>`; *Save results…* is a `subset` from the spool into a root (2.4), with
+`source: { spool: "<app>", run: "<its path>" }`.
+
+- **Groups.** `group`, any text an app gives (a model's name), counts its runs by themselves: `keep` is then of that
+  group, whose runs are in a folder of their own in the spool, named by a hash of the text. The answer's `path` has it.
+- **`DELETE runs?path=`** removes one run, `?group=` a group's (an empty one: those of no group), and neither all of the
+  app's; it answers `{ removed: [paths] }`. One being written stays (409 `conflict` when it is the one named). No route
+  deletes a file of a folder, which is a person's.
+- **A run in use stays.** A program of this user holds a kept run with a shared `flock` on its folder, `.<name>.writing/`
+  from its start or `<name>` after, for as long as it shows it. The number of runs passes a held one over and does not
+  count it; it goes when it is let go and the next run comes. `DELETE runs` asks nobody.
+- **A share's runs are its own:** the server of a shared hub has a spool of another name, `<app>-<the share's name>`, so
+  its guests reach none of the host's. `paperboat share` removes them when it ends.
 
 ### 2.4 Edit
 
@@ -210,7 +223,7 @@ A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` t
 | --- | --- |
 | `PATCH file?path=` | `{ app, app_version, title, description, views, extensions: { <app>: {…} }, note }`: any of them; `views` and an `extensions` entry replace what was, an empty title or description removes it. A `meta` mark; a change that changes nothing writes nothing. Answers `{ edit: n, mark }` |
 | `POST edit?path=` | data edits in one step: `{ app, app_version, note, summary, ops }`; the ops are in results.md ("Edits"): `set`, `clear`, `delete_rows`, `add_signal`, `remove_signal`, `set_signal`, `set_parameter`, `put_part`, `remove_part`. All or none: one rewrite, every part and key it doesn't touch kept byte for byte (container.md 5.1), one mark, the file replaced in one rename. Answers `{ edit: n, mark }`; 422 `invalid` for an op that can't apply, and nothing is written |
-| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path } \| { name, dir }, signals, range: [from, to], parameters, saved }`: a new file from some signals, a time range, with or without the parameters; the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
+| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path } \| { name, dir }, signals, range: [from, to], parameters, drop_parameters, saved }`: a new file from some signals, a time range, with or without the parameters, or without those of some kinds (`drop_parameters`, a list); the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
 | `POST undo?path=&edit=` | puts back what edit `edit` replaced (container.md 2.8); without `edit`, the newest edit in force that is not an undo. It is a mark itself (`undo`), so `undo` of that mark is a redo. 409 `conflict` when it is not allowed or a part no longer has the hash `after` says. Answers `{ edit: n, mark }` |
 | `GET edits?path=` | `{ edits: [mark + { n, in_force, undoable }] }`, newest first, `spans` as given |
 

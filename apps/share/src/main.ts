@@ -3,7 +3,7 @@
 import {spawn, type ChildProcess} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, realpathSync, rmSync} from 'node:fs';
+import {existsSync, realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
@@ -11,7 +11,7 @@ import {openDoor, SharedAlready, type Door} from '@paperboatlab/collab/share';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {articulaShares, startArticula, type Articula} from './articula.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
-import {makeShareHome} from './share-home.ts';
+import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision, takeBindings} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
 import {gateway} from './gateway.ts';
@@ -72,7 +72,7 @@ async function start() {
   // on the way out, however the share ends; what can't be removed now goes at a later share's start
   process.once('exit', () => {
     try {
-      rmSync(shareHome, {recursive: true, force: true});
+      removeShareHome(shareHome);
     } catch {}
   });
   const paperboatBin = process.env.PAPERBOAT_BIN;

@@ -5,7 +5,12 @@
 #include "shared.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <tuple>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace paperboat::pbrd {
 
@@ -35,6 +40,25 @@ Run run_of(const fs::path& at, std::string path, const Value* manifest) {
   return r;
 }
 
+// A run locked against the programs that hold it, each with a shared flock on its folder (or its file, in the zip form).
+// Where the system or the drive has no such lock nobody holds one.
+class Alone {
+ public:
+  explicit Alone(const fs::path& run) : fd_(::open(run.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) {
+    held_ = fd_ >= 0 && ::flock(fd_, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+  }
+  ~Alone() {
+    if (fd_ >= 0) ::close(fd_);
+  }
+  Alone(const Alone&) = delete;
+  Alone& operator=(const Alone&) = delete;
+  bool held() const { return held_; }  // by another
+
+ private:
+  int fd_;
+  bool held_ = false;
+};
+
 // Deletes all but the `keep` newest. One whose time cannot be read is the oldest. Each goes under the lock an edit of
 // it takes, unless `spare` answers true for it then.
 void remove_past(std::vector<Run> runs, std::size_t keep, const Going& going,
@@ -46,6 +70,8 @@ void remove_past(std::vector<Run> runs, std::size_t keep, const Going& going,
     const std::shared_ptr<std::mutex> one = lock_of(runs[i].at);
     const std::lock_guard held(*one);
     if (spare && spare(runs[i].at)) continue;
+    const Alone alone(runs[i].at);
+    if (alone.held()) continue;
     going(runs[i].path);
     try {
       pbr::Beneath::to_write(runs[i].at).remove();
@@ -114,15 +140,15 @@ void retain_auto(const Root& root, const std::string& made, const Limits& limits
   });
 }
 
-void retain_runs(const fs::path& spool, std::size_t keep, const std::string& made,
+void retain_runs(const fs::path& dir, const std::string& group, std::size_t keep, const std::string& made,
                  const std::function<bool(const fs::path&)>& writing, const Going& going) {
   std::vector<Run> runs;
-  for (const fs::path& at : entries(spool)) {
+  for (const fs::path& at : entries(group.empty() ? dir : dir / fs::path(group.substr(0, group.size() - 1)))) {
     const std::string name = at.filename().string();
     const bool finished = name.ends_with(".pbr") && !name.starts_with(".");
     const bool left = name.starts_with(".") && name.ends_with(".pbr.writing");
-    if ((!finished && !left) || name == made || (left && writing(at))) continue;
-    const std::string path = left ? name.substr(1, name.size() - 1 - std::string_view(".writing").size()) : name;
+    if ((!finished && !left) || group + name == made || (left && writing(at))) continue;
+    const std::string path = group + (left ? name.substr(1, name.size() - 1 - std::string_view(".writing").size()) : name);
     try {
       const pbr::Container c = pbr::Container::open(at);
       runs.push_back(run_of(at, path, &c.manifest));

@@ -25,6 +25,7 @@ class Relay {
   struct Open {
     std::filesystem::path folder;
     bool write = true;  // false: an example, or a hub that is only read
+    std::vector<std::string> readonly_paths = {};  // of this folder, never written, beside the relay's own
   };
   struct Options {
     std::function<std::optional<Open>()> open;                // what the server has open now; none: every route is 404
