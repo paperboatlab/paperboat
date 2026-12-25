@@ -5210,6 +5210,7 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
 // `version`: the version the add-on has in its package, told the app in PAPERBOAT_ADDON_VERSION (QA's N2: Simplicial
 // recorded a toolkit installed from a folder as "local"); none for a loose add-on, which an app takes as it is.
+std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::string& error);  // below, with the list
 std::vector<std::string> handler_said;  // run_handler's last lines
 // `plugin`: the add-on's prebuilt plugin, fetched and checked (fetch_plugin), told the app in PAPERBOAT_ADDON_PLUGIN
 // (simplicial#412: a toolkit's <name>.plugin.wasm, so Simplicial builds nothing); an app that doesn't read it builds as before.
@@ -5440,7 +5441,6 @@ void remove_brought(const Args& a, const std::string& runtime, const toml::table
   }
 }
 
-std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::string& error);  // below, with the list
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw say("paperboat.msg.from-where", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
