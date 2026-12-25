@@ -79,6 +79,33 @@ TEST_CASE("update: on Ubuntu the debs, on macOS the pkg, never the Launcher's dm
         std::vector<std::string>{"paperboat-0.2.0-beta.19-Darwin.pkg", "paperboat-launcher-0.2.0-beta.19-arm64.dmg"});
 }
 
+// package.yml attaches each Linux package a second time under a name without the version (pb#445): a page links to those,
+// and an update never takes one, wherever GitHub lists it
+TEST_CASE("update: the names without the version are passed over", "[update]") {
+  const std::vector<Asset> release = {
+      {"paperboat-cli.deb", "u/plain", "", 1},
+      {"paperboat-cli.rpm", "u/plain", "", 1},
+      {"paperboat-devel.deb", "u/plain", "", 1},
+      {"paperboat-devel.rpm", "u/plain", "", 1},
+      {"paperboat-launcher.deb", "u/plain", "", 1},
+      {"paperboat-launcher.rpm", "u/plain", "", 1},
+      {"paperboat-cli-0.17.0-1.x86_64.rpm", "u/cli", "", 1},
+      {"paperboat-devel-0.17.0-1.x86_64.rpm", "u/devel", "", 1},
+      {"paperboat-launcher-0.17.0-1.x86_64.rpm", "u/launcher", "", 1},
+      {"paperboat-cli_0.17.0-1_amd64.deb", "u/cli.deb", "", 1},
+      {"paperboat-devel_0.17.0-1_amd64.deb", "u/devel.deb", "", 1},
+      {"paperboat-launcher_0.17.0-1_amd64.deb", "u/launcher.deb", "", 1},
+  };
+  CHECK(names(choose(release, parse_system("rpm x86_64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-cli-0.17.0-1.x86_64.rpm", "paperboat-devel-0.17.0-1.x86_64.rpm",
+                                 "paperboat-launcher-0.17.0-1.x86_64.rpm"});
+  CHECK(names(choose(release, parse_system("deb x86_64 cli devel launcher"))) ==
+        std::vector<std::string>{"paperboat-cli_0.17.0-1_amd64.deb", "paperboat-devel_0.17.0-1_amd64.deb",
+                                 "paperboat-launcher_0.17.0-1_amd64.deb"});
+  // a server has the command line alone
+  CHECK(names(choose(release, parse_system("rpm x86_64 cli"))) == std::vector<std::string>{"paperboat-cli-0.17.0-1.x86_64.rpm"});
+}
+
 TEST_CASE("update: a release without this system's package installs nothing, and says so", "[update]") {
   CHECK_THROWS_WITH(choose(kRelease, parse_system("rpm aarch64 cli devel")), ContainsSubstring("no rpm of paperboat-cli for aarch64"));
   CHECK_THROWS_WITH(choose(kRelease, parse_system("deb x86_64 cli devel launcher")), ContainsSubstring("paperboat-launcher"));
