@@ -2,12 +2,9 @@
 
 When you share a hub, other people work in it from their browser, with nothing to install. They see your files, edit notes, scripts, models and flows together with you, and see who has which file open. The hub stays on your computer, and it is shared for as long as the command runs.
 
-> [!note] Picture: paperboat-share-hub
-> **Shows:** a shared hub in the browser of a guest.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, shared with `paperboat share`; opened in two browsers, by Mei and by Tomas, both with the note `arm-motor.md` open in Malachite.
-> **Crop:** the browser page.
-> **Alt:** Malachite in a browser with the note arm-motor open and, in the bar, the disc of a second person.
-> **Caption:** Tomas sees Mei's hub in a browser. The disc in the bar shows that both have the note open.
+![Malachite in a browser with the note arm-motor open and, in the bar, the disc of a second person.](../../shots/paperboat-share-hub-light.webp)
+
+*Tomas sees Mei's hub in a browser. The disc in the bar shows that both have the note open.*
 
 ## Before you start
 

@@ -2,13 +2,6 @@
 
 When you open a hub, an app works in the hub's folder: Files lists what is in it, and what you save goes there. The Launcher and each app window have a hub of their own, so two windows can work in two hubs side by side.
 
-> [!note] Picture: paperboat-open-hub-over-app
-> **Shows:** the Hubs window over the window of an app.
-> **State:** Julix on its Start page in a window of the Launcher, **Connect to a hub…** pressed; two hubs in the list, Furuta Lab and Tank Lab, Furuta Lab chosen.
-> **Crop:** the whole window.
-> **Alt:** The Hubs window over Julix, with the hub Furuta Lab chosen and the key Use this hub.
-> **Caption:** The same Hubs window opens in the Launcher and in every app.
-
 ## Open a hub for all apps
 
 1. In the Launcher, click the button in the middle of the bar. It shows the hub in use, or *connect*.
