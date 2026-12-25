@@ -274,6 +274,7 @@ void check_target(const Root& root, const std::string& path, const Limits& limit
   check_not_written(root, path, writes);
   if (is_there(writing_folder(target))) throw ApiError(409, "conflict", path + ": a write that stopped left it");
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
+  check_may_change(root, path);
 }
 
 }  // namespace

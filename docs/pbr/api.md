@@ -103,9 +103,10 @@ libraries' reason codes and the status that fits:
 | `code` | Status | Means |
 | --- | --- | --- |
 | `path` | 400 | a path or name that breaks container.md 1.2, or outside the root |
-| `refused` | 403 | read-only root or `readonly_paths`; a route the caller's socket may not use; a missing `Paperboat-Pbr` |
+| `refused` | 403 | read-only root or `readonly_paths`; a file that is read-only on the disk; a route the caller's socket may not use; a missing `Paperboat-Pbr` |
 | `missing` | 404 | no such file, part, table, signal, edit, write or root |
 | `conflict` | 409 | the file is being written; an undo that is not allowed (container.md 2.8) |
+| `exists` | 409 | a file is there, and the request says not to write over one (`subset`'s `over: false`) |
 | `hash` | 412 | `If-Match` doesn't name the manifest's hash: the file changed since it was read; a part whose hash doesn't match is `hash` with 422 |
 | `limit` | 413 | over a limit (`GET limits`) |
 | `version` | 422 | a newer container major; a kind route on a file of an unknown kind or a newer kind major (the message names the app that wrote it) |
@@ -198,7 +199,9 @@ written never. A finished run stays in the folder form, so it is there at once, 
   from its start or `<name>` after, for as long as it shows it. The number of runs passes a held one over and does not
   count it; it goes when it is let go and the next run comes. `DELETE runs` asks nobody.
 - **A share's runs are its own:** the server of a shared hub has a spool of another name, `<app>-<the share's name>`, so
-  its guests reach none of the host's. `paperboat share` removes them when it ends.
+  its guests reach none of the host's. A guest has a run's name from the app: the relay lets them read that run and save
+  it, and neither lists the runs, nor changes or removes one (`Relay::Options::runs_by_name`). `paperboat share` removes
+  them when it ends.
 
 ### 2.4 Edit
 
@@ -216,15 +219,17 @@ characters and 60 characters at most; a header with nothing usable is as none.
 
 A key that a body or an op does not take answers 422 `invalid`: a mistyped one would otherwise change nothing,
 silently. Changes to one file made through the service are made one after another, each to what the last one left.
-A file a stopped write left answers 409 `conflict` too. A `PATCH` or an `edit` that changes nothing answers
-`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source, and a
-`to.name` is made a file name as a write's is.
+A file a stopped write left answers 409 `conflict` too. A file that its owner made read-only is not changed, nor
+written over by any route: 403 `refused`. A `PATCH` or an `edit` that changes nothing answers
+`{ edit: 0, mark: null }`. `subset` writes over a file at `to.path` as a save does, never over its source; with
+`to.over: false` only where nothing is, else 409 `exists` and the file there as it was, so a page can ask before it
+replaces one. A `to.name` is made a file name as a write's is.
 
 | Route | Does |
 | --- | --- |
 | `PATCH file?path=` | `{ app, app_version, title, description, views, extensions: { <app>: {…} }, note }`: any of them; `views` and an `extensions` entry replace what was, an empty title or description removes it. A `meta` mark; a change that changes nothing writes nothing. Answers `{ edit: n, mark }` |
 | `POST edit?path=` | data edits in one step: `{ app, app_version, note, summary, ops }`; the ops are in results.md ("Edits"): `set`, `clear`, `delete_rows`, `add_signal`, `remove_signal`, `set_signal`, `set_parameter`, `put_part`, `remove_part`. All or none: one rewrite, every part and key it doesn't touch kept byte for byte (container.md 5.1), one mark, the file replaced in one rename. Answers `{ edit: n, mark }`; 422 `invalid` for an op that can't apply, and nothing is written |
-| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path } \| { name, dir }, signals, range: [from, to], parameters, drop_parameters, saved }`: a new file from some signals, a time range, with or without the parameters, or without those of some kinds (`drop_parameters`, a list); the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
+| `POST subset` | `{ app, app_version, note, source: { path } \| { spool, run }, to: { path, over } \| { name, dir }, signals, range: [from, to], parameters, drop_parameters, saved }`: a new file from some signals, a time range, with or without the parameters, or without those of some kinds (`drop_parameters`, a list); the source file or a kept run, results.md ("Edits") says how. Its mark is `subset`, naming the source; `[origin]` is the source's, with `saved` set when the request gives it (`"user"` for *Save results…*). Answers the new file's head. For *Save results…* and Export › Results |
 | `POST undo?path=&edit=` | puts back what edit `edit` replaced (container.md 2.8); without `edit`, the newest edit in force that is not an undo. It is a mark itself (`undo`), so `undo` of that mark is a redo. 409 `conflict` when it is not allowed or a part no longer has the hash `after` says. Answers `{ edit: n, mark }` |
 | `GET edits?path=` | `{ edits: [mark + { n, in_force, undoable }] }`, newest first, `spans` as given |
 

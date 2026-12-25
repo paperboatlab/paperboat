@@ -2496,6 +2496,57 @@ TEST_CASE("pbr service: a subset is a new file, named or at a path, the source a
   CHECK(slurp(w.root.path / "runs/r.pbr") == source);
 }
 
+TEST_CASE("pbr service: a subset that may not write over a file leaves it as it is", "[pbr-service]") {
+  Writing w;
+  straight(w, "runs/r.pbr", 5);
+  auto subset = [&](const ojson& to, const ojson& range) {
+    return ojson{{"app", "a"}, {"source", {{"path", "runs/r.pbr"}}}, {"to", to}, {"range", range}}.dump();
+  };
+  const ojson only_new = {{"path", "s.pbr"}, {"over", false}};
+  w.ok("POST", "subset", subset(only_new, {1, 3}));
+  const std::string first = slurp(w.root.path / "s.pbr");
+  CHECK(w.refused("POST", "subset", "s.pbr is there already", subset(only_new, {0, 1})) == 409);
+  CHECK(json::parse(w.call("POST", "subset", subset(only_new, {0, 1})).body)["error"]["code"] == "exists");
+  CHECK(slurp(w.root.path / "s.pbr") == first);
+  CHECK(w.refused("POST", "subset", "over is true or false", subset({{"path", "s.pbr"}, {"over", "no"}}, {0, 1})) == 422);
+  w.ok("POST", "subset", subset({{"path", "s.pbr"}, {"over", true}}, {0, 1}));
+  CHECK(pbr::Results::open(w.root.path / "s.pbr").series("x").t == std::vector<double>{0, 1});
+
+  // the library's last step says it too, of a file that another program puts there meanwhile
+  pbr::ResultsSubset all;
+  all.over = false;
+  const std::string second = slurp(w.root.path / "s.pbr");
+  CHECK_THROWS_AS(pbr::subset_results(w.root.path / "runs/r.pbr", w.root.path / "s.pbr", all), pbr::Exists);
+  CHECK(slurp(w.root.path / "s.pbr") == second);
+  fs::create_directory(w.root.path / "f.pbr");
+  CHECK_THROWS_AS(pbr::subset_results(w.root.path / "runs/r.pbr", w.root.path / "f.pbr", all, pbr::Form::folder), pbr::Exists);
+  CHECK(fs::is_empty(w.root.path / "f.pbr"));
+  for (const auto& entry : fs::directory_iterator(w.root.path)) CHECK_FALSE(entry.path().filename().string().starts_with("."));
+}
+
+TEST_CASE("pbr service: a file that its owner made read-only is changed by no route", "[pbr-service]") {
+  if (::geteuid() == 0) SKIP("root writes a read-only file");
+  Writing w;
+  straight(w, "a.pbr", 5);
+  straight(w, "kept.pbr", 3);
+  spit(w.root.path / "kept.csv", "mine");
+  const std::string results = slurp(w.root.path / "kept.pbr");
+  for (const char* file : {"kept.pbr", "kept.csv"}) fs::permissions(w.root.path / file, fs::perms::owner_read);
+
+  const std::map<std::string, std::string> kept = {{"path", "kept.pbr"}};
+  CHECK(w.refused("PATCH", "file", "kept.pbr is read-only", R"({"app":"a","title":"T"})", kept) == 403);
+  CHECK(w.refused("POST", "edit", "kept.pbr is read-only",
+                  R"({"app":"a","ops":[{"op":"set","table":"main","column":"x","rows":[0],"value":9}]})", kept) == 403);
+  CHECK(w.refused("POST", "subset", "kept.pbr is read-only", R"({"app":"a","source":{"path":"a.pbr"},"to":{"path":"kept.pbr"}})") == 403);
+  CHECK(w.refused("POST", "export", "kept.csv is read-only", R"({"path":"a.pbr","as":"csv","target":{"path":"kept.csv"}})") == 403);
+  CHECK(w.refused("POST", "import", "kept.pbr is read-only", "t,x\n0,1\n", {{"as", "csv"}, {"target", "kept.pbr"}}) == 403);
+  CHECK(w.refused("POST", "write", "kept.pbr is read-only",
+                  R"({"kind":"results","path":"kept.pbr","manifest":{"origin":{"app":"a"}}})") == 403);
+  CHECK(slurp(w.root.path / "kept.pbr") == results);
+  CHECK(slurp(w.root.path / "kept.csv") == "mine");
+  CHECK(w.ok("GET", "head", {}, kept)["path"] == "kept.pbr");  // it is still read
+}
+
 TEST_CASE("pbr service: a change over pbr.sock leaves its mark", "[pbr-service]") {
   Writing w;
   straight(w, "r.pbr", 2);

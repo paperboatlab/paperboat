@@ -49,6 +49,10 @@ struct Invalid : Error {
 struct Conflict : Error {
   using Error::Error;
 };
+// A file is where one was to go only when nothing is there.
+struct Exists : Error {
+  using Error::Error;
+};
 
 // ---- numbers (container.md 3.3) ----
 
@@ -325,6 +329,7 @@ class Writer {
   Writer& operator=(const Writer&) = delete;
 
   Value manifest;  // what the next write_manifest() writes; a caller may change it as it goes
+  bool over = true;  // false: close() puts the file only where nothing is; Exists when something is
 
   void write_manifest();  // state = "writing", the parts so far without their sizes and hashes
   // A whole part. `extra`: keys the kind adds to its [[part]] (a table).

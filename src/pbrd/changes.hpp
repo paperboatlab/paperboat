@@ -20,6 +20,7 @@ struct File;
 bool is_there(const std::filesystem::path& path);  // a link or a file, whatever it is
 void check_match(const Request& request, const File& file);  // If-Match, when given
 void check_not_written(const Root& root, const std::string& path, const Writes& writes);
+void check_may_change(const Root& root, const std::string& path);  // not a file its owner made read-only
 File results_file(const Root& root, const std::string& path, const Limits& limits);
 void add_etag(Response& out, const File& file);
 

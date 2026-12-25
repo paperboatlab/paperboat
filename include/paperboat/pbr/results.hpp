@@ -294,6 +294,7 @@ struct ResultsSubset {
   Change change = {};                                     // for the subset's mark
   std::string from = {};  // the source as the mark names it ("runs/motor-step.pbr"); by default its file name
   std::string saved = {};  // the new file's origin.saved ("user" for Save results…); empty: as the source's
+  bool over = true;        // false: only where nothing is; Exists when something is, which stays as it is
 };
 // `source` written again as `target` with only `subset` of it. A table none of the kept signals is on is left out; a
 // kept table keeps t, its kept signals' columns and any column no signal names. With a range, a table keeps its rows in
