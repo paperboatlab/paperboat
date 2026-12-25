@@ -174,6 +174,8 @@ paperboat hub trust <hub>
 paperboat hub untrust <hub>
 ```
 
+Malachite brings both commands. In its window the same is the switch **Trust this hub**: [Manage a hub's packages](pb:malachite/guides/organise/manage-hub-packages).
+
 ## hub site
 
 Writes a hub as a website, a folder of pages that any web server can show. Malachite brings this command, and its guide has all options: [Site export](pb:malachite/reference/site-export).
