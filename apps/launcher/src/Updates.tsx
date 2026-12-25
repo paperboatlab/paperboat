@@ -112,7 +112,8 @@ export function useUpdates({
   // what the restart ends: paperboatd's running instances, and the apps' windows when the Launcher restarts
   const ends = (needs: Needs) => [
     ...(needs.daemon ? endsWords(client.getState().instances, client.getState().sessions) : []),
-    ...(needs.launcher ? client.getState().sessions.map(s => `the ${s.app} window on ${s.project}`) : []),
+    // an app on its Start page has no folder
+    ...(needs.launcher ? client.getState().sessions.map(s => `the ${s.app} window${s.project ? ` on ${s.project}` : ''}`) : []),
   ];
 
   const restartNow = useCallback(

@@ -116,7 +116,7 @@
     {
       "id": "launcher.msg.command-running",
       "kind": "message",
-      "title": "{title}"
+      "title": "Command running"
     },
     {
       "id": "launcher.msg.package-has-it",
@@ -126,7 +126,7 @@
     {
       "id": "launcher.msg.command-done",
       "kind": "message",
-      "title": "{title}"
+      "title": "Command done"
     },
     {
       "id": "launcher.msg.command-failed",
@@ -301,12 +301,12 @@
     {
       "id": "launcher.msg.packages-changed",
       "kind": "message",
-      "title": "{title}"
+      "title": "Packages changed"
     },
     {
       "id": "launcher.msg.packages-refused",
       "kind": "message",
-      "title": "{title}"
+      "title": "Package change refused"
     },
     {
       "id": "kit.msg.failed",

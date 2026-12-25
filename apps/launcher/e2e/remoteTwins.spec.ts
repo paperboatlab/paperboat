@@ -98,7 +98,7 @@ test('two servers with one hub id: each is reached and keeps its own sign-in', a
     const connect = page.getByRole('dialog', {name: 'Connect to remote hub'});
     await connect.getByRole('textbox', {name: 'Remote hub URL'}).fill(hub.url);
     await connect.getByRole('textbox', {name: 'Label (optional)'}).fill(hub.name);
-    await connect.getByRole('textbox', {name: 'Developer code (optional)'}).fill(code);
+    await connect.getByLabel('Developer code (optional)').fill(code);
     await connect.getByRole('textbox', {name: 'Your name'}).fill('Ada');
     await connect.getByRole('button', {name: 'Connect'}).click();
     await expect(connect).toHaveCount(0);

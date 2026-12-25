@@ -124,11 +124,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const localAct = useMemo(() => makeAct(localClient, show), [localClient, show]);
   useEffect(() => writeStored('paperboat.launcher.rail.wide', wide), [wide]);
 
+  // with a hub in use: this computer's lists, which the updates watch for what a restart would end. Sessions end on their
+  // own, so they are read again now and then, as below
   useEffect(() => {
     if (scope.kind === 'none') return;
     void localClient.refresh({runtimes: true});
     const stop = localClient.watch();
-    return () => stop();
+    const t = setInterval(() => void localClient.refresh({instances: true}), 30_000);
+    return () => (stop(), clearInterval(t));
   }, [localClient, scope.kind]);
 
   useEffect(() => {
