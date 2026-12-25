@@ -318,7 +318,7 @@ An add-on whose source is `{ url, sha256, subdir? }` (P9, pb#261) installs from 
 
 Then the kind's own install runs from that folder, as for a `git` source. An app from an archive is a copy in `<PAPERBOAT_HOME>/apps/<app>`, never a link into the cache. The app that was there before waits beside it until the package is installed, and comes back if the package fails, with its own pinned packages: those the new app brought go with it. An add-on from an archive that waits for its kind keeps the `url` and `sha256`, and takes the archive from the cache (or downloads it again) when its kind arrives. A runtime's kind from an archive is a folder its runtime's `add_path` installs (below, "A package's own folder").
 
-An install is not crash-atomic. If it is killed part-way (a power cut, `kill -9`), the add-ons it had already installed stay, recorded as loose, and the package isn't recorded. Installing the package again adopts them. `paperboat package doctor` lists them in the meantime.
+An install that is killed part-way (a power cut, `kill -9`) is taken back by the next command that changes packages (below).
 
 Before anything is installed:
 
