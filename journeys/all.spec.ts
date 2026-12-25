@@ -99,7 +99,8 @@ test('an example is read-only: the banner says so, an edit is refused, Copy give
     await ex.keyboard.type('changed');
     await ex.keyboard.press('Control+S');
   }
-  const code = ex.locator('.cm-content').first();
+  // the editor in view: Articula also draws the one of the tab behind the diagram, hidden
+  const code = ex.locator('.cm-content').filter({visible: true}).first();
   if (await code.count()) {
     await expect(code).toHaveAttribute('aria-readonly', 'true');
     await code.click();
