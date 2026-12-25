@@ -1,8 +1,10 @@
 // The command's socket: share.sock in Paperboat's runtime folder, which only this user can reach, so nothing on it asks
 // who is there. `paperboat share` asks the running service there (src/cli/share.cpp):
 //
-//   GET /                    {version: 1, paperboat, hubs: [{id, name, folder, open, address, running, error?}]}
-//   POST /hubs               {folder, open}: shares it, answered once it is served: {id, name, address, code, codeFile}
+//   GET /                    {version: 1, paperboat, service: systemd | terminal,
+//                             hubs: [{id, name, folder, open, address, running, error?}]}
+//   POST /hubs               {folder, open, path?}: shares it, answered once it is served: {id, name, address, code,
+//                             codeFile}. `path`: the caller's PATH, for the apps the service starts from then on
 //   DELETE /hubs[/<id>]      stops sharing one hub, or every hub: 204
 import {chmodSync, lstatSync, mkdirSync, rmSync} from 'node:fs';
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
@@ -12,12 +14,13 @@ import {opens, type Open} from './shared.ts';
 
 export type Control = {
   status(): unknown;
-  share(folder: string, open: Open): Promise<unknown>;
+  share(folder: string, open: Open, path?: string): Promise<unknown>;
   /** Undefined: no such hub. Else what is done once the answer is out. */
   stop(id?: string): Promise<(() => void) | undefined>;
 };
 
-const limit = 16 * 1024;
+// a PATH can be long
+const limit = 64 * 1024;
 
 async function body(req: IncomingMessage) {
   if (req.headers['content-type'] !== 'application/json') return undefined;
@@ -43,10 +46,17 @@ async function answer(control: Control, req: IncomingMessage, res: ServerRespons
   if (req.method === 'GET' && req.url === '/') return send(res, 200, control.status());
   if (req.method === 'POST' && req.url === '/hubs') {
     const asked = await body(req);
-    const {folder, open, ...more} = asked ?? {};
-    if (!asked || typeof folder !== 'string' || !folder || !opens.includes(open as Open) || Object.keys(more).length)
+    const {folder, open, path, ...more} = asked ?? {};
+    if (
+      !asked ||
+      typeof folder !== 'string' ||
+      !folder ||
+      !opens.includes(open as Open) ||
+      (path !== undefined && (typeof path !== 'string' || !path || path.includes('\0'))) ||
+      Object.keys(more).length
+    )
       return send(res, 400, {error: 'Expected a hub folder and who may reach it.'});
-    return send(res, 200, await control.share(folder, open as Open));
+    return send(res, 200, await control.share(folder, open as Open, path as string | undefined));
   }
   const stop = /^\/hubs(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(req.url ?? '');
   if (req.method === 'DELETE' && stop) {

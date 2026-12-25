@@ -1,7 +1,7 @@
 // `paperboat share` with the service (apps/share/src/service.ts): `--serve` runs it, `--open` shares a hub with it and
 // `--stop` ends that. The user's systemd runs it (paperboat-share.service, which the packages ship), with lingering, so
 // that it starts with the computer with nobody signed in; where there is no systemd of the user, it runs in the terminal
-// that asked. Nothing here asks for root.
+// that asked, and what that one serves is not kept for another time. Nothing here asks for root.
 #pragma once
 
 #include <filesystem>

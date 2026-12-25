@@ -75,6 +75,8 @@ export class HubShare {
   private peopleLock: {close: () => void} | undefined;
   private shareHome: string | undefined;
   private closing: Promise<void> | undefined;
+  // what is done if the process ends before `close` has
+  private readonly atExit: (() => void)[] = [];
 
   constructor(root: string, how: How) {
     this.root = realpathSync(root);
@@ -91,7 +93,7 @@ export class HubShare {
     const {ensureCode, readCode, spoken, codeFile} = await malachite('shareCode');
     const hub = await peekHub(root);
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
-    process.once('exit', () => {
+    this.onExit(() => {
       this.door?.close();
       this.peopleLock?.close();
     });
@@ -109,7 +111,7 @@ export class HubShare {
     const packages = await provision(how.stations, root, hub.id);
     const shareHome = (this.shareHome = await makeShareHome(process.env.PAPERBOAT_HOME!));
     // on the way out, however the share ends; what can't be removed now goes at a later share's start
-    process.once('exit', () => this.removeShareHome());
+    this.onExit(() => this.removeShareHome());
     const paperboatBin = process.env.PAPERBOAT_BIN;
     if (paperboatBin) {
       const engine = join(simp, 'bin/simplicial-engine');
@@ -277,6 +279,11 @@ export class HubShare {
     };
   }
 
+  private onExit(run: () => void) {
+    process.once('exit', run);
+    this.atExit.push(run);
+  }
+
   private removeShareHome() {
     if (!this.shareHome) return;
     try {
@@ -311,6 +318,8 @@ export class HubShare {
       this.peopleLock?.close();
       this.door?.close();
       this.removeShareHome();
+      // a share that was closed leaves the process nothing to hold on to
+      for (const run of this.atExit.splice(0)) process.off('exit', run);
     })();
     return this.closing;
   }

@@ -907,6 +907,13 @@ meaning = "Who may reach a shared hub is one of the two: people you invite, from
 fix = "Give anywhere or tailscale."
 
 [[message]]
+id = "paperboat.msg.share-not-a-hub"
+title = "{folder} is not a hub"
+params = { folder = "the folder" }
+meaning = "Only a hub can be shared."
+fix = "paperboat hub new <name> --in <folder> makes a folder one."
+
+[[message]]
 id = "paperboat.msg.share-not-started"
 title = "the share service didn't start: {why}"
 params = { why = "what stopped it, or where it says so" }
@@ -917,8 +924,8 @@ fix = "Read its log (journalctl --user -u paperboat-share), or the lines above w
 id = "paperboat.msg.share-no-answer"
 title = "the share service doesn't answer on {socket}"
 params = { socket = "its socket" }
-meaning = "The service ran a moment ago and doesn't answer now."
-fix = "Run the command again; journalctl --user -u paperboat-share says what happened."
+meaning = "The service is on and doesn't answer. Nothing was changed."
+fix = "journalctl --user -u paperboat-share says what happened; systemctl --user restart paperboat-share starts it again."
 
 [[message]]
 id = "paperboat.msg.share-not-shared"

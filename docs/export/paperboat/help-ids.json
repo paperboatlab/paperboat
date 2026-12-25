@@ -634,6 +634,11 @@
       "title": "--open takes anywhere or tailscale, not {open}"
     },
     {
+      "id": "paperboat.msg.share-not-a-hub",
+      "kind": "message",
+      "title": "{folder} is not a hub"
+    },
+    {
       "id": "paperboat.msg.share-not-started",
       "kind": "message",
       "title": "the share service didn't start: {why}"

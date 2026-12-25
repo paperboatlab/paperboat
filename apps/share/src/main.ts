@@ -1,6 +1,7 @@
 // One loopback listener per shared hub. Backends have dedicated private ports and
 // must reject a direct browser request before we send them any participant data.
-// `main <hub folder> [--run-code]` shares one hub for as long as it runs; `main --serve` is the service (service.ts).
+// `main <hub folder> [--run-code]` shares one hub for as long as it runs; `main --serve [--terminal]` is the service
+// (service.ts).
 import {once} from 'node:events';
 import {gateway} from './gateway.ts';
 import {HubShare} from './hub-share.ts';
@@ -63,7 +64,7 @@ function fail(error: Error) {
   console.error('paperboat share:', error.message);
 }
 
-(process.argv[2] === '--serve' ? serve() : start()).catch(error => {
+(process.argv[2] === '--serve' ? serve(process.argv[3] === '--terminal') : start()).catch(error => {
   fail(error as Error);
   process.exit(1);
 });

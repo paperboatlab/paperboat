@@ -191,8 +191,8 @@ Args parse(int argc, char** argv) {
     if (s == "--json") a.json_out = true;
     // a valued flag takes the next word, never another flag (`example search lqr --index --json`)
     else if (std::ranges::find(kValued, s) != kValued.end() && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
-    // `share <hub folder> --open <who>`; `example copy … --open` takes none
-    else if (s == "--open" && i + 1 < argc && std::set<std::string_view>{"anywhere", "tailscale", "network"}.contains(argv[i + 1])) a.opt[s] = argv[++i];
+    // `share <hub folder> --open <who>`, any word, so that a wrong one is told what it takes; `example copy … --open` takes none
+    else if (s == "--open" && !plain.empty() && plain.front() == "share" && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
     else if (s.starts_with("--") && s.size() > 2) a.opt[s] = "1";
     else plain.push_back(s);
   }

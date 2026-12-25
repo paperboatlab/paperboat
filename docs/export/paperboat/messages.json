@@ -1458,6 +1458,17 @@
       "fix": "Give anywhere or tailscale."
     },
     {
+      "id": "paperboat.msg.share-not-a-hub",
+      "level": "error",
+      "from": "server",
+      "title": "{folder} is not a hub",
+      "params": {
+        "folder": "the folder"
+      },
+      "meaning": "Only a hub can be shared.",
+      "fix": "paperboat hub new <name> --in <folder> makes a folder one."
+    },
+    {
       "id": "paperboat.msg.share-not-started",
       "level": "error",
       "from": "server",
@@ -1476,8 +1487,8 @@
       "params": {
         "socket": "its socket"
       },
-      "meaning": "The service ran a moment ago and doesn't answer now.",
-      "fix": "Run the command again; journalctl --user -u paperboat-share says what happened."
+      "meaning": "The service is on and doesn't answer. Nothing was changed.",
+      "fix": "journalctl --user -u paperboat-share says what happened; systemctl --user restart paperboat-share starts it again."
     },
     {
       "id": "paperboat.msg.share-not-shared",
