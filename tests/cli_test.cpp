@@ -9694,6 +9694,7 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
   std::ofstream(dir / "sub" / "runs" / "r2" / "plot.png") << "runs beats media\n";
   std::ofstream(dir / "result.pbr") << "pbr\n";
   std::ofstream(dir / "scratch.tmp") << "excluded\n";
+  std::ofstream(dir / "notes" / ".intro.md.writing") << "123-4";  // a program writes intro.md now (paperboat::files::Hold)
   std::ofstream(dir / ".paperboat" / "simplicial" / "state.json") << "{}\n";
 
   // Ignore pattern & config round-trip
@@ -9739,6 +9740,8 @@ TEST_CASE("native paperboat hub CLI: lifecycle, history/restore, and #732 read-o
     REQUIRE(back.ok());
     CHECK(slurp(dir / "notes" / "intro.md") == "# Intro\n");
     CHECK(versions_of(fx).size() == 3);
+    CHECK(hub_git(fx, {"log", "--name-only", "--format="}).stdout_text.find(".writing") == std::string::npos);
+    CHECK(fs::exists(dir / "notes" / ".intro.md.writing"));
   }
 
   // Move and remove
