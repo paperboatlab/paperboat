@@ -46,6 +46,8 @@
 
 namespace paperboat::hub {
 
+using text::valid_utf8;
+
 namespace {
 
 std::string to_lower(std::string s) {
@@ -146,24 +148,6 @@ std::string new_id(const std::string& prefix = "h") {
 std::string read_text(const fs::path& file) {
   std::ifstream in(file, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-// Whether `s` is UTF-8 text, as TOML and JSON need it (no overlong form, no surrogate, nothing past U+10FFFF).
-bool valid_utf8(std::string_view s) {
-  for (std::size_t i = 0; i < s.size();) {
-    const auto c = static_cast<unsigned char>(s[i]);
-    const std::size_t n = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2
-                                     : (c >= 0xE0 && c <= 0xEF)   ? 3
-                                     : (c >= 0xF0 && c <= 0xF4)   ? 4
-                                                                  : 0;
-    if (n == 0 || i + n > s.size()) return false;
-    for (std::size_t k = 1; k < n; ++k)
-      if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return false;
-    if (n == 3 && ((c == 0xE0 && static_cast<unsigned char>(s[i + 1]) < 0xA0) || (c == 0xED && static_cast<unsigned char>(s[i + 1]) >= 0xA0))) return false;
-    if (n == 4 && ((c == 0xF0 && static_cast<unsigned char>(s[i + 1]) < 0x90) || (c == 0xF4 && static_cast<unsigned char>(s[i + 1]) >= 0x90))) return false;
-    i += n;
-  }
-  return true;
 }
 
 // A TOML basic string holding exactly `s`: `"` and `\` escaped, and every control character and `#`, so a line break, a tab, an
@@ -641,8 +625,10 @@ void forget_hub(const std::string& id) {
 }
 
 // ── trust ($PAPERBOAT_HOME/trusted-hubs.json) ──
-// What Malachite's server/trust.ts keeps: the hubs whose own packages install without asking, each by its folder and its id, and the
-// package versions it was asked about. Here so that a hub made, moved or taken off the list here is as trusted as Malachite leaves it.
+// `hubs`: the hubs whose own packages install without asking, and whose web pages read the hub's files, each by its id and its real
+// folder together (a hub.toml can claim any id). A person at this computer puts one there, with `hub trust` or by making it (`hub
+// new`); nothing in a hub does, nor anybody the hub is shared with. The apps read it by the kit's isTrustedHub, which goes by the same
+// rule. `asked`: the versions of a hub's own packages somebody was asked about, which Malachite writes.
 
 fs::path trust_file() { return paths::home() / "trusted-hubs.json"; }
 
@@ -659,11 +645,14 @@ struct Trust {
   json hubs = json::array(), asked = json::array();
 };
 
-Trust read_trust() {
+// A file that is there and can't be read trusts nothing. `to_write`: nor is it taken for an empty one, which written back would
+// forget every hub in it.
+Trust read_trust(bool to_write = false) {
   Trust t;
+  if (std::error_code ec; !fs::exists(fs::symlink_status(trust_file(), ec))) return t;
   std::ifstream in(trust_file(), std::ios::binary);
-  if (!in) return t;
   const json j = json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), nullptr, false);
+  if (to_write && !j.is_object()) throw HubError(tilde(trust_file().string()) + ", the list of the hubs you trust, can't be read, so it stays as it is", 1);
   const auto keep = [&](const char* key, json& to) {
     if (!j.is_object() || !j.contains(key) || !j[key].is_array()) return;
     for (const auto& x : j[key])
@@ -678,6 +667,9 @@ void write_trust(const Trust& t, const std::function<void()>& before = {}) {
   write_file(trust_file(), dump_json({{"version", 1}, {"hubs", t.hubs}, {"asked", t.asked}}, 2) + "\n", {std::nullopt, before});
 }
 
+// Whether this runs for the guests of a hub shared from here: a command of the share gateway's, or of a server it started.
+bool for_guests() { return env_str("PAPERBOAT_FROM") == "share" || !env_str("PAPERBOAT_SHARE_HOME").empty(); }
+
 bool is_trusted(const std::string& id, const std::string& root) {
   const std::string at = canonical_folder(root);
   for (const auto& h : read_trust().hubs)
@@ -685,38 +677,40 @@ bool is_trusted(const std::string& id, const std::string& root) {
   return false;
 }
 
-// Trust the hub in `root` claiming `id` (once).
+// Trust the hub in `root` claiming `id`. One that is trusted stays as it was written.
 void trust_hub(const std::string& id, const std::string& root) {
   const DirLock lock(lists_lock());
-  Trust t = read_trust();
+  Trust t = read_trust(true);
   const std::string at = canonical_folder(root);
-  json hubs = json::array();
-  for (const auto& h : t.hubs)
-    if (!(h["id"] == id && h["path"] == at)) hubs.push_back(h);
-  hubs.push_back({{"id", id}, {"path", at}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
-  t.hubs = hubs;
+  if (std::ranges::any_of(t.hubs, [&](const json& h) { return h["id"] == id && h["path"] == at; })) return;
+  t.hubs.push_back({{"id", id}, {"path", at}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
   write_trust(t);
 }
 
-// The hub in `root` trusted no more (and what it was asked about its packages: asked again in a hub that comes back).
-void untrust_hub(const std::string& root) {
-  const DirLock lock(lists_lock());
-  Trust t = read_trust();
+// The hub in `root` trusted no more. One taken off the list, too, forgets what it was `asked` about its packages.
+void untrust_hub(const std::string& root, bool asked = true) {
   const std::string at = canonical_folder(root);
-  json hubs = json::array(), asked = json::array();
-  for (const auto& h : t.hubs)
-    if (h["path"] != at) hubs.push_back(h);
-  for (const auto& a : t.asked)
-    if (a["path"] != at) asked.push_back(a);
-  if (hubs.size() == t.hubs.size() && asked.size() == t.asked.size()) return;  // nothing of it was kept: nothing is written
-  t.hubs = hubs, t.asked = asked;
+  const auto drop = [&](Trust& t) {
+    const auto from = [&](json& list) { return std::erase_if(list.get_ref<json::array_t&>(), [&](const json& x) { return x["path"] == at; }); };
+    return from(t.hubs) + (asked ? from(t.asked) : 0);
+  };
+  if (Trust t = read_trust(); drop(t) == 0) return;  // nothing to write, or to wait for
+  const DirLock lock(lists_lock());
+  Trust t = read_trust(true);
+  drop(t);
   write_trust(t);
 }
 
-// A hub moved: its trust, and what it was asked, go with it from its old folder to its new one.
-void move_trust(const std::string& id, const std::string& from, const std::string& to, const std::function<void()>& before = {}) {
+enum class Folder {
+  kMoved,  // the hub's own folder, moved here
+  kNamed,  // a folder somebody says is the hub's now
+};
+
+// A hub is somewhere else: what it was asked goes with it from its old folder to its new one, and so does its trust when that is the
+// folder moved here. A folder that is only named is as trusted as the list has it: a hub is trusted where a person trusted it.
+void move_trust(const std::string& id, const std::string& from, const std::string& to, Folder folder, const std::function<void()>& before = {}) {
   const DirLock lock(lists_lock());
-  Trust t = read_trust();
+  Trust t = read_trust(true);
   const std::string was = canonical_folder(from), now = canonical_folder(to);
   const auto here = [&](const json& x) { return x["id"] == id && (x["path"] == was || x["path"] == fs::absolute(from).lexically_normal().string()); };
   bool any = false;
@@ -725,7 +719,7 @@ void move_trust(const std::string& id, const std::string& from, const std::strin
     if (here(h)) any = true;
     else hubs.push_back(h);
   }
-  if (any) hubs.push_back({{"id", id}, {"path", now}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
+  if (any && folder == Folder::kMoved) hubs.push_back({{"id", id}, {"path", now}, {"at", static_cast<std::int64_t>(std::time(nullptr))}});
   for (const auto& a : t.asked) {
     json b = a;
     if (here(a)) b["path"] = now, any = true;
@@ -755,9 +749,9 @@ struct HubInfo {
   bool trusted = false;
 };
 
-// What the hub counts as a person's own files: the overview and `hub list` read it, and so does Malachite's overview, which
-// the fixture tests/data/hub-overview.json holds all three to. A file counts once, when it is a regular file (a link, to a
-// file or a folder, is never followed and never counted) and none of these leaves it out:
+// What the hub counts as a person's own files: the overview and `hub list` read it, and the apps and the guests of a shared hub ask
+// for it here (`hub show`). tests/data/hub-overview.json says what it must find. A file counts once, when it is a regular file (a
+// link, to a file or a folder, is never followed and never counted) and none of these leaves it out:
 //   - a name that starts with a dot (the .paperboat/ folder, with the hub's history and trash, .git, .DS_Store), node_modules,
 //     or ends with .tmp (as typed: a write in progress; .TMP is an ordinary file), and a folder called deps (at any depth)
 //   - the hub's `ignore`, and what it treats as minor: Malachite's NOT_IMPORTANT list, and the goldens of a root example.toml
@@ -919,7 +913,7 @@ std::vector<HubInfo> list_infos() {
     }
     h.name = cfg->name.empty() ? h.name : cfg->name;
     h.notice = cfg->notice;
-    h.trusted = is_trusted(cfg->id.empty() ? k.id : cfg->id, k.path);
+    h.trusted = !cfg->id.empty() && is_trusted(cfg->id, k.path);  // with no id in hub.toml it is no hub to the apps either
     out.push_back(std::move(h));
   }
   return out;
@@ -1339,8 +1333,8 @@ class PackageRecords {
 // file's new bytes are safe on disk before any of them takes the old one's place, so a full disk or a read-only file leaves
 // all three as they were.
 void follow_move(const std::string& listed_id, const std::string& hub_id, const std::string& from, const fs::path& to,
-                 const PackageRecords& records) {
-  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), [&] { records.follow(from, to.string()); }); });
+                 const PackageRecords& records, Folder folder) {
+  remember_hub(listed_id, to, [&] { move_trust(hub_id, from, to.string(), folder, [&] { records.follow(from, to.string()); }); });
 }
 
 // The recent list every app shares (<home>/recent.json) names a hub and the files in it by their paths: those follow the hub
@@ -1372,18 +1366,18 @@ void move_recent(const std::string& from, const std::string& to) {
 [[noreturn]] void undo_move(const std::string& name, const std::string& listed_id, const std::string& hub_id, const fs::path& from, const fs::path& to,
                             bool copied, const PackageRecords& records, const std::string& why) {
   const std::string stays = name + " couldn't be moved: " + why + " · it stays where it was";
+  const auto attempt = [](const auto& write) {
+    try {
+      write();
+    } catch (const std::exception&) {
+      // it can't be written now: the move's own failure is what is said
+    }
+  };
   const auto say_old = [&] {
-    const auto attempt = [](const auto& write) {
-      try {
-        write();
-      } catch (const std::exception&) {
-        // it can't be written now: the move's own failure is what is said
-      }
-    };
     attempt([&] {
       if (std::ranges::any_of(load_known(), [&](const KnownHub& k) { return k.id == listed_id && k.path == to.string(); })) remember_hub(listed_id, from);
     });
-    attempt([&] { move_trust(hub_id, to.string(), from.string()); });
+    attempt([&] { move_trust(hub_id, to.string(), from.string(), Folder::kMoved); });
     attempt([&] { records.follow(to.string(), from.string()); });
   };
   std::error_code ec;
@@ -1398,7 +1392,8 @@ void move_recent(const std::string& from, const std::string& to) {
     throw HubError(stays, 1);
   }
   // it can't go back: the list still names the old folder, so the hub is found again by pointing at it (by its id: a hub whose
-  // folder is gone has that folder's name)
+  // folder is gone has that folder's name). Its trust goes there now, while it is known to be the folder that was moved
+  attempt([&] { move_trust(hub_id, from.string(), to.string(), Folder::kMoved); });
   throw HubError(name + " is at " + tilde(to.string()) + " now, but " + why + " · paperboat hub move " + typed(listed_id) + " " + typed(to.string()) + " points to it", 1);
 }
 
@@ -1488,12 +1483,13 @@ bool settle_move(const json& n) {
   if (!is_there(now)) {
     if (now != from || !is_hub(to, hub_id)) return false;
     say(name + " is in " + tilde(to.string()) + " now · paperboat hub move " + typed(id) + " " + typed(to.string()) + " points to it");
+    move_trust(hub_id, from.string(), to.string(), Folder::kMoved);
     return false;  // said until it is done
   }
   if (now != from || !is_hub(to, hub_id)) return true;
   // the copy was in place, and what is kept for the hub may name it already: all of it says the hub's folder again
   PackageRecords(name).follow(to.string(), from.string());
-  move_trust(hub_id, to.string(), from.string());
+  move_trust(hub_id, to.string(), from.string(), Folder::kMoved);
   if (differs(from, to).empty()) remove(to);
   else look(to, "is a copy that isn't the same");
   return true;
@@ -1788,6 +1784,8 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     if (i >= pos.size() || pos[i].empty()) throw HubError("which " + what + "? paperboat hub --help", 2);
     return pos[i];
   };
+  if ((id == "hub.trust" || id == "hub.untrust" || id == "hub.new") && for_guests())
+    throw HubError("which hubs you trust can't be changed from a shared hub: only by you, on this computer", 2);
   const auto sync_state = [](const HubInfo& h) { return h.place == "local" ? std::string("on this computer") : place_label(h.place) + "'s app syncs it"; };
 
   // --json is read by an app, which shows none of it: what was stopped waits for a command somebody reads
@@ -1854,7 +1852,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
               << " · hub format " << out["schema"].get<int>() << "\n";
     if (h.place != "local") std::cout << "sync        " << sync_state(h) << " (Paperboat syncs nothing itself)\n";
     std::cout << (h.trusted ? "trust       yours: its own packages install when it opens\n"
-                            : "trust       not yet: its own packages ask before they install · paperboat hub trust " + h.name + "\n");
+                            : "trust       not yet: its own packages ask before they install · paperboat hub trust " + typed(h.name) + "\n");
     for (const auto& f : h.conflicts) std::cout << "conflict    " << f << ": a sync client's copy; keep what you want, trash the other\n";
     if (!h.notice.empty()) std::cout << "notice      " << h.notice << "\n";
     return 0;
@@ -1867,6 +1865,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     const fs::path dir = fs::weakly_canonical(fs::absolute(in_dir.empty() ? default_hub_folder(name) : in_dir));
     if (hub_text(dir)) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
     not_example(dir);
+    (void)read_trust(true);  // refused before anything is made
     std::error_code ec;
     fs::create_directories(dir / kMetaDir, ec);
     if (ec) throw HubError(name + " couldn't be made in " + tilde(dir.string()) + ": " + plain_errno(ec.value()), 1);
@@ -1966,17 +1965,21 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (!cfg || cfg->id != h.id) throw HubError(tilde(to.string()) + " is not " + h.name + " (its id differs)", 2);
       not_example(to);
       const PackageRecords records(h.name);
-      follow_move(h.id, h.id, h.path, to, records);
+      const bool was_trusted = is_trusted(h.id, h.path);
+      follow_move(h.id, h.id, h.path, to, records, Folder::kNamed);
       move_recent(h.path, to.string());
+      const bool trusted = is_trusted(h.id, to.string());
       if (json_out) {
         json out = info_json(h);
         out["path"] = to.string();
         out["shown"] = tilde(to.string());
+        out["trusted"] = trusted;
         out.erase("missing");
         std::cout << dump_json(out) << "\n";
         return 0;
       }
       std::cout << h.name << " is at " << tilde(to.string()) << " now\n";
+      if (was_trusted && !trusted) std::cout << "It isn't trusted in its new folder yet · paperboat hub trust " << typed(h.id) << " trusts it\n";
       return 0;
     }
     const fs::path from = fs::weakly_canonical(fs::absolute(h.path));
@@ -2000,9 +2003,14 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       if (const auto cfg = peek_hub(from); cfg && !cfg->id.empty()) hub_id = cfg->id;
     const PackageRecords records(h.name);  // before anything moves
     const UnderWay under_way(valid_hub_id(hub_id) ? hub_id : "_", "move", {{"id", h.id}, {"hub", hub_id}, {"name", h.name}, {"from", from.string()}, {"to", to.string()}, {"copy", copy_beside(to).string()}});
+    try {
+      untrust_hub(to.string());  // nothing is there yet: what the list has of that place is of another folder
+    } catch (const HubError& e) {
+      throw HubError(h.name + " couldn't be moved: " + e.what() + " · it stays where it was", 1);
+    }
     const bool copied = move_folder(from, to, h.name);
     try {
-      follow_move(h.id, hub_id, from.string(), to, records);
+      follow_move(h.id, hub_id, from.string(), to, records, Folder::kMoved);
     } catch (const std::exception& e) {
       undo_move(h.name, h.id, hub_id, from, to, copied, records, e.what());
     }
@@ -2023,6 +2031,35 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
       return 0;
     }
     std::cout << "moved " << h.name << ": " << h.shown << " → " << tilde(to.string()) << "\n";
+    return 0;
+  }
+
+  if (id == "hub.trust" || id == "hub.untrust") {
+    const std::string word = need(0, "hub");
+    HubInfo h = find_hub(word);
+    h.trusted = id == "hub.trust";
+    if (h.trusted) {
+      // a hub says its own name and id: one that took another's name for its id isn't trusted in that one's place
+      if (word.find('/') == std::string::npos)
+        for (const auto& other : list_infos())
+          if (other.path != h.path && (other.id == word || other.name == word))
+            throw HubError("2 hubs go by " + word + ": name one by its folder (" + h.path + ", " + other.path + ")", 2);
+      need_hub(h);
+      not_example(h.path);
+      const std::string its = config_of(h).id;
+      if (!valid_hub_id(its)) throw HubError(h.shown + " can't be trusted: its hub.toml has no id of a hub", 2);
+      trust_hub(its, h.path);
+    } else {
+      untrust_hub(h.path, false);  // also one whose folder is gone, or whose hub.toml can't be read
+    }
+    if (json_out) {
+      json out = info_json(h);
+      out["trusted"] = h.trusted;
+      std::cout << dump_json(out) << "\n";
+      return 0;
+    }
+    std::cout << (h.trusted ? "trusted " + h.name + " (" + h.shown + "): its own packages install when it opens, without asking, and its web pages can read the hub's files\n"
+                            : h.name + " (" + h.shown + ") isn't trusted now: its own packages ask before they install, and its web pages can't read the hub's files\n");
     return 0;
   }
 
@@ -2094,8 +2131,8 @@ Listed listed_hub(const std::string& word, bool counted) {
 }
 
 void forget_listed(const Listed& hub) {
+  untrust_hub(hub.path);  // first: what stops here leaves no hub trusted that is off the list
   forget_hub(hub.id);
-  untrust_hub(hub.path);
 }
 
 }  // namespace paperboat::hub

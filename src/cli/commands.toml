@@ -18,7 +18,7 @@
 id = "app.list"
 name = "app list"
 alias = ["apps"]
-also = ["--refresh"]
+also = ["--refresh", "--kept"]
 desc = "The apps: installed, running and available"
 group = "Apps"
 
@@ -256,6 +256,7 @@ group = "Packages"
 id = "package.search"
 name = "package search"
 args = "[<text>] | <runtime> <name> [--refresh]"
+also = ["--kept"]
 desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
 group = "Packages"
 
@@ -495,6 +496,20 @@ id = "hub.move"
 name = "hub move"
 args = "<hub> <folder>"
 desc = "Move a hub folder, or point a missing hub at its new folder"
+group = "Hubs"
+
+[[command]]
+id = "hub.trust"
+name = "hub trust"
+args = "<hub>"
+desc = "Trust a hub: its own packages install when it opens, without asking"
+group = "Hubs"
+
+[[command]]
+id = "hub.untrust"
+name = "hub untrust"
+args = "<hub>"
+desc = "Trust a hub no more: its own packages ask before they install"
 group = "Hubs"
 
 [[command]]

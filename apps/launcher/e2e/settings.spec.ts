@@ -55,8 +55,15 @@ test('an old localStorage theme moves into settings.json once', async () => {
 test('Settings › General is the kit pane: theme, size, other apps; a change lands in settings.json', async () => {
   await page.keyboard.press('ControlOrMeta+Comma');
   const settings = page.getByRole('dialog', {name: 'Settings'});
-  for (const label of ['Interface scale', 'Where the other app opens', 'Keep the previous app running'])
+  for (const label of [
+    'Interface scale',
+    "When you click another app's file",
+    'Where the other app opens',
+    'Keep the previous app running',
+  ])
     await expect(settings).toContainText(label);
+  await settings.getByRole('radio', {name: 'Straight to the app'}).click();
+  await expect.poll(() => read().otherFiles).toBe('app');
   await settings.getByRole('radio', {name: 'In a new window'}).click();
   await expect.poll(() => read().open).toBe('window');
   await page.keyboard.press('Escape');

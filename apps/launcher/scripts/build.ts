@@ -5,6 +5,7 @@ import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {guidePages} from '@paperboatlab/ui/guide-pages';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -35,7 +36,10 @@ const pre = process.env.PAPERBOAT_PRERELEASE ?? 'dev';
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version + (pre ? `-${pre}` : '');
 // the docs F1 and Learn more open (src/docs.ts): a release's own (no prerelease), else next, main's docs
 const docs = pre ? 'next' : JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
-const define = {PAPERBOAT_VERSION: JSON.stringify(version), __DOCS__: JSON.stringify(docs)};
+// the pages of the two manuals, for Ctrl K; not user/apps/, the outlines of what each app's own guide says, nor what the
+// docs leave out (docs/.paperboat/hub.toml)
+const guide = guidePages(path.join(root, '../../docs')).filter(p => /^(user\/(?!apps\/)|technical\/|concepts\/|reference\/)/.test(p.page));
+const define = {PAPERBOAT_VERSION: JSON.stringify(version), __DOCS__: JSON.stringify(docs), __GUIDE__: JSON.stringify(guide)};
 const node: esbuild.BuildOptions = {
   bundle: true,
   platform: 'node',

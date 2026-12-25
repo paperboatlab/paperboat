@@ -2072,6 +2072,13 @@ meaning = "package offer only looks a name up: an app package's name, with a ver
 fix = "Run paperboat package offer <kind> <name>[@<version>] --json."
 
 [[message]]
+id = "paperboat.msg.component-offer-stopped"
+title = "{kind} {name} is in package {package} {version}, which can't be installed on this computer yet:{why}"
+params = { kind = "the app package's kind", name = "the app package", package = "the package", version = "the package version", why = "what is missing, a line each, with the command that installs it where there is one" }
+meaning = "A package holds this app package, but something it needs isn't here."
+fix = "Do what the lines say, then install the package."
+
+[[message]]
 id = "paperboat.msg.component-offer-none"
 title = "no Paperboat package contains {kind} {name}"
 params = { kind = "the app package's kind", name = "the app package" }

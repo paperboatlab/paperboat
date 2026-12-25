@@ -21,6 +21,10 @@ test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', ()
   assert.equal(resolveAllowlistedArgv(['app', 'open', 'malachite', '/'], '/srv/hubs/a'), null);
   assert.equal(resolveAllowlistedArgv(['help', '../secret'], '/srv/hubs/a'), null);
   assert.equal(resolveAllowlistedArgv(['sh', '-c', 'id'], '/srv/hubs/a'), null);
+  // which hubs are trusted is changed by a person at the host's computer, never by a guest
+  for (const verb of ['trust', 'untrust'])
+    for (const words of [[], ['h1'], ['/srv/hubs/a'], ['h1', '--json'], ['--json']])
+      assert.equal(resolveAllowlistedArgv(['hub', verb, ...words], '/srv/hubs/a'), null, `hub ${verb} ${words}`);
 });
 
 test('apps/share launcher endpoints enforce auth, strip host paths, and filter hub leases', async t => {
@@ -43,11 +47,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   const host = '127.0.0.1';
   const backend = async () => {
     const s = http
-      .createServer((req, res) => {
-        if (req.url === '/api/hub/overview') {
-          res.writeHead(404).end(); // Force fallback path so we verify it directly.
-          return;
-        }
+      .createServer((_req, res) => {
         res.writeHead(200, {'content-type': 'application/json'}).end('{}');
       })
       .listen(0, host);
@@ -112,6 +112,18 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
                 },
               ];
             if (key === 'station list') return [{name: 'osc', source: 'builtin', dir: '/home/secret/osc', language: 'cpp', port: 51301}];
+            if (key === `hub show ${root}` && unread) throw Error(`${root}: timed out`);
+            if (key === `hub show ${root}`)
+              return {
+                id: 'h1',
+                name: 'Shared Lab',
+                path: root,
+                shown: root,
+                keep: '1y',
+                holds: {notes: 2, runs: 1, models: 2, files: 5, bytes: 40},
+                fileTypes: {notes: 1, models: 2, runs: 1, media: 1, others: 0},
+                recent: [{path: 'notes/intro.md', category: 'notes', modifiedAt: '2026-12-01T00:00:00.000Z', size: 7}],
+              };
             if (key === `package status --hub ${root}`)
               return {packages: [{name: 'p1', source: `${root}/packages/p1`}], loose: [], waiting: [], kinds: []};
             if (key === `package check ${root}`) return [];
@@ -185,7 +197,10 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
   const overview = await getJson('/overview');
   assert.deepEqual(overview.fileTypes, {notes: 1, models: 2, runs: 1, media: 1, others: 0});
   assert.equal(overview.holds.files, 5);
-  assert.equal(overview.recent.length, 5);
+  assert.deepEqual(
+    overview.recent.map((r: {path: string}) => r.path),
+    ['notes/intro.md'],
+  );
 
   const apps = await getJson('/apps');
   assert.equal(apps.apps[0].launchUrl, '/h/h1/malachite/');
@@ -233,7 +248,7 @@ test('apps/share launcher endpoints enforce auth, strip host paths, and filter h
 
   // what may be told can't be read: that is said, never "there is none"; the shared apps are known without it
   unread = true;
-  for (const ep of ['/packages', '/list', '/runtimes']) {
+  for (const ep of ['/overview', '/packages', '/list', '/runtimes']) {
     const res = await fetch(`${base}/api/launcher${ep}`, {headers: {cookie}});
     assert.equal(res.status, 502, ep);
     assert.deepEqual(await res.json(), {
@@ -337,7 +352,7 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
     assert.ok(!/"(path|shown)"/.test(text.replace(/"recent":\[.*?\]/s, '')), `${what} has a path field: ${text}`);
   };
 
-  const overview = (await service.overview({})) as ReturnType<typeof toGuestOverview> & object;
+  const overview = (await service.overview()) as ReturnType<typeof toGuestOverview> & object;
   noHost('overview', overview);
   assert.equal(overview.hub.name, 'Furuta Lab');
   assert.equal(overview.hub.locationLabel, 'Furuta Lab', 'the hub is named by its name, not its folder');
@@ -351,13 +366,24 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
   noHost('console hub show', shown);
   assert.equal((shown as {result: {hub: {locationLabel: string}}}).result.hub.locationLabel, 'Furuta Lab');
 
+  // the hub is trusted (it was made here): a guest isn't told, and has no command that changes it
+  const trusted = readFileSync(join(base, 'data', 'trusted-hubs.json'), 'utf8');
+  assert.equal(JSON.parse(trusted).hubs.length, 1);
+  for (const answer of [overview, shown]) assert.ok(!JSON.stringify(answer).includes('trust'));
+  for (const argv of [
+    ['hub', 'untrust', root],
+    ['hub', 'trust', 'h1'],
+  ])
+    assert.equal((await service.consoleExec({argv})).ok, false);
+  assert.equal(readFileSync(join(base, 'data', 'trusted-hubs.json'), 'utf8'), trusted);
+
   // the folder gone: the CLI's refusal names it as ~/…, and a guest reads none of it
   renameSync(root, join(home, 'elsewhere'));
   const gone = await service.consoleExec({argv: ['hub', 'show']});
   noHost('console hub show of a missing folder', gone);
   noHost(
     'overview of a missing folder',
-    await service.overview({}).then(
+    await service.overview().then(
       v => v,
       (e: Error) => ({error: e.message}),
     ),

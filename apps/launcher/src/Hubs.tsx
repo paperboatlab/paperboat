@@ -31,6 +31,7 @@ import {
   type HubPlace,
 } from '@paperboatlab/ui/hub';
 import {
+  keptApps,
   parseRemoteHubUrl,
   quoteWord as q,
   type HubConnectivity,
@@ -169,7 +170,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [unshared, setUnshared] = useState('');
   useEffect(() => {
     if (!over) return;
-    void localClient.query('app list').then(
+    void keptApps(argv => localClient.query(argv.join(' '))).then(
       list => {
         const a = (list as {name: string; label?: string; installed?: unknown}[]).find(x => x.name === over.app);
         setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed)});

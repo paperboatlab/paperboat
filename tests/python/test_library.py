@@ -18,6 +18,8 @@ MANIFEST = {'created': datetime.datetime(2026, 12, 9, 14, 42, 9, tzinfo=datetime
 
 
 class Library(unittest.TestCase):
+    VIA = r'^python \d'  # who writes a mark
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='pbr-lib-')
 
@@ -76,7 +78,7 @@ class Library(unittest.TestCase):
         rows.append([0, 1.0])
         rows.append([1, 2.0])
         rows.flush()
-        with open(os.path.join(w._w.folder, 'tables', 'main.csv'), 'a') as f:
+        with open(self.path('.live.pbr.writing/tables/main.csv'), 'a') as f:
             f.write('1.5,2.')  # a row cut short, as a crash leaves it
         r = results.load(os.path.join(self.tmp, '.live.pbr.writing'))  # what a crash leaves is a results file
         self.assertTrue(r.stopped)
@@ -120,6 +122,157 @@ class Library(unittest.TestCase):
             self.assertEqual(c.read('tables/main.csv'), table)
             self.assertIn('x = [0.0, 1.0]\n', c.text('manifest.toml'))
 
+    def test_a_change_leaves_a_mark(self):
+        path = self.path('run.pbr')
+        results.save(path, {'t': [0.0, 1.0], 'x': [1.0, 2.0]}, MANIFEST, title='Run')
+        r = results.load(path)
+        self.assertEqual((r.edits, r.edited, r.manifest['version']), ([], False, '1.0'))
+        view = {'name': 'All', 'mode': 'time', 'signals': ['x']}
+
+        results.rewrite(path, path, title='Renamed', note='a better name')
+        results.rewrite(path, path, add_view=view, title='Again', app_version='2')
+        r = results.load(path)
+        self.assertEqual((r.title, r.views, r.edited, r.unknown), ('Again', [view], False, []))
+        self.assertEqual(r.manifest['version'], '1.1')
+        [mark] = r.edits  # changes in a row by one app and one person are one mark, which keeps the oldest values
+        self.assertEqual({k: mark[k] for k in ('app', 'app_version', 'what', 'summary', 'note', 'undo', 'undoable')},
+                         {'app': 'script', 'app_version': '2', 'what': 'meta', 'summary': 'Changed title, views',
+                          'note': 'a better name', 'undo': 'edits/1.ndjson', 'undoable': True})
+        self.assertRegex(mark['by'], '^(unknown|[^@]+@[^@]+)$')
+        self.assertRegex(mark['via'], self.VIA)
+        self.assertLess(abs(datetime.datetime.now(datetime.timezone.utc) - mark['at']), datetime.timedelta(minutes=5))
+        with pbr.open(path) as c:
+            self.assertEqual(c.text('edits/1/manifest.toml'), 'absent = ["results.view"]\ntitle = "Run"\n')
+
+        results.rewrite(path, path, views=[], description='', app='julix')  # another app's is a mark of its own
+        r = results.load(path)
+        self.assertEqual((r.views, 'view' in r.manifest['results']), ([], False))
+        self.assertEqual([(m['n'], m['app'], m['summary']) for m in r.edits],
+                         [(1, 'script', 'Changed title, views'), (2, 'julix', 'Changed views')])
+        self.assertEqual(set(r.check().values()), {'ok'})
+
+        with open(path, 'rb') as f:
+            before = f.read()
+        results.rewrite(path, path, title='Again', description='', views=[])  # nothing changes: nothing is written
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), before)
+        results.rewrite(path, self.path('copy.pbr'), title='Again')
+        self.assertEqual(len(results.load(self.path('copy.pbr')).edits), 2)
+
+        w = results.ResultsWriter(self.path('live.pbr'), MANIFEST)
+        with self.assertRaisesRegex(pbr.PbrError, 'still being written'):
+            results.rewrite(self.path('.live.pbr.writing'), self.path('b.pbr'), title='x')
+        w.abort()
+
+    def test_which_marks_count(self):
+        def marks(*edits):
+            found = pbr.marks({'edit': [dict(e, undo='u') if e.get('what') != 'subset' else e for e in edits]})
+            return [(m['in_force'], m['undoable']) for m in found], pbr.edited(found)
+
+        data, meta, subset = {'what': 'data'}, {'what': 'meta'}, {'what': 'subset'}
+
+        def undo(n):
+            return {'what': 'undo', 'undoes': n}
+
+        self.assertEqual(marks(), ([], False))
+        self.assertEqual(marks(data), ([(True, True)], True))
+        self.assertEqual(marks(subset), ([(True, False)], True))
+        self.assertEqual(marks({'what': 'something newer'}), ([(True, True)], True))
+        self.assertEqual(marks(data, meta), ([(True, False), (True, True)], True))
+        self.assertEqual(marks(data, undo(1)), ([(False, False), (True, True)], False))
+        self.assertEqual(marks(data, undo(1), undo(2)), ([(True, True), (False, False), (True, True)], True))
+        self.assertEqual(marks(meta, data, undo(2)), ([(True, True), (False, False), (True, True)], False))
+        self.assertEqual(pbr.marks({'edit': 'x'}), [])
+
+    def test_a_manifest_is_toml_1_0(self):
+        good = 'a = "\\\\e 10:30 {" # 10:30 \\e {\nb = { c = [1,\n2,], d = \'\\e\' }\nt = 2026-01-01T10:30:00+01:00\nu = 10:30:00\n'
+        self.assertEqual(pbr.parse_manifest(good.encode())['b'], {'c': [1, 2], 'd': '\\e'})
+        for bad in ('t = 2026-01-01T10:30Z\n', 't = 10:30\n', 'a = "\\e"\n', 'a = """\\x41"""\n', 'b = { c = 1, }\n',
+                    'b = {\nc = 1 }\n', 'b = { c = [{ d = 1 }],\ne = 1 }\n'):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                pbr.parse_manifest(bad.encode())
+
+    def test_a_long_log(self):
+        def written(lines):
+            path, most = self.path(f'{lines}.pbr'), 0
+            w = results.ResultsWriter(path, MANIFEST)
+            for i in range(0, lines, 700):
+                w.log([{'wall': f'2026-12-09T14:42:{10 + n // 1000}Z', 'level': 'info', 'text': f'line {n}'}
+                       for n in range(i, min(lines, i + 700))])
+                with open(self.path(f'.{lines}.pbr.writing/log.csv')) as f:
+                    most = max(most, sum(1 for _ in f))
+            w.close()
+            self.assertLessEqual(most, 1 + 10_000 + 2_001)
+            return results.load(path).log
+
+        whole = written(11_000)
+        self.assertEqual((len(whole), whole[10_000]['text']), (11_000, 'line 10000'))
+        cut = written(14_500)
+        self.assertEqual(len(cut), 11_001)
+        self.assertEqual(cut[10_000], {'wall': '2026-12-09T14:42:20Z', 't': None, 'level': 'info', 'source': 'log',
+                                       'text': '3500 lines left out'})
+        self.assertEqual([cut[i]['text'] for i in (9_999, 10_001, -1)], ['line 9999', 'line 13500', 'line 14499'])
+
+    def test_secrets_are_left_out(self):
+        # made of pieces, so that no scanner takes this file for a leak; the cases of the C++ library (tests/pbr_test.cpp)
+        token, model = 'ghp_' + 'Example0Example0Example0', 'sk-' + 'proj-Example0Example0Example0'
+        begin, end = '-----BEGIN ' + 'PRIVATE KEY-----', '-----END ' + 'PRIVATE KEY-----'
+        body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'
+        kept = ['a task-scheduler-of-the-controller-model ran', 'token=3 of 8', 'if password == nil', 'Bearer of news',
+                'see https://example.org:8080/a@b', 'secret=false', 'é = "password"',
+                'the npm_config_registry_and_some_other_long_setting_name is set', 'class sk-spinner-wave-rect-1-animation']
+        removed = {f'cloning with {token} now': 'cloning with [removed] now',
+                   'PGPASSWORD="two words" psql': 'PGPASSWORD="[removed]" psql',
+                   'git clone https://someone:letmein@example.org/x.git':
+                       'git clone https://someone:[removed]@example.org/x.git',
+                   'Authorization: Bearer abcdefghij0123456789.xyz': 'Authorization: Bearer [removed]'}
+
+        def said(second, text):
+            return {'wall': f'2026-12-09T14:42:1{second}Z', 'level': 'info', 'source': 'script', 'text': text}
+
+        path = self.path('a.pbr')
+        w = results.ResultsWriter(path, dict(MANIFEST, results={
+            'solver': {'name': 'Dopri5', 'options': 'password=hunter2 verbose'}}))
+        w.log([said(0, t) for t in kept] + [said(1, t) for t in removed]
+              + [said(3, begin), said(3, body), said(3, "another block's output, in between")])
+        w.log([said(4, body), said(4, end), said(4, 'after the key')])  # the key goes on into the next batch
+        w.parameters([{'kind': 'setting', 'name': 'llm.api_key', 'value': 'anything at all'},
+                      {'kind': 'setting', 'name': 'note', 'value': 'use ' + model}])
+        w.parameters([{'kind': 'variable', 'name': 'k', 'value': 2.0}])
+        w.source('models/run.py', f'KEY = "{token}"\n', role='script')
+        w.source('models/clean.py', 'password = input()\n')
+        w.close('folder')
+
+        for base, _, names in os.walk(path):
+            for name in names:
+                with open(os.path.join(base, name), encoding='utf-8') as f:
+                    text = f.read()
+                for secret in (token, model, body, 'two words', 'letmein', 'hunter2', 'abcdefghij0123456789',
+                               'anything at all'):
+                    self.assertNotIn(secret, text, name)
+        r = results.load(path)
+        self.assertEqual([e['text'] for e in r.log],
+                         kept + list(removed.values())
+                         + ['[removed]', '[removed]', "another block's output, in between", '[removed]', '[removed]',
+                            'after the key', 'models/run.py not copied: it holds what looks like a key',
+                            '8 secrets removed'])  # the solver's, five in the log, two parameters
+        self.assertEqual((r.log[-1]['wall'], r.log[-1]['source']), ('2026-12-09T14:42:11Z', 'log'))
+        self.assertEqual([p['value'] for p in r.parameters], ['[removed]', 'use [removed]', '2'])
+        self.assertEqual(r.solver['options'], 'password=[removed] verbose')
+        self.assertEqual([s.get('copied') for s in r.sources], [None, 'sources/models/clean.py'])
+
+    def test_events_that_name_a_signal_after_some_that_do_not(self):
+        path = self.path('a.pbr')
+        w = results.ResultsWriter(path, MANIFEST)
+        w.table('main', {'t': [0.0], 'x': [2.0]})
+        w.events([{'t': 0.0, 'kind': 'mode', 'name': 'a, b'}])
+        w.events([{'t': 0.5, 'kind': 'when', 'name': 'step', 'signal': 'x'}])
+        w.events([{'t': 1.0, 'kind': 'stop', 'name': 'stop'}])
+        w.close()
+        r = results.load(path)
+        self.assertEqual(r.manifest['kind_version'], '1.1')
+        self.assertEqual([(e['name'], e['signal']) for e in r.events], [('a, b', None), ('step', 'x'), ('stop', None)])
+
     def test_rewrite_a_folder_in_place(self):
         path = self.path('run.pbr')
         results.save(path, {'t': [0.0], 'x': [1.0]}, MANIFEST, form='folder')
@@ -152,7 +305,7 @@ kind = "x"
 version = "1.0"
 kind_version = "1.0"
 state = "complete"
-created = 2026-12-09T14:42:08.25Z
+created = 2026-12-09T14:42:08.250Z
 description = "a \\"q\\"\\\\\\t\\u0001\\u007F"
 zz = 1e+21
 neg = -0.0

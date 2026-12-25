@@ -3,14 +3,6 @@
 #include <random>
 #include <system_error>
 
-#ifdef __linux__
-#include <fcntl.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#elif defined(__APPLE__)
-#include <stdio.h>  // renamex_np
-#endif
-
 #include "internal.hpp"
 
 namespace paperboat::pbr {
@@ -19,11 +11,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path part_path(const fs::path& root, const std::string& path) {
-  return root / fs::path(std::u8string(path.begin(), path.end()));
-}
-
-std::pair<std::string, std::uint64_t> hash_file(const fs::path& file) {
+std::pair<std::string, std::uint64_t> hash_file(const Beneath& file) {
   Sha256 h;
   std::uint64_t n = 0;
   auto in = open_file(file);
@@ -42,25 +30,6 @@ fs::path again_folder(const fs::path& target) {
   return target.parent_path() / ("." + name + ".rewriting-" + id);
 }
 
-// Swaps two folders in one step, where the system and the file system can.
-bool exchange([[maybe_unused]] const fs::path& a, [[maybe_unused]] const fs::path& b) {
-#if defined(__linux__) && defined(SYS_renameat2)
-  constexpr unsigned kRenameExchange = 2;
-  return ::syscall(SYS_renameat2, AT_FDCWD, a.c_str(), AT_FDCWD, b.c_str(), kRenameExchange) == 0;
-#elif defined(__APPLE__)
-  return ::renamex_np(a.c_str(), b.c_str(), RENAME_SWAP) == 0;
-#else
-  return false;
-#endif
-}
-
-// A file written again keeps who may read and write it.
-void keep_permissions(const fs::path& was, const fs::path& now) {
-  std::error_code ec;
-  const auto status = fs::status(was, ec);
-  if (!ec && fs::exists(status)) fs::permissions(now, status.permissions(), ec);
-}
-
 }  // namespace
 
 Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writing writing)
@@ -72,14 +41,14 @@ Writer::Writer(const fs::path& target, Value manifest_, const Kind* kind, Writin
   if (!kind_) kind_ = find_kind(manifest.at("kind").as_string());
   folder_ = writing_ == Writing::again ? again_folder(target_)
                                        : target_.parent_path() / ("." + target_.filename().string() + ".writing");
-  if (fs::exists(folder_))
+  target_at_ = std::make_unique<const Beneath>(Beneath::to_write(target_));
+  folder_at_ = std::make_unique<const Beneath>(target_at_->beside(folder_.filename().string()));
+  if (!folder_at_->make_folder())
     throw Error(folder_.string() + " is there: a write that stopped. Open it (it reads as a container) or remove it");
-  fs::create_directories(folder_);
   try {
     write_manifest();
   } catch (...) {  // nothing was written: no folder stays to stand in the way of the next write
-    std::error_code ec;
-    fs::remove_all(folder_, ec);
+    folder_at_->remove();
     throw;
   }
 }
@@ -104,7 +73,7 @@ Value Writer::full(const std::string& state, const Value& parts) const {
 void Writer::write_manifest(const std::string& state, const Value& parts) {
   const std::string text = dump_manifest(full(state, parts), kind_);
   if (text.size() > kManifestLimit) throw Error("the manifest is over 1 MiB");
-  std::ofstream f(folder_ / "manifest.toml", std::ios::binary | std::ios::trunc);
+  std::ofstream f = folder_at_->in(std::string(kManifest)).write();
   f.write(text.data(), static_cast<std::streamsize>(text.size()));
   if (!f) throw Error("cannot write " + (folder_ / "manifest.toml").string());
 }
@@ -116,7 +85,7 @@ void Writer::write_manifest() {
   write_manifest("writing", parts);
 }
 
-fs::path Writer::file(const std::string& path) {
+Beneath Writer::file(const std::string& path) {
   const auto problem = path_problem(path);
   if (problem || path == kManifest)
     throw Error(path + ": " + (problem ? *problem : std::string("the manifest is written by the writer")));
@@ -124,9 +93,8 @@ fs::path Writer::file(const std::string& path) {
   for (const auto* m : {&parts_, &as_is_})
     for (const auto& [p, e] : *m)
       if (p != path && folded(p) == low) throw Error(path + " and " + p + " differ only by case");
-  const fs::path full = part_path(folder_, path);
-  fs::create_directories(full.parent_path());
-  return full;
+  if (const auto slash = path.rfind('/'); slash != std::string::npos) folder_at_->in(path.substr(0, slash)).make_folder();
+  return folder_at_->in(path);
 }
 
 void Writer::entry(const std::string& path, const std::string& type, const std::string& role, const Value& extra) {
@@ -141,7 +109,7 @@ void Writer::entry(const std::string& path, const std::string& type, const std::
 
 void Writer::add(const std::string& path, std::string_view data, const std::string& type, const std::string& role,
                  const Value& extra) {
-  std::ofstream f(file(path), std::ios::binary | std::ios::trunc);
+  std::ofstream f = file(path).write();
   f.write(data.data(), static_cast<std::streamsize>(data.size()));
   if (!f) throw Error("cannot write " + path);
   entry(path, type, role, extra);
@@ -153,18 +121,30 @@ std::ofstream& Writer::append(const std::string& path, const std::string& type, 
   if (it == open_.end()) {
     // a part already added whole goes on where it ends
     const bool begun = parts_.contains(path);
-    it = open_.emplace(path, std::ofstream(file(path), std::ios::binary | (begun ? std::ios::app : std::ios::trunc))).first;
-    if (!it->second) throw Error("cannot write " + path);
+    it = open_.emplace(path, file(path).write(begun)).first;
     if (!begun) entry(path, type, role, extra);
   }
   return it->second;
 }
 
 void Writer::keep(const std::string& path, std::string_view data, const std::optional<Value>& entry_) {
-  std::ofstream f(file(path), std::ios::binary | std::ios::trunc);
+  std::ofstream f = file(path).write();
   f.write(data.data(), static_cast<std::streamsize>(data.size()));
   if (!f) throw Error("cannot write " + path);
   if (entry_) as_is_[path] = *entry_;
+}
+
+void Writer::again(const std::string& path,
+                   const std::function<void(std::unique_ptr<Stream> was, std::ostream& out)>& make) {
+  std::ofstream& f = open_.at(path);
+  f.close();
+  const Beneath part = folder_at_->in(path), made = folder_at_->beside(folder_.filename().string() + ".again");
+  std::ofstream out = made.write();
+  make(open_file(part), out);
+  out.close();
+  if (!out) throw Error("cannot write " + path);
+  made.rename(part);
+  f = part.write(true);
 }
 
 void Writer::close(Form form) {
@@ -180,7 +160,7 @@ void Writer::close(Form form) {
     types[p] = e.string_or("type");
   }
   for (const auto& [path, e] : parts_) {
-    const auto [digest, size] = hash_file(part_path(folder_, path));
+    const auto [digest, size] = hash_file(folder_at_->in(path));
     Value full_entry;
     full_entry.set("path", path);
     full_entry.set("type", e.at("type"));
@@ -202,46 +182,51 @@ void Writer::close(Form form) {
 }
 
 void Writer::place(Form form, const std::map<std::string, std::string>& types) {
-  const fs::path parent = target_.parent_path();
-  const std::string name = target_.filename().string();
+  const Beneath &target = *target_at_, &folder = *folder_at_;
   const bool again = writing_ == Writing::again;
+  const auto gone = [](const Beneath& b) {
+    if (!b.remove()) throw Error("cannot remove " + b.at().string());
+  };
+  // beside it, by a name of this write's: the folder's own when a file is written again
+  const auto beside = [&](const char* ending) {
+    return target.beside((again ? folder_.filename().string() : "." + target_.filename().string()) + ending);
+  };
   if (form == Form::folder) {
-    if (again) keep_permissions(target_, folder_);
-    if (!fs::is_directory(target_)) {
-      fs::rename(folder_, target_);
-    } else if (again && exchange(folder_, target_)) {
-      fs::remove_all(folder_);  // what was there
+    if (again) folder.mode_of(target);
+    const auto there = target.what();
+    if (there != Beneath::What::folder && there != Beneath::What::link) {
+      folder.rename(target);
+    } else if (again && folder.exchange(target)) {
+      gone(folder);  // what was there
     } else {  // a folder written again in place: the old one goes once the new is there
-      const fs::path old = again ? fs::path(folder_.string() + ".old") : parent / ("." + name + ".old");
-      fs::rename(target_, old);
-      std::error_code ec;
-      fs::rename(folder_, target_, ec);
-      if (ec) {
-        fs::rename(old, target_);
-        throw fs::filesystem_error("rename", folder_, target_, ec);
+      const Beneath old = beside(".old");
+      target.rename(old);
+      try {
+        folder.rename(target);
+      } catch (...) {
+        old.rename(target);
+        throw;
       }
-      fs::remove_all(old);
+      gone(old);
     }
     return;
   }
-  const fs::path zipping = again ? fs::path(folder_.string() + ".zipping") : parent / ("." + name + ".zipping");
+  const Beneath zipping = beside(".zipping");
   try {
-    zip_folder(folder_, zipping, types);
-    if (again) keep_permissions(target_, zipping);
-    fs::rename(zipping, target_);
+    zip_folder(folder, zipping, types);
+    if (again) zipping.mode_of(target);
+    zipping.rename(target);
   } catch (...) {
-    std::error_code ec;
-    fs::remove(zipping, ec);
+    zipping.remove();
     throw;
   }
-  fs::remove_all(folder_);
+  gone(folder);
 }
 
 void Writer::abort() {
   for (auto& [p, f] : open_) f.close();
   open_.clear();
-  std::error_code ec;
-  fs::remove_all(folder_, ec);
+  folder_at_->remove();
   done_ = true;
 }
 

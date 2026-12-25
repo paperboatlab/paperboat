@@ -33,6 +33,8 @@ function rig(remote?: {url: string; name: string}) {
   const x = {
     cli: async (argv: string[]) => {
       calls.push(argv.slice(0, 2).join(' '));
+      // what is installed is asked of this computer alone: any other app list waits on a network that hangs (paperboat#994)
+      if (argv[0] === 'app' && argv[1] === 'list' && !argv.includes('--kept')) return new Promise(() => {});
       if (argv[1] === 'list') return argv[0] === 'app' ? [{name: 'malachite', label: 'Malachite', installed: true}] : hubs;
       return {id: 's1', url: 'http://127.0.0.1:5102/'};
     },
@@ -56,7 +58,7 @@ function rig(remote?: {url: string; name: string}) {
   };
 }
 
-test('between two hubs of this computer the hubs are listed once', async () => {
+test('between two hubs of this computer the hubs are listed once', {timeout: 5000}, async () => {
   const r = rig();
   await r.use();
   assert.deepEqual(
@@ -65,7 +67,7 @@ test('between two hubs of this computer the hubs are listed once', async () => {
   );
 });
 
-test("from a remote hub the new window says the hub's name", async () => {
+test("from a remote hub the new window says the hub's name", {timeout: 5000}, async () => {
   const r = rig({url: 'https://hub.example.org/h/h1', name: 'Bench'});
   assert.equal(await r.use(), 'Malachite · Furuta Lab');
 });

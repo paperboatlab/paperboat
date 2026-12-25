@@ -39,6 +39,8 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <future>
+#include <mutex>
 #include <cctype>
 #include <atomic>
 #include <deque>
@@ -137,7 +139,7 @@ const std::vector<Command>& registry() {
         std::vector<Command> its;
         add_commands(its, t, app.path().filename().string(), app.path() / t["cli"].value_or(std::string()));
         // A name paperboat has is paperboat's: an app that still lists one (Malachite before 0.14 lists every hub command) is
-        // neither run for it nor listed twice, and keeps the rest it adds under the same word (`hub site`, `hub trust`).
+        // neither run for it nor listed twice, and keeps the rest it adds under the same word (`hub site`).
         for (auto& c : its)
           if (std::ranges::none_of(out, [&](const Command& own) { return own.app.empty() && own.name == c.name; })) out.push_back(std::move(c));
       } catch (const std::exception& e) {
@@ -302,7 +304,7 @@ std::vector<toml::table> entries(const toml::table& t, const char* key) {
 
 // Whether this command wrote something `paperboat list` is made of; each place that writes one calls list_touched(), and
 // report_list() tells the open apps at the command's end.
-bool g_list_touched = false;
+std::atomic<bool> g_list_touched = false;  // several asks of GitHub at once write it
 void list_touched() { g_list_touched = true; }
 
 fs::path app_dir(const std::string& app) { return paths::home() / "apps" / app; }
@@ -1278,6 +1280,8 @@ json read_json(const fs::path& f) {
 // Whole or not at all: another paperboat reading it at that moment (the Launcher polls app list from two places) reads the old
 // one or the new one, never an empty one it would take for no back-off. A cache: what can't be kept is asked for again.
 void put_json(const fs::path& f, const json& j) {
+  static std::mutex one;  // one write at a time: the temporary file is named by the process (several asks of GitHub at once)
+  const std::lock_guard lock(one);
   try {
     write_whole(f, j.dump());
   } catch (const Failure&) {}
@@ -1303,6 +1307,8 @@ json address_back_off() {
   return all.value("api", std::string()) == github_api() ? all : json::object();
 }
 
+std::atomic<int> g_github_asks = 0;  // how many this command has made
+
 // One ask of GitHub: what it answered. `ran`: curl got an answer. `again`: GitHub's limit, asked again then.
 struct GithubAnswer {
   bool ran = false;
@@ -1312,6 +1318,7 @@ struct GithubAnswer {
 };
 
 GithubAnswer github_ask(Curl curl) {
+  ++g_github_asks;
   const std::time_t now = std::time(nullptr);
   curl.args.insert(curl.args.end() - 1, {"-D", "-"});  // the headers before the body: one block each answer, redirects too
   const auto r = network::curl(curl.args, curl.wait, curl.input);
@@ -1351,6 +1358,10 @@ GithubAnswer github_ask(Curl curl) {
   return a;
 }
 
+// github_kept's `max_age` for what is kept alone, however old: GitHub is never asked (paperboat#994)
+constexpr std::chrono::seconds kKeptOnly{-1};
+thread_local bool t_ask_quietly = false;  // one of several asks at once: another says that they wait
+
 // GitHub's releases of `repo` (a GitHub URL or owner/name), kept in <home>/cache/releases: `app list` asks on every
 // Launcher poll, so it takes what is younger than `max_age` (0: always ask). The kept file's time is when GitHub last
 // answered: a 304 to its ETag renews it (with a token, a 304 doesn't count against GitHub's limit; without one it does), a failed ask never touches it (#104) but waits
@@ -1369,7 +1380,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   const fs::path all_file = address_marker();
   const std::string api = github_api();
   json all = address_back_off();
-  static bool down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
+  static std::atomic<bool> down = false;  // this run found GitHub out of reach: the repositories after the first aren't each waited for
   const std::time_t now = std::time(nullptr);
   const auto failed = [&](bool limit, std::time_t retry, bool asked = true, bool everyone = true) {
     if (asked) ask["retry"] = retry, ask["limit"] = limit, put_json(ask_file, ask);  // backing off, nothing new to keep
@@ -1378,12 +1389,15 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     return have ? read_json(kept) : json(nullptr);
   };
   const auto backing = [&](const json& b) { return b.value("retry", std::time_t{0}) > now && (max_age.count() > 0 || b.value("limit", false)); };
-  // fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
-  if (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age) {
+  const auto still_late = [&] {
     if (stale)
       for (const json* b : std::initializer_list<const json*>{&ask, &all})
         if (b->value("retry", std::time_t{0}) > now) *stale = {{"reason", b->value("limit", false) ? "limit" : "offline"}, {"retry", (*b)["retry"]}};
-    return read_json(kept);
+  };
+  // what is kept alone, or fresh enough: taken as it is, and still said to be late while a back-off stands, so a poll doesn't undo what a refused check said (#623)
+  if (max_age == kKeptOnly || (have && max_age.count() > 0 && fs::file_time_type::clock::now() - at < max_age)) {
+    still_late();
+    return have ? read_json(kept) : json(nullptr);
   }
   // backing off: a poll doesn't ask again, nor does --refresh while GitHub's limit is known to be hit (it asks again when the limit ends)
   for (const json* b : std::initializer_list<const json*>{&ask, &all})
@@ -1393,6 +1407,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   // a poll shows what it has without it, as one with a list kept does
   auto curl = github_curl(path, "application/vnd.github+json", have || max_age.count() > 0 ? network::with_copy() : network::without_copy());
   if (have && ask.contains("etag")) curl.args.insert(curl.args.end() - 1, {"-H", "If-None-Match: " + ask["etag"].get<std::string>()});
+  if (t_ask_quietly) curl.wait.say = false;
   const GithubAnswer r = github_ask(curl);
   if (!r.ran) return down = true, failed(false, now + 300);
   const int status = r.status;
@@ -1400,7 +1415,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
     fs::last_write_time(kept, fs::file_time_type::clock::now(), ec);
     ask.erase("retry");
     put_json(ask_file, ask);
-    fs::remove(all_file, ec);  // GitHub answered
+    if (!all.empty()) fs::remove(all_file, ec);  // GitHub answered: the back-off found before this ask goes, not one found beside it
     return read_json(kept);
   }
   if (r.again) return failed(true, r.again);
@@ -1415,7 +1430,7 @@ json github_kept(const std::string& path, const std::string& key, bool array, st
   list_touched();       // an app that isn't here may have its first release for this computer
   ask = r.etag.empty() ? json::object() : json{{"etag", r.etag}};
   put_json(ask_file, ask);
-  fs::remove(all_file, ec);  // GitHub answered
+  if (!all.empty()) fs::remove(all_file, ec);  // as above
   return out;
 }
 
@@ -2292,16 +2307,49 @@ json app_icon(const std::string& app, const toml::table& e, const json& inst) {
   return nullptr;
 }
 
+// The releases of each of `repos` ({releases or null, stale or null}), asked at the same time, not one after the other. The
+// first that has to ask goes alone: at GitHub's limit, or with the address out of reach, it keeps that for all of them and
+// the others don't ask (#625 R2, R3).
+std::map<std::string, std::pair<json, json>> releases_together(const std::vector<std::string>& repos, std::chrono::seconds max_age) {
+  const auto one = [max_age](const std::string& repo, bool quietly) {
+    t_ask_quietly = quietly;
+    std::pair<json, json> got{nullptr, nullptr};
+    try {
+      got.first = releases_of(repo, max_age, &got.second);
+    } catch (const Failure&) {
+    }
+    t_ask_quietly = false;
+    return got;
+  };
+  std::map<std::string, std::pair<json, json>> out;
+  std::size_t i = 0;
+  for (const int before = g_github_asks; i < repos.size() && g_github_asks == before; ++i) out[repos[i]] = one(repos[i], false);
+  std::vector<std::pair<std::string, std::future<std::pair<json, json>>>> rest;
+  for (; i < repos.size(); ++i)
+    if (!out.contains(repos[i])) rest.emplace_back(repos[i], std::async(std::launch::async, one, repos[i], !rest.empty()));
+  for (auto& [repo, got] : rest) out[repo] = got.get();  // a signal ends each curl, and is thrown on here
+  return out;
+}
+
 // `--refresh`: the Launcher on open, and its Check for update, ask GitHub again (a 304 to the kept ETag keeps the list);
 // a poll takes what is under an hour old. GitHub out of reach or at its limit: the kept list, as `stale` says.
+// `--kept`: what this computer has, however old, never the network (paperboat#994): what is shown before anything is
+// asked, and the answer to what is installed.
 int app_list(Args& a) {
-  const auto max_age = a.has("--refresh") ? std::chrono::seconds(0) : std::chrono::seconds(std::chrono::hours(1));
+  const bool kept = a.has("--kept");
+  const auto max_age = kept ? kKeptOnly : a.has("--refresh") ? std::chrono::seconds(0)
+                                                             : std::chrono::seconds(std::chrono::hours(1));
   json out = json::array();
   const auto running = sessions();
   std::map<std::string, std::string> owner;  // extension → the app that opens it: one app each
-  index_apps(true);  // the indexes refreshed first, as package install does: each app's newest version is its index's
+  index_apps(!kept);  // the indexes refreshed first, as package install does: each app's newest version is its index's
   if (no_index_read()) say_no_index("only the apps installed and this Paperboat's own list are shown");
-  for (const auto& e : app_entries()) {
+  const std::vector<toml::table> entries_here = app_entries();
+  std::vector<std::string> repos;
+  for (const auto& e : entries_here)
+    if (const std::string repo = e["repo"].value_or(std::string()); !repo.empty()) repos.push_back(repo);
+  const auto releases = releases_together(repos, max_age);
+  for (const auto& e : entries_here) {
     const std::string name = e["name"].value_or(std::string()), repo = e["repo"].value_or(std::string());
     const json inst = installed(name), origin = app_origin(name, inst);
     const auto from_index = index_app(name);
@@ -2314,15 +2362,16 @@ int app_list(Args& a) {
     json available = nullptr, stale = nullptr, newest = nullptr, no_build = json::array();  // stale: GitHub didn't answer, {reason: "limit" or "offline", retry: when}
     const std::string ch = channel();
     std::vector<json> list;  // its releases, as GitHub last gave them
-    try {
-      if (!repo.empty()) {
-        list = releases_list(repo, max_age, &stale);
+    if (!repo.empty()) {
+      const auto& [all, late] = releases.at(repo);
+      stale = late;
+      if (all.is_array()) {  // else never answered, with nothing kept: null
+        list = listed(all);
         newest = newest_by_channel(with_build(name, list));  // a newer release with no build for this machine isn't the newest here (#624)
         for (const auto& r : list)
           if (!has_archive(name, r, host_platform())) no_build.push_back(r["version"]);
         available = newest[ch].is_null() ? json(false) : newest[ch];
       }
-    } catch (const Failure&) {
     }
     if (from_index && ch == "release") {
       available = from_index->version;
@@ -4830,10 +4879,16 @@ bool same_addon(const toml::table& r, const std::string& kind, const std::string
 std::vector<std::string> owners_of(const toml::table& r);
 std::string shell_word(const std::string& w);
 
+// What a plan is made against: the kinds taken here and the record. Read once for many plans in a row.
+struct Here {
+  std::vector<KindHandler> kinds = declared_kinds();
+  std::vector<toml::table> rows = load_state();
+};
+
 // `again`: the command that tries this package again, said after a conflict's way out.
-json package_plan(const PackageManifest& p, const std::string& again = "", bool replace = false) {
-  const auto kinds = declared_kinds();
-  const auto rows = load_state();
+json package_plan(const PackageManifest& p, const std::string& again = "", bool replace = false, const Here& here = {}) {
+  const auto& kinds = here.kinds;
+  const auto& rows = here.rows;
   json addons = json::array(), problems = json::array(), deps = json::array();
   if (!fits(PAPERBOAT_VERSION, p.paperboat)) problems.push_back(p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION);
   for (const Addon& a : p.addons) {
@@ -8044,8 +8099,36 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
   order.push_back(*found);
 }
 
+// What keeps these packages (plan_from_index's order, the one asked for last) from going in here, in the words of a dry
+// run; none: nothing does. An app among them brings kinds, and may be what the next one needs: from there on each is
+// planned at its turn.
+std::vector<std::string> stopped_by(const std::vector<FoundPackage>& order, const std::string& again = "", bool replace = false, const Here& here = {}) {
+  std::vector<std::string> out;
+  for (const auto& f : order) {
+    const json plan = package_plan(f.manifest, again, replace, here);
+    for (const auto& problem : plan["problems"])
+      out.push_back((&f == &order.back() ? "" : f.manifest.name + " " + f.manifest.version + ": ") + problem.get<std::string>());
+    if (std::ranges::any_of(f.manifest.addons, [](const Addon& x) { return x.kind == "app"; })) break;
+  }
+  return out;
+}
+
+// The same of one package of the indexes that isn't installed, at this version, with every package it brings.
+std::vector<std::string> stopped_here(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& version, const State& s,
+                                      const Here& here = {}) {
+  std::vector<FoundPackage> order;
+  std::vector<std::string> chain;
+  try {
+    plan_from_index(indexes, name, version, version.find('-') != std::string::npos, s, order, chain);
+  } catch (const Failure& e) {  // what it needs isn't to be had, or doesn't fit
+    return {e.what()};
+  }
+  return stopped_by(order, "", false, here);
+}
+
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
-// then each installed in that order; if one fails, every package this command installed is removed again.
+// then each installed in that order; if one fails, every package this command installed is removed again. Nothing goes in
+// while a dry run of one of them says that it can't.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
   const auto [name, range] = spec(spec_text);
   const State s = load_all();
@@ -8067,6 +8150,12 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     if (const std::string was = seen_hash(f.index, f.manifest.name, f.manifest.version);
         !was.empty() && was != update::sha256_file(f.entry) && !a.has("--accept-rewrite"))
       throw say("paperboat.msg.index-rewrote", {{"index", f.index}, {"package", f.manifest.name}, {"version", f.manifest.version}}, 2);
+  if (!a.has("--dry-run"))
+    if (const auto stops = stopped_by(order, "paperboat package install " + name, a.has("--replace")); !stops.empty()) {
+      std::string why;
+      for (const auto& stop : stops) why += "\n  " + stop;
+      throw say("paperboat.msg.package-cant-install", {{"package", name}, {"version", order.back().manifest.version}, {"why", why}});
+    }
   std::vector<std::string> done;
   const bool dry = a.has("--dry-run");
   const bool dry_json = dry && a.json_out;  // each dependency's plan goes in the JSON, under its row (#387)
@@ -8970,7 +9059,7 @@ int index_update(Args& a) {
 int package_index_search(Args& a) {
   const std::string want = lower(a.arg(0));  // none: every package (the Launcher's Available, pb#258)
   json out = json::array();
-  const auto indexes = load_indexes();
+  const auto indexes = load_indexes(!a.has("--kept"));  // --kept: the copies here, never the network (#994)
   for (const auto& li : indexes) {
     std::set<std::string> names;
     for (const auto& e : li.index.entries) names.insert(e.name());
@@ -9010,7 +9099,7 @@ int package_index_search(Args& a) {
 // A package of the list: what its manifest says, of the version installed, else of the newest in its index.
 struct ListedPackage {
   PackageManifest said;
-  json from;  // whose()
+  json from;  // whose(), and `why` of one that isn't installed and can't be on this computer yet
   bool installed = false;
   std::set<std::string> in_place;  // an installed one's add-ons that are in, as kind:name (one may wait for its app)
 };
@@ -9026,8 +9115,9 @@ json whose(const toml::table& record, const std::vector<IndexSource>& indexes) {
 }
 
 // The packages, each name once: what is installed, then of each index what isn't and has a build for this computer.
-// Only the copies of the indexes here are read, however old: the network is never asked.
-std::vector<ListedPackage> listed_packages(const State& s) {
+// Only the copies of the indexes here are read, however old: the network is never asked. `plans`: each that isn't
+// installed says what keeps it from going in here.
+std::vector<ListedPackage> listed_packages(const State& s, bool plans) {
   std::vector<ListedPackage> out;
   std::set<std::string> names;
   std::vector<IndexSource> sources;
@@ -9052,6 +9142,7 @@ std::vector<ListedPackage> listed_packages(const State& s) {
     names.insert(name);
     out.push_back(std::move(p));
   }
+  const std::optional<Here> plan_against = plans ? std::optional<Here>(Here{}) : std::nullopt;
   for (const auto& li : indexes)
     for (const auto& e : li.index.entries) {
       if (names.contains(e.name()) || owner_of(indexes, e.name()) != &li) continue;
@@ -9059,6 +9150,8 @@ std::vector<ListedPackage> listed_packages(const State& s) {
       if (!newest) continue;
       names.insert(e.name());
       ListedPackage p{*newest, {{"from", li.source.platform ? "paperboat" : "yours"}}, false, {}};
+      if (plan_against)
+        if (const auto stops = stopped_here(indexes, newest->name, newest->version, s, *plan_against); !stops.empty()) p.from["why"] = stops.front();
       if (std::erase_if(p.said.addons, [](const Addon& x) { return !x.built_here; }) > 0 && p.said.addons.empty()) continue;
       out.push_back(std::move(p));
     }
@@ -9075,6 +9168,7 @@ std::vector<ListedPackage> listed_packages(const State& s) {
 //   on           what has to be picked for it (`face`, `file.mo`), when something has to be
 //   app          the app it is of or opens in; package: the package it comes in
 //   from, hub    whose()
+//   why          one that isn't installed and can't be on this computer yet: what is missing, as a dry run says it
 // `guest`: only what somebody may be told who works in the shared hub in that folder ("" for a share of no hub), and this
 // is the one place that decides it: what ships with Paperboat or is in Paperboat's own index, and the hub's own packages.
 // The rest is the host's, and these rows don't say so: they have no `from` and no `hub`.
@@ -9105,7 +9199,7 @@ json list_rows(const std::optional<fs::path>& guest = std::nullopt) {
     return from;
   };
   const State s = load_all();
-  const auto packages = listed_packages(s);
+  const auto packages = listed_packages(s, !guest);  // a guest installs nothing here
   const auto package_named = [&](const std::string& name) -> const ListedPackage* {
     const auto it = std::ranges::find_if(packages, [&](const ListedPackage& p) { return p.said.name == name; });
     return it == packages.end() ? nullptr : &*it;
@@ -9267,6 +9361,7 @@ struct DirectComponent {
 struct PackageOffer {
   std::string index;
   PackageManifest manifest;
+  std::vector<std::string> problems;  // what keeps it from going in here, as a dry run says it
 };
 
 // Names only: folders, files and repositories keep their existing direct path. A component name may carry the same
@@ -9361,11 +9456,12 @@ json offer_json(const PackageOffer& offer) {
   json contents = json::array();
   for (const auto& addon : offer.manifest.addons)
     contents.push_back({{"kind", addon.kind}, {"name", addon.name}, {"description", addon.description}, {"app", addon.app}});
-  return {{"package", offer.manifest.name}, {"version", offer.manifest.version}, {"index", offer.index}, {"label", offer.manifest.label}, {"description", offer.manifest.description}, {"contents", contents}, {"dependencies", offer.manifest.dependencies}};
+  return {{"package", offer.manifest.name}, {"version", offer.manifest.version}, {"index", offer.index}, {"label", offer.manifest.label}, {"description", offer.manifest.description}, {"contents", contents}, {"dependencies", offer.manifest.dependencies}, {"problems", offer.problems}};
 }
 
 std::vector<PackageOffer> component_offers(const DirectComponent& component, const State& state) {
   const auto indexes = load_indexes();  // the existing checked, trusted indexes; package names keep their first owner
+  const Here here;
   std::map<std::string, PackageOffer> newest;
   for (const auto& li : indexes)
     for (const auto& entry : li.index.entries) {
@@ -9377,15 +9473,19 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
           !fits(addon_version(*addon, entry.manifest), component.range) || entry.manifest.paid())
         continue;
       if (std::ranges::any_of(state.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == entry.name(); })) continue;
-      const json plan = package_plan(entry.manifest);
+      const json plan = package_plan(entry.manifest, "", false, here);
       // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
       static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
       // the plan's addons are the manifest's, in its order
       const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
-      if (!plan["ok"].get<bool>() || !puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
-      auto have = newest.find(entry.name());
-      if (have == newest.end() || compare_versions(entry.version(), have->second.manifest.version) > 0)
-        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest});
+      if (!puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
+      // the newest that can go in; while none can, the newest, which says what it lacks
+      const auto stops = stopped_here(indexes, entry.name(), entry.version(), state, here);
+      const auto have = newest.find(entry.name());
+      if (have == newest.end() || (stops.empty() != have->second.problems.empty()
+                                       ? stops.empty()
+                                       : compare_versions(entry.version(), have->second.manifest.version) > 0))
+        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest, stops});
     }
   std::vector<PackageOffer> out;
   for (auto& [_, offer] : newest) out.push_back(std::move(offer));
@@ -9400,6 +9500,13 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
 // you have (no command steps back) or one whose plan is refused (another version pinned); `why` says which.
 json offers_json(const std::vector<PackageOffer>& offers);
 std::string package_contents(const PackageOffer& offer);
+
+// An offer that can't go in on this computer, and why.
+std::string offer_stopped(const DirectComponent& component, const PackageOffer& offer) {
+  std::string why;
+  for (const auto& problem : offer.problems) why += "\n  " + problem;
+  return said::words("paperboat.msg.component-offer-stopped", {{"kind", component.kind}, {"name", component.name}, {"package", offer.manifest.name}, {"version", offer.manifest.version}, {"why", why}});
+}
 
 int package_offer(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
@@ -9423,6 +9530,8 @@ int package_offer(Args& a) {
   std::vector<std::vector<std::string>> rows;
   for (const auto& offer : candidates) rows.push_back({offer.manifest.name, offer.manifest.version, offer.index, package_contents(offer)});
   print_table({"PACKAGE", "VERSION", "INDEX", "CONTENTS"}, rows);
+  for (const auto& offer : candidates)
+    if (!offer.problems.empty()) std::cout << offer_stopped(component, offer) << "\n";
   return 0;
 }
 
@@ -9503,6 +9612,8 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
       why = best->first + " " + at + " is installed" + (waits ? ": its " + kind + " waits for an app that takes " + kind : " already");
     } else if (r && compare_versions(at, best->second) > 0) {
       why = best->first + " " + at + " is installed, newer than the " + best->second + " that has it: no step back is offered";
+    } else if (!r) {
+      if (const auto stops = stopped_here(indexes, best->first, best->second, s); !stops.empty()) why = stops.front();
     } else if (const json plan = package_plan(*best_m); !plan["ok"].get<bool>()) {
       why = plan["problems"][0].get<std::string>();
     }
@@ -10898,7 +11009,11 @@ std::optional<int> component_package_offer(Args& a) {
   const State state = load_all();
   if (const auto owners = installed_component_owners(*component, state); !owners.empty()) return already(owners);
 
-  const std::vector<PackageOffer> offers = component_offers(*component, state);
+  std::vector<PackageOffer> offers = component_offers(*component, state);
+  std::erase_if(offers, [&](const PackageOffer& offer) {  // one that can't go in here is said, never asked about or taken
+    if (!offer.problems.empty() && !only) std::cerr << "paperboat: " << offer_stopped(*component, offer) << "\n";
+    return !offer.problems.empty();
+  });
   if (offers.empty()) return std::nullopt;
   const json offered = offers_json(offers);
 
@@ -11001,6 +11116,8 @@ const std::map<std::string, Handler>& handlers() {
       {"hub.rename", hub_command},
       {"hub.config", hub_command},
       {"hub.move", hub_command},
+      {"hub.trust", hub_command},
+      {"hub.untrust", hub_command},
       {"hub.history", hub_command},
       {"hub.restore", hub_command},
       {"hub.remove", hub_remove},

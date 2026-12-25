@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'runtimes', 'python', 'lib'))
@@ -153,6 +155,9 @@ class Read(unittest.TestCase):
                              expected['parts'])
             self.assertEqual(sorted(c.unknown), sorted(expected['unknown']))
             self.assertEqual(c.stopped, expected.get('stopped', False))
+            self.assertEqual([{k: m.get(k) for k in ('n', 'what', 'in_force', 'undoable')} for m in c.edits],
+                             expected.get('edits', []))
+            self.assertEqual(c.edited, expected.get('edited', False))
         if expected['opens'] != 'kind':
             with self.assertRaises(pbr.PbrError):
                 results.open(path)
@@ -173,6 +178,10 @@ class Read(unittest.TestCase):
             self.assertEqual(len(r[signal_id]), len(r.columns(s['table'])['t']))
 
 
+# What only the service and the C++ library make (docs/pbr/api.md 2.4): a change of the data, its undo, a subset.
+NOT_WRITTEN = {'edit-data', 'edit-twice', 'edit-whole', 'subset', 'undo', 'undo-whole'}
+
+
 class Write(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='pbr-test-')
@@ -183,6 +192,8 @@ class Write(unittest.TestCase):
     def test_write_cases(self):
         n = 0
         for name, case in cases('write'):
+            if name in NOT_WRITTEN:
+                continue
             with self.subTest(case=name):
                 want = files_of(os.path.join(case, 'folder'))
                 for form in ('folder', 'zip'):
@@ -198,7 +209,7 @@ class Write(unittest.TestCase):
                         self.check_zip(out, want)
                     self.assertFalse([f for f in os.listdir(self.tmp) if f.startswith('.')], 'nothing left beside')
                 n += 1
-        self.assertGreaterEqual(n, 11)
+        self.assertGreaterEqual(n, 12)
 
     def check_zip(self, path, want):
         with pbr.open(path) as c:
@@ -207,19 +218,27 @@ class Write(unittest.TestCase):
             for p in c.parts:
                 self.assertEqual(c.read(p), want[p], p)
                 self.assertEqual(c.check(p), 'ok', p)
-            first = sorted(c._zip.infolist(), key=lambda i: i.header_offset)[0]
-            self.assertEqual((first.filename, first.compress_type), ('manifest.toml', 0))
-            for info in c._zip.infolist():
-                self.assertEqual((info.date_time, info.flag_bits & 0x800), ((1980, 1, 1, 0, 0, 0), 0x800), info.filename)
+        with zipfile.ZipFile(path) as z:
+            infos = sorted(z.infolist(), key=lambda i: i.header_offset)
+        self.assertEqual((infos[0].filename, infos[0].compress_type), ('manifest.toml', 0))
+        for info in infos:
+            self.assertEqual((info.date_time, info.flag_bits & 0x800), ((1980, 1, 1, 0, 0, 0), 0x800), info.filename)
         if shutil.which('unzip'):
             subprocess.run(['unzip', '-tq', path], check=True, capture_output=True)
 
     def write(self, case, out, form):
         given = read_json(os.path.join(case, 'input.json'))
-        if os.path.exists(os.path.join(case, 'source')):  # a rewrite
-            source = os.path.join(case, 'source' if form == 'folder' else 'source.pbr')
-            results.rewrite(source, out, title=given.get('title'), add_view=from_json(given.get('add_view')),
-                            form=form)
+        source = os.path.join(case, 'source' if form == 'folder' else 'source.pbr')
+        if 'patch' in given:  # a change that leaves a mark
+            with mock.patch.object(pbr, 'stamp', lambda: from_json(given['writer'])):
+                results.rewrite(source, out, form=form, **from_json(given['patch']))
+            return
+        if os.path.exists(source):  # a rewrite that leaves none
+            def edit(m):
+                m['title'] = given['title']
+                m['results'].setdefault('view', []).append(from_json(given['add_view']))
+
+            pbr.rewrite(source, out, edit=edit, form=form)
             return
         manifest = from_json(given['manifest'])
         if 'parts' in given:  # a container writer

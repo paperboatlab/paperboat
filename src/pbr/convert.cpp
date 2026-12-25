@@ -582,11 +582,11 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
 
 void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std::filesystem::path& target,
                 const Import& options, Form form) {
-  struct Column {
+  struct Read {
     std::string id, unit;  // id: its header's name
     bool number = true;
   };
-  std::vector<Column> columns;
+  std::vector<Read> columns;
   std::optional<double> first, last;
 
   // one pass for what each column is and that the times are in order, so that nothing is written of a CSV that is not

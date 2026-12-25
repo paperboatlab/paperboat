@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -105,6 +106,19 @@ inline std::optional<FileId> file_id(const char* path) {
 inline void unlink_own(const char* path, const std::optional<FileId>& own) {
   if (own && file_id(path) == own) ::unlink(path);
 }
+
+#ifdef __linux__
+// The folder with this canonical name, held open (O_PATH); -1 where a link has come to stand in the name since.
+inline int hold_folder(const std::string& name) {
+  const int fd = ::open(name.c_str(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  std::string opened(name.size() + 1, '\0');
+  const ssize_t n = ::readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), opened.data(), opened.size());
+  if (n == static_cast<ssize_t>(name.size()) && opened.compare(0, name.size(), name) == 0) return fd;
+  ::close(fd);
+  return -1;
+}
+#endif
 
 }  // namespace paperboat::posix
 #endif

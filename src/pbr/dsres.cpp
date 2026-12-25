@@ -372,12 +372,12 @@ void import_dsres(std::string_view mat_bytes, std::string_view init_xml, const s
   const Init init = init_xml.empty() ? Init{} : read_init(init_xml);
 
   // ---- which variable is what ----
-  struct Column {
+  struct Origin {
     const Variable* variable;
     bool discrete;
   };
   std::vector<Imported> given;  // the signals' columns, and beside them where each is from
-  std::vector<Column> from;
+  std::vector<Origin> from;
   std::vector<std::string> descriptions, displays;
   std::vector<Parameter> parameters, initials;
   std::set<std::string> seen = {"time"};

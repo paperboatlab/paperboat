@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -1457,6 +1457,11 @@
       "id": "paperboat.msg.component-offer-name",
       "kind": "message",
       "title": "'{source}' isn't an app package's name for a package offer"
+    },
+    {
+      "id": "paperboat.msg.component-offer-stopped",
+      "kind": "message",
+      "title": "{kind} {name} is in package {package} {version}, which can't be installed on this computer yet:{why}"
     },
     {
       "id": "paperboat.msg.component-offer-none",
