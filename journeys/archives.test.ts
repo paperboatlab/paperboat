@@ -13,7 +13,12 @@ const assets: Record<string, string[]> = {
   paperboat: ['paperboat-cli-0.6.0-1.x86_64.rpm', 'paperboat-launcher-0.6.0.x86_64.rpm', 'paperboat-0.6.0.dmg'],
   simplicial: ['simplicial-0.6.1.tar.gz', 'simplicial-0.6.1-darwin-arm64.tar.gz'],
   julix: ['julix-0.5.4-darwin-arm64.tar.gz', 'julix-0.5.4-linux-x86_64.tar.gz', 'julix-0.5.4-linux-arm64.tar.gz'],
-  malachite: ['malachite-0.8.0-beta.2.tar.gz', 'malachite-0.8.0-beta.2-darwin-x86_64.tar.gz'],
+  malachite: [
+    'malachite-0.8.0-beta.2-app.tar.gz',
+    'malachite-0.8.0-beta.2-darwin-x86_64-app.tar.gz',
+    'malachite-0.8.0-beta.2-darwin-x86_64.tar.gz',
+    'malachite-0.8.0-beta.2.tar.gz',
+  ],
   articula: ['articula-0.5.4-darwin-arm64.tar.gz', 'articula-0.5.4.tar.gz', 'articula-0.5.4.tar.gz.sig'],
 };
 
@@ -30,6 +35,8 @@ test("linuxArchive: never another machine's archive, nor anything else", () => {
     'julix-0.5.4-darwin-x86_64.tar.gz',
     'julix-0.5.4-linux-arm64.tar.gz',
     'malachite-0.8.0-beta.2-darwin-arm64.tar.gz',
+    'malachite-0.16.0-app.tar.gz',
+    'malachite-0.16.0-darwin-arm64-app.tar.gz',
     'articula-0.5.4.tar.gz.sig',
     'paperboat-cli-0.6.0-1.x86_64.rpm',
     'julix-latest.tar.gz',
