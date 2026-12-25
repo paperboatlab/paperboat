@@ -13014,6 +13014,21 @@ TEST_CASE("an install killed half way: what can't be taken back is said with its
   CHECK(r.ok());
   CHECK_THAT(r.stderr_text, ContainsSubstring("what it had put in is taken out again"));
   CHECK(all_installed() == before);
+
+  // the same package can go in again while something of it is stuck: that is its now, and nothing takes it back after
+  CHECK(h.run({"package", "install", "top", "--replace"}, "install-one:4").exit_code == 137);
+  fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+  r = h.run({"package", "install", "top", "--replace"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  fs::permissions(stuck, fs::perms::owner_all);
+  r = h.run({"addon", "add", "demo-hlib", "Other@1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("cut short"));
+  CHECK(record("tinyrt")["owner"] == "top");
+  CHECK(record("top-kit")["owner"] == "top");
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
 }
 
 // ── `paperboat list`: what a search can find of the manifests, here and in the indexes ──

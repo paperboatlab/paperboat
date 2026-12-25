@@ -5094,7 +5094,6 @@ struct InstallNote {
   bool runtime = false, fresh = false;
   std::vector<std::string> had;
   bool left = false;  // something of it couldn't be taken back
-
   fs::path at;        // its file
 
   static fs::path folder() { return packages_root() / "installing"; }
@@ -5611,13 +5610,6 @@ class Installing {
       g_note = &*own_;
     }
     in_ = true;
-    // one that couldn't be taken back whole asks for no more of a package that goes in now: what it left is this one's
-    for (const auto& f : install_notes()) try {
-        InstallNote old = InstallNote::read(f);
-        if (f == g_note->at || std::erase(old.packages, name) == 0) continue;
-        old.write();
-      } catch (const std::exception&) {  // unreadable: said by the command that tries to take it back
-      }
     if (!g_note->has(name)) g_note->packages.push_back(name);
     g_note->write();
   }
@@ -5626,7 +5618,20 @@ class Installing {
   }
   Installing(const Installing&) = delete;
   Installing& operator=(const Installing&) = delete;
-  // Done, or taken back whole: the outermost's note goes, then what its apps took the place of.
+  // Done: the outermost's note goes, then what its apps took the place of. One from before that couldn't be taken back
+  // whole asks for none of its packages any more, and goes when it has no other.
+  void done() {
+    if (own_)
+      for (const auto& f : install_notes()) try {
+          InstallNote old = InstallNote::read(f);
+          if (f == own_->at || std::erase_if(old.packages, [&](const std::string& p) { return own_->has(p); }) == 0) continue;
+          if (std::error_code ec; old.packages.empty()) fs::remove(f, ec);
+          else old.write();
+        } catch (const std::exception&) {  // unreadable: said by the command that tries to take it back
+        }
+    over();
+  }
+  // Taken back whole.
   void over() {
     if (!own_) return;
     test_die("install-over");
@@ -8086,7 +8091,7 @@ int package_install(Args& a) {
   test_die("install-package");
   if (!g_note) drop_put_aside(swaps);  // else once the whole install is over
   keep_source(dir, p.name, p.version);
-  under_way.over();
+  under_way.done();
 
   json done = json::array();
   for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
@@ -8514,7 +8519,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     done.push_back(f.manifest.name);
     test_die("install-each");
   }
-  if (under_way) under_way->over();
+  if (under_way) under_way->done();
   return plan_code;
 }
 
