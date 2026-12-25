@@ -213,7 +213,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp src/cli/share.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)
@@ -240,6 +240,10 @@ install(FILES apps.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATA
 # The terminal UI, when built (npm ci && npm run build -w @paperboat/cli): `paperboat` on a terminal runs it.
 install(FILES apps/cli/dist/main.js DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/cli COMPONENT cli OPTIONAL)
 install(DIRECTORY apps/share/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/share COMPONENT cli OPTIONAL)
+if(UNIX AND NOT APPLE)  # the service `paperboat share` switches on: a unit of each user's systemd (not lib64: systemd's own folder)
+  configure_file(cmake/paperboat-share.service.in ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service DESTINATION lib/systemd/user COMPONENT cli)
+endif()
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)

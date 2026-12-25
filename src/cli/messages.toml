@@ -897,6 +897,57 @@ title = "Paperboat has no package of main to install: on dev, build main from a 
 meaning = "On the dev channel Paperboat's offer is main's newest commit, which has no package (its CI is too long for a nightly)."
 fix = "Build main from a checkout, or switch to beta or release for packages (paperboat channel beta)."
 
+# ── sharing a hub ──
+
+[[message]]
+id = "paperboat.msg.share-open"
+title = "--open takes anywhere or tailscale, not {open}"
+params = { open = "what was typed after --open" }
+meaning = "Who may reach a shared hub is one of the two: people you invite, from anywhere, or people in your Tailscale network."
+fix = "Give anywhere or tailscale."
+
+[[message]]
+id = "paperboat.msg.share-not-a-hub"
+title = "{folder} is not a hub"
+params = { folder = "the folder" }
+meaning = "Only a hub can be shared."
+fix = "paperboat hub new <name> --in <folder> makes a folder one."
+
+[[message]]
+id = "paperboat.msg.share-not-started"
+title = "the share service didn't start: {why}"
+params = { why = "what stopped it, or where it says so" }
+meaning = "paperboat share runs a service that serves the shared hubs, and it didn't come up."
+fix = "Read its log (journalctl --user -u paperboat-share), or the lines above where it ran in this terminal."
+
+[[message]]
+id = "paperboat.msg.share-no-answer"
+title = "the share service doesn't answer on {socket}"
+params = { socket = "its socket" }
+meaning = "The service is on and doesn't answer, so nothing was changed."
+fix = "journalctl --user -u paperboat-share says why; systemctl --user restart paperboat-share starts it again."
+
+[[message]]
+id = "paperboat.msg.share-lost"
+title = "the share service stopped answering on {socket}"
+params = { socket = "its socket" }
+meaning = "It gave no answer to the request, so what it did of it isn't known."
+fix = "Run the command again. The log says what happened: journalctl --user -u paperboat-share, or the terminal the service runs in."
+
+[[message]]
+id = "paperboat.msg.share-not-shared"
+title = "{folder} is not shared"
+params = { folder = "the folder" }
+meaning = "No shared hub is in that folder."
+fix = "paperboat share --stop stops every shared hub."
+
+[[message]]
+id = "paperboat.msg.share-list-unreadable"
+title = "{file} isn't a list of shared hubs, so nothing was changed"
+params = { file = "the file" }
+meaning = "The list of the hubs this computer shares couldn't be read; it is left as it is."
+fix = "Repair it, or delete it and share the hubs again."
+
 # ── packages: a runtime's ──
 
 [[message]]

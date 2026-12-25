@@ -586,8 +586,14 @@ group = "Paperboat"
 id = "paperboat.share"
 name = "share"
 args = "<hub folder> [--run-code]"
+also = ["--open", "--stop", "--serve"]
 desc = "Serve a shared hub on loopback with one sign-in for its apps"
-flags = ["--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user."]
+flags = [
+  "--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user.",
+  "--open anywhere|tailscale  Share it with a service that starts again with this computer.",
+  "--stop [<hub folder>]  Stop sharing that hub, or every hub.",
+  "--serve  What the service runs.",
+]
 group = "Paperboat"
 
 [[command]]
