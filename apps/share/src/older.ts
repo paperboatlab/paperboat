@@ -26,7 +26,7 @@ const label = (name: AppName) => name[0].toUpperCase() + name.slice(1);
 /** For how long nobody without the right has to have been in People before the apps get it again. */
 const CALM = 10 * 60_000;
 /** How long after a start that failed the next one is made, and after each further one. */
-const RETRY = {first: 5000, then: 30_000};
+const RETRY = {first: 5000, later: 30_000};
 
 /**
  * `wanted`: whether everybody in People may run code now. `cut` ends what is open to an app before it is stopped; `back` is
@@ -85,7 +85,7 @@ export function olderApps(
           console.error(
             `paperboat share: ${label(name)} did not start again: ${(error as Error).message}. It is tried again while the hub is shared.`,
           );
-        await new Promise<void>(again => (one.retry = setTimeout(again, failed ? RETRY.then : RETRY.first)));
+        await new Promise<void>(again => (one.retry = setTimeout(again, failed ? RETRY.later : RETRY.first)));
       }
     }
     if (over) return;
