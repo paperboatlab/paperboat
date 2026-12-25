@@ -6347,18 +6347,18 @@ Source source_of(const toml::table& r) {
   return {source, false, false};
 }
 
-// The command that installs today's version of an add-on of yours, for where the recorded one can't be had.
-std::string todays_command(const toml::table& r) {
+// What else there is for an add-on of yours whose recorded version can't be had: the command, and what it does.
+std::string other_way(const toml::table& r) {
   const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
   const Source from = source_of(r);
   // one a package has too: an `addon add` of it would be taken for done; removing yours puts the package's there
-  if (!owners_of(r).empty() && !from.git) return "paperboat addon remove " + kind + " " + shell_word(name);
+  if (!owners_of(r).empty() && !from.git) return "paperboat addon remove " + kind + " " + shell_word(name) + " puts the package's there instead";
   std::string out = "paperboat addon add " + kind + " " + shell_word(from.folder || from.git ? from.at : name);
   if (from.folder || from.git) {
     const std::string last = from.at.substr(from.at.find_last_of("/:") + 1);
     if (last != name && last.substr(0, last.find('.')) != name) out += " --name " + shell_word(name);
   }
-  return out;
+  return out + " installs today's version";
 }
 
 // After an add that was to bring `name` back at `noted`: "" when the runtime lists it so. Else why not, and what the add
@@ -6820,8 +6820,8 @@ int package_doctor(Args& a) {
     } catch (const std::exception& e) {
       std::string how = "fix what it says, then paperboat package doctor --fix puts it back";
       if (owner.empty() || l.record["yours"].value_or(false)) {  // yours: there is another way, at another version
-        const std::string today = !l.with.empty() ? "paperboat addon add " + kind + " " + shell_word(part) : todays_command(l.record);
-        how = (dynamic_cast<const NotThere*>(&e) ? "" : how + "; or ") + today + " installs today's version";
+        const std::string other = !l.with.empty() ? "paperboat addon add " + kind + " " + shell_word(part) + " installs today's version" : other_way(l.record);
+        how = dynamic_cast<const NotThere*>(&e) ? other : how + "; or " + other;
       }
       problem(said::words("paperboat.msg.not-put-back", {{"what", what}, {"error", e.what()}}), how);
     }

@@ -5963,6 +5963,7 @@ TEST_CASE("a Python package of yours that a package took over, deleted by hand: 
   const fs::path home = kHome / "py-over-home", wheels = kHome / "wheels-over";
   fs::remove_all(home);
   fs::remove_all(wheels);
+  fs::remove_all(kHome / "wheels-away");
   fs::create_directories(home);
   probe_wheel(wheels, "1.0");
   REQUIRE(cli({"daemon", "stop"}).ok());
@@ -5976,6 +5977,12 @@ TEST_CASE("a Python package of yours that a package took over, deleted by hand: 
   const fs::path module = probe_module();
   REQUIRE_FALSE(module.empty());
   fs::remove_all(module.parent_path());  // its dist-info stays: pip still lists it
+  fs::rename(wheels, kHome / "wheels-away");  // 1.0 can't be had just now: the other way is the package's, not today's
+  const std::string said = run({"package", "doctor", "--fix"}).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("paperboat addon remove python-package pb_probe puts the package's there instead"));
+  CHECK_THAT(said, !ContainsSubstring("put back python-package pb_probe"));
+  CHECK(record("pb_probe") == was);
+  fs::rename(kHome / "wheels-away", wheels);
   CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back python-package pb_probe"));
   CHECK(fs::exists(module));
   CHECK(record("pb_probe") == was);
