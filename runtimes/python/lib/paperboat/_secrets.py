@@ -26,6 +26,14 @@ _KEY_LINE = re.compile(rb'[A-Za-z0-9+/=]+')
 _NAMES = [(re.compile(name + rb' *=(?!=) *(["\']?)', re.IGNORECASE), least) for name, least in (
     (b'password', 1), (b'passwd', 1), (b'secret', 8), (b'token', 8), (b'api_key', 8), (b'apikey', 8))]
 _SAY_SECRET = ('password', 'passwd', 'secret', 'token', 'api_key', 'apikey')
+# A value removed for its name is followed when it has this many bytes, a letter and a digit among them.
+_FOLLOWED = 8
+_LETTER, _DIGIT = re.compile(rb'[A-Za-z]'), re.compile(rb'[0-9]')
+# The keys of a JSON text whose strings name things, and the keys of a manifest whose strings a followed value is taken
+# out of: the rest of a manifest names things.
+_NAMES_THINGS = frozenset(('app', 'created', 'format', 'from', 'hash', 'id', 'ids', 'kind', 'name', 'part', 'path',
+                           'sha256', 'table', 'to', 'type', 'unit', 'version', 'wall'))
+_TEXTS = frozenset(('description', 'note', 'summary', 'title', 'value'))
 _END = re.compile(rb'[ \t\r\n&;,)\]}<>"\']')
 _HOST_END = re.compile(rb'[/ \t\r\n"\']')
 
@@ -36,6 +44,50 @@ _JSON_DEPTH, _JSON_IN_JSON = 200, 8
 # A program's text, by its path; and there a value that stands for another: "password={pw}", "$PW", "%s".
 _PROGRAMS = ('.c', '.cc', '.cpp', '.h', '.hpp', '.jl', '.js', '.lua', '.m', '.mjs', '.mo', '.py', '.r', '.rs', '.ts')
 _STANDS_FOR_ANOTHER = (b'{', b'$', b'%')
+
+
+def names_secret(name):
+    """Whether a setting of this name is a secret, all of it."""
+    return name.lower().endswith(_SAY_SECRET)
+
+
+def secret_by(name, path):
+    """The name a parameter's row goes by: its own, or a part of its path that says it is a secret."""
+    if path is None or names_secret(name):
+        return name
+    return next((part for part in str(path).split('.') if names_secret(part)), name)
+
+
+class Followed:
+    """The values a writer removed for their names, which it takes out of what comes after them (container.md 5.6)."""
+
+    def __init__(self):
+        self.by_start = {}  # by their first bytes
+        self.count = 0
+
+    def note(self, value):
+        data = value.encode('utf-8', 'surrogatepass')
+        if len(data) < _FOLLOWED or not _LETTER.search(data) or not _DIGIT.search(data):
+            return
+        values = self.by_start.setdefault(data[:_FOLLOWED], set())
+        if data not in values:
+            values.add(data)
+            self.count += 1
+
+    def take(self, text):
+        """`text` (bytes) with [removed] for each followed value, the longest where more than one begins; how many."""
+        if len(self.by_start) <= 16 and not any(start in text for start in self.by_start):
+            return text, 0
+        kept, at, done = [], 0, 0
+        while at + _FOLLOWED <= len(text):
+            values = self.by_start.get(text[at:at + _FOLLOWED])
+            length = max((len(v) for v in values if text.startswith(v, at)), default=0) if values else 0
+            if length:
+                kept += text[done:at], _REMOVED
+                done = at = at + length
+            else:
+                at += 1
+        return b''.join([*kept, text[done:]]), len(kept) // 2
 
 
 def _key_line(line):
@@ -148,26 +200,27 @@ def _refuse(text):
     raise ValueError(text)
 
 
-def _strings(value, name='', deep=0):
+def _strings(value, name='', follow=True, deep=0):
     """A JSON value's strings in their order, each with its name: its key, or for a `value` what the `name`, `key` or
-    `id` beside it says, else its table's own. A key is a text with no name."""
+    `id` beside it says, else its table's own; a key is a text with no name. And whether a followed value is taken out
+    of it: not of a key, nor of what names a thing."""
     if isinstance(value, str):
         value.encode()  # half a surrogate pair is no text
-        yield value, name
+        yield value, name, follow
     elif isinstance(value, list):
         if deep == _JSON_DEPTH:
             raise ValueError('nested too deep')
         if isinstance(value, _Table):
             own = next((v for said in _SAYS_NAME for k, v in value if k == said and isinstance(v, str)), name)
             for key, v in value:
-                yield from _strings(key)
-                yield from _strings(v, own if key == 'value' else key, deep + 1)
+                yield from _strings(key, follow=False)
+                yield from _strings(v, own if key == 'value' else key, key not in _NAMES_THINGS, deep + 1)
         else:
             for v in value:
-                yield from _strings(v, name, deep + 1)
+                yield from _strings(v, name, follow, deep + 1)
 
 
-def _json(text, depth):
+def _json(text, depth, followed=None):
     """A JSON table or list, each string of it as a setting, and how many secrets there were; None for any other text.
     The rest stays as it is spelt."""
     if depth == _JSON_IN_JSON or text.lstrip(b' \t\r\n')[:1] not in (b'{', b'['):
@@ -178,8 +231,8 @@ def _json(text, depth):
     except (ValueError, RecursionError):
         return None
     kept, at, n = [], 0, 0
-    for m, (string, name) in zip(_STRING.finditer(text), strings):
-        string, k = _remove_value(string, name, depth + 1)
+    for m, (string, name, follow) in zip(_STRING.finditer(text), strings):
+        string, k = _remove_value(string, name, depth + 1, followed, follow)
         if k:
             kept += text[at:m.start()], json.dumps(string, ensure_ascii=False).encode()
             at = m.end()
@@ -187,41 +240,49 @@ def _json(text, depth):
     return b''.join([*kept, text[at:]]), n
 
 
-def _all(text, open_, depth):
-    if not open_ and (found := _json(text, depth)):
+def _all(text, open_, depth, followed=None, follow=True):
+    if not open_ and (found := _json(text, depth, followed)):
         return *found, False
     text, n, open_ = _key_blocks(text, open_)
     for step in (_url_passwords, None, _tokens, _assigned):
         text, k = step(text) if step else _BEARER.subn(rb'\1' + _REMOVED, text)
         n += k
+    if followed is not None and follow:  # last: what a pattern finds is longer
+        text, k = followed.take(text)
+        n += k
     return text, n, open_
 
 
-def _remove_value(value, name, depth):
-    if name.lower().endswith(_SAY_SECRET):
-        return (value, 0) if value in ('', REMOVED) else (REMOVED, 1)
-    out, n, _ = _all(value.encode('utf-8', 'surrogatepass'), False, depth)
+def _remove_value(value, name, depth, followed=None, follow=True):
+    if names_secret(name):
+        if value in ('', REMOVED):
+            return value, 0
+        if followed is not None:
+            followed.note(value)
+        return REMOVED, 1
+    out, n, _ = _all(value.encode('utf-8', 'surrogatepass'), False, depth, followed, follow)
     return out.decode('utf-8', 'surrogatepass'), n
 
 
-def remove(text, open_=False):
+def remove(text, open_=False, followed=None):
     """`text` with [removed] for each secret, how many there were, and whether a private key block goes on in the next
     line (`open_`: one does from the line before)."""
-    out, n, open_ = _all(text.encode('utf-8', 'surrogatepass'), open_, 0)
+    out, n, open_ = _all(text.encode('utf-8', 'surrogatepass'), open_, 0, followed)
     return out.decode('utf-8', 'surrogatepass'), n, open_
 
 
-def remove_value(value, name=''):
+def remove_value(value, name='', followed=None, follow=True):
     """A setting's value: all of it when its name says that it is a secret; and how many were removed. A manifest's
-    table or list: a copy, with every text in it a setting."""
+    table or list: a copy, with every text in it a setting. `followed`: the writer's followed values; `follow`: whether
+    they are taken out of this text (a manifest's keys say which of its texts)."""
     if isinstance(value, str):
-        return _remove_value(value, name, 0)
+        return _remove_value(value, name, 0, followed, follow)
     if isinstance(value, dict):
         own = next((value[said] for said in _SAYS_NAME if isinstance(value.get(said), str)), name)
-        out = {k: remove_value(v, own if k == 'value' else k) for k, v in value.items()}
+        out = {k: remove_value(v, own if k == 'value' else k, followed, k in _TEXTS) for k, v in value.items()}
         return {k: v for k, (v, _) in out.items()}, sum(n for _, n in out.values())
     if isinstance(value, list):
-        out = [remove_value(v, name) for v in value]
+        out = [remove_value(v, name, followed, follow) for v in value]
         return [v for v, _ in out], sum(n for _, n in out)
     return value, 0
 
@@ -259,10 +320,14 @@ def _assigns_secret(text):
     return False
 
 
-def holds_secret(data, path):
-    """Whether the bytes of a source hold a secret; in a program, one that is written out."""
+def holds_secret(data, path, followed=None):
+    """Whether the bytes of a source hold a secret; in a program, one that is written out; or a followed value."""
     if not path.lower().endswith(_PROGRAMS):
-        return _all(data, False, 0)[1] > 0
-    text, n, _ = _key_blocks(data, False)
-    return n > 0 or _url_passwords(text, program=True)[1] > 0 or bool(_BEARER.search(text)) or _tokens(text)[1] > 0 \
-        or _assigns_secret(text)
+        if _all(data, False, 0, followed)[1] > 0:  # what a JSON text names is followed from here on
+            return True
+    else:
+        text, n, _ = _key_blocks(data, False)
+        if n > 0 or _url_passwords(text, program=True)[1] > 0 or _BEARER.search(text) or _tokens(text)[1] > 0 \
+                or _assigns_secret(text):
+            return True
+    return followed is not None and followed.take(data)[1] > 0  # anywhere in it, a name's place too

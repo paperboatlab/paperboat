@@ -358,19 +358,23 @@ class TableRows:
         self._w, self.entry, self.ids, self._types, self._f = writer, entry, ids, types, f
         self.rows = 0
         # by text column: its last cell, and what of it is written. A text is looked at, and counted, as it changes
-        self._texts = {i: (None, None) for i, ty in enumerate(types) if ty == 'text'} if writer.CLEANS else {}
+        # a text column's last cell, what of it is written and how many values were followed then
+        self._texts = {i: (None, None, 0) for i, ty in enumerate(types) if ty == 'text'} if writer.CLEANS else {}
 
     def append(self, row):
         if len(row) != len(self.ids):
             raise pbr.PbrError(f'table {self.entry["id"]}: {len(row)} values for {len(self.ids)} columns')
         cells = [_cell(v, ty) for v, ty in zip(row, self._types)]
-        for i, (given, kept) in self._texts.items():
+        for i, (given, kept, followed) in self._texts.items():
             if cells[i] is None:
                 continue
-            if cells[i] != given:
-                kept, n = _secrets.remove_value(cells[i], self.ids[i])
-                self._texts[i] = cells[i], kept
-                self._w._removed += n
+            changed = cells[i] != given
+            if changed or followed != self._w._followed.count:  # one more value followed: it is looked at again
+                out, n = _secrets.remove_value(cells[i], self.ids[i], self._w._followed)
+                if changed or out != kept:
+                    self._w._removed += n
+                kept = out
+                self._texts[i] = cells[i], kept, self._w._followed.count
             cells[i] = kept
         self._f.write(pbr.format_row(cells))
         self.rows += 1
@@ -420,11 +424,13 @@ class ResultsWriter:
         self._tables = {}
         self._removed, self._removed_wall, self._key_open, self._not_copied = 0, None, False, []
         self._manifest_removed = 0  # of the manifest, as it was last written
+        self._followed = _secrets.Followed()  # the values removed for their names
         self._log = None  # log.csv's file, when it has begun
 
     def _to_write(self):
         """The manifest without secrets."""
-        manifest, self._manifest_removed = _secrets.remove_value(self.manifest)
+        _secrets.remove_value(self.manifest, followed=self._followed)  # first: what any of it names, in all of it
+        manifest, self._manifest_removed = _secrets.remove_value(self.manifest, followed=self._followed)
         return manifest
 
     def _set_version(self, manifest):
@@ -514,7 +520,7 @@ class ResultsWriter:
         except UnicodeDecodeError:
             text = False
         fits = text and self._copied + len(data) <= self.copy_limit
-        if fits and _secrets.holds_secret(data, path):
+        if fits and _secrets.holds_secret(data, path, self._followed):
             self._not_copied.append(path)
             fits = False
         if fits:
@@ -561,7 +567,8 @@ class ResultsWriter:
         out = dict(event)
         for h in ('kind', 'name', 'value', 'note'):
             if event.get(h) is not None:
-                out[h], n = _secrets.remove_value(str(event[h]), str(event.get('name') or '') if h == 'value' else '')
+                out[h], n = _secrets.remove_value(str(event[h]), str(event.get('name') or '') if h == 'value' else '',
+                                                  self._followed if h in ('value', 'note') else None)
                 self._removed += n
         return out
 
@@ -570,9 +577,10 @@ class ResultsWriter:
         text is spelt as its type (given, or f64 for a float, i64 for an int, bool for a bool)."""
         out = []
         for row in self._spelt(rows):
-            for h, name in (('value', row.get('name')), ('description', None)):
+            named = _secrets.secret_by(str(row.get('name') or ''), row.get('path'))
+            for h, name in (('value', named), ('description', '')):
                 if row.get(h) is not None and (h != 'value' or row['type'] == 'text'):
-                    row[h], n = _secrets.remove_value(str(row[h]), str(name or ''))
+                    row[h], n = _secrets.remove_value(str(row[h]), name, self._followed)
                     self._removed += n
             out.append(row)
         self._part('parameters.csv', 'parameters', PARAMETERS_HEADER, out,
@@ -598,7 +606,7 @@ class ResultsWriter:
             if source is not None:
                 source, n, _ = _secrets.remove(str(source))
             if text is not None:
-                text, k, self._key_open = _secrets.remove(str(text), self._key_open)
+                text, k, self._key_open = _secrets.remove(str(text), self._key_open, self._followed)
                 n += k
             if n and not self._removed_wall:
                 self._removed_wall = wall

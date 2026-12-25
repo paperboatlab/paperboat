@@ -16,6 +16,8 @@
 #include <paperboat/pbr/pbr.hpp>
 
 #include <deque>
+#include <map>
+#include <set>
 #include <variant>
 
 namespace paperboat::pbr {
@@ -135,6 +137,16 @@ class RunWriter {
   virtual void abort() = 0;
 };
 
+// Whether a setting of this name is a secret, all of it: a name that ends in password, passwd, secret, token, api_key or
+// apikey, in any case (container.md 5.6). For an app that takes such a setting out itself.
+bool names_secret(std::string_view name);
+
+// The values a writer removed for their names, which it takes out of what comes after them (secrets.cpp).
+struct Followed {
+  std::map<std::string, std::set<std::string>, std::less<>> by_start = {};  // by their first 8 bytes
+  std::size_t count = 0;
+};
+
 // Writes a results file. `manifest` is what the caller gives: the container's keys and [results] with its tables and
 // signals, without what the writer adds (each table's `part` and `rows`, a copied source's `sha256`, `bytes` and
 // `copied`, the [[part]] list). `created` defaults to now and `origin` to a script in C++.
@@ -143,8 +155,8 @@ class RunWriter {
 // behind; close() makes the zip and renames it onto the target (Form::folder: the folder form).
 // What looks like a key, token or password is left out of every text it is given (the log, the parameters, the events, a
 // text column's cells, the manifest and an app's own parts), each replaced with [removed] and counted in a last line of
-// the log; a source that holds one is not copied (container.md 5.6). The log keeps its first 10 000 lines and its last
-// 1 000 (4.5).
+// the log; a source that holds one is not copied (container.md 5.6). One removed for its name is followed: it comes out
+// of what is written after it too. The log keeps its first 10 000 lines and its last 1 000 (4.5).
 class ResultsWriter : public RunWriter {
  public:
   ResultsWriter(const std::filesystem::path& target, Value manifest = {}, std::size_t copy_limit = kCopyLimit);
@@ -161,6 +173,7 @@ class ResultsWriter : public RunWriter {
     friend class ResultsWriter;
     struct Text {  // a text column's last cell, and what of it is written: a text is looked at, and counted, as it changes
       std::string given = {}, kept = {};
+      std::size_t followed = 0;  // how many values were followed then: one more, and it is looked at again
     };
     ResultsWriter* writer_ = nullptr;
     std::string id_;
@@ -205,6 +218,7 @@ class ResultsWriter : public RunWriter {
   int removed_ = 0, manifest_removed_ = 0;     // secrets left out; of the manifest, as it was last written
   std::string removed_wall_;                   // of the first log line one was left out of
   std::vector<std::string> not_copied_;        // the sources that hold one
+  Followed followed_;
   Value manifest_;
   bool caller_kind_version_ = false;
   bool event_signals_ = false, events_begun_ = false;
