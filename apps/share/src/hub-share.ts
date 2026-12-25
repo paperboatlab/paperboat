@@ -31,9 +31,7 @@ const malachite = (name: string) => import(pathToFileURL(join(process.env.PAPERB
  */
 async function take(hub: string, folder: string, taken: string) {
   try {
-    const door = await openDoor({runtimeDir: runtimeDir(), hub, root: folder});
-    process.once('exit', door.close);
-    return door;
+    return await openDoor({runtimeDir: runtimeDir(), hub, root: folder});
   } catch (error) {
     if (error instanceof SharedAlready) throw Error(taken);
     throw Error(`This hub can't be shared: the share's socket can't be made: ${(error as Error).message}`);
@@ -92,6 +90,10 @@ export class HubShare {
     const {ensureCode, readCode, spoken, codeFile} = await malachite('shareCode');
     const hub = await peekHub(root);
     // taken before anything starts, and until everything is written: two shares would have two live copies of a file
+    process.once('exit', () => {
+      this.door?.close();
+      this.peopleDoor?.close();
+    });
     this.door = await take(hub.id, root, 'This hub is shared already. Stop that share first.');
     // Two folders may hold a hub with one id, as a copy does, and an id has one file of who is in: one share writes it.
     const [, kept] = PeopleStore.folders(process.env.PAPERBOAT_HOME!, hub.id);
