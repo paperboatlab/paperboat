@@ -2732,6 +2732,67 @@
       "fix": "Take the new one with --accept-rewrite if you trust the index."
     },
     {
+      "id": "paperboat.msg.install-cut-short",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short: the next command that changes packages takes back what it had put in",
+      "params": {
+        "package": "the package",
+        "version": "its version"
+      },
+      "meaning": "The command was ended, or the computer went off, before the install was done. What is listed is what you had before it.",
+      "fix": "Install the package again, or run paperboat package doctor --fix to take it back now."
+    },
+    {
+      "id": "paperboat.msg.install-taken-back",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short: what it had put in is taken out again",
+      "params": {
+        "package": "the package",
+        "version": "its version"
+      },
+      "meaning": "The command was ended, or the computer went off, before the install was done. Your packages are as they were before it.",
+      "fix": "Install the package again if you still want it."
+    },
+    {
+      "id": "paperboat.msg.install-not-taken-back",
+      "level": "error",
+      "from": "server",
+      "title": "an install of {package} {version} was cut short, and not all of what it had put in could be taken out:{why}",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "why": "what is left and why, a line each, with its folder"
+      },
+      "meaning": "Something of a half install is still here. Nothing else is held up by it.",
+      "fix": "Do what the lines say; the next command that changes packages tries again."
+    },
+    {
+      "id": "paperboat.msg.half-package",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is half in among {runtime}'s packages: a change that was cut short left it so",
+      "params": {
+        "package": "the package",
+        "runtime": "the runtime, as people write it"
+      },
+      "meaning": "It is on the list of what you asked for, but was never put in, so it can't be used and other installs may fail.",
+      "fix": "Run paperboat package doctor --fix to take it out, then add it again if you want it."
+    },
+    {
+      "id": "paperboat.msg.half-package-out",
+      "level": "error",
+      "from": "server",
+      "title": "{package} was half in among {runtime}'s packages, from a change that was cut short: it is taken out",
+      "params": {
+        "package": "the package",
+        "runtime": "the runtime, as people write it"
+      },
+      "meaning": "It was on the list of what you asked for, but had never been put in, so it couldn't be used.",
+      "fix": "Add it again if you want it."
+    },
+    {
       "id": "paperboat.msg.install-undone",
       "level": "error",
       "from": "server",

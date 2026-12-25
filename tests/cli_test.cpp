@@ -13157,6 +13157,207 @@ fs::path no_apps() {  // a data folder whose apps.toml lists none: every app her
 
 }  // namespace
 
+namespace {
+// Everything an install can change here, file by file (a link by where it leads): what is installed, and the record's rows.
+std::map<std::string, std::string> all_installed() {
+  std::map<std::string, std::string> out;
+  for (const char* part : {"apps", "runtimes", "examples", "kits", "state/deps", "packages/src", "packages/installing"}) {
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(kHome / part, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+      const std::string at = it->path().lexically_relative(kHome).generic_string();
+      if (it->is_symlink()) out[at] = "→ " + fs::read_symlink(it->path()).string();
+      else if (it->is_regular_file()) out[at] = slurp(it->path());
+    }
+  }
+  const fs::path record_file = kHome / "packages" / "installed.toml";
+  if (fs::exists(record_file)) {
+    const toml::table t = toml::parse_file(record_file.string());
+    for (const char* key : {"addon", "package"})
+      if (const auto* list = t[key].as_array())
+        for (const auto& row : *list) {
+          toml::table r = *row.as_table();
+          for (const char* when : {"added", "installed"}) r.erase(when);
+          std::ostringstream text;
+          text << r;
+          out[std::string(key) + " " + r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string())] = text.str();
+        }
+  }
+  return out;
+}
+
+// A home with your library Lib 1.0, your checkout of the app halfapp, and an index whose package `top` needs `base` and
+// puts in one of each: a library in place of yours (with one of its own), a runtime, a kit, halfapp 2.0.0 (which comes with the
+// package plots) and an example. `versioned`: the runtime keeps each version of a library apart, as omc does; else one, as Pkg.
+struct HalfWay {
+  fs::path data;
+  std::vector<std::pair<std::string, std::string>> env = web();
+  static void clear() {  // a package's examples are read-only
+    std::error_code ec;
+    for (const auto& f : fs::recursive_directory_iterator(kHome / "examples", ec))
+      if (f.is_directory(ec)) fs::permissions(f.path(), fs::perms::owner_all, ec);
+    fs::remove_all(kHome);
+  }
+  explicit HalfWay(bool versioned) {
+    clear();
+    data = no_apps();
+    env.insert(env.end(), kNative.begin(), kNative.end());
+    handler_app("demo-kit");
+    const fs::path kits = kHome / "kits", bin = kHome / "apps" / "demo" / "bin" / "demo";
+    fs::create_directories(kits);
+    std::ofstream(bin) << "#!/bin/sh\ncd '" << kits.string() << "'\ncase $2 in\n  install) cp -r \"$5\" \"$3\" ;;\n  uninstall) rm -rf \"$3\" ;;\n"
+                       << "  list) s=; printf '['; for k in *; do [ -d \"$k\" ] || continue; printf '%s{\"name\":\"%s\"}' \"$s\" \"$k\"; s=,; done; printf ']' ;;\nesac\n";
+    const fs::path runtime = kHome / "src" / "hlibs.runtime.toml";
+    fs::create_directories(runtime.parent_path());
+    std::ofstream(runtime) << "name = \"hlrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                              "[native]\nrequires = \"sh\"\n[packages]\nkind = \"demo-hlib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                              "start = 'L=\"$PAPERBOAT_DEPS/hlibs\"; mkdir -p \"$L\"; '\nuser_start = 'L=\"$PAPERBOAT_DEPS/hlibs\"; mkdir -p \"$L\"; '\n"
+                              "add = 'touch \"$L/{name} 1\"; '\nremove = 'rm -f \"$L/{name} \"*; '\n"
+                              "list = 'for d in \"$L\"/*; do [ -e \"$d\" ] || continue; d=${d##*/}; echo \"PKG ${d%% *} ${d#* }\"; done; true'\n"
+                           << (versioned ? "add_version = 'touch \"$L/{name} {version}\"; [ {version} = 1.0 ] || touch \"$L/Dep 0.1\"; '\n"
+                                           "remove_version = 'rm -f \"$L/{name} {version}\"; '\n"
+                                         : "add_version = 'rm -f \"$L/{name} \"*; touch \"$L/{name} {version}\"; '\n");
+    REQUIRE(run({"addon", "add", "runtime", runtime.string()}).ok());
+    REQUIRE(run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
+    REQUIRE(run({"app", "install", "halfapp", "--from", app_release("halfapp", "1.0.0", 27264).string()}).ok());
+
+    std::ofstream(app_release("halfapp", "2.0.0", 27264) / "app.toml", std::ios::app) << "[packages]\nplots = \"0.5.0\"\n";
+    const std::string app = publish("halfapp-2.0.0.tar.gz", kHome / "rel", {"halfapp-2.0.0"});
+    const fs::path src = package_folder("half-src", "");
+    const std::string kit = publish("kit.tar.gz", src / "kits", {"kit-a"});
+    fs::copy_file(src / "rt" / "tiny.runtime.toml", src / "rt" / "runtime.toml");
+    const std::string tiny = publish("rt.tar.gz", src, {"rt"});
+    const fs::path index = index_folder("half");
+    package_index_entry(index, "base", "1.0.0", url_addon("demo-kit", "base-kit", "kit.tar.gz", kit));
+    package_index_entry(index, "plots", "0.5.0", url_addon("demo-kit", "plots", "kit.tar.gz", kit));
+    package_index_entry(index, "top", "1.0.0",
+                        "[dependencies]\nbase = \"^1.0.0\"\n[[addon]]\nkind = \"demo-hlib\"\nname = \"Lib\"\nsource = { registry = \"Demo\", version = \"2.0\" }\n" +
+                            url_addon("runtime", "tinyrt", "rt.tar.gz", tiny) + url_addon("demo-kit", "top-kit", "kit.tar.gz", kit) +
+                            url_addon("app", "halfapp", "halfapp-2.0.0.tar.gz", app) + url_addon("example", "hello", "halfapp-2.0.0.tar.gz", app, "examples/hello"));
+    REQUIRE(run({"index", "add", "half", index.string()}).ok());
+  }
+  ~HalfWay() {
+    cli({"daemon", "stop"});
+    clear();
+  }
+  ProcessResult run(std::vector<std::string> args, const std::string& die = "") const {
+    auto e = env;
+    if (!die.empty()) e.emplace_back("PAPERBOAT_TEST_DIE_AFTER", die);
+    return cli(std::move(args), data, e);
+  }
+  inline static const std::vector<std::string> kInstall = {"package", "install", "top", "--replace"};
+  // The install killed at `step`:<n>, then a command that changes packages: everything is as it was. `reads`: commands
+  // that only read come between, which say it once and change nothing.
+  void killed(const std::string& at, bool reads) const {
+    const std::string cut = "an install of top 1.0.0 was cut short";
+    const auto before = all_installed();
+    const std::string packages_before = reads ? run({"package", "list", "--json"}).stdout_text : "", addons_before = reads ? run({"addon", "list", "--json"}).stdout_text : "";
+    const auto r = run(kInstall, at);
+    INFO(at << "\n"
+            << r.stdout_text << r.stderr_text);
+    REQUIRE(r.exit_code == 137);
+    if (reads) {
+      const auto start = all_installed();
+      const auto packages = run({"package", "list", "--json"}), rows = run({"addon", "list", "--json"}), doctor = run({"package", "doctor"});
+      CHECK(packages.stdout_text == packages_before);
+      CHECK_THAT(packages.stderr_text, ContainsSubstring(cut + ": the next command that changes packages takes back"));
+      CHECK(packages.stderr_text.find(cut) == packages.stderr_text.rfind(cut));
+      CHECK(json::parse(rows.stdout_text).size() == json::parse(addons_before).size());
+      CHECK(doctor.exit_code == 1);
+      CHECK_THAT(doctor.stdout_text, ContainsSubstring(cut));
+      CHECK_THAT(doctor.stdout_text, !ContainsSubstring("installed but not recorded"));
+      CHECK(all_installed() == start);
+    }
+    // one that changes packages, though it is refused itself
+    const auto next = reads ? run({"package", "doctor", "--fix"}) : run({"package", "remove", "no-such-package"});
+    INFO(next.stdout_text << next.stderr_text);
+    CHECK(next.exit_code == (reads ? 0 : 2));
+    CHECK_THAT(next.stderr_text, ContainsSubstring(cut + ": what it had put in is taken out again"));
+    const auto after = all_installed();
+    for (const auto& [where, text] : before) CHECK((after.contains(where) ? where + ": " + after.at(where) : "gone: " + where) == where + ": " + text);
+    for (const auto& [where, text] : after) CHECK((before.contains(where) ? "" : where) == "");
+    REQUIRE(after == before);
+  }
+};
+}  // namespace
+
+// The doc bot on 0.16: an install that was ended half way left what had gone in so far, some of it in no record
+TEST_CASE("an install killed at any step: a command that only reads says so, the next that changes packages takes it all back", "[cli][index][install-cut-short]") {
+  const HalfWay h(true);
+  const auto before = all_installed();
+  // one to its end, which names each step it comes to, and out again
+  const auto whole = h.run(HalfWay::kInstall, "?");
+  INFO(whole.stdout_text << whole.stderr_text);
+  REQUIRE(whole.ok());
+  std::vector<std::string> kills;
+  std::map<std::string, int> times;
+  std::istringstream said(whole.stderr_text);
+  for (std::string line; std::getline(said, line);)
+    if (line.starts_with("test step ")) kills.push_back(line.substr(10) + ":" + std::to_string(++times[line.substr(10)]));
+  std::set<std::string> steps;
+  for (const auto& [step, n] : times) steps.insert(step);
+  CHECK(steps == std::set<std::string>{"install-noted", "install-adding", "install-aside", "install-added", "install-one", "install-package", "install-each", "install-over"});
+  CHECK(json::parse(h.run({"package", "list", "--json"}).stdout_text).size() == 3);
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
+  CHECK(fs::is_empty(kHome / "packages" / "installing"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".halfapp.was"));
+  REQUIRE(h.run({"package", "remove", "top"}).ok());
+  REQUIRE(h.run({"package", "remove", "base"}).ok());
+  REQUIRE(h.run({"addon", "add", "demo-hlib", "Lib@1.0"}).ok());
+  REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
+  fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
+  REQUIRE(all_installed() == before);
+  for (const auto& at : kills) h.killed(at, at.ends_with(":1"));
+}
+
+TEST_CASE("an install killed as it changes a library: the version you had is back, where a runtime keeps one at a time", "[cli][index][install-cut-short]") {
+  const HalfWay h(false);
+  for (const char* at : {"install-adding:2", "install-added:2", "install-one:2"}) h.killed(at, false);  // the first is base-kit
+}
+
+TEST_CASE("an install killed half way: what can't be taken back is said with its folder and tried again, and holds up nothing else", "[cli][index][install-cut-short]") {
+  if (::geteuid() == 0) SKIP("root may change any folder");
+  const HalfWay h(true);
+  const auto before = all_installed();
+  // Lib, the runtime tinyrt and top-kit are in
+  CHECK(h.run({"package", "install", "top", "--replace"}, "install-one:4").exit_code == 137);
+  const fs::path stuck = kHome / "runtimes" / "tinyrt";
+  REQUIRE(fs::exists(stuck / "runtime.toml"));
+  fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+  auto r = h.run({"addon", "add", "demo-hlib", "Other@1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());  // its own work is done
+  CHECK_THAT(r.stderr_text, ContainsSubstring("not all of what it had put in could be taken out"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("could not remove " + stuck.string()));
+  CHECK_FALSE(fs::exists(kHome / "kits" / "top-kit"));  // the rest is out
+  CHECK_FALSE(fs::exists(kHome / "kits" / "base-kit"));
+  CHECK(record("Lib")["version"] == "1.0");
+  CHECK(fs::exists(kHome / "packages" / "installing" / "top.toml"));
+  r = h.run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring(stuck.string()));
+  fs::permissions(stuck, fs::perms::owner_all);
+  r = h.run({"addon", "remove", "demo-hlib", "Other"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("what it had put in is taken out again"));
+  CHECK(all_installed() == before);
+
+  // the same package can go in again while something of it is stuck: that is its now, and nothing takes it back after
+  CHECK(h.run({"package", "install", "top", "--replace"}, "install-one:4").exit_code == 137);
+  fs::permissions(stuck, fs::perms::owner_read | fs::perms::owner_exec);
+  r = h.run({"package", "install", "top", "--replace"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  fs::permissions(stuck, fs::perms::owner_all);
+  r = h.run({"addon", "add", "demo-hlib", "Other@1.0"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("cut short"));
+  CHECK(record("tinyrt")["owner"] == "top");
+  CHECK(record("top-kit")["owner"] == "top");
+  CHECK(h.run({"package", "doctor"}).exit_code == 0);
+}
+
 // ── `paperboat list`: what a search can find of the manifests, here and in the indexes ──
 
 namespace {
