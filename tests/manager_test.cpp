@@ -1227,8 +1227,8 @@ TEST_CASE("packages added natively that the container lacks are named once; noth
   REQUIRE(mac.saw("packages.native_only"));
   const json e = *mac.saw("packages.native_only");
   CHECK(e["packages"] == json{"pandas", "scipy"});
-  // one command for them all
-  CHECK(e["message"] == "pandas and scipy were added for sessions on this Mac, not for containers: paperboat package add python pandas scipy");
+  // one line to paste, a command for each: an add takes one package
+  CHECK(e["message"] == "pandas and scipy were added for sessions on this Mac, not for containers: paperboat addon add python-package pandas && paperboat addon add python-package scipy");
   mac.manager->acquire(mac.req("session", "python"), 2);
   CHECK(mac.count("packages.native_only") == 1);  // once
   CHECK(mac.podman->pulls == 0);

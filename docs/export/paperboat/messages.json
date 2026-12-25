@@ -1571,7 +1571,7 @@
       "id": "paperboat.msg.registry-offline",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when Paperboat asks GitHub again"
       },
@@ -1582,7 +1582,7 @@
       "id": "paperboat.msg.registry-limit",
       "level": "error",
       "from": "server",
-      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name",
+      "title": "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat addon add julia-package <name> still adds by name",
       "params": {
         "when": "when GitHub's limit ends, or when Paperboat tries again"
       },
@@ -1601,9 +1601,10 @@
       "id": "paperboat.msg.registry-general",
       "level": "error",
       "from": "server",
-      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)",
+      "title": "the registry is Julia's General; add a {runtime} package by its name (paperboat addon add {kind} <name>)",
       "params": {
-        "runtime": "the runtime"
+        "runtime": "the runtime",
+        "kind": "the add-on kind of its packages"
       },
       "meaning": "Only Julia's packages are searched in a registry.",
       "fix": "Add the package by its name."

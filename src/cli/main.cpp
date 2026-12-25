@@ -4647,7 +4647,7 @@ std::map<std::string, std::pair<std::string, std::string>> general(bool refresh,
 // search and info: the runtimes whose [packages] search is Julia's General (the only registry client here)
 Manifest searched(const std::string& runtime) {
   Manifest m = with_packages(runtime);
-  if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}}, 2);
+  if (m.packages->search != "julia-general") throw say("paperboat.msg.registry-general", {{"runtime", m.name}, {"kind", m.packages->kind.empty() ? "<kind>" : m.packages->kind}}, 2);
   return m;
 }
 

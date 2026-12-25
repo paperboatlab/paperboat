@@ -241,7 +241,7 @@ class Results:
         try:
             import pandas  # noqa: PLC0415: only to_pandas needs it
         except ImportError:
-            raise ImportError('to_pandas needs pandas: add it to the Python runtime (paperboat package add)') from None
+            raise ImportError('to_pandas needs pandas: add it to the Python runtime (paperboat addon add python-package pandas)') from None
         table_id = table_id or next(iter(self.tables))
         return pandas.DataFrame(self.columns(table_id)).set_index('t')
 

@@ -118,7 +118,7 @@ add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{n
   for u in unique(uses)
     u in (:Base, :Core, :Main) && continue
     p = Base.identify_package(string(u))
-    p === nothing && (println("$n uses $u, which isn't installed: install it first (paperboat package add julia $u)"); exit(1))
+    p === nothing && (println("$n uses $u, which isn't installed: install it first (paperboat addon add julia-package $u)"); exit(1))
     push!(deps, "$u = \"$(p.uuid)\"")
   end
   old = joinpath(d, "Project.toml")

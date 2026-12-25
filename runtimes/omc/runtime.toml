@@ -1,7 +1,7 @@
 # OpenModelica's compiler. Session mode is omc's interactive server behind lib/serve.pl, which speaks
 # paperboat-runtime/0 on the lease's socket and ZeroMQ to omc on the container's loopback, so the
 # container keeps --network=none (Articula's line to omc). `eval` takes one omc expression.
-# Modelica libraries (`paperboat package add omc Modelica`, pb#257) go once into the user volume (a user-scope lease
+# Modelica libraries (`paperboat addon add modelica-library Modelica`, pb#257) go once into the user volume (a user-scope lease
 # has it as /work/deps, which is HOME, and omc keeps them in ~/.openmodelica/libraries); every other lease reads it at
 # /work/user, after its folder's own (where a folder's libraries from before 2026-12-06 still are).
 name     = "omc"

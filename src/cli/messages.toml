@@ -971,14 +971,14 @@ fix = "Read its last lines."
 
 [[message]]
 id = "paperboat.msg.registry-offline"
-title = "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat package add julia <name> still adds by name"
+title = "could not read the General registry: GitHub is out of reach · tries again at {when}; paperboat addon add julia-package <name> still adds by name"
 params = { when = "when Paperboat asks GitHub again" }
 meaning = "Searching Julia's packages reads the General registry from GitHub, which didn't answer."
 fix = "Check the connection and search again; adding a package by its name still works."
 
 [[message]]
 id = "paperboat.msg.registry-limit"
-title = "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat package add julia <name> still adds by name"
+title = "could not read the General registry: GitHub's limit for this address is used up · asks again at {when}; paperboat addon add julia-package <name> still adds by name"
 params = { when = "when GitHub's limit ends, or when Paperboat tries again" }
 meaning = "Searching Julia's packages reads the General registry from GitHub, which refused the question (its hourly limit, or its limit on asks that come too fast)."
 fix = "Search again after that time; GITHUB_TOKEN or `gh auth login` raises the limit. Adding a package by its name still works."
@@ -991,8 +991,8 @@ fix = "Try again."
 
 [[message]]
 id = "paperboat.msg.registry-general"
-title = "the registry is Julia's General; add a {runtime} package by its name (paperboat package add)"
-params = { runtime = "the runtime" }
+title = "the registry is Julia's General; add a {runtime} package by its name (paperboat addon add {kind} <name>)"
+params = { runtime = "the runtime", kind = "the add-on kind of its packages" }
 meaning = "Only Julia's packages are searched in a registry."
 fix = "Add the package by its name."
 
