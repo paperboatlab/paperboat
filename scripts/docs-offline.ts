@@ -36,7 +36,12 @@ const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i; // http://, https://, //host
 // what Malachite 0.7.0's reader still asks wrongly (a gap, listed for malachite; not a regression): moved from a page to
 // one in a folder, it keeps the favicon's link as the first page wrote it, so it asks <folder>/reader/icon.png
 const KNOWN_404 = /\/[^/]+\/reader\/icon\.png$/;
-const SCRIPT_TEXT = [/^http:\/\/www\.w3\.org\//, /^https:\/\/react\.dev\/errors\//, /^https:\/\/paperboatlab\.org\/docs\//];
+const SCRIPT_TEXT = [
+  /^http:\/\/www\.w3\.org\//,
+  /^https:\/\/react\.dev\/errors\//,
+  /^https:\/\/paperboatlab\.org\/docs\//,
+  /^http:\/\/127\.0\.0\.1\/$/, // the base an address is made with where there is no page
+];
 
 // --- 1. the files ---------------------------------------------------------------------------------------------------
 const files: string[] = [];
@@ -172,14 +177,15 @@ try {
   };
   const doc = page.locator('article.pb-reader-doc'); // the page as the reader draws it
   // the reader changes the address before it scrolls: wait until the heading is at the top of the view, then read where
-  // it is (after 5 s, wherever it is: the check fails with its position)
+  // it is (after 5 s, wherever it is: the check fails with its position). The heading as the reader draws it: the page as
+  // written has it too, and the browser jumps to it there before the reader draws over it
   const landed = async (heading: string) => {
     const inPlace = (id: string) => {
-      const top = document.querySelector(id)?.getBoundingClientRect().top ?? -1;
+      const top = document.querySelector(`article.pb-reader-doc ${id}`)?.getBoundingClientRect().top ?? -1;
       return top >= 0 && top < 300;
     };
     await page.waitForFunction(inPlace, heading, {timeout: 5000}).catch(() => {});
-    const top = await page.locator(heading).evaluate(h => h.getBoundingClientRect().top);
+    const top = await doc.locator(heading).evaluate(h => h.getBoundingClientRect().top);
     assert.ok(top >= 0 && top < 300, `the heading at the top of the view (${Math.round(top)} px)`);
   };
 
