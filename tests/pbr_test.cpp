@@ -598,6 +598,25 @@ TEST_CASE("pbr: every write/ fixture writes each part's exact bytes", "[pbr]") {
   CHECK(n >= 18);
 }
 
+TEST_CASE("pbr: a date and time has one spelling, however it was given", "[pbr]") {
+  for (const auto& [given, spelt] : std::map<std::string, std::string>{
+           {"2026-12-09T14:42:09Z", "2026-12-09T14:42:09Z"},
+           {"2026-12-09t14:42:09.0z", "2026-12-09T14:42:09Z"},
+           {"2026-12-09 14:42:09.25+00:00", "2026-12-09T14:42:09.250Z"},
+           {"2026-12-09T14:42:09.0129999Z", "2026-12-09T14:42:09.012Z"},
+           {"2027-01-01T00:29:59.5+09:30", "2026-12-31T14:59:59.500Z"},
+           {"2028-02-28T19:00:00-05:00", "2028-02-29T00:00:00Z"},
+           {"2026-12-09T14:42:09", "2026-12-09T14:42:09"},  // local, and what is no date and time: as it is
+           {"2026-12-09T14:42:09.250", "2026-12-09T14:42:09.250"},
+           {"2026-12-09", "2026-12-09"},
+           {"2026-02-30T00:00:00Z", "2026-02-30T00:00:00Z"},
+           {"2026-12-09T14:42:09.Z", "2026-12-09T14:42:09.Z"},
+           {"2026-12-09T14:42:09Zz", "2026-12-09T14:42:09Zz"},
+           {"", ""}})
+    CHECK(pbr::Value::datetime(given).as_string() == spelt);
+  CHECK(pbr::parse_manifest("t = 2026-12-09T15:42:09.25+01:00\nu = 2026-12-09T14:42:09.5\n").at("t").as_string() == "2026-12-09T14:42:09.250Z");
+}
+
 TEST_CASE("pbr: a writer appends rows as it goes, and a crash leaves a readable folder", "[pbr]") {
   TempDir tmp;
   const fs::path target = tmp.path / "run.pbr";

@@ -710,13 +710,14 @@ void ResultsWriter::log(const std::vector<LogLine>& rows) {
   log_out();
   for (const auto& l : rows) {
     Cell source = l.source, text = l.text;
+    const Cell wall = l.wall ? Cell(spelt_time(*l.wall)) : Cell();
     bool open = false;
     int n = source ? remove_secrets(*source, open) : 0;
     if (text) n += remove_secrets(*text, key_open_);
-    if (n && removed_wall_.empty()) removed_wall_ = l.wall.value_or("");
+    if (n && removed_wall_.empty()) removed_wall_ = wall.value_or("");
     removed_ += n;
-    log_line(l.wall.value_or(""),
-             format_row({l.wall, l.t ? Cell(format_double(*l.t)) : Cell(), l.level, source, text}));
+    log_line(wall.value_or(""),
+             format_row({wall, l.t ? Cell(format_double(*l.t)) : Cell(), l.level, source, text}));
   }
   log_out().flush();
 }
