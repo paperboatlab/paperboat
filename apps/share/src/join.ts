@@ -4,8 +4,8 @@
 import {randomBytes} from 'node:crypto';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {isIPv6} from 'node:net';
+import {sendJoinPage} from '@paperboatlab/ui/join-server';
 import {linkCode, personName, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
-import {sendJoinPage} from './join-page.ts';
 
 export function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));

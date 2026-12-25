@@ -13,7 +13,7 @@ import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
-import {sendTakenOutPage} from './join-page.ts';
+import {sendTakenOutPage} from './taken-out.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
