@@ -5,6 +5,7 @@ import {useEffect, useRef, useState} from 'react';
 import {Key, Spinner} from '@paperboatlab/ui';
 import {complete, findCommand, ghost as ghostOf, remember, splitWords, type Client, type Sources} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
+import {stopRun} from './act.ts';
 import {useHubScope} from './hubScope.tsx';
 import {RemoteGate} from './RemoteGate.tsx';
 
@@ -116,6 +117,11 @@ export function Console({
       return setText(n < 0 ? '' : history[history.length - 1 - n]);
     }
     if (e.key === 'Escape') setText('');
+    // Ctrl C ends the run going on here, as in a terminal; with text selected it copies
+    if (e.ctrlKey && e.key === 'c' && !String(getSelection()) && input.current?.selectionStart === input.current?.selectionEnd) {
+      const job = jobs.findLast(j => j.state === 'running' && /^run\s/.test(j.line));
+      if (job) e.preventDefault(), void stopRun(client, splitWords(job.line).slice(1).join(' '));
+    }
   }
 
   const jobs = state.jobs.filter(j => shown.includes(j.id));

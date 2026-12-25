@@ -339,6 +339,11 @@
       "title": "no session named {session}; paperboat session list shows them"
     },
     {
+      "id": "paperboat.msg.run-not-restarted",
+      "kind": "message",
+      "title": "{session} is a run, which can't be restarted: stop it, then run it again"
+    },
+    {
       "id": "paperboat.msg.program-not-started",
       "kind": "message",
       "title": "{program} could not start: {error}"

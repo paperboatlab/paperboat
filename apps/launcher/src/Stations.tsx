@@ -5,7 +5,7 @@ import {Fragment, useCallback, useEffect, useRef, useState} from 'react';
 import {AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Act, Show} from './act.ts';
+import {stopRun, type Act, type Show} from './act.ts';
 import {reopen} from './Apps.tsx';
 import {bridge} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
@@ -79,8 +79,10 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
   }
 
   const run = (line: string, title: string) => act(line, title).then(j => (load(), j));
-  const session = (x: ScopedStation) => sessions.find(s => s.project === x.path);
-  const serving = (x: ScopedStation) => jobs.some(j => j.state === 'running' && j.line === `run ${x.name}`);
+  const session = (x: ScopedStation) => sessions.find(s => !s.run && s.project === x.path);
+  // its Run key's job, or a session of one this Launcher didn't start
+  const serving = (x: ScopedStation) =>
+    jobs.some(j => j.state === 'running' && j.line === `run ${x.name}`) || sessions.some(s => s.run === x.name);
   const rowKey = (x: ScopedStation) => x.relPath ?? `${x.kind}:${x.name}`;
   const st = list?.find(x => rowKey(x) === pick) ?? list?.[0];
 
@@ -264,12 +266,10 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                 {!isRemote && hasStationCli && !isCustomHubPst(st) && !session(st) && (
                   <Key
                     kind={simplicialApp ? undefined : 'primary'}
-                    icon="play"
-                    busy={serving(st)}
-                    disabled={serving(st)}
-                    onClick={() => void act(`run ${st.name}`, `Running ${st.name}`)}
+                    icon={serving(st) ? 'debug-stop' : 'play'}
+                    onClick={() => void (serving(st) ? stopRun(client, st.name) : act(`run ${st.name}`, `Running ${st.name}`))}
                   >
-                    {serving(st) ? 'Running' : 'Run'}
+                    {serving(st) ? 'Stop' : 'Run'}
                   </Key>
                 )}
               </span>

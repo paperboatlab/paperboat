@@ -2030,6 +2030,37 @@ std::vector<json> sessions_of(const std::string& app) {
   return out;
 }
 
+// The Launcher's `run` (a station, a flow) is a session while it runs: listed, and ended by `session stop` and
+// `daemon stop`. This process stays beside the app's and writes the run's output to the session's log, and to its own
+// pipes while the Launcher reads them, so a Launcher that closes leaves it running.
+int run_as_session(const Command& c, const std::vector<std::string>& raw) {
+  std::string run;  // the words after `run`, by which the Launcher finds the session again
+  for (std::size_t i = 1; i < raw.size(); ++i)
+    if (raw[i] != "--json") run += (run.empty() ? "" : " ") + raw[i];
+  const std::string id = c.app + "-run-" + std::to_string(::getpid()), tag = session_tag(id);
+  const fs::path log = sessions_dir() / (id + ".log"), record = sessions_dir() / (id + ".json");
+  fs::create_directories(sessions_dir());
+  std::ofstream out(log);
+  ::setpgid(0, 0);            // stop_session ends a session by its process group
+  ::signal(SIGPIPE, SIG_IGN);  // nobody reads once the Launcher has closed
+  const char* hub = std::getenv("PAPERBOAT_ACTIVE_HUB");  // a hub in use lists the sessions of its folders
+  std::ofstream(record) << json{{"id", id}, {"app", c.app}, {"run", run}, {"project", hub ? hub : ""}, {"port", 0}, {"url", ""}, {"pid", ::getpid()}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}}.dump(2);
+  std::vector<std::string> argv{c.exec.string()};
+  argv.insert(argv.end(), raw.begin(), raw.end());
+  const auto say_line = [&](std::string_view stream, std::string_view line) {
+    out << line << std::endl;
+    (stream == "stderr" ? std::cerr : std::cout) << line << std::endl;
+  };
+  const int code = ProcessRunner::run_stream(argv, {}, {{kSessionVar, tag}, {"PAPERBOAT_APP_DIR", app_dir(c.app).string()}},
+                                             say_line, {}, true);
+  const bool stopped = code == 128 + SIGTERM || code == 128 + SIGINT;
+  // what it started in a group of its own (a station's process) didn't get the signal
+  if (stopped) ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, 3000);
+  std::error_code ec;
+  fs::remove(record, ec);
+  return stopped ? 0 : code;
+}
+
 // The Launcher that opens an app's page in a Paperboat window (plans/2026-11-26_11-05_one_file_workflow.md):
 // $PAPERBOAT_LAUNCHER (a program; "browser" for none), paperboat-launcher on PATH, the dmg's app in /Applications or
 // ~/Applications on a Mac, or the dev checkout's apps/launcher beside build/ with its Electron. Empty: the browser.
@@ -2921,7 +2952,7 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
   {
     const AppLock lock(app);
     for (const auto& x : sessions_of(app))
-      if (project.empty() || (x["project"] == project.string() && x.value("example", "") == example)) s = x;
+      if (!x.contains("run") && (project.empty() || (x["project"] == project.string() && x.value("example", "") == example))) s = x;
     fresh = s.is_null();
     if (fresh) s = start_session(app, project, a.has("--port") ? std::stoi(a.get("--port")) : 0, example);
   }
@@ -3060,8 +3091,8 @@ int session_list(Args& a) {
   if (ss.empty()) return std::cout << "Nothing is running.\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& s : ss)
-    rows.push_back({s["id"], s["app"], s["url"], fmt_secs(static_cast<double>(std::time(nullptr) - s["started"].get<std::time_t>())),
-                    s["project"]});
+    rows.push_back({s["id"], s["app"], s.contains("run") ? "run " + s["run"].get<std::string>() : s["url"].get<std::string>(),
+                    fmt_secs(static_cast<double>(std::time(nullptr) - s["started"].get<std::time_t>())), s["project"]});
   print_table({"SESSION", "APP", "URL", "UP", "FOLDER"}, rows);
   return 0;
 }
@@ -3081,6 +3112,7 @@ int session_restart(Args& a) {
   const std::string id = need_arg(a, "session");
   const AppLock lock(find_session(id)["app"].get<std::string>());
   const json old = find_session(id);  // under the lock: a restart that just finished has replaced it
+  if (old.contains("run")) throw say("paperboat.msg.run-not-restarted", {{"session", id}}, 2);
   stop_session(old);
   const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""));
   if (a.json_out) return print_json(s), 0;
@@ -10962,6 +10994,10 @@ int paperboat_daemon(Args& a) {
       if (a.json_out) print_json({{"stopped", true}});
       return 0;
     };
+    // the Launcher's runs end with it: a station's process isn't in paperboatd, and nothing else would end it
+    if (!a.has("--if-idle"))
+      for (const auto& s : sessions())
+        if (s.contains("run")) stop_session(s);
     if (const DaemonLock lock = unreachable_daemon(a); lock.held) {
       if (!lock.pid) throw say("paperboat.msg.daemon-lock-held", {{"lock", a.socket().string() + ".lock"}});
       const std::string named = "paperboatd (pid " + std::to_string(lock.pid) + ")";
@@ -11841,7 +11877,11 @@ int main(int argc, char** argv) {
       ~Telling() { report_list(a); }
     } telling{a};
     if (const auto offered = component_package_offer(a)) return *offered;
-    if (!a.cmd->exec.empty()) return run_app_command(*a.cmd, a.raw);
+    if (!a.cmd->exec.empty()) {
+      const char* from = std::getenv("PAPERBOAT_FROM");
+      const bool launchers_run = a.cmd->name == "run" && from && std::string_view(from) == "launcher";
+      return launchers_run ? run_as_session(*a.cmd, a.raw) : run_app_command(*a.cmd, a.raw);
+    }
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
     return with_report(a, it->second);

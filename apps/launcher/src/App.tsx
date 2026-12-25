@@ -151,6 +151,14 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     return () => (stop(), clearInterval(t));
   }, [client, scope.kind, connectivity]);
 
+  // a run records itself as a session while its job goes on: the list is read once it has had time to
+  const runs = state.jobs.filter(j => j.state === 'running' && /^run\s/.test(j.line)).length;
+  useEffect(() => {
+    if (!runs) return;
+    const t = setTimeout(() => void client.refresh({instances: true}), 1000);
+    return () => clearTimeout(t);
+  }, [runs, client]);
+
   // a Runtimes page that couldn't be read asks again when it is opened
   useEffect(() => {
     if (page === 'runtimes' && client.getState().errors.runtimes) void client.refresh({runtimes: true});

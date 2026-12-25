@@ -811,6 +811,17 @@
       "fix": "Check with paperboat session list."
     },
     {
+      "id": "paperboat.msg.run-not-restarted",
+      "level": "error",
+      "from": "server",
+      "title": "{session} is a run, which can't be restarted: stop it, then run it again",
+      "params": {
+        "session": "the session's id"
+      },
+      "meaning": "The session is a station or flow that the Launcher runs, not an app's server.",
+      "fix": "Run paperboat session stop with its id, then run the station again."
+    },
+    {
       "id": "paperboat.msg.program-not-started",
       "level": "error",
       "from": "server",
