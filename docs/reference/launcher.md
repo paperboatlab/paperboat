@@ -71,15 +71,18 @@ The last 200 lines that a session wrote. **Refresh** reads them again.
 
 ## Closing an app with unsaved changes
 
-When you close the window of an app and files in it aren't saved, a question names them: *Save changes to controller.jl?* For several files it says how many there are, and lists them.
+When you close the window of Julix, Malachite or Articula while a change isn't saved, the Launcher asks first. The question is headed *… is still working*, with the name of the app.
 
 | Key | What it does |
 | --- | --- |
-| **Save** | Saves them and closes the window. If a file can't be saved, the window stays open and the question says why |
-| **Don't save** | Closes the window. Your changes are lost |
-| **Cancel** | Keeps the window open |
+| **Keep open** | Goes back to the app |
+| **Close anyway** | Closes the window. What isn't saved is lost |
 
-The question also comes when you quit the Launcher. An app that doesn't tell the Launcher the names of its files is asked about in other words: *… is still working*. **Close anyway** then loses what isn't saved, and **Keep open** goes back to the app.
+The question also comes when you quit the Launcher.
+
+Julix and Malachite save what you type by themselves, so for them the question comes only when a change isn't saved yet, or can't be saved, as in a read-only file. Articula saves when you press {kbd}`Ctrl S`.
+
+Simplicial closes without a question. It keeps your changes, and asks *Restore your last session?* when you open the folder again.
 
 ## Stations
 
