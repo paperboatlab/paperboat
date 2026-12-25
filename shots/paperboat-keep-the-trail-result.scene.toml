@@ -1,0 +1,39 @@
+# paperboat-keep-the-trail-result: take it with shots/take.sh paperboat-keep-the-trail-result
+version = 1
+app = "malachite"
+name = "paperboat-keep-the-trail-result"
+
+[open]
+launch = "malachite"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "arm-motor.md" }
+
+[[step]]
+click = { text = "arm-motor.md" }
+
+[[step]]
+sleep = 6
+
+[[step]]
+click = { text = "The model" }
+
+[[step]]
+press = "Control+Shift+Enter"
+
+[[step]]
+sleep = 60
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(() => { if (!/not run|Not run|running|queued/i.test(document.querySelector('[data-help=\\'malachite.panel.note\\']').innerText)) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 5
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "{ const n = document.querySelector('[data-help=\\'malachite.panel.note\\']'); const h = [...n.querySelectorAll('*')].find(e => /^The friction of the bearings/.test(e.textContent.trim()) && e.textContent.length < 200); h.scrollIntoView({block: 'center'}); document.activeElement.blur(); }"
+
+[[step]]
+sleep = 6
