@@ -11,9 +11,11 @@ You need only the ones you use, and you can add another at any time from the Lau
 [[apps/malachite]]
 ```
 
-| **[[apps/simplicial\|Simplicial]]** | **[[apps/articula\|Articula]]** |
+|  | ![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp) |
 | --- | --- |
+| **[[apps/simplicial\|Simplicial]]** | **[[apps/articula\|Articula]]** |
 | Block diagrams that run, on a simulated clock or in real time. | Models of physical systems, in the Modelica language. |
+| ![Julix with a script and its figure: measured points with the fitted curve, and a surface in 3D.](../shots/paperboat-examples-julixplot-light.webp) | ![Malachite with a lab note: a drawing of the tank rig and the model of the tank.](../shots/paperboat-examples-tank-lab-light.webp) |
 | **[[apps/julix\|Julix]]** | **[[apps/malachite\|Malachite]]** |
 | Technical computing in Julia: scripts, figures and data. | Notes that show and run the other files of a project. |
 

@@ -4,6 +4,10 @@ Model physical systems in Modelica, as a diagram or as text, and simulate them.
 
 You put together a circuit, a drive or a mechanism from the parts of the Modelica Standard Library, or write the equations yourself. Articula checks the model, simulates it with OpenModelica, and plots any quantity in it. A finished model can leave as a station that Simplicial runs, or as a linear model for a design in Julix.
 
+![Articula with a double pendulum drawn in 3D, beside its flat model and a plot of the angle at a joint.](../shots/paperboat-examples-double-pendulum-light.webp)
+
+*The example 05 Double pendulum: two bodies on two joints, simulated and drawn in 3D.*
+
 ## Its files
 
 | File | What it is |
