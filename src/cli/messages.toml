@@ -1616,6 +1616,7 @@ level = "info"
 title = "{package} {version} needs {needed}: from the indexes, installed first"
 params = { package = "the package", version = "its version", needed = "the packages that come with it, each with its version" }
 meaning = "The package needs others that you don't have. They are installed first, and taken out again if one of them fails."
+fix = "Nothing to do."
 
 [[message]]
 id = "paperboat.msg.needs-unpackaged"
@@ -1636,11 +1637,15 @@ fix = "Check the name. A package of your own has to be installed here first."
 id = "paperboat.msg.needs-names"
 title = "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}"
 params = { need = "what was given" }
+meaning = "--needs names the packages yours needs, with a comma between them, and the versions of each after an @."
+fix = "Write plain names, as in the example, or a JSON list in the form the message shows."
 
 [[message]]
 id = "paperboat.msg.needs-range"
 title = "--needs: '{range}' isn't a range of versions for {name}: ^0.3.1, or >=0.3.0 <0.5.0"
 params = { name = "what is needed", range = "what was given" }
+meaning = "A range says which versions of a package yours works with: ^ and a version of three numbers, or bounds with >= and <."
+fix = "Write it as in the examples, or leave it out: then it is ^ and the version Paperboat finds."
 
 [[message]]
 id = "paperboat.msg.install-rolled-back"

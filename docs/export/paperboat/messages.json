@@ -2646,7 +2646,8 @@
         "version": "its version",
         "needed": "the packages that come with it, each with its version"
       },
-      "meaning": "The package needs others that you don't have. They are installed first, and taken out again if one of them fails."
+      "meaning": "The package needs others that you don't have. They are installed first, and taken out again if one of them fails.",
+      "fix": "Nothing to do."
     },
     {
       "id": "paperboat.msg.needs-unpackaged",
@@ -2680,7 +2681,9 @@
       "title": "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}",
       "params": {
         "need": "what was given"
-      }
+      },
+      "meaning": "--needs names the packages yours needs, with a comma between them, and the versions of each after an @.",
+      "fix": "Write plain names, as in the example, or a JSON list in the form the message shows."
     },
     {
       "id": "paperboat.msg.needs-range",
@@ -2690,7 +2693,9 @@
       "params": {
         "name": "what is needed",
         "range": "what was given"
-      }
+      },
+      "meaning": "A range says which versions of a package yours works with: ^ and a version of three numbers, or bounds with >= and <.",
+      "fix": "Write it as in the examples, or leave it out: then it is ^ and the version Paperboat finds."
     },
     {
       "id": "paperboat.msg.install-rolled-back",

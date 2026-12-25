@@ -467,7 +467,7 @@ group = "Hubs"
 id = "hub.new"
 name = "hub new"
 args = "<name> [--in <folder>]"
-desc = "Create a hub in ~/Documents/paperboat, or make the --in folder itself one, and register it"
+desc = "Create and register a hub in ~/Documents/paperboat, or make the --in folder one"
 group = "Hubs"
 
 [[command]]
