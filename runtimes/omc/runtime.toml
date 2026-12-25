@@ -40,7 +40,8 @@ pids   = 1024
 
 
 # `paperboat package`: Modelica libraries through omc's package manager into ~/.openmodelica/libraries (HOME is the
-# package volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders.
+# package volume in the image; natively the user's own). omc can't uninstall: remove deletes the folders, and one that was
+# deleted by hand is already out: its record can still go.
 [packages]
 kind           = "modelica-library"  # the add-on kind this runtime installs for Paperboat packages (pb#253)
 registry       = "the OpenModelica index"
@@ -49,8 +50,11 @@ start          = '''L="$HOME/.openmodelica/libraries"; '''
 user_start     = '''L="$HOME/.openmodelica/libraries"; '''  # for every folder: HOME is the user volume in a user-scope lease
 add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=false) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
 add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
-remove         = '''ls -d "$L/{name} "* >/dev/null 2>&1 || { echo 'no {name} installed'; exit 1; }; rm -rf "$L/{name} "* || exit 1; '''
-remove_version = '''ls -d "$L/{name} {version}"* >/dev/null 2>&1 || { echo 'no {name} {version} installed'; exit 1; }; rm -rf "$L/{name} {version}"* || exit 1; '''
+# where one version stands under HOME: natively the user's, in a container the package volume's. A remove that runs on
+# one side says what it leaves on the other
+folder         = ".openmodelica/libraries/{name} {version}"
+remove         = '''rm -rf "$L/{name} "* || exit 1; '''
+remove_version = '''rm -rf "$L/{name} {version}"* || exit 1; '''
 # a made library (paperboat#259): `package make` takes .mo files; add_path installs them from the lease's read-only
 # source folder as "<Name> <version>": one model wrapped in a package.mo (a package of that name as it is), several
 # each within the package beside an empty package.mo, in their names' order (package.order). Any version there before

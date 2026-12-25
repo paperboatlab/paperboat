@@ -874,6 +874,51 @@
       "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
     },
     {
+      "id": "paperboat.msg.part-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with package {package} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.added-gone",
+      "kind": "message",
+      "title": "{kind} {name}, which you added, is not installed"
+    },
+    {
+      "id": "paperboat.msg.brought-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with {with} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.put-back",
+      "kind": "message",
+      "title": "put back {kind} {name}"
+    },
+    {
+      "id": "paperboat.msg.not-put-back",
+      "kind": "message",
+      "title": "{what}, and couldn't be put back: {error}"
+    },
+    {
+      "id": "paperboat.msg.none-installed",
+      "kind": "message",
+      "title": "no {name} {version} installed"
+    },
+    {
+      "id": "paperboat.msg.runtime-silent",
+      "kind": "message",
+      "title": "it didn't answer in {time}"
+    },
+    {
+      "id": "paperboat.msg.stands-elsewhere",
+      "kind": "message",
+      "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+    },
+    {
+      "id": "paperboat.msg.packages-unchecked",
+      "kind": "message",
+      "title": "{runtime}'s packages weren't checked: {why}"
+    },
+    {
       "id": "paperboat.msg.addon-left-behind",
       "kind": "message",
       "title": "what {by} wrote of {kind} {name} couldn't be taken out again: {error}"
