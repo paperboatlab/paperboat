@@ -5908,6 +5908,12 @@ int addon_add(Args& a) {
     if (same_addon(r, kind, name) && !tag.empty() && r["source"].value_or(std::string()) == source)
       if (const std::string was = r["commit"].value_or(std::string()); !was.empty() && !commit.empty() && was != commit)
         std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
+  // A package's, added again from your own address: yours runs now and is still the package's, so doctor says so and
+  // `addon remove` puts the package's back (an install for a package sets its owners itself)
+  std::vector<std::string> owners;
+  if (git && !a.has("from-package"))
+    if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
+      owners = owners_of(*old);
   // what the record it replaces had brought goes with this one: not now, as this version may use it too
   if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
     for (const auto& e : brought_of(*old))
@@ -5929,6 +5935,7 @@ int addon_add(Args& a) {
   const std::time_t now = std::time(nullptr);
   std::strftime(added, sizeof added, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
   row.insert("added", std::string(added));
+  if (!owners.empty()) set_owners(row, owners), row.insert("yours", true);
   // a package's until its install ends, never yours, even if it is cut short here
   if (const std::string package = a.get("for-package", ""); !package.empty()) row.insert("pending_owner", package);
   test_die("install-added");
@@ -5941,14 +5948,64 @@ int addon_add(Args& a) {
   return 0;
 }
 
+std::string pinned_by(const toml::table& r);
+fs::path kept_source(const std::string& name, const std::string& version);
+void install_from(Args& a, const KindHandler& h, const toml::table& r, const std::vector<std::string>& owners);
+
+// Where a package has one of its add-ons, as a waiting record keeps it (`from`)
+json addon_from(const Addon& x) {
+  json j = {{"type", x.source.type}, {"path", x.source.path}, {"git", x.source.git}, {"tag", x.source.tag}, {"commit", x.source.commit}, {"subdir", x.source.subdir}, {"registry", x.source.registry}, {"version", x.source.version}, {"url", x.source.url}, {"sha256", x.source.sha256}};
+  if (!x.plugin.url.empty()) j["plugin_url"] = x.plugin.url, j["plugin_sha256"] = x.plugin.sha256;
+  return j;
+}
+toml::table from_table(const json& from) {
+  toml::table t;
+  for (const auto& [k, v] : from.items())
+    if (!v.get<std::string>().empty()) t.insert(k, v.get<std::string>());
+  return t;
+}
+
+// `addon remove` of one you added that a package took over since: the package's own takes its place, in the same
+// command. It goes in over yours, so a failure (no connection) leaves yours as it was.
+int give_way(Args& a, const toml::table& yours) {
+  const std::string kind = yours["kind"].value_or(std::string()), name = yours["name"].value_or(std::string());
+  const auto owners = owners_of(yours);
+  for (const auto& owner : owners) {
+    const auto package = package_record(owner);
+    if (!package) continue;
+    const PackageManifest man = package_from((kept_source(owner, (*package)["version"].value_or(std::string())) / "paperboat-package.toml").string());
+    for (const auto& x : man.addons) {
+      if (x.kind != kind || x.name != name) continue;
+      const std::string version = addon_version(x, man), with = pinned_by(*package).empty() ? owner : app_label(pinned_by(*package));
+      toml::table r{{"kind", kind},
+                    {"name", name},
+                    {"from", from_table(addon_from(x))},
+                    {"source", (*package)["source"].value_or(std::string())},
+                    {"package_commit", (*package)["commit"].value_or(std::string())},
+                    {"addon_version", version}};
+      try {
+        install_from(a, the_handler(declared_kinds(), kind), r, owners);
+      } catch (const std::exception& e) {
+        throw say("paperboat.msg.yours-stays", {{"name", name}, {"with", with}, {"error", e.what()}}, 1);
+      }
+      if (a.json_out) return print_json({{"kind", kind}, {"name", name}, {"removed", true}, {"now", version}}), 0;
+      std::cout << name << ": the one you added is gone, the one that comes with " << with << " (" << version << ") is in its place\n";
+      return 0;
+    }
+  }
+  throw say("paperboat.msg.addon-from-package", {{"kind", kind}, {"name", name}, {"package", yours["owner"].value_or(std::string())}}, 2);
+}
+
 int addon_remove(Args& a) {
   const std::string kind = need_arg(a, "kind"), name = a.arg(1);
   if (name.empty()) throw say("paperboat.msg.which", {{"what", "app package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
   auto rows = load_state();
   const auto it = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); });
   if (it == rows.end()) throw say("paperboat.msg.addon-not-added", {{"kind", kind}, {"name", name}}, 2);
-  if (const std::string owner = (*it)["owner"].value_or(std::string("loose")); owner != "loose")
+  if (const std::string owner = (*it)["owner"].value_or(std::string("loose")); owner != "loose") {
+    if ((*it)["yours"].value_or(false)) return give_way(a, *it);
     throw say("paperboat.msg.addon-from-package", {{"kind", kind}, {"name", name}, {"package", owner}}, 2);
+  }
   const auto kinds = declared_kinds();
   if (std::ranges::none_of(kinds, [&](const KindHandler& k) { return k.kind == kind; })) {
     std::cerr << "nothing takes " << kind << " any more, so nothing removes it: its record goes\n";
@@ -6311,10 +6368,24 @@ int package_doctor(Args& a) {
         if (x.value("optional", false) || !std::set<std::string>{"install", "replace", "adopt", "share", "conflict", "pending"}.contains(state)) continue;
         const auto row = std::ranges::find_if(st.addons, [&](const toml::table& t) { return same_addon(t, kind, name); });
         const std::vector<std::string> owners = row != st.addons.end() ? owners_of(*row) : std::vector<std::string>{};
-        if (std::ranges::find(owners, pkg) != owners.end()) continue;
         const Addon* want = nullptr;
         for (const auto& w : man->addons)
           if (w.kind == kind && w.name == name) want = &w;
+        if (std::ranges::find(owners, pkg) != owners.end()) {
+          // yours, added from an address, where the package has another commit: what runs is said, and stays yours
+          if (want && want->source.type == "git" && (*row)["yours"].value_or(false)) {
+            const std::string url = git_tag((*row)["source"].value_or(std::string())).first, commit = (*row)["commit"].value_or(std::string());
+            if ((valid_git_url(url) || url.starts_with("file:///")) && commit != want->source.commit) {
+              const std::string yours = (*row)["version"].value_or(std::string()), its = addon_version(*want, *man);
+              const std::string with = pinned_by(r).empty() ? pkg : app_label(pinned_by(r));
+              // the same version at another commit: the commit tells them apart
+              const std::string which = yours == its && !commit.empty() ? yours + ", commit " + commit.substr(0, 7) : yours;
+              problem(name + " here is the one you added" + (which.empty() ? "" : " (" + which + ")"),
+                      "to use the one that comes with " + with + " (" + its + "): paperboat addon remove " + shell_word(kind) + " " + shell_word(name));
+            }
+          }
+          continue;
+        }
         const std::string wants = want && want->source.type == "registry" ? want->source.version : "";
         const std::string have = row != st.addons.end() ? (*row)["version"].value_or(std::string()) : "";
         if (row != st.addons.end() && owners.empty() && !wants.empty() && !have.empty() && have != wants)
@@ -7876,19 +7947,9 @@ void require_dependencies(const PackageManifest& p, const std::vector<toml::tabl
   }
 }
 
-// Where an add-on of a package comes from, for the record of one that waits: its own source.
-json waiting_from(const Addon& x) {
-  const auto& src = x.source;
-  json from = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir}, {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
-  if (!x.plugin.url.empty()) from["plugin_url"] = x.plugin.url, from["plugin_sha256"] = x.plugin.sha256;
-  return from;
-}
 // The record of an add-on that waits: {kind, name, why, from, addon_version?}, and where its package was.
 toml::table waiting_row(const json& x, const std::string& source) {
-  toml::table from;
-  for (const auto& [k, v] : x["from"].items())
-    if (!v.get<std::string>().empty()) from.insert(k, v.get<std::string>());
-  toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", from}, {"added", now_utc()}};
+  toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", from_table(x["from"])}, {"added", now_utc()}};
   if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
   return row;
 }
@@ -7904,7 +7965,7 @@ void wait_again(const toml::table& part) {
   const PackageManifest m = package_from((kept / "paperboat-package.toml").string());
   const auto x = std::ranges::find_if(m.addons, [&](const Addon& one) { return one.kind == kind && one.name == name; });
   if (x == m.addons.end()) throw std::runtime_error("package " + owner + " " + version + " has none");
-  json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", waiting_from(*x)}, {"addon_version", addon_version(*x, m)}};
+  json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", addon_from(*x)}, {"addon_version", addon_version(*x, m)}};
   fs::path source = kept;
   if (const fs::path repo = kept_addon(owner, version, kind, name, x->source.commit); x->source.type == "git" && fs::is_directory(repo))
     source = repo, item["from"] = {{"type", "path"}, {"path", x->source.subdir.empty() ? "." : x->source.subdir}};
@@ -8047,7 +8108,7 @@ int package_install(Args& a) {
         if (state != "install" && state != "replace") {
           json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
-            item["from"] = waiting_from(x);
+            item["from"] = addon_from(x);
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
@@ -9377,6 +9438,69 @@ const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::s
 // goes in through `addon add`, as its package would have put it, and becomes that package's. One that fails keeps waiting
 // and says why, and its record keeps why (`failed`), so doctor says it and its --fix tries it again (pb#444: a toolkit
 // whose plugin couldn't build waited for good); it never fails what installed the app.
+// Installs a package's app package from where the package has it (`r`: as a waiting record keeps it), then records it
+// as `owners`'. Throws when it can't, with nothing recorded.
+void install_from(Args& a, const KindHandler& h, const toml::table& r, const std::vector<std::string>& owners) {
+  const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+  const auto* from = r["from"].as_table();
+  const auto get = [&](const char* k) { return from ? (*from)[k].value_or(std::string()) : std::string(); };
+  Cleanup package_stage, addon_stage;
+  std::string src, recorded, pin;
+  if (get("type") == "path") {
+    fs::path dir = r["source"].value_or(std::string());
+    const std::string package_commit = r["package_commit"].value_or(std::string());
+    if (!package_commit.empty()) {  // the package came from git: its repository again, at the commit it had
+      const auto [url, tag] = git_tag(r["source"].value_or(std::string()));
+      dir = package_stage.p = paths::home() / "cache" / "packages" / ("waiting-" + std::to_string(::getpid()));
+      fetch_git(url, tag, dir, package_commit);
+      refuse_links_out(dir, "repository");
+      recorded = r["source"].value_or(std::string()) + "#" + get("path");
+    } else {
+      recorded = (dir / get("path")).string();
+    }
+    src = (dir / get("path")).string();
+    pin = package_commit;
+  } else if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) {  // a runtime's kind: the repository at its commit (pb#260)
+    if (!runtime_takes_git(h.runtime)) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
+    src = get("git"), pin = get("commit");
+    recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
+  } else if (get("type") == "git") {
+    if (!h.runtime.empty() && h.make.empty()) throw say("paperboat.msg.runtime-takes-no-folder", {{"runtime", h.runtime}}, 2);  // a subdir
+    addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
+    pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"), example_kinds().contains(kind) ? get("subdir") : "");
+    src = in_subdir(addon_stage.p.string(), get("subdir"));
+    recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
+  } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again
+    src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"), "archive");
+    recorded = get("url") + (get("subdir").empty() ? "" : "#" + get("subdir"));
+  } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
+    const std::string at = get("version").empty() ? "" : "@" + get("version");
+    src = name + at, recorded = get("registry") + " " + name + at;
+  } else {
+    throw say("paperboat.msg.source-cant-install", {{"type", get("type")}}, 2);
+  }
+  Args sub = a;
+  sub.pos = {kind, src};
+  sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
+  if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) sub.opt["rev"] = get("commit");
+  if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty())
+    sub.opt["addon-version"] = v, sub.opt["made-version"] = v;  // QA's N2; a runtime's folder installs at it (add_path)
+  if (!get("plugin_url").empty()) sub.opt["addon-plugin"] = fetch_plugin(get("plugin_url"), get("plugin_sha256")).string();
+  sub.json_out = false;
+  {
+    StdoutToStderr quiet;
+    if (const int code = addon_add(sub); code != 0)
+      throw say("paperboat.msg.addon-step-failed", {{"kind", kind}, {"name", name}, {"code", std::to_string(code)}}, code);
+  }
+  State now = load_all();
+  for (auto& x : now.addons)
+    if (same_addon(x, kind, name)) {
+      set_owners(x, owners), x.insert_or_assign("source", recorded);
+      if (!pin.empty()) x.insert_or_assign("commit", pin);
+    }
+  save_all(now);
+}
+
 std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
   std::vector<WaitedFor> out;
   const State s = load_all();
@@ -9388,63 +9512,8 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
     const KindHandler* taker = taker_now(kinds, kind);
     if (!taker) continue;
     const KindHandler& h = *taker;
-    const auto* from = r["from"].as_table();
-    const auto get = [&](const char* k) { return from ? (*from)[k].value_or(std::string()) : std::string(); };
-    Cleanup package_stage, addon_stage;
     try {
-      std::string src, recorded, pin;
-      if (get("type") == "path") {
-        fs::path dir = r["source"].value_or(std::string());
-        const std::string package_commit = r["package_commit"].value_or(std::string());
-        if (!package_commit.empty()) {  // the package came from git: its repository again, at the commit it had
-          const auto [url, tag] = git_tag(r["source"].value_or(std::string()));
-          dir = package_stage.p = paths::home() / "cache" / "packages" / ("waiting-" + std::to_string(::getpid()));
-          fetch_git(url, tag, dir, package_commit);
-          refuse_links_out(dir, "repository");
-          recorded = r["source"].value_or(std::string()) + "#" + get("path");
-        } else {
-          recorded = (dir / get("path")).string();
-        }
-        src = (dir / get("path")).string();
-        pin = package_commit;
-      } else if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) {  // a runtime's kind: the repository at its commit (pb#260)
-        if (!runtime_takes_git(h.runtime)) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
-        src = get("git"), pin = get("commit");
-        recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag"));
-      } else if (get("type") == "git") {
-        if (!h.runtime.empty() && h.make.empty()) throw say("paperboat.msg.runtime-takes-no-folder", {{"runtime", h.runtime}}, 2);  // a subdir
-        addon_stage.p = paths::home() / "cache" / "addons" / ("pkg-" + kind + "-" + flat_name(name));
-        pin = fetch_git(get("git"), get("tag"), addon_stage.p, get("commit"), example_kinds().contains(kind) ? get("subdir") : "");
-        src = in_subdir(addon_stage.p.string(), get("subdir"));
-        recorded = get("git") + (get("tag").empty() ? "" : "@" + get("tag")) + (get("subdir").empty() ? "" : "#" + get("subdir"));
-      } else if (get("type") == "url" && (h.runtime.empty() || !h.make.empty())) {  // an archive (P9): from the cache, else fetched again
-        src = in_subdir(fetch_archive(get("url"), get("sha256")).string(), get("subdir"), "archive");
-        recorded = get("url") + (get("subdir").empty() ? "" : "#" + get("subdir"));
-      } else if (get("type") == "registry" && !h.runtime.empty()) {  // a runtime's kind, for every folder (pb#257)
-        const std::string at = get("version").empty() ? "" : "@" + get("version");
-        src = name + at, recorded = get("registry") + " " + name + at;
-      } else {
-        throw say("paperboat.msg.source-cant-install", {{"type", get("type")}}, 2);
-      }
-      Args sub = a;
-      sub.pos = {kind, src};
-      sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
-      if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) sub.opt["rev"] = get("commit");
-      if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty())
-        sub.opt["addon-version"] = v, sub.opt["made-version"] = v;  // QA's N2; a runtime's folder installs at it (add_path)
-      if (!get("plugin_url").empty()) sub.opt["addon-plugin"] = fetch_plugin(get("plugin_url"), get("plugin_sha256")).string();
-      sub.json_out = false;
-      {
-        StdoutToStderr quiet;
-        addon_add(sub);
-      }
-      State now = load_all();
-      for (auto& x : now.addons)
-        if (same_addon(x, kind, name)) {
-          set_owners(x, owners), x.insert_or_assign("source", recorded);
-          if (!pin.empty()) x.insert_or_assign("commit", pin);
-        }
-      save_all(now);
+      install_from(a, h, r, owners);
       if (loud) std::cerr << "installed the waiting app package " << kind << " " << name << " of package " << owner << " → " << h.goes() << "\n";
       out.push_back({kind, name, owner, h.goes(), ""});
     } catch (const std::exception& e) {

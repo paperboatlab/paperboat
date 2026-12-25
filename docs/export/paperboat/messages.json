@@ -1997,6 +1997,19 @@
       "fix": "Remove the package (the command it gives)."
     },
     {
+      "id": "paperboat.msg.yours-stays",
+      "level": "error",
+      "from": "server",
+      "title": "{name} stays the one you added: the one that comes with {with} couldn't be installed: {error}",
+      "params": {
+        "name": "the app package",
+        "with": "the app or package",
+        "error": "why the install failed"
+      },
+      "meaning": "Paperboat puts a package's app package in place of the one you added only once it is installed; nothing changed.",
+      "fix": "Connect, or fix what it says, then run the command again."
+    },
+    {
       "id": "paperboat.msg.addon-step-failed",
       "level": "error",
       "from": "server",

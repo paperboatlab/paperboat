@@ -4600,7 +4600,10 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                          // from a URL, as Pkg adds one: the file keeps the URL, so a test sees how it went in
                          "add_url = 'n={name}; n=${n##*/}; echo {name} > \"$L/${n%.git}\"; '\n"
                       // a URL at a commit (a package's git source, pb#260): the file keeps both
-                      << (git ? "add_url_rev = 'n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n" : "")
+                      // with a .offline beside them, the repository can't be reached
+                      << (git ? "add_url_rev = 'if [ -e \"$L/.offline\" ]; then echo \"failed to resolve address for github.com\"; exit 3; fi; "
+                                "n={name}; n=${n##*/}; echo {name} {version} > \"$L/${n%.git}\"; '\n"
+                              : "")
                       <<
       // from a folder (a made package's, paperboat#259): its own name, so a test sees which way it went in, and
       // what the folder held
@@ -4712,6 +4715,59 @@ TEST_CASE("a runtime's add-on from git installs as the repository at its pinned 
   CHECK(cli({"daemon", "stop"}).ok());
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
+// One you added from an address, taken over by a package that has another commit (JulixBase, added before it came
+// with Julix): doctor says which one runs, and `addon remove` puts the package's own in its place, or changes nothing.
+TEST_CASE("a runtime's add-on you added from git, taken over by a package, gives way to the package's on addon remove", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string url = "https://example.invalid/me/TakenLib.git", yours(40, 'a'), theirs(40, 'b');
+  const fs::path libs = kHome / "state" / "deps" / "libsrt-0-1" / "user" / "libs";
+  const auto given = [&] {
+    std::string line;
+    std::getline(std::ifstream(libs / "TakenLib"), line);
+    return line;
+  };
+  REQUIRE(cli({"addon", "add", "demo-lib", url + "@" + yours}, {}, kNative).ok());
+  const fs::path dir = package_folder("takes-over", "[[addon]]\nkind = \"demo-lib\"\nname = \"TakenLib\"\nsource = { git = \"" + url +
+                                                        "\", tag = \"v0.4.0\", commit = \"" + theirs + "\" }\n");
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, {}, kNative).ok());
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK(given() == url + " " + yours);  // yours still runs
+
+  const auto said = cli({"package", "doctor"}, {}, kNative).stdout_text;
+  CHECK_THAT(said, ContainsSubstring("TakenLib here is the one you added"));
+  CHECK_THAT(said, ContainsSubstring("paperboat addon remove demo-lib TakenLib"));
+  cli({"package", "doctor", "--fix"}, {}, kNative);
+  CHECK(given() == url + " " + yours);  // --fix leaves it
+
+  std::ofstream(libs / ".offline") << "";
+  auto r = cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("TakenLib stays the one you added"));
+  CHECK(given() == url + " " + yours);
+  CHECK(record("TakenLib")["commit"] == yours);
+  fs::remove(libs / ".offline");
+
+  r = cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(given() == url + " " + theirs);
+  CHECK(record("TakenLib")["commit"] == theirs);
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, !ContainsSubstring("you added"));
+  // the package's now: it goes with its package
+  CHECK_THAT(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).stderr_text, ContainsSubstring("came with package takes-over"));
+  // added again from your address, after the package's: yours runs, and it is still the package's
+  REQUIRE(cli({"addon", "add", "demo-lib", url + "@" + yours}, {}, kNative).ok());
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, ContainsSubstring("TakenLib here is the one you added"));
+  REQUIRE(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).ok());
+  CHECK(given() == url + " " + theirs);
+  REQUIRE(cli({"package", "remove", "takes-over"}, {}, kNative).ok());
+  CHECK(record("TakenLib").is_null());
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
 // The git form of a runtime's add-on (the doc bot's JulixPlot): `addon add <kind> <git url>@<tag>`, and the old
 // `package add <runtime> <git url>@<tag>`. The runtime fetches the repository itself (add_url_rev), so the tag is
 // resolved to its commit first: the runtime is given the URL and that commit, never the tag. `@<commit>` pins a commit.
