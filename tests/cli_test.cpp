@@ -3141,7 +3141,7 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
   fs::create_directories(data);
   fs::create_directories(checkout / "bin");
   fs::create_directories(p1);
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 27230\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"spawn\"\nrepo = \"x/spawn\"\nlaunch = \"bin/serve\"\nport = 27232\n";
   std::ofstream(checkout / "bin" / "serve")
       << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setsid()\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
          "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
@@ -3659,7 +3659,7 @@ TEST_CASE("an app whose runtime can't run on this system says it can't check or 
   fs::remove_all(kHome);
   fs::create_directories(data);
   fs::create_directories(rel / "demo-1.0.0" / "bin");
-  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27220\nruntimes = [\"omc@1.27\"]\n";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27222\nruntimes = [\"omc@1.27\"]\n";
   std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
   fs::permissions(rel / "demo-1.0.0" / "bin" / "serve", fs::perms::owner_all);
   fs::create_directories(kHome / "folder");
@@ -15985,20 +15985,20 @@ TEST_CASE("an app installed from its release: at the index's version it is adopt
 
 TEST_CASE("an app installed from its release, at a version the index hasn't: said, and app update installs its package; uninstall works as it is", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  const fs::path data = release_apps("demoapp", 30482), lab = index_folder("lab"), project = kHome / "project";
+  app_entry(lab, "demoapp", "1.0.0", 30482);
   const auto listed = [&] { REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok()); };
   const auto unlisted = [&] { REQUIRE(cli({"index", "remove", "lab"}, data).ok()); };
 
   // uninstalled as it is, before anything records or adopts it
-  release_install(data, "demoapp", "0.9.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30482);
   listed();
   REQUIRE(cli({"app", "uninstall", "demoapp"}, data).ok());
   CHECK_FALSE(fs::exists(kHome / "apps" / "demoapp"));
   CHECK(record("demoapp").is_null());
 
   unlisted();
-  release_install(data, "demoapp", "0.9.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30482);
   const std::string session = open_project(data, "demoapp", project);
   listed();
   auto r = cli({"package", "doctor", "--fix"}, data, web());
@@ -16038,7 +16038,7 @@ TEST_CASE("an app installed from its release, at a version the index hasn't: sai
 
   // the first package command adopts one too, though it changes nothing of the app's
   unlisted();
-  release_install(data, "demoapp", "1.0.0", 30475);
+  release_install(data, "demoapp", "1.0.0", 30482);
   listed();
   const fs::path other = package_folder("other", "[[addon]]\nkind = \"zed-kind\"\nname = \"z\"\nsource = { path = \"kits/kit-a\" }\n");  // waits
   r = cli({"package", "install", "--from", other.string()}, data, web());
@@ -16103,10 +16103,10 @@ TEST_CASE("package update: what can't be downloaded or installed changes nothing
 
 TEST_CASE("package install: a release's copy at another version gives way to the package's, all or nothing", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path data = release_apps("demoapp", 30483), lab = index_folder("lab"), project = kHome / "project";
   const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
-  release_install(data, "demoapp", "0.9.0", 30475);
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  release_install(data, "demoapp", "0.9.0", 30483);
+  app_entry(lab, "demoapp", "1.0.0", 30483);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
   const std::string session = open_project(data, "demoapp", project);
 
@@ -16159,15 +16159,15 @@ TEST_CASE("package install: a release's copy at another version gives way to the
 
 TEST_CASE("an app older than its package's record says: doctor finds it and puts the package's in place, as app update does", "[cli][app][index-apps]") {
   wipe_home();
-  const fs::path data = release_apps("demoapp", 30475), lab = index_folder("lab"), project = kHome / "project";
+  const fs::path data = release_apps("demoapp", 30484), lab = index_folder("lab"), project = kHome / "project";
   const fs::path stamp = kHome / "apps" / "demoapp" / "stamp";
-  app_entry(lab, "demoapp", "1.0.0", 30475);
+  app_entry(lab, "demoapp", "1.0.0", 30484);
   REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
   REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
   // what a Paperboat that adopted a loose app at another version left: the package at 1.0.0, the release's copy on disk
   const auto left_behind = [&] {
     fs::remove_all(kHome / "apps" / "demoapp");
-    fs::copy(app_release("demoapp", "0.9.0", 30475), kHome / "apps" / "demoapp", fs::copy_options::recursive);
+    fs::copy(app_release("demoapp", "0.9.0", 30484), kHome / "apps" / "demoapp", fs::copy_options::recursive);
     fs::remove(kHome / "apps" / "demoapp" / "app.toml");
     std::ofstream(stamp) << "installed from its release\n";
     std::ofstream(kHome / "apps" / "demoapp.toml") << "version = \"0.9.0\"\n";
@@ -16210,7 +16210,7 @@ TEST_CASE("an app older than its package's record says: doctor finds it and puts
   CHECK_FALSE(fs::exists(stamp));
   // and when the package has a newer one by then, the update takes it
   left_behind();
-  app_entry(lab, "demoapp", "1.1.0", 30475);
+  app_entry(lab, "demoapp", "1.1.0", 30484);
   r = cli({"app", "update", "demoapp"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
