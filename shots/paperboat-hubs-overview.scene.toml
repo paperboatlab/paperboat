@@ -1,0 +1,31 @@
+# paperboat-hubs-overview: take it with shots/take.sh paperboat-hubs-overview
+version = 1
+app = "paperboat"
+name = "paperboat-hubs-overview"
+
+[shots.crop]
+on = { help = "launcher.dialog.hubs" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/hubs/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Use this hub" }
+
+[[step]]
+wait = { text = "Recent modifications" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"
