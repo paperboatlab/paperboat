@@ -243,6 +243,14 @@ int remove_bearers(std::string& text) {
 
 // ---- a JSON text ----
 
+// The keys whose strings name things: a followed value is not taken out of one.
+bool names_things(std::string_view key) {
+  static const std::set<std::string_view> keys = {"app", "created", "format", "from", "hash", "id", "ids",
+                                                  "kind", "name", "part", "path", "sha256", "table", "to",
+                                                  "type", "unit", "version", "wall"};
+  return keys.contains(key);
+}
+
 // Its strings in their order: where each stands, and by what name. That is its key; a `value` has the name that the
 // `name`, `key` or `id` beside it says, else its table's own. A key is a text with no name.
 class JsonTexts : public nlohmann::json_sax<json> {
@@ -250,13 +258,14 @@ class JsonTexts : public nlohmann::json_sax<json> {
   struct Found {
     std::size_t from = 0, to = 0;
     std::string text = {}, name = {};
+    bool follow = true;  // false: a key, or what names a thing
   };
   std::vector<Found> found = {};
 
   explicit JsonTexts(std::string_view text) : text_(text) {}
 
   bool key(string_t& k) override {
-    add(k, {});
+    add(k, {}, false);
     levels_.back().key = k;
     return true;
   }
@@ -264,6 +273,7 @@ class JsonTexts : public nlohmann::json_sax<json> {
     if (levels_.empty()) return add(s, {});
     Level& in = levels_[levels_.back().object];
     if (!in.keyed) return add(s, {});  // in a list that is in no table
+    const bool follow = !names_things(in.key);
     if (in.key == "value") in.values.push_back(found.size());
     if (&in == &levels_.back()) {
       const int rank = in.key == "name" ? 3 : in.key == "key" ? 2
@@ -271,7 +281,7 @@ class JsonTexts : public nlohmann::json_sax<json> {
                                                               : 0;
       if (rank > in.rank) in.rank = rank, in.name = s;
     }
-    return add(s, in.key);
+    return add(s, in.key, follow);
   }
   bool start_object(std::size_t) override { return enter(true); }
   bool end_object() override {
@@ -315,11 +325,11 @@ class JsonTexts : public nlohmann::json_sax<json> {
     levels_.push_back({.object = in, .keyed = table || (in < levels_.size() && levels_[in].keyed), .of_value = name == "value", .name = name});
     return true;
   }
-  bool add(const std::string& s, const std::string& name) {
+  bool add(const std::string& s, const std::string& name, bool follow = true) {
     const std::size_t from = text_.find('"', at_);
     for (at_ = from + 1; text_[at_] != '"'; ++at_) at_ += text_[at_] == '\\';
     ++at_;
-    found.push_back({from, at_, s, name});
+    found.push_back({from, at_, s, name, follow});
     return true;
   }
 
@@ -328,22 +338,50 @@ class JsonTexts : public nlohmann::json_sax<json> {
   std::vector<Level> levels_ = {};
 };
 
-int remove_all(std::string& text, bool& open, int depth);
+int remove_all(std::string& text, bool& open, int depth, Followed* followed, bool follow);
+
+// ---- a value that is followed: one removed for its name ----
+
+constexpr std::size_t kFollowed = 8;  // from this many bytes, with a letter and a digit in it
+
+void note(Followed& followed, const std::string& value) {
+  const auto has = [&](auto one) { return std::any_of(value.begin(), value.end(), one); };
+  if (value.size() < kFollowed || !has([](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }) ||
+      !has([](char c) { return c >= '0' && c <= '9'; }))
+    return;
+  followed.count += followed.by_start[value.substr(0, kFollowed)].insert(value).second;
+}
+
+// [removed] for each followed value in the text, the longest where more than one begins.
+int take(std::string& text, const Followed& followed) {
+  if (!followed.count) return 0;
+  Cuts cuts(text);
+  for (std::size_t at = 0; at + kFollowed <= text.size();) {
+    std::size_t length = 0;
+    if (const auto found = followed.by_start.find(std::string_view(text).substr(at, kFollowed));
+        found != followed.by_start.end())
+      for (const auto& value : found->second)
+        if (value.size() > length && std::string_view(text).substr(at).starts_with(value)) length = value.size();
+    if (length) cuts.add(at, at + length);
+    at += length ? length : 1;
+  }
+  return cuts.done();
+}
 
 // A setting: all of it when its name says that it is a secret.
-int remove_value(std::string& value, const std::string& name, int depth) {
-  const std::string said = lower(name);
-  if (std::any_of(std::begin(kNames), std::end(kNames), [&](std::string_view n) { return said.ends_with(n); })) {
+int remove_value(std::string& value, const std::string& name, int depth, Followed* followed, bool follow) {
+  if (names_secret(name)) {
     if (value.empty() || value == kRemoved) return 0;
+    if (followed) note(*followed, value);
     value = kRemoved;
     return 1;
   }
   bool open = false;
-  return remove_all(value, open, depth);
+  return remove_all(value, open, depth, followed, follow);
 }
 
 // A JSON table or list, each string of it as a setting; nullopt for any other text. The rest stays as it is spelt.
-std::optional<int> remove_from_json(std::string& text, int depth) {
+std::optional<int> remove_from_json(std::string& text, int depth, Followed* followed) {
   const std::size_t first = text.find_first_not_of(" \t\r\n");
   if (first == std::string::npos || (text[first] != '{' && text[first] != '[') || depth == kJsonInJson) return std::nullopt;
   JsonTexts strings(text);
@@ -351,7 +389,7 @@ std::optional<int> remove_from_json(std::string& text, int depth) {
   int n = 0;
   Cuts cuts(text);
   for (auto& s : strings.found)
-    if (const int k = remove_value(s.text, s.name, depth + 1)) {
+    if (const int k = remove_value(s.text, s.name, depth + 1, followed, s.follow)) {
       cuts.add(s.from, s.to, json(s.text).dump(-1, ' ', false, json::error_handler_t::replace));
       n += k;
     }
@@ -359,14 +397,15 @@ std::optional<int> remove_from_json(std::string& text, int depth) {
   return n;
 }
 
-int remove_all(std::string& text, bool& open, int depth) {
+int remove_all(std::string& text, bool& open, int depth, Followed* followed, bool follow) {
   if (!open)
-    if (const auto n = remove_from_json(text, depth)) return *n;
+    if (const auto n = remove_from_json(text, depth, followed)) return *n;
   int n = remove_key_blocks(text, open);
   n += remove_url_passwords(text);
   n += remove_bearers(text);
   n += remove_tokens(text);
   n += remove_assigned(text);
+  if (followed && follow) n += take(text, *followed);  // last: what a pattern finds is longer
   return n;
 }
 
@@ -418,36 +457,65 @@ bool assigns_secret(const std::string& text) {
 
 }  // namespace
 
-int remove_secrets(std::string& text, bool& open) { return remove_all(text, open, 0); }
+bool names_secret(std::string_view name) {
+  const std::string said = lower(name);
+  return std::any_of(std::begin(kNames), std::end(kNames), [&](std::string_view n) { return said.ends_with(n); });
+}
 
-int remove_secrets(std::string& value, const std::string& name) { return remove_value(value, name, 0); }
+std::string secret_by(const std::string& name, const std::optional<std::string>& path) {
+  if (!path || names_secret(name)) return name;
+  for (std::size_t from = 0, dot = 0; dot != std::string::npos; from = dot + 1) {
+    dot = path->find('.', from);
+    const std::string part = path->substr(from, dot - from);
+    if (names_secret(part)) return part;
+  }
+  return name;
+}
 
-int remove_secrets(Value& value, const std::string& name) {
+int remove_secrets(std::string& text, bool& open, Followed* followed) { return remove_all(text, open, 0, followed, true); }
+
+int remove_secrets(std::string& value, const std::string& name, Followed* followed) {
+  return remove_value(value, name, 0, followed, true);
+}
+
+namespace {
+
+// Of a manifest, a followed value is taken out of these: the rest names things.
+int remove_of_manifest(Value& value, const std::string& name, Followed* followed, bool follow) {
+  static const std::set<std::string_view> texts = {"description", "note", "summary", "title", "value"};
   int n = 0;
   if (value.is_string()) {
     std::string text = value.as_string();
-    if ((n = remove_secrets(text, name))) value = Value(text);
+    if ((n = remove_value(text, name, 0, followed, follow))) value = Value(text);
   } else if (value.is_array()) {
-    for (auto& v : value.items()) n += remove_secrets(v, name);
+    for (auto& v : value.items()) n += remove_of_manifest(v, name, followed, follow);
   } else if (value.is_table()) {
     std::string of = name;
     for (const char* key : {"id", "key", "name"})
       if (const Value* said = value.find(key); said && said->is_string()) of = said->as_string();
-    for (std::size_t i = 0; i < value.size(); ++i)
-      n += remove_secrets(value.items()[i], value.keys()[i] == "value" ? of : value.keys()[i]);
+    for (std::size_t i = 0; i < value.size(); ++i) {
+      const std::string& key = value.keys()[i];
+      n += remove_of_manifest(value.items()[i], key == "value" ? of : key, followed, texts.contains(key));
+    }
   }
   return n;
 }
 
-int remove_secrets_of_part(std::string& text, bool& open) {
+}  // namespace
+
+int remove_secrets(Value& value, const std::string& name, Followed* followed) {
+  return remove_of_manifest(value, name, followed, false);
+}
+
+int remove_secrets_of_part(std::string& text, bool& open, Followed* followed) {
   if (!open)
-    if (const auto n = remove_from_json(text, 0)) return *n;
+    if (const auto n = remove_from_json(text, 0, followed)) return *n;
   Cuts cuts(text);
   int n = 0;
   for (std::size_t from = 0; from < text.size();) {
     const std::size_t end = std::min(text.find('\n', from), text.size());
     std::string line = text.substr(from, end - from);
-    n += remove_all(line, open, 0);
+    n += remove_all(line, open, 0, followed, true);
     if (std::string_view(text).substr(from, end - from) != line) cuts.add(from, end, line);
     from = end + 1;
   }
@@ -455,12 +523,17 @@ int remove_secrets_of_part(std::string& text, bool& open) {
   return n;
 }
 
-bool holds_secret(std::string_view source, std::string_view path) {
+bool holds_secret(std::string_view source, std::string_view path, Followed* followed) {
   std::string text(source);
   bool open = false;
-  if (!program(path)) return remove_secrets(text, open) > 0;
-  return remove_key_blocks(text, open) > 0 || remove_url_passwords(text, true) > 0 || remove_bearers(text) > 0 ||
-         remove_tokens(text) > 0 || assigns_secret(text);
+  if (!program(path)) {
+    if (remove_secrets(text, open, followed) > 0) return true;  // what a JSON text names is followed from here on
+  } else if (remove_key_blocks(text, open) > 0 || remove_url_passwords(text, true) > 0 || remove_bearers(text) > 0 ||
+             remove_tokens(text) > 0 || assigns_secret(text)) {
+    return true;
+  }
+  std::string whole(source);  // a followed value anywhere in it, a name's place too
+  return followed && take(whole, *followed) > 0;
 }
 
 }  // namespace paperboat::pbr

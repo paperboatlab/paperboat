@@ -125,12 +125,12 @@ answers 422 `version`.
 | Route | Answers |
 | --- | --- |
 | `GET hello` | `{ protocol: "paperboat-pbr/0", version, container: { reads: "1.1", writes: "1.1" }, kinds: [{ kind, kind_version, label, served }], features, limits }`: `served` is true for the kinds with routes (results only in 1.0). `features` names what an earlier service may not serve, `difference` (`results/difference`), `export` and `import` (`dir=` and `name=` among them), `runs` (what 2.3 says of kept runs but their number): a client offers none of these where the name, or the key, is missing |
-| `GET head?path=` | `{ path, form: "zip"\|"folder", kind, label, icon, title, state: "complete"\|"writing"\|"stopped", created, version, kind_version, origin: { app, app_version, saved }, opens, edited, edits: { marks, data }, etag, bytes }`; reads only the first zip entry. `opens` is the app it opens in (the kind's `opens`), `edits.data` counts the `data` and `subset` marks, `edited` is container.md 2.8's rule |
+| `GET head?path=` | `{ path, form: "zip"\|"folder", kind, label, icon, title, state?: "complete"\|"writing"\|"stopped", created, version, kind_version, origin: { app, app_version, saved }, opens, edited, edits: { marks, data }, etag, bytes }`; reads only the first zip entry. `state` is missing when another computer writes the file and nobody here can tell whether it still does (container.md 1.6); `opens` is the app it opens in (the kind's `opens`), `edits.data` counts the `data` and `subset` marks, `edited` is container.md 2.8's rule |
 | `POST heads` | `{ paths: […] }` → `{ heads: [head or { path, error }] }`, for Files' listings and the Launcher |
 | `GET manifest?path=&as=` | the manifest as JSON, or with `as=toml` its exact text. `ETag: "sha256:…"` is the hash of `manifest.toml`'s bytes, which edits take as `If-Match` |
 | `GET parts?path=` | `{ parts: [{ path, type, role, bytes, sha256, listed, hash }] }` for every part but the manifest; `hash` is `ok`, `wrong` or `unchecked` (not listed, or a `writing` file) |
 | `GET check?path=` | the full check against the spec and the kind's schema: `{ ok, problems: [{ level: "error"\|"warning"\|"note", code, part?, message }] }`. `code` is a reason code (1.4) or `schema`, `not-listed`, `unknown` (a note: made by a newer…, counted), `edited` (a note: the file has data marks); `ok` is no error. The same as `paperboat pbr check` |
-| `GET state?path=` | `{ state, stale: "current"\|"stale"\|"missing"\|"none", source: { path, role }, edited, newer: { fields } }`: `stale` is container.md 2.3's rule, computed where the source is (`none`: no primary source); `newer.fields` the count of the "made by a newer…" line |
+| `GET state?path=` | `{ state?, stale: "current"\|"stale"\|"missing"\|"none", source: { path, role }, edited, newer: { fields } }`: `stale` is container.md 2.3's rule, computed where the source is (`none`: no primary source); `newer.fields` the count of the "made by a newer…" line. `state` is as `head` has it, and missing where it is there |
 
 ### 2.2 Get data (results)
 
@@ -258,7 +258,7 @@ The overlay itself is the plot's: one `thin` per file.
 
 | Route | Does |
 | --- | --- |
-| `GET find?dir=&kind=&source=&app=&since=&until=&state=&edited=&deep=` | `{ files: [head] }` of the `.pbr` files in a folder, newest first, from the root's index (built on the first call, kept by events); `since`, `until` times, `source` a source path, `state` a head's state, `edited` true or false, `deep` true to go into folders |
+| `GET find?dir=&kind=&source=&app=&since=&until=&state=&edited=&deep=` | `{ files: [head] }` of the `.pbr` files in a folder, newest first, from the root's index (built on the first call, kept by events); `since`, `until` times, `source` a source path, `state` a head's state (a head without one matches no `state=`), `edited` true or false, `deep` true to go into folders |
 | `GET events?dir=&path=` | Server-Sent Events for a folder or one file (section 4); the same events reach native servers on `paperboat-control/0`'s `subscribe` |
 
 `find` without `dir` lists the root's own folder. `source` matches any `[[source]]` of a file; `since` and `until` take
@@ -282,7 +282,7 @@ when its file has changed, so what is copied in or removed from outside is seen 
 | `pbr edit <file> --title <text> --description <text>` | `PATCH file` |
 | `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
 | `pbr edit <file> --undo [<edit>]` | `POST undo` |
-| `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find` |
+| `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find`; a file whose state nobody here can tell shows `-`, and no `--state` lists it |
 | `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
 | `pbr convert <file.csv\|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]` | `POST import`; by default beside its source, never over a file |
 

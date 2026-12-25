@@ -683,7 +683,10 @@ TEST_CASE("pbr service: every read fixture through the service gives what the li
         const json h = json::parse(head.body);
         CHECK(h["kind"] == c.kind);
         CHECK(h["form"] == c.form);
-        CHECK(h["state"] == (c.stopped ? "stopped" : c.state));
+        if (fs::exists(src / ".writer"))  // another computer's mark: nobody here can tell, so it is left unsaid
+          CHECK_FALSE(h.contains("state"));
+        else
+          CHECK(h["state"] == (c.stopped ? "stopped" : c.state));
         CHECK(h["etag"] == "sha256:" + pbr::sha256_hex(c.read("manifest.toml")));
         CHECK(h["edited"] == pbr::edited(pbr::marks(c.manifest)));
         // the manifest, every key as the fixture says
@@ -1920,6 +1923,45 @@ void check_fixture(const fs::path& file, const std::string& fixture) {
 
 }  // namespace
 
+// A script outside a session writes a run with the library while find is asked (container.md 1.6): the service isn't the
+// writer, so what says it is at it is the mark the writer keeps a lock on.
+TEST_CASE("pbr service: a run a script is writing is writing, not stopped, and another computer's is left unsaid",
+          "[pbr-service]") {
+  Writing w;
+  const auto listed = [&](const std::string& path) {
+    const json found = w.ok("GET", "find", {}, {{"deep", "true"}});
+    for (const auto& f : found.at("files"))
+      if (f.at("path") == path) return f.value("state", std::string("unsaid"));
+    return std::string("not listed");
+  };
+  const auto said = [&](const std::string& path) {
+    const std::string head = w.ok("GET", "head", {}, {{"path", path}}).value("state", std::string("unsaid"));
+    CHECK(w.ok("GET", "state", {}, {{"path", path}}).value("state", std::string("unsaid")) == head);
+    CHECK(listed(path) == head);
+    return head;
+  };
+  pbr::Value manifest = pbr::Value::table();
+  manifest.set("created", pbr::Value::datetime("2026-12-09T14:42:09Z"));
+  {
+    pbr::ResultsWriter script(w.root.path / "run.pbr", manifest);
+    CHECK(said("run.pbr") == "writing");
+    CHECK(w.ok("GET", "find", {}, {{"state", "stopped"}}).at("files").empty());
+    // a copy of the folder as a synced drive brings it: the mark names another computer, which nobody here can ask
+    const fs::path theirs = w.root.path / ".theirs.pbr.writing";
+    fs::copy(w.root.path / ".run.pbr.writing", theirs, fs::copy_options::recursive);
+    std::ofstream(theirs / ".writer") << "another-computer";
+    CHECK(said("theirs.pbr") == "unsaid");
+    CHECK(pbr::Container::open(theirs).parts.count(".writer") == 0);
+  }  // not closed: its folder stays, and nobody holds the mark
+  CHECK(said("run.pbr") == "stopped");
+  {
+    pbr::ResultsWriter script(w.root.path / "done.pbr", manifest);
+    script.close();
+  }
+  CHECK(said("done.pbr") == "complete");
+  CHECK(pbr::Container::open(w.root.path / "done.pbr").parts.count(".writer") == 0);
+}
+
 TEST_CASE("pbr service: every results file a write fixture makes is the same bytes made through the routes",
           "[pbr-service]") {
   // edit, undo and subset change a saved file (their own routes); rewrite leaves no mark, binary-part is not results
@@ -2211,6 +2253,15 @@ TEST_CASE("pbr service: parts and sources, and what only the service writes refu
   CHECK(a["bytes"] == 5);
   CHECK(a["sha256"] == "sha256:" + pbr::sha256_hex("flow\n"));
   CHECK(w.ok("POST", write + "/source", {}, {{"from", "flows/key.py"}})["copied"].is_null());  // it holds a token
+  // one sent with its bytes may be called by a hidden name, or lie in a part that is read-only: no file is written there
+  const std::string held = w.service.add_root(w.root.path, true, {"flows"});
+  const json other = w.ok("POST", "write",
+                          ojson{{"kind", "results"}, {"path", "held.pbr"}, {"manifest", {{"created", "2026-12-09T14:00:01Z"}, {"origin", {{"app", "a"}}}}}}
+                              .dump(),
+                          {{"root", held}});
+  for (const char* path : {".env", "flows/a.psf"})
+    CHECK(w.ok("POST", "write/" + other["id"].get<std::string>() + "/source", "n = 1\n", {{"root", held}, {"path", path}})["path"] ==
+          path);
   const json big = w.ok("POST", write + "/source", {}, {{"from", "flows/big.csv"}});
   CHECK(big["copied"].is_null());
   CHECK(big["bytes"] == pbr::kCopyLimit + 1);

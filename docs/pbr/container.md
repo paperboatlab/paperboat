@@ -111,6 +111,14 @@ open a table in a spreadsheet.
   reads every text part up to its last whole line (one that ends in `\n`), and shows it as stopped
   there. A hash or a size missing or wrong in a `writing` container is not an error. In a `complete`
   container a last line without a newline is a whole line.
+- In the folder of a run, `.<name>.writing/`, its writer MAY keep a file `.writer`: the computer's host
+  name (no newline), under an exclusive `flock` that the writer holds for as long as it writes. It is
+  no part of the container: the manifest never lists it, the writer takes it out before the folder
+  becomes the file, and a reader skips it. By it, who looks for runs tells one still being written
+  (the lock is held) from one that stopped (nobody holds it, and the name is this computer's). Another
+  computer's lock can't be asked from here, so a mark with its name, held by nobody here, says
+  neither. A writer without such a lock (Windows, a disk that has none) keeps no mark, and its run is
+  taken to have stopped unless who asks is writing it itself.
 
 ## 2. The manifest, manifest.toml
 
@@ -543,9 +551,10 @@ puts `[removed]` in place of each
   PyPI, a JSON web token);
 - password in a URL, and bearer token;
 - value after `password=`, `passwd=`, `secret=`, `token=`, `api_key=` or `apikey=` (the last four from 8 characters);
-- text whose name ends in one of those words, all of it: a parameter's value by its `name`, an event's by the event's,
-  a cell by its column's id, a string of the manifest or of a JSON text by its key. A key `value` has the name that the
-  `name`, `key` or `id` beside it says, else its table's own.
+- text whose name ends in one of those words, all of it: a parameter's value by its `name` or by a part of its `path`
+  between dots (`mail_password.value`), an event's by the event's name, a cell by its column's id, a string of the
+  manifest or of a JSON text by its key. A key `value` has the name that the `name`, `key` or `id` beside it says, else
+  its table's own.
 
 A text that is a JSON table or list (nested at most 200 deep) is gone through string by string, and keys by the rules
 for a text; a string that held a secret is written again with `"`, `\` and the characters below U+0020 escaped (`\b`,
@@ -553,9 +562,22 @@ for a text; a string that held a secret is written again with `"`, `\` and the c
 string of one is one too, seven times over. Any other part is gone through line by line, so what is appended to one
 is whole lines. An edit does the same with the texts it is given; an undo puts back what was there.
 
+A text removed for its name, or found by its name in a JSON source, is followed for the rest of that file when it has
+at least 8 characters, a letter (a to z) and a digit among them: in what the writer of a run is given after that, it is
+`[removed]` wherever it stands, also inside a longer text, the longest one where two begin at a place. It is followed
+into settings' values and descriptions, events' values and notes, the log's texts, text cells, the manifest's titles,
+descriptions, notes, summaries and values (wherever in the manifest, whatever its order), and a part's strings and
+lines. It is never taken out of what names things: ids, names, paths, units, types, hashes, times and the keys of a JSON
+text; in a JSON text nor out of a string under `app`, `created`, `format`, `from`, `hash`, `id`, `ids`, `kind`, `name`,
+`part`, `path`, `sha256`, `table`, `to`, `type`, `unit`, `version` or `wall`. A source that holds one is not copied.
+What has no digit, or no letter, is not followed, so a password of letters only stays where it stands in a computed text.
+
+An app that fills a setting from a variable whose name says it is a secret removes it there, whatever its value looks
+like.
+
 The log's last line then says how many (`level` `info`, `source` `log`, `text` `<n> secrets removed`,
 `wall` the first such log line's, else `created`): those of the manifest as it is at the end, and those of a text column
-as often as its cell changes.
+as often as its cell, or what is written for it, changes.
 
 A source that holds one is listed with its hash and not copied, and a line `<path> not copied: it holds what looks like
 a secret` says so. In a program (`.c`, `.cc`, `.cpp`, `.h`, `.hpp`, `.jl`, `.js`, `.lua`, `.m`, `.mjs`, `.mo`, `.py`,

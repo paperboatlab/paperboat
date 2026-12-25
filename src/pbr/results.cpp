@@ -416,9 +416,12 @@ void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
   for (std::size_t i = 0; i < cells.size(); ++i) {
     if (!cells[i] || types_[i] != "text") continue;
     Text& text = texts_[i];
-    if (*cells[i] != text.given) {
-      text.given = text.kept = *cells[i];
-      writer_->removed_ += remove_secrets(text.kept, ids_[i]);
+    const bool changed = *cells[i] != text.given;
+    if (changed || text.followed != writer_->followed_.count) {
+      std::string kept = *cells[i];
+      const int n = remove_secrets(kept, ids_[i], &writer_->followed_);
+      if (changed || kept != text.kept) writer_->removed_ += n;
+      text = {*cells[i], std::move(kept), writer_->followed_.count};
     }
     cells[i] = text.kept;
   }
@@ -462,8 +465,9 @@ ResultsWriter::ResultsWriter(const std::filesystem::path& target, Value manifest
 }
 
 Value ResultsWriter::manifest_to_write() {
-  Value m = manifest_;
-  manifest_removed_ = remove_secrets(m, {});
+  Value m = manifest_, all = manifest_;
+  remove_secrets(all, {}, &followed_);  // first: what any of it names is followed in all of it
+  manifest_removed_ = remove_secrets(m, {}, &followed_);
   return m;
 }
 
@@ -588,7 +592,7 @@ Value& source_entry(Value& manifest, const std::string& path, const std::string&
 void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
                            const std::string& role) {
   const bool fits = is_utf8(data) && copied_ + data.size() <= copy_limit_;
-  const bool secret = fits && holds_secret(data, path), copy = fits && !secret;
+  const bool secret = fits && holds_secret(data, path, &followed_), copy = fits && !secret;
   const std::string to = copied.empty() ? source_copy(path) : copied;
   if (secret) not_copied_.push_back(path);
   if (copy) {  // first: a path the container can't hold leaves no entry behind
@@ -618,21 +622,21 @@ void ResultsWriter::source_file(const std::string& path, const std::filesystem::
 
 void ResultsWriter::add(const std::string& path, std::string_view data, const std::string& type,
                         const std::string& role) {
-  if (role == "source" && holds_secret(data, path)) {
+  if (role == "source" && holds_secret(data, path, &followed_)) {
     not_copied_.push_back(path);
     return;
   }
   if (role == "source" || !is_text(type)) return w_->add(path, data, type, role);
   std::string text(data);
   bool open = false;
-  removed_ += remove_secrets_of_part(text, open);
+  removed_ += remove_secrets_of_part(text, open, &followed_);
   w_->add(path, text, type, role);
 }
 
 void ResultsWriter::append(const std::string& path, std::string_view data) {
   auto& f = w_->append(path, media_type(path), {});
   std::string text(data);
-  removed_ += remove_secrets_of_part(text, part_key_open_[path]);
+  removed_ += remove_secrets_of_part(text, part_key_open_[path], &followed_);
   f << text;
   f.flush();
   if (!f) cannot_write(path);
@@ -651,7 +655,8 @@ void ResultsWriter::events(const std::vector<Event>& rows) {
   auto put = [&](const Event& e) {
     Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
     for (std::size_t i = 1; i < row.size(); ++i)  // the value by the event's name
-      if (row[i]) removed_ += remove_secrets(*row[i], i == 3 ? e.name.value_or("") : std::string());
+      if (row[i])
+        removed_ += remove_secrets(*row[i], i == 3 ? e.name.value_or("") : std::string(), i >= 3 ? &followed_ : nullptr);
     if (event_signals_) row.push_back(e.signal);
     f << format_row(row);
   };
@@ -692,8 +697,9 @@ void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
   for (const auto& p : rows) {
     auto [value, type] = spelt_value(p);
     Cell description = p.description;
-    if (value && type == "text") removed_ += remove_secrets(*value, p.name.value_or(""));
-    if (description) removed_ += remove_secrets(*description, std::string());
+    if (value && type == "text")
+      removed_ += remove_secrets(*value, secret_by(p.name.value_or(""), p.path), &followed_);
+    if (description) removed_ += remove_secrets(*description, std::string(), &followed_);
     f << format_row({p.kind, p.name, value, type, p.unit, p.path, description});
   }
   f.flush();
@@ -741,7 +747,7 @@ void ResultsWriter::log(const std::vector<LogLine>& rows) {
     const Cell wall = l.wall ? Cell(spelt_time(*l.wall)) : Cell();
     bool open = false;
     int n = source ? remove_secrets(*source, open) : 0;
-    if (text) n += remove_secrets(*text, key_open_);
+    if (text) n += remove_secrets(*text, key_open_, &followed_);
     if (n && removed_wall_.empty()) removed_wall_ = wall.value_or("");
     removed_ += n;
     log_line(wall.value_or(""),

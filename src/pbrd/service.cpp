@@ -513,9 +513,11 @@ std::string first_viewer(const std::string& extension) {
   return it == viewers.end() ? std::string() : it->second;
 }
 
-std::string state_word(const pbr::Container& c) {
-  // a writing container the service isn't writing was left by its writer: stopped where it stopped (container.md 1.6)
-  return c.state == "writing" ? "stopped" : c.state;
+// `live`: the service writes it itself. Else a writing container is asked of its writer's mark: still writing, stopped
+// where it stopped (container.md 1.6), or "" where nobody here can tell, which is left unsaid.
+std::string state_word(const File& f, bool live) {
+  if (live) return "writing";
+  return f.c->state == "writing" ? pbr::writer_state(f.at) : f.c->state;
 }
 
 bool is_results(const pbr::Container& c) { return c.opens == pbr::Opens::kind && c.kind == "results"; }
@@ -539,7 +541,7 @@ ojson head_json(const File& f, bool live) {
   h["label"] = kf ? kf->string_or("label", c.kind) : c.kind;
   h["icon"] = kf ? kf->string_or("icon", "file") : "file";
   if (const Value* t = c.manifest.find("title"); t && t->is_string()) h["title"] = t->as_string();
-  h["state"] = live ? "writing" : state_word(c);
+  if (const std::string s = state_word(f, live); !s.empty()) h["state"] = s;
   h["created"] = string_or_null(c.manifest, "created");
   h["version"] = c.version;
   h["kind_version"] = c.kind_version;
@@ -1361,6 +1363,8 @@ Response Service::route(const Request& r, const Door* door) {
     const Root rt = spool ? *spool : the_root();
     if (!rt.write) throw ApiError(403, "refused", "the folder is read-only");
     std::string target = query(r, route == "import" ? "target" : "path");
+    // a source's path= is what the manifest calls it: its bytes come with it, and no file is written by that name
+    if (route.starts_with("write/")) target.clear();
     if (route == "export") {  // its body's path is what it reads: what it writes is target's
       parse_body();
       target = body.contains("target") && body["target"].is_object() ? text_of(body["target"], "path") : std::string();
@@ -1594,7 +1598,7 @@ Response Service::route(const Request& r, const Door* door) {
 
   if (route == "state") {
     ojson s;
-    s["state"] = writes_->writing(f.at) ? "writing" : state_word(c);
+    if (const std::string st = state_word(f, writes_->writing(f.at)); !st.empty()) s["state"] = st;
     std::string stale = "none";
     const Value* primary = primary_source(c.manifest, c.kind);
     auto source_state = [&](const Value& src) {
