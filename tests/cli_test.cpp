@@ -5495,9 +5495,72 @@ TEST_CASE("a waiting add-on whose install fails when its kind comes: taken out, 
   CHECK(packages_installed()[0]["pending"] == 0);
   CHECK(cli({"package", "doctor"}, data).exit_code == 0);
 
+  // taken out in the app itself: doctor sent you to install the package again, and install said that it is installed
+  const auto as_installed = [&] {
+    json r = record("kit-a");
+    r.erase("added");
+    return r;
+  };
+  const json was = as_installed();
+  const std::string gone = "demo-kit kit-a came with package waiter but is not installed";
+  fs::remove_all(kits / "kit-a");
+  r = cli({"package", "install", "--from", dir.string()}, data);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("waiter is installed, but its demo-kit kit-a is gone · paperboat package doctor --fix puts it back"));
+  r = cli({"package", "doctor", "--json"}, data);
+  CHECK(r.exit_code == 1);
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["problems"].size() == 1);
+  CHECK(said["problems"][0]["what"] == gone);
+  CHECK(said["problems"][0]["fix"] == "paperboat package doctor --fix puts it back");
+  // it can't go in now: said with why, and its record is as it was
+  std::ofstream(broken) << "";
+  r = cli({"package", "doctor", "--fix", "--json"}, data);
+  CHECK(r.exit_code == 1);
+  said = json::parse(r.stdout_text);
+  REQUIRE(said["problems"].size() == 1);
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring(gone + ", and couldn't be put back: "));
+  CHECK_THAT(said["problems"][0]["what"].get<std::string>(), ContainsSubstring("cmake: command not found"));
+  CHECK(as_installed() == was);
+  // it goes in from the package's own copy, though the folder it was installed from is gone
+  fs::remove(broken);
+  fs::rename(dir, kHome / "waiter-moved");
+  r = cli({"package", "doctor", "--fix", "--json"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(json::parse(r.stdout_text)["fixed"] == json::array({"put back demo-kit kit-a of package waiter → Demo kits"}));
+  CHECK(fs::exists(kits / "kit-a" / "plugin"));
+  CHECK(as_installed() == was);
+  CHECK(cli({"package", "doctor"}, data).exit_code == 0);
+
   REQUIRE(cli({"package", "remove", "waiter"}, data).ok());
   CHECK_FALSE(fs::exists(kits / "kit-a"));
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
+TEST_CASE("package doctor --fix puts back an example and a runtime of a package that are gone", "[cli][package-install]") {
+  const fs::path dir = package_folder("parts", kRuntime + "[[addon]]\nkind = \"example\"\nname = \"hello\"\napp = \"demo\"\nsource = { path = \"ex/hello\" }\n");
+  fs::create_directories(dir / "ex" / "hello");
+  std::ofstream(dir / "ex" / "hello" / "example.toml") << "kind = \"project\"\napp = \"demo\"\nname = \"Hello\"\ndescription = \"Says hello.\"\n";
+  auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json runtime = record("tinyrt")["source"], example = record("parts/hello")["source"];
+  const fs::path hello = kHome / "examples" / "parts" / "hello";
+  REQUIRE(fs::exists(hello / "example.toml"));
+  fs::permissions(hello, fs::perms::owner_all);
+  fs::remove_all(hello);
+  fs::remove_all(kHome / "runtimes" / "tinyrt");
+  r = cli({"package", "doctor", "--fix"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back example parts/hello of package parts"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("put back runtime tinyrt of package parts"));
+  CHECK(fs::exists(hello / "example.toml"));
+  CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
+  CHECK(record("tinyrt")["source"] == runtime);
+  CHECK(record("parts/hello")["source"] == example);
+  CHECK(record("parts/hello")["owner"] == "parts");
+  REQUIRE(cli({"package", "remove", "parts"}).ok());
 }
 
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
@@ -5509,7 +5572,25 @@ TEST_CASE("addon add: an app's install that fails takes out what it wrote, never
   CHECK(r.exit_code == 1);
   CHECK_THAT(r.stderr_text, ContainsSubstring("could not install demo-kit breaks"));
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall breaks"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("taken out"));  // it is out: nothing more to say
   CHECK(record("breaks").is_null());
+
+  // refused before anything was written: the app's remove knows no such kit, and that isn't said
+  const fs::path app = kHome / "apps" / "demo" / "bin" / "demo", list = kHome / "demo-list.json";
+  std::ofstream(app) << "#!/bin/sh\ncase \"$2\" in list) cat '" << list.string() << "';; install) echo 'kit.toml: no name' >&2; exit 2;; *) echo 'unknown kit' >&2; exit 2;; esac\n";
+  std::ofstream(list) << "[]";
+  r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "bad"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("kit.toml: no name"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("unknown kit"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("wrote"));
+  // written, and the app can't take it out: that is said
+  std::ofstream(list) << R"([{"name":"bad","installed":true}])";
+  r = cli({"addon", "add", "demo-kit", (dir / "kits" / "kit-a").string(), "--name", "bad"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("what app demo wrote of demo-kit bad couldn't be taken out again: unknown kit"));
+  fs::remove(list);
+  handler_app("demo-kit");
 
   // recorded already (added before): a failed install again leaves it as it was
   fs::create_directories(kHome / "packages");

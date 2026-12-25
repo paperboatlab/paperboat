@@ -5216,11 +5216,13 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
 // An app's install/remove/list words, {name} and {dir} filled in, run by its cli; its output goes to stderr as it runs.
 // `version`: the version the add-on has in its package, told the app in PAPERBOAT_ADDON_VERSION (QA's N2: Simplicial
 // recorded a toolkit installed from a folder as "local"); none for a loose add-on, which an app takes as it is.
+std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::string& error);  // below, with the list
 std::vector<std::string> handler_said;  // run_handler's last lines
 // `plugin`: the add-on's prebuilt plugin, fetched and checked (fetch_plugin), told the app in PAPERBOAT_ADDON_PLUGIN
 // (simplicial#412: a toolkit's <name>.plugin.wasm, so Simplicial builds nothing); an app that doesn't read it builds as before.
+// `quiet`: what it says isn't shown, only kept (handler_why).
 int run_handler(const KindHandler& h, const std::vector<std::string>& words, const std::string& name, const fs::path& dir, const std::string& version = "",
-                const std::string& plugin = "") {
+                const std::string& plugin = "", bool quiet = false) {
   std::vector<std::string> argv{h.cli.string()};
   for (std::string w : words) {
     for (const auto& [key, value] : {std::pair<std::string, std::string>{"{name}", name}, {"{dir}", dir.string()}})
@@ -5231,8 +5233,8 @@ int run_handler(const KindHandler& h, const std::vector<std::string>& words, con
   if (!version.empty()) env.emplace_back("PAPERBOAT_ADDON_VERSION", version);
   if (!plugin.empty()) env.emplace_back("PAPERBOAT_ADDON_PLUGIN", plugin);
   handler_said.clear();
-  return ProcessRunner::run_stream(argv, {}, env, [](std::string_view, std::string_view line) {
-    std::cerr << line << "\n";
+  return ProcessRunner::run_stream(argv, {}, env, [quiet](std::string_view, std::string_view line) {
+    if (!quiet) std::cerr << line << "\n";
     if (line.find_first_not_of(" \t\r") == std::string_view::npos) return;
     handler_said.emplace_back(line);
     if (handler_said.size() > 2) handler_said.erase(handler_said.begin()); }, {}, /*forward_signals=*/true);
@@ -5676,11 +5678,14 @@ int addon_add(Args& a) {
     });
     if (const int code = run_handler(h, h.install, name, dir, version, a.get("addon-plugin", "")); code != 0) {
       // A failed install takes out what it wrote (pb#444: a toolkit whose plugin didn't build was left as installed),
-      // through the app's own remove; one recorded before stays
+      // through the app's own remove; one recorded before stays. One the app refused has written nothing, and its remove
+      // doesn't know it: what the remove says is only for when something is still there
       const std::string why = handler_why();
-      if (!had && !h.remove.empty()) {
-        std::cerr << "taking out what " << h.by << " wrote of " << kind << " " << name << "…\n";
-        run_handler(h, h.remove, name, {});
+      if (!had && !h.remove.empty() && run_handler(h, h.remove, name, {}, "", "", /*quiet=*/true) != 0) {
+        const std::string left = handler_why();
+        std::string unread;
+        if (const auto there = installed_by(h, unread); !there || there->contains(name))
+          std::cerr << "paperboat: " << said::words("paperboat.msg.addon-left-behind", {{"by", h.by}, {"kind", kind}, {"name", name}, {"error", left}}) << "\n";
       }
       const said::Values v = {{"by", h.by}, {"kind", kind}, {"name", name}, {"code", std::to_string(code)}, {"error", why}};
       throw why.empty() ? say("paperboat.msg.addon-install-failed", v) : say("paperboat.msg.addon-install-failed-why", v);
@@ -5821,8 +5826,28 @@ std::optional<std::set<std::string>> installed_by(const KindHandler& h, std::str
   return out;
 }
 
+// The parts of installed packages that are gone from where they were put, by their records: a toolkit removed in its
+// app's own window, an example's folder deleted. Not those of a kind nobody can be asked about, nor an app's own copy.
+std::vector<toml::table> gone_parts(const State& s, const std::string& only_package = "") {
+  std::vector<toml::table> out;
+  const auto kinds = declared_kinds();
+  std::map<std::string, std::optional<std::set<std::string>>> there;  // asked once for each kind
+  for (const auto& r : s.addons) {
+    const auto owners = owners_of(r);
+    const std::string kind = r["kind"].value_or(std::string());
+    if (owners.empty() || (!only_package.empty() && std::ranges::find(owners, only_package) == owners.end()) || r["state"].value_or(std::string()) == "pending") continue;
+    const KindHandler* h = taker_now(kinds, kind);
+    if (!h || h->via == "app") continue;
+    const auto [have, first] = there.try_emplace(kind);
+    std::string unread;
+    if (first) have->second = installed_by(*h, unread);
+    if (have->second && !have->second->contains(r["name"].value_or(std::string()))) out.push_back(r);
+  }
+  return out;
+}
+
 // Package `name`, installed, isn't whole while one of its add-ons still waits though its kind is taken now (pb#444: its
-// install failed when its kind came): installing it again is not the way, doctor --fix is. Says so, else nothing.
+// install failed when its kind came), or is gone: installing it again is not the way, doctor --fix is. Says so, else nothing.
 void refuse_if_waits(const State& s, const std::string& name) {
   const auto kinds = declared_kinds();
   for (const auto& r : s.addons) {
@@ -5834,6 +5859,8 @@ void refuse_if_waits(const State& s, const std::string& name) {
     const said::Values v = {{"package", name}, {"kind", r["kind"].value_or(std::string())}, {"name", r["name"].value_or(std::string())}, {"error", failed}};
     throw failed.empty() ? say("paperboat.msg.addon-still-waits", v, 2) : say("paperboat.msg.addon-still-waits-failed", v, 2);
   }
+  if (const auto gone = gone_parts(s, name); !gone.empty())
+    throw say("paperboat.msg.addon-gone", {{"package", name}, {"kind", gone[0]["kind"].value_or(std::string())}, {"name", gone[0]["name"].value_or(std::string())}}, 2);
 }
 
 // An add-on of an app's kind, installed for another version of that app than the one here now (QA of 0.6.0, NB4: after
@@ -5861,6 +5888,7 @@ std::vector<StaleHosted> stale_hosted(const std::string& only_app = "") {
 }
 
 int remove_package(Args& a, const std::string& name, bool check_dependents);
+void wait_again(const toml::table& part);  // below, with what waits
 fs::path kept_source(const std::string& name, const std::string& version);
 void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit);
 int addon_add(Args& a);
@@ -6084,6 +6112,25 @@ int package_doctor(Args& a) {
     }
   }
 
+  // A part of a package that is gone: --fix lets it wait again, so it goes in with what waits
+  std::vector<toml::table> put_back;
+  std::set<std::pair<std::string, std::string>> gone_said;
+  for (const auto& r : gone_parts(load_all())) {
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string());
+    const std::string what = kind + " " + name + " came with package " + owner + " but is not installed";
+    gone_said.emplace(kind, name);
+    if (!fix) {
+      problem(what, "paperboat package doctor --fix puts it back");
+      continue;
+    }
+    try {
+      wait_again(r);
+      put_back.push_back(r);
+    } catch (const std::exception& e) {
+      problem(what + ", and it can't be put back: " + e.what(), "paperboat package remove " + owner + ", then install it again");
+    }
+  }
+
   // An add-on still waiting, though its kind is taken now (pb#444): its install failed when its kind came (a toolkit
   // whose plugin couldn't build: no CMake), and nothing tries it again by itself. --fix tries it, as the app's install
   // did; once what it lacked is there, it goes in.
@@ -6094,7 +6141,22 @@ int package_doctor(Args& a) {
         due.emplace_back(r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()), r["owner"].value_or(std::string()));
     if (fix && !due.empty()) {
       for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
-        if (w.error.empty()) fixed.push_back("installed the waiting app package " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
+        const auto was = std::ranges::find_if(put_back, [&](const toml::table& r) { return same_addon(r, w.kind, w.name); });
+        if (was != put_back.end()) {  // its record says where it came from as before, and all of it when it isn't back
+          State now = load_all();
+          for (auto& r : now.addons)
+            if (!same_addon(r, w.kind, w.name)) continue;
+            else if (!w.error.empty()) r = *was;
+            else
+              for (const char* key : {"source", "commit", "yours"})
+                if (const auto* v = was->get(key)) r.insert_or_assign(key, *v);
+                else r.erase(key);
+          save_all(now);
+          if (w.error.empty()) fixed.push_back("put back " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
+          else
+            problem(w.kind + " " + w.name + " came with package " + w.owner + " but is not installed, and couldn't be put back: " + w.error,
+                    "fix what it says, then paperboat package doctor --fix puts it back");
+        } else if (w.error.empty()) fixed.push_back("installed the waiting app package " + w.kind + " " + w.name + " of package " + w.owner + " → " + w.label);
         else problem(w.kind + " " + w.name + " of package " + w.owner + " still waits: " + w.error,
                      "fix what it says, then paperboat package doctor --fix installs it");
       }
@@ -6116,14 +6178,15 @@ int package_doctor(Args& a) {
   std::vector<toml::table> adopt;
   // a record is kept whatever doctor finds when its handler's file was skipped, or a package brought it (that package
   // says what it needs, pb#255)
-  const auto keep = [&](const toml::table& r, const std::string& why) {
+  const auto keep = [&](const toml::table& r, const std::string& why, const std::string& way) {
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string("loose"));
     if (unknown.contains(r["by"].value_or(std::string()))) {
       problem(kind + " " + name + " is left as it is: " + r["by"].value_or(std::string()) + "'s addons.toml was skipped", "fix that app's addons.toml");
       return true;
     }
     if (owner != "loose") {
-      problem(kind + " " + name + " came with package " + owner + " but " + why, "paperboat package install " + owner + " again");
+      if (!gone_said.contains({kind, name}))
+        problem(kind + " " + name + " came with package " + owner + " but " + why, way + "paperboat package remove " + owner);
       return true;
     }
     return false;
@@ -6147,7 +6210,7 @@ int package_doctor(Args& a) {
         ++it;
         continue;
       }
-      if (have->contains(name) || keep(*it, "is not installed")) {
+      if (have->contains(name) || keep(*it, "is not installed", "install the package again after ")) {
         ++it;
         continue;
       }
@@ -6173,7 +6236,7 @@ int package_doctor(Args& a) {
   for (auto it = rows.begin(); it != rows.end();) {
     const std::string kind = (*it)["kind"].value_or(std::string()), name = (*it)["name"].value_or(std::string());
     // waiting for its kind (pb#322): nothing takes it yet, as designed; it installs when its kind comes
-    if ((*it)["state"].value_or(std::string()) == "pending" || by_kind.contains(kind) || keep(*it, "nothing takes " + kind + " any more")) {
+    if ((*it)["state"].value_or(std::string()) == "pending" || by_kind.contains(kind) || keep(*it, "nothing takes " + kind + " any more", "install the app that took it again, or ")) {
       ++it;
       continue;
     }
@@ -7548,6 +7611,46 @@ void require_dependencies(const PackageManifest& p, const std::vector<toml::tabl
   }
 }
 
+// Where an add-on of a package comes from, for the record of one that waits: its own source.
+json waiting_from(const Addon& x) {
+  const auto& src = x.source;
+  json from = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir}, {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
+  if (!x.plugin.url.empty()) from["plugin_url"] = x.plugin.url, from["plugin_sha256"] = x.plugin.sha256;
+  return from;
+}
+// The record of an add-on that waits: {kind, name, why, from, addon_version?}, and where its package was.
+toml::table waiting_row(const json& x, const std::string& source) {
+  toml::table from;
+  for (const auto& [k, v] : x["from"].items())
+    if (!v.get<std::string>().empty()) from.insert(k, v.get<std::string>());
+  toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", from}, {"added", now_utc()}};
+  if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
+  return row;
+}
+
+// A package's add-on that is gone, waiting again: from the package's kept source, or the copy of its repository kept
+// beside it, so nothing is fetched that is still here. Throws when that doesn't say where it came from.
+void wait_again(const toml::table& part) {
+  const std::string kind = part["kind"].value_or(std::string()), name = part["name"].value_or(std::string()), owner = part["owner"].value_or(std::string());
+  const auto rec = package_record(owner);
+  if (!rec) throw std::runtime_error("package " + owner + " isn't installed");
+  const std::string version = (*rec)["version"].value_or(std::string());
+  const fs::path kept = kept_source(owner, version);
+  const PackageManifest m = package_from((kept / "paperboat-package.toml").string());
+  const auto x = std::ranges::find_if(m.addons, [&](const Addon& one) { return one.kind == kind && one.name == name; });
+  if (x == m.addons.end()) throw std::runtime_error("package " + owner + " " + version + " has none");
+  json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", waiting_from(*x)}, {"addon_version", addon_version(*x, m)}};
+  fs::path source = kept;
+  if (const fs::path repo = kept_addon(owner, version, kind, name, x->source.commit); x->source.type == "git" && fs::is_directory(repo))
+    source = repo, item["from"] = {{"type", "path"}, {"path", x->source.subdir.empty() ? "." : x->source.subdir}};
+  toml::table row = waiting_row(item, source.string());
+  set_owners(row, owners_of(part));
+  State s = load_all();
+  for (auto& r : s.addons)
+    if (same_addon(r, kind, name)) r = row;
+  save_all(s);
+}
+
 int package_install(Args& a) {
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--dry-run"))  // apps installed from their releases, on the first package command (P9)
@@ -7677,10 +7780,8 @@ int package_install(Args& a) {
         if (state != "install" && state != "replace") {
           json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
           if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
-            const auto& src = x.source;
-            item["from"] = {{"type", src.type}, {"path", src.path}, {"git", src.git}, {"tag", src.tag}, {"commit", src.commit}, {"subdir", src.subdir}, {"registry", src.registry}, {"version", src.version}, {"url", src.url}, {"sha256", src.sha256}};
+            item["from"] = waiting_from(x);
             item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
-            if (!x.plugin.url.empty()) item["from"]["plugin_url"] = x.plugin.url, item["from"]["plugin_sha256"] = x.plugin.sha256;
           }
           (state == "pending" ? pending : skipped).push_back(std::move(item));
           continue;
@@ -7802,11 +7903,7 @@ int package_install(Args& a) {
       set_owners(*it, owners);
       continue;
     }
-    toml::table addon_source;
-    for (const auto& [k, v] : x["from"].items())
-      if (!v.get<std::string>().empty()) addon_source.insert(k, v.get<std::string>());
-    toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", addon_source}, {"added", now_utc()}};
-    if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
+    toml::table row = waiting_row(x, source);
     set_owners(row, {p.name});
     if (!commit.empty()) row.insert("package_commit", commit);
     s.addons.push_back(std::move(row));
