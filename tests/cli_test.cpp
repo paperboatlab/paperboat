@@ -6420,6 +6420,7 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
   const auto r = run({"package", "doctor"});
   CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(10));
   CHECK_THAT(r.stdout_text, ContainsSubstring("hangrt's packages weren't checked: it didn't answer in 5 seconds"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("run paperboat package doctor again once it answers"));
   CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
   pid_t pid = 0;
   std::ifstream(hangs / ".pid") >> pid;

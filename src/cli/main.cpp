@@ -524,7 +524,7 @@ std::pair<int, std::string> run_in(Args& a, const json& args, json* acquired = n
   ControlClient& c = limited ? *limited : daemon(a);
   if (limited) c.deadline(std::chrono::steady_clock::now() + a.within);
   const auto silent = [&] {
-    return Failure("it didn't answer in " + network::time_words(std::chrono::duration_cast<std::chrono::seconds>(a.within)), 1);
+    return say("paperboat.msg.runtime-silent", {{"time", network::time_words(std::chrono::duration_cast<std::chrono::seconds>(a.within))}});
   };
   try {
     c.call("subscribe");

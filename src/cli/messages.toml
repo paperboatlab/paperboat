@@ -1240,6 +1240,13 @@ meaning = "The runtime has the package in another version than the one named, so
 fix = "paperboat package list <runtime> says which versions it has."
 
 [[message]]
+id = "paperboat.msg.runtime-silent"
+title = "it didn't answer in {time}"
+params = { time = "how long it was waited for" }
+meaning = "package doctor asked a runtime for its packages, and its julia, omc or container gave no answer in time."
+fix = "Run paperboat package doctor again once the runtime answers."
+
+[[message]]
 id = "paperboat.msg.stands-elsewhere"
 title = "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
 params = { name = "the package", version = "its version", folder = "the folder it is in", runtime = "the runtime", how = "natively or in a container" }

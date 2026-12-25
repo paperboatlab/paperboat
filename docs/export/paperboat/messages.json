@@ -2003,6 +2003,17 @@
       "fix": "paperboat package list <runtime> says which versions it has."
     },
     {
+      "id": "paperboat.msg.runtime-silent",
+      "level": "error",
+      "from": "server",
+      "title": "it didn't answer in {time}",
+      "params": {
+        "time": "how long it was waited for"
+      },
+      "meaning": "package doctor asked a runtime for its packages, and its julia, omc or container gave no answer in time.",
+      "fix": "Run paperboat package doctor again once the runtime answers."
+    },
+    {
       "id": "paperboat.msg.stands-elsewhere",
       "level": "error",
       "from": "server",

@@ -869,6 +869,11 @@
       "title": "no {name} {version} installed"
     },
     {
+      "id": "paperboat.msg.runtime-silent",
+      "kind": "message",
+      "title": "it didn't answer in {time}"
+    },
+    {
       "id": "paperboat.msg.stands-elsewhere",
       "kind": "message",
       "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
