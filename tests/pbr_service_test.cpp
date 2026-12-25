@@ -5,6 +5,7 @@
 // a one-hour run's times, of a Release build.
 #include <paperboat/pbr/convert.hpp>
 #include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/relay.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/control.hpp>
 #include <paperboat/paths.hpp>
@@ -165,6 +166,20 @@ Answer over_http(const fs::path& socket, const Call& c, const std::string& range
   for (const auto& [k, v] : res->trailers) a.trailers[lower(k)] = v;
   a.body = res->body;
   return a;
+}
+
+// A page's call through an app server's relay, which is given any root and has its own.
+Answer through_relay(pbr::Relay& relay, const Call& c) {
+  const std::string query = httplib::detail::params_to_query_str({c.query.begin(), c.query.end()});
+  pbr::Relay::Request r{.method = c.method,
+                        .target = std::string(pbr::Relay::kRoute) + c.route + "?" + query,
+                        .headers = {{"host", "localhost:4321"}, {"content-type", c.type}},
+                        .body = c.body,
+                        .port = 4321};
+  for (const auto& [k, v] : c.headers) r.headers[lower(k)] = v;
+  auto got = relay.answer(r);
+  const std::string body = got.rest();
+  return {got.status, got.headers, body, got.trailers()};
 }
 
 // ---- the expected answers (conformance/README.md, "The API cases") ----
@@ -543,6 +558,71 @@ TEST_CASE("pbr service: the API cases, in this process and over pbr.sock", "[pbr
       }
     }
   }
+}
+
+TEST_CASE("pbr service: the API cases through the relay of an app's server", "[pbr-service][pbr-relay]") {
+  Helper helper;
+  for (const auto& [name, dir] : api_cases()) {
+    if (kMarks.contains(name)) continue;
+    const json c = json::parse(slurp(dir / "case.json"));
+    DYNAMIC_SECTION(name) {
+      TempDir root;
+      fill_root(root.path, c["root"]["files"]);
+      pbr::Relay relay(pbr::Client(helper.socket), {.open = [&] { return pbr::Relay::Open{root.path, c["root"].value("write", false)}; }});
+      run_case(c, [&](const Call& x) { return through_relay(relay, x); }, "of the page's own");
+    }
+  }
+}
+
+TEST_CASE("pbr service: a page reaches the folder its app's server has open, with its rights, and its app's kept runs", "[pbr-service][pbr-relay]") {
+  TempDir home, hub, other;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const json made = json::parse(slurp(kFixtures / "api/results/case.json"));
+  fill_root(hub.path, made["root"]["files"]);
+  const std::string file = made["root"]["files"].begin().key();
+  fill_root(other.path, {{"theirs.pbr", made["root"]["files"][file]}});
+  pbr::Relay::Open open{hub.path, true};
+  const pbr::Client service(helper.socket);
+  pbr::Relay relay(service, {.open = [&] { return open; }, .spool = "simplicial"});
+  const auto ask = [&](const std::string& method, const std::string& route, std::map<std::string, std::string> query, const std::string& body = {},
+                       const std::map<std::string, std::string>& headers = {{"Paperboat-Pbr", "0"}}) {
+    return through_relay(relay, {.method = method, .route = route, .query = std::move(query), .headers = headers, .body = body});
+  };
+  const std::string theirs = json::parse(service.take({"POST", "roots", {}, {}, json{{"dir", other.path.string()}, {"write", true}}.dump()}))["root"];
+  CHECK(ask("GET", "head", {{"path", file}, {"root", theirs}}).status == 200);
+  CHECK(ask("GET", "head", {{"path", "theirs.pbr"}, {"root", theirs}}).status == 404);
+  CHECK(ask("GET", "head", {{"path", "../" + other.path.filename().string() + "/theirs.pbr"}}).status == 400);
+
+  // each app's own server keeps a run
+  for (const std::string app : {"simplicial", "articula"}) {
+    const std::vector<std::pair<std::string, std::string>> kept = {{"root", "spool:" + app}};
+    const json run = {{"kind", "results"}, {"spool", app}, {"keep", 1}, {"path", app + ".pbr"}, {"manifest", {{"origin", {{"app", app}}}, {"results", json::object()}}}};
+    const std::string id = json::parse(service.take({"POST", "write", {}, {}, run.dump()}))["id"];
+    const json table = {{"table", {{"id", "main"}, {"kind", "variable"}}}, {"signals", {{{"id", "x"}, {"table", "main"}}}}};
+    service.take({"POST", "write/" + id + "/results/table", kept, {}, table.dump()});
+    service.take({"POST", "write/" + id + "/results/rows", {{"root", "spool:" + app}, {"table", "main"}}, {{"content-type", "text/csv"}}, "0,1\n1,2\n"});
+    service.take({"POST", "write/" + id + "/finish", kept});
+  }
+  CHECK(ask("GET", "head", {{"path", "simplicial.pbr"}, {"root", "spool:simplicial"}}).status == 200);
+  CHECK(ask("GET", "head", {{"path", "articula.pbr"}, {"root", "spool:articula"}}).status == 404);
+  const auto saved = [&](const std::string& app, const std::string& before = {}) {
+    const json body = {{"app", "simplicial"}, {"source", {{"spool", app}, {"run", app + ".pbr"}}}, {"to", {{"path", app + ".pbr"}}}};
+    return ask("POST", "subset", {}, before + body.dump()).status;
+  };
+  CHECK(saved("simplicial") == 200);
+  CHECK(fs::exists(hub.path / "simplicial.pbr"));
+  CHECK(saved("articula") == 403);
+  CHECK(saved("articula", "\xEF\xBB\xBF") == 422);
+  CHECK_FALSE(fs::exists(hub.path / "articula.pbr"));
+
+  // a write is the page's own, and only where the folder may be written
+  const std::string title = R"({"app":"simplicial","title":"Another"})", before = slurp(hub.path / file);
+  CHECK(ask("PATCH", "file", {{"path", file}}, title, {}).status == 403);
+  open.write = false;
+  CHECK(ask("PATCH", "file", {{"path", file}}, title).status == 403);
+  CHECK(slurp(hub.path / file) == before);
+  open.write = true;
+  CHECK(ask("PATCH", "file", {{"path", file}}, title).status == 200);
 }
 
 TEST_CASE("pbr service: results' data routes as the results case says", "[pbr-service]") {

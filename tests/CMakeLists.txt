@@ -25,7 +25,7 @@ target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catc
 
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
-add_executable(paperboat_pbr_tests pbr_test.cpp)
+add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
