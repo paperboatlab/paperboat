@@ -13,15 +13,15 @@ const KEEP = 1000;
 // knows its own changes from another terminal's
 const from = `tui:${process.pid}`;
 const client = createClient(cliTransport(undefined, {...process.env, PAPERBOAT_FROM: from}));
-const [about, light] = await Promise.all([
+const [about] = await Promise.all([
   cliTransport()
     .call(['about'])
     .then(a => a as About)
     .catch(() => null),
-  lightGround(),
   client.refresh(),
 ]);
-setGround(light);
+// asked last: a terminal that is slow to answer is left in raw mode, and the screen takes it on right below
+setGround(await lightGround());
 
 // History between runs: <home>/history, one line each, the newest KEEP (trimmed when it doubles).
 const file = about?.home ? join(about.home, 'history') : null;
