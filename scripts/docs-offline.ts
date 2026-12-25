@@ -172,14 +172,15 @@ try {
   };
   const doc = page.locator('article.pb-reader-doc'); // the page as the reader draws it
   // the reader changes the address before it scrolls: wait until the heading is at the top of the view, then read where
-  // it is (after 5 s, wherever it is: the check fails with its position)
+  // it is (after 5 s, wherever it is: the check fails with its position). The heading as the reader draws it: the page as
+  // written has it too, and the browser jumps to it there before the reader draws over it
   const landed = async (heading: string) => {
     const inPlace = (id: string) => {
-      const top = document.querySelector(id)?.getBoundingClientRect().top ?? -1;
+      const top = document.querySelector(`article.pb-reader-doc ${id}`)?.getBoundingClientRect().top ?? -1;
       return top >= 0 && top < 300;
     };
     await page.waitForFunction(inPlace, heading, {timeout: 5000}).catch(() => {});
-    const top = await page.locator(heading).evaluate(h => h.getBoundingClientRect().top);
+    const top = await doc.locator(heading).evaluate(h => h.getBoundingClientRect().top);
     assert.ok(top >= 0 && top < 300, `the heading at the top of the view (${Math.round(top)} px)`);
   };
 
@@ -203,8 +204,9 @@ try {
   else
     for (const scheme of ['light', 'dark'] as const)
       await step(`a light and dark pair shows its ${scheme} picture in the ${scheme} theme`, async () => {
-        await page.goto(base + pairPage);
+        // the theme first: the page reads it as it starts, and may miss a change made while it does
         await page.emulateMedia({colorScheme: scheme});
+        await page.goto(base + pairPage);
         const shown = doc.locator(`img.pair-${scheme}`).first(),
           other = doc.locator(`img.pair-${scheme === 'light' ? 'dark' : 'light'}`).first();
         await shown.scrollIntoViewIfNeeded();
