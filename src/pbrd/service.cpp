@@ -1361,6 +1361,8 @@ Response Service::route(const Request& r, const Door* door) {
     const Root rt = spool ? *spool : the_root();
     if (!rt.write) throw ApiError(403, "refused", "the folder is read-only");
     std::string target = query(r, route == "import" ? "target" : "path");
+    // a source's path= is what the manifest calls it: its bytes come with it, and no file is written by that name
+    if (route.starts_with("write/")) target.clear();
     if (route == "export") {  // its body's path is what it reads: what it writes is target's
       parse_body();
       target = body.contains("target") && body["target"].is_object() ? text_of(body["target"], "path") : std::string();

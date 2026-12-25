@@ -519,19 +519,19 @@ class ResultsWriter:
             text = True
         except UnicodeDecodeError:
             text = False
-        fits = text and self._copied + len(data) <= self.copy_limit
+        self._keep(entry, path, data, copied, role, text and self._copied + len(data) <= self.copy_limit)
+
+    def _keep(self, entry, path, data, copied, role, fits):
+        """A source's copy: of plain text within the limit that holds no secret."""
         if fits and _secrets.holds_secret(data, path, self._followed):
             self._not_copied.append(path)
             fits = False
         if fits:
             entry['copied'] = copied or _source_copy(path)
             self._copied += len(data)
-            self._copy(entry['copied'], data, pbr.media_type(path))
+            self._w.add(entry['copied'], data, type=pbr.media_type(path), role='source')
         else:
             entry.pop('copied', None)
-
-    def _copy(self, part, data, type_):
-        self._w.add(part, data, type=type_, role='source')
 
     def _part(self, path, role, header, rows, cell):
         begun = path in self._w._open
@@ -706,7 +706,7 @@ class _SessionWriter(ResultsWriter):
         self._prepare(manifest, copy_limit)
         try:
             own = self.OWN & set(manifest or {}) - {'kind'} or any('part' in t for t in _items(self.manifest, 'table'))
-            if own or not self._file:
+            if own or copy_limit > COPY_LIMIT or not self._file:  # the service copies no more than its own limit
                 raise _service.Unsaid
             m = self._said()
             for key in ('table', 'signal'):
@@ -735,8 +735,15 @@ class _SessionWriter(ResultsWriter):
         self._send('results/table', {'table': _service.said(table), 'signals': signals, 'columns': ids})
         return _SentRows(self, entry['id'])
 
-    def _copy(self, part, data, type_):
-        self._send('part', data, {'part': part, 'role': 'source', 'type': type_}, 'application/octet-stream', 'PUT')
+    def _keep(self, entry, path, data, copied, role, fits):
+        # the service takes the copy or leaves it out, and follows what a source names; it logs what it left out
+        query = {'path': path} | ({'copied': copied} if copied else {}) | ({'role': role} if role else {})
+        said = self._file.take('POST', f'write/{self._id}/source', query, data, 'application/octet-stream') if fits else {}
+        if said.get('copied'):
+            entry['copied'] = said['copied']
+            self._copied += len(data)
+        else:
+            entry.pop('copied', None)
 
     def _records(self, what, rows, header):
         """Rows as the service takes them, some thousand at a time: `t` a number, any other cell its text or null."""
