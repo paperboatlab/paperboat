@@ -413,6 +413,15 @@ void ResultsWriter::TableRows::append(const std::vector<Datum>& row) {
       throw Error("table " + id_ + ", column " + ids_[i] + ": " + e.what());
     }
   }
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    if (!cells[i] || types_[i] != "text") continue;
+    Text& text = texts_[i];
+    if (*cells[i] != text.given) {
+      text.given = text.kept = *cells[i];
+      writer_->removed_ += remove_secrets(text.kept, ids_[i]);
+    }
+    cells[i] = text.kept;
+  }
   *out_ << format_row(cells);
   ++rows_;
 }
@@ -453,19 +462,9 @@ ResultsWriter::ResultsWriter(const std::filesystem::path& target, Value manifest
 }
 
 Value ResultsWriter::manifest_to_write() {
-  // the solver's settings are where a program's own values go into the manifest
-  if (Value* section = manifest_.find("results"))
-    if (Value* solver = section->find("solver"); solver && solver->is_table())
-      for (std::size_t i = 0; i < solver->size(); ++i) {
-        Value& setting = solver->items()[i];
-        if (!setting.is_string()) continue;
-        std::string text = setting.as_string();
-        if (const int n = remove_secrets(text, solver->keys()[i])) {
-          setting = Value(text);
-          removed_ += n;
-        }
-      }
-  return manifest_;
+  Value m = manifest_;
+  manifest_removed_ = remove_secrets(m, {});
+  return m;
 }
 
 Value& table_entry(Value& manifest, const std::string& id) {
@@ -538,19 +537,24 @@ void append_columns(RunWriter::TableRows& rows, const std::vector<Column>& colum
   }
 }
 
-ResultsWriter::TableRows& ResultsWriter::open_table(const std::string& table_id, const std::vector<std::string>& ids) {
-  const auto types = column_types(manifest_, table_id, ids, nullptr);
+// A table begun: its part, with its header.
+std::unique_ptr<ResultsWriter::TableRows> ResultsWriter::rows_of(const std::string& table_id, const std::vector<std::string>& ids,
+                                                                 std::vector<std::string> types) {
   Value& entry = table_entry(manifest_, table_id);
-  std::string path = entry.string_or("part");
-  if (path.empty()) path = "tables/" + table_id + ".csv";
-  entry.set("part", path);
+  if (entry.string_or("part").empty()) entry.set("part", "tables/" + table_id + ".csv");
   auto rows = std::make_unique<TableRows>();
+  rows->writer_ = this;
   rows->id_ = table_id;
   rows->ids_ = ids;
-  rows->types_ = types;
-  rows->out_ = &w_->append(path, "text/csv", "table");
-  Row header(ids.begin(), ids.end());
-  *rows->out_ << format_row(header);
+  rows->types_ = std::move(types);
+  rows->texts_.resize(ids.size());
+  rows->out_ = &w_->append(entry.string_or("part"), "text/csv", "table");
+  *rows->out_ << format_row(Row(ids.begin(), ids.end()));
+  return rows;
+}
+
+ResultsWriter::TableRows& ResultsWriter::open_table(const std::string& table_id, const std::vector<std::string>& ids) {
+  auto rows = rows_of(table_id, ids, column_types(manifest_, table_id, ids, nullptr));
   rows->out_->flush();
   auto& out = *(tables_[table_id] = std::move(rows));
   set_version();  // A stopped run must declare what its signals need.
@@ -561,15 +565,7 @@ ResultsWriter::TableRows& ResultsWriter::open_table(const std::string& table_id,
 
 void ResultsWriter::table(const std::string& table_id, const std::vector<Column>& columns) {
   const auto ids = column_ids(table_id, columns);
-  const auto types = column_types(manifest_, table_id, ids, &columns);
-  Value& entry = table_entry(manifest_, table_id);
-  if (!entry.contains("part")) entry.set("part", "tables/" + table_id + ".csv");
-  auto rows = std::make_unique<TableRows>();
-  rows->id_ = table_id;
-  rows->ids_ = ids;
-  rows->types_ = types;
-  rows->out_ = &w_->append(entry.string_or("part"), "text/csv", "table");
-  *rows->out_ << format_row(Row(ids.begin(), ids.end()));
+  auto rows = rows_of(table_id, ids, column_types(manifest_, table_id, ids, &columns));
   append_columns(*rows, columns);
   tables_[table_id] = std::move(rows);
 }
@@ -592,9 +588,9 @@ Value& source_entry(Value& manifest, const std::string& path, const std::string&
 void ResultsWriter::source(const std::string& path, std::string_view data, const std::string& copied,
                            const std::string& role) {
   const bool fits = is_utf8(data) && copied_ + data.size() <= copy_limit_;
-  const bool key = fits && holds_key(data), copy = fits && !key;
+  const bool secret = fits && holds_secret(data, path), copy = fits && !secret;
   const std::string to = copied.empty() ? source_copy(path) : copied;
-  if (key) not_copied_.push_back(path);
+  if (secret) not_copied_.push_back(path);
   if (copy) {  // first: a path the container can't hold leaves no entry behind
     w_->add(to, data, media_type(path), "source");
     copied_ += data.size();
@@ -622,16 +618,22 @@ void ResultsWriter::source_file(const std::string& path, const std::filesystem::
 
 void ResultsWriter::add(const std::string& path, std::string_view data, const std::string& type,
                         const std::string& role) {
-  if (role == "source" && holds_key(data)) {
+  if (role == "source" && holds_secret(data, path)) {
     not_copied_.push_back(path);
     return;
   }
-  w_->add(path, data, type, role);
+  if (role == "source" || !is_text(type)) return w_->add(path, data, type, role);
+  std::string text(data);
+  bool open = false;
+  removed_ += remove_secrets_of_part(text, open);
+  w_->add(path, text, type, role);
 }
 
 void ResultsWriter::append(const std::string& path, std::string_view data) {
   auto& f = w_->append(path, media_type(path), {});
-  f.write(data.data(), static_cast<std::streamsize>(data.size()));
+  std::string text(data);
+  removed_ += remove_secrets_of_part(text, part_key_open_[path]);
+  f << text;
   f.flush();
   if (!f) cannot_write(path);
 }
@@ -648,6 +650,8 @@ void ResultsWriter::events(const std::vector<Event>& rows) {
   auto& f = w_->append("events.csv", "text/csv", "events");
   auto put = [&](const Event& e) {
     Row row = {e.t ? Cell(format_double(*e.t)) : Cell(), e.kind, e.name, e.value, e.note};
+    for (std::size_t i = 1; i < row.size(); ++i)  // the value by the event's name
+      if (row[i]) removed_ += remove_secrets(*row[i], i == 3 ? e.name.value_or("") : std::string());
     if (event_signals_) row.push_back(e.signal);
     f << format_row(row);
   };
@@ -687,8 +691,10 @@ void ResultsWriter::parameters(const std::vector<Parameter>& rows) {
     f << format_row(Row(kParametersHeader.begin(), kParametersHeader.end()));
   for (const auto& p : rows) {
     auto [value, type] = spelt_value(p);
+    Cell description = p.description;
     if (value && type == "text") removed_ += remove_secrets(*value, p.name.value_or(""));
-    f << format_row({p.kind, p.name, value, type, p.unit, p.path, p.description});
+    if (description) removed_ += remove_secrets(*description, std::string());
+    f << format_row({p.kind, p.name, value, type, p.unit, p.path, description});
   }
   f.flush();
 }
@@ -756,10 +762,10 @@ void ResultsWriter::close(Form form) {
   // the log says what was left out
   const std::string created = manifest_.at("created").as_string();
   for (const auto& path : not_copied_)
-    log_out() << log_row(created, path + " not copied: it holds what looks like a key");
-  if (removed_)
+    log_out() << log_row(created, path + " not copied: it holds what looks like a secret");
+  if (const int n = removed_ + manifest_removed_)
     log_out() << log_row(removed_wall_.empty() ? created : removed_wall_,
-                         std::to_string(removed_) + (removed_ == 1 ? " secret removed" : " secrets removed"));
+                         std::to_string(n) + (n == 1 ? " secret removed" : " secrets removed"));
   w_->close(form);
 }
 

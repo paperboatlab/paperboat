@@ -151,8 +151,8 @@ Views, the title, the solver and the run come with `manifest`.
 | Route | Does |
 | --- | --- |
 | `POST write` | starts a file: `{ kind, manifest, path \| name + dir, auto, spool, keep, group }`. `manifest` is what the caller gives (container.md and the kind's spec: no `format`, `kind`, versions, `state`, `[[part]]`); `name` makes the kit's naming rule, `<name> YYYY-MM-DD HH-MM.pbr` in local time, ` (2)` after the stem when taken (owner's answer, 2026-12-14), under `runs/` unless `dir` says; `auto` sets `origin.saved = "auto"`, and a caller saving on the user's behalf gives `origin.saved = "user"` in `manifest` (the service adds no `saved` of its own); `spool: "<app>"` writes to that app's kept runs instead of a root (`root` is then not given). Answers `{ id, path, root }`; the file is the folder form `.<name>.writing/` (container.md 1.6) |
-| `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body |
-| `POST write/{id}/append?part=` | bytes appended to a text part |
+| `PUT write/{id}/part?part=&type=&role=` | a whole part, its bytes the body, with secrets removed (4.2) |
+| `POST write/{id}/append?part=` | whole lines appended to a text part, with secrets removed (4.2) |
 | `POST write/{id}/source?from=&role=` | the service copies a file from the root itself: its hash, size, media type and the kind's `copy_limit`; a page never uploads a source |
 | `POST write/{id}/source?path=&copied=&role=` | the same of a source that is not in the root, as a kept run's never is: the body is its bytes, `path` what the file calls it, `copied` where its copy goes (`sources/<path>` when not said) |
 | `POST write/{id}/results/table` | `{ table: { id, kind, unit, dt }, signals: [the `[[results.signal]]` entries], columns }` (`columns`: `t`, then the signals' columns in the order the table is to have them, when it isn't the signals'); then `POST write/{id}/results/rows?table=` with columns frames or CSV rows (no header), appended and flushed. The service spells every number: one speller for every live writer. `results/table` takes `manifest` too, what the run knows by then that it did not at its start (its seeds, a file it read), as `finish` does, so that a run that stops has it |
@@ -367,7 +367,7 @@ spec's later kinds are added as they are specified, and every other kind goes th
   of one page of `results/records`; `cache_bytes` of the column cache. The service also runs with a cap on its address
   space (8 GiB), a backstop under these.
 - **Never inside** (container.md 5.6): every write, the service's and a library's alone, removes what looks like a key,
-  token or password from `log.csv` and from setting values, and the log says so.
+  token or password from every text it is given and copies no source that holds one, and the log says so.
 - **Hardened parsing:** the zip, manifest and CSV readers are fuzzed in CI; the service runs apart from the runtime
   manager (a helper process paperboatd starts, watches and stops).
 - **A second wall** (Linux, Landlock, 5.19+), behind each route's own checks. The service reads and writes in the

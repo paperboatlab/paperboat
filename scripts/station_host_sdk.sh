@@ -11,7 +11,7 @@
 #                     as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=303bc56e3901df357da069276f19db411554ee4a  # main after simplicial#677: From series, To series, page data
+SIMPLICIAL_COMMIT=de6394e6bdb4558cfd905793959af5a04d48d5ee  # main after simplicial#889
 # the released modules the tests run beside the pin's: station ABI 2, and ABI 3 before pb_page_data
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 SIMPLICIAL_ABI3_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0
@@ -76,7 +76,8 @@ if [ "$(cat "$dir/sdk.stamp" 2>/dev/null || true)" != "$SIMPLICIAL_COMMIT $toml_
   nice -n 15 cmake --install "$dir/sdk-build" >&2
   # IXWebSocket (BSD-3-Clause) is linked in too: its licence beside the others the SDK installs
   doc=$(dirname "$(find "$dir/sdk" -path '*/doc/paperboat/LICENSE' | head -1)")
-  mkdir -p "$doc/ixwebsocket" && cp "$dir/sdk-build/_deps/ixwebsocket-src/LICENSE.txt" "$doc/ixwebsocket/"
+  # its sources are in ixwebsocket-src-<hash of the SDK's patch> (ixwebsocket-src in an SDK that patched nothing)
+  mkdir -p "$doc/ixwebsocket" && cp "$dir"/sdk-build/_deps/ixwebsocket-src*/LICENSE.txt "$doc/ixwebsocket/"
   echo "$toml_sha" > "$dir/sdk/tomlplusplus.sha256"
   echo "$SIMPLICIAL_COMMIT $toml_sha" > "$dir/sdk.stamp"
 fi

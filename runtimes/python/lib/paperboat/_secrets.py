@@ -1,6 +1,7 @@
 """What a writer leaves out of a container (docs/pbr/container.md 5.6): what looks like a key, a token or a password.
 The rules of the C++ library (src/pbr/secrets.cpp), step for step, so both leave the same bytes."""
 
+import json
 import re
 
 REMOVED = '[removed]'
@@ -22,9 +23,19 @@ _BEARER = re.compile(rb'(bearer )[A-Za-z0-9_.=+/~-]{16,}', re.IGNORECASE)
 _KEY_LINE = re.compile(rb'[A-Za-z0-9+/=]+')
 
 # The names whose value is a secret. A password of any length; the others from 8 characters, as "token=3" is a count.
-_NAMES = [(b'password', 1), (b'passwd', 1), (b'secret', 8), (b'token', 8), (b'api_key', 8), (b'apikey', 8)]
+_NAMES = [(re.compile(name + rb' *=(?!=) *(["\']?)', re.IGNORECASE), least) for name, least in (
+    (b'password', 1), (b'passwd', 1), (b'secret', 8), (b'token', 8), (b'api_key', 8), (b'apikey', 8))]
+_SAY_SECRET = ('password', 'passwd', 'secret', 'token', 'api_key', 'apikey')
 _END = re.compile(rb'[ \t\r\n&;,)\]}<>"\']')
 _HOST_END = re.compile(rb'[/ \t\r\n"\']')
+
+_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"')
+_SAYS_NAME = ('name', 'key', 'id')  # beside a `value`
+_JSON_DEPTH, _JSON_IN_JSON = 200, 8
+
+# A program's text, by its path; and there a value that stands for another: "password={pw}", "$PW", "%s".
+_PROGRAMS = ('.c', '.cc', '.cpp', '.h', '.hpp', '.jl', '.js', '.lua', '.m', '.mjs', '.mo', '.py', '.r', '.rs', '.ts')
+_STANDS_FOR_ANOTHER = (b'{', b'$', b'%')
 
 
 def _key_line(line):
@@ -66,15 +77,16 @@ def _key_blocks(text, open_):
     return text, n, open_
 
 
-def _url_passwords(text):
+def _url_passwords(text, program=False):
     """The password of a URL (scheme://user:password@host)."""
     n = 0
     at = text.find(b'://')
     while at >= 0:
         end = _HOST_END.search(text, at + 3)
-        host = text.rfind(b'@', at + 3, end.start() + 1 if end else len(text))
-        colon = text.find(b':', at + 3)
-        if 0 <= colon < host and colon + 1 != host and not text.startswith(_REMOVED, colon + 1):
+        host = text.rfind(b'@', at + 3, end.start() if end else len(text))
+        colon = text.find(b':', at + 3, max(host, 0))
+        if 0 <= colon and colon + 1 != host and not text.startswith(_REMOVED, colon + 1) \
+                and not (program and text.startswith(_STANDS_FOR_ANOTHER, colon + 1)):
             text = text[:colon + 1] + _REMOVED + text[host:]
             n += 1
         at = text.find(b'://', at + 3)
@@ -99,23 +111,85 @@ def _tokens(text):
     return text, n
 
 
+def _value(text, name, least):
+    """name=value, quoted or not (PGPASSWORD=…, client_secret="…"): the value of the name that `name` matched, as where
+    it is and the quote before it, or None."""
+    end = text.find(name[1], name.end()) if name[1] else (e.start() if (e := _END.search(text, name.end())) else -1)
+    end = len(text) if end < 0 else end
+    if end - name.end() >= least and not text.startswith(_REMOVED, name.end()):
+        return name.end(), end, name[1]
+
+
 def _assigned(text):
-    """name=value, quoted or not (PGPASSWORD=…, client_secret="…")."""
     n = 0
     for name, least in _NAMES:
-        for_name = re.compile(name + rb' *=(?!=) *(["\']?)', re.IGNORECASE)
-        at = 0
-        while m := for_name.search(text, at):
-            at = m.start() + 1
-            end = text.find(m[1], m.end()) if m[1] else (e.start() if (e := _END.search(text, m.end())) else -1)
-            end = len(text) if end < 0 else end
-            if end - m.end() >= least and not text.startswith(_REMOVED, m.end()):
-                text = text[:m.end()] + _REMOVED + text[end:]
-                n += 1
+        kept, at = [], 0
+        for m in name.finditer(text):
+            if m.start() >= at and (value := _value(text, m, least)):
+                kept += text[at:value[0]], _REMOVED
+                at = value[1]
+        text = b''.join([*kept, text[at:]])
+        n += len(kept) // 2
     return text, n
 
 
-def _all(text, open_):
+# ---- a JSON text ----
+
+class _Table(list):
+    """A JSON table: its (key, value) in their order."""
+
+
+def _number(text):
+    if abs(float(text)) == float('inf'):
+        raise ValueError(text)
+
+
+def _refuse(text):
+    raise ValueError(text)
+
+
+def _strings(value, name='', deep=0):
+    """A JSON value's strings in their order, each with its name: its key, or for a `value` what the `name`, `key` or
+    `id` beside it says, else its table's own. A key is a text with no name."""
+    if isinstance(value, str):
+        value.encode()  # half a surrogate pair is no text
+        yield value, name
+    elif isinstance(value, list):
+        if deep == _JSON_DEPTH:
+            raise ValueError('nested too deep')
+        if isinstance(value, _Table):
+            own = next((v for said in _SAYS_NAME for k, v in value if k == said and isinstance(v, str)), name)
+            for key, v in value:
+                yield from _strings(key)
+                yield from _strings(v, own if key == 'value' else key, deep + 1)
+        else:
+            for v in value:
+                yield from _strings(v, name, deep + 1)
+
+
+def _json(text, depth):
+    """A JSON table or list, each string of it as a setting, and how many secrets there were; None for any other text.
+    The rest stays as it is spelt."""
+    if depth == _JSON_IN_JSON or text.lstrip(b' \t\r\n')[:1] not in (b'{', b'['):
+        return None
+    try:
+        strings = list(_strings(json.loads(text.decode('utf-8'), object_pairs_hook=_Table, parse_int=_number,
+                                           parse_float=_number, parse_constant=_refuse)))
+    except (ValueError, RecursionError):
+        return None
+    kept, at, n = [], 0, 0
+    for m, (string, name) in zip(_STRING.finditer(text), strings):
+        string, k = _remove_value(string, name, depth + 1)
+        if k:
+            kept += text[at:m.start()], json.dumps(string, ensure_ascii=False).encode()
+            at = m.end()
+            n += k
+    return b''.join([*kept, text[at:]]), n
+
+
+def _all(text, open_, depth):
+    if not open_ and (found := _json(text, depth)):
+        return *found, False
     text, n, open_ = _key_blocks(text, open_)
     for step in (_url_passwords, None, _tokens, _assigned):
         text, k = step(text) if step else _BEARER.subn(rb'\1' + _REMOVED, text)
@@ -123,21 +197,72 @@ def _all(text, open_):
     return text, n, open_
 
 
+def _remove_value(value, name, depth):
+    if name.lower().endswith(_SAY_SECRET):
+        return (value, 0) if value in ('', REMOVED) else (REMOVED, 1)
+    out, n, _ = _all(value.encode('utf-8', 'surrogatepass'), False, depth)
+    return out.decode('utf-8', 'surrogatepass'), n
+
+
 def remove(text, open_=False):
     """`text` with [removed] for each secret, how many there were, and whether a private key block goes on in the next
     line (`open_`: one does from the line before)."""
-    out, n, open_ = _all(text.encode('utf-8', 'surrogatepass'), open_)
+    out, n, open_ = _all(text.encode('utf-8', 'surrogatepass'), open_, 0)
     return out.decode('utf-8', 'surrogatepass'), n, open_
 
 
-def remove_value(value, name):
-    """A setting's value: all of it when its name says that it is a secret; and how many were removed."""
-    if name.lower().endswith(tuple(n.decode() for n, _ in _NAMES)):
-        return (value, 0) if value in ('', REMOVED) else (REMOVED, 1)
-    return remove(value)[:2]
+def remove_value(value, name=''):
+    """A setting's value: all of it when its name says that it is a secret; and how many were removed. A manifest's
+    table or list: a copy, with every text in it a setting."""
+    if isinstance(value, str):
+        return _remove_value(value, name, 0)
+    if isinstance(value, dict):
+        own = next((value[said] for said in _SAYS_NAME if isinstance(value.get(said), str)), name)
+        out = {k: remove_value(v, own if k == 'value' else k) for k, v in value.items()}
+        return {k: v for k, (v, _) in out.items()}, sum(n for _, n in out.values())
+    if isinstance(value, list):
+        out = [remove_value(v, name) for v in value]
+        return [v for v, _ in out], sum(n for _, n in out)
+    return value, 0
 
 
-def holds_key(data):
-    """Whether the bytes of a source hold a private key or a token."""
+# ---- a source ----
+
+def _quote_around(line):
+    """The quote that is open at the end of `line`, None for none."""
+    quote, escaped = None, False
+    for c in line:
+        if escaped:
+            escaped = False
+        elif quote is None:
+            quote = c if c in b'"\'`' else None
+        elif c == 0x5C:
+            escaped = True
+        elif c == quote:
+            quote = None
+    return quote
+
+
+def _assigns_secret(text):
+    """A value written out: in quotes, a number, or in a text that is in quotes. password = input() and password=pw are
+    none."""
+    for name, least in _NAMES:
+        for m in name.finditer(text):
+            value = _value(text, m, least)
+            if not value or text.startswith(_STANDS_FOR_ANOTHER, value[0]):
+                continue
+            around = _quote_around(text[text.rfind(b'\n', 0, m.start()) + 1:m.start()])
+            if around and value[2] == bytes([around]):
+                continue  # "password=" + pw
+            if value[2] or around or text[value[0]:value[0] + 1].isdigit():
+                return True
+    return False
+
+
+def holds_secret(data, path):
+    """Whether the bytes of a source hold a secret; in a program, one that is written out."""
+    if not path.lower().endswith(_PROGRAMS):
+        return _all(data, False, 0)[1] > 0
     text, n, _ = _key_blocks(data, False)
-    return n > 0 or _tokens(text)[1] > 0
+    return n > 0 or _url_passwords(text, program=True)[1] > 0 or bool(_BEARER.search(text)) or _tokens(text)[1] > 0 \
+        or _assigns_secret(text)

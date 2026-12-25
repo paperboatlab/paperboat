@@ -254,7 +254,7 @@ class Library(unittest.TestCase):
         self.assertEqual([e['text'] for e in r.log],
                          kept + list(removed.values())
                          + ['[removed]', '[removed]', "another block's output, in between", '[removed]', '[removed]',
-                            'after the key', 'models/run.py not copied: it holds what looks like a key',
+                            'after the key', 'models/run.py not copied: it holds what looks like a secret',
                             '8 secrets removed'])  # the solver's, five in the log, two parameters
         self.assertEqual((r.log[-1]['wall'], r.log[-1]['source']), ('2026-12-09T14:42:11Z', 'log'))
         self.assertEqual([p['value'] for p in r.parameters], ['[removed]', 'use [removed]', '2'])
