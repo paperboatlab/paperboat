@@ -80,7 +80,7 @@ One Julia runs for the whole hub, so everybody sees the same variables and who s
 
 | Problem | Cause and fix |
 | --- | --- |
-| *Julix is not shared. Update Julix to share it.* | The installed version can't share yet. [[guides/install/update\|Update the app]] |
+| *Julix is not shared. Update Julix to share it.* | The installed version can't be shared. [[guides/install/update\|Update the app]] |
 | *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
 | *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |
 | The browser gets no page at an address of your own, such as a proxy's | The share answers to `127.0.0.1` and its port only. Use the tunnel, with the same port at both ends |

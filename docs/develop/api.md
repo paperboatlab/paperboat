@@ -124,12 +124,12 @@ The package `paperboat-devel` has the C++ libraries that Paperboat and its apps 
 
 | Target | What it is for |
 | --- | --- |
-| `paperboat::pbr` | Results files. `client.hpp` asks the service that writes them, and `relay.hpp` lets the page of an app do so |
+| `paperboat::pbr` | Results files, written by a program or from the page of an app |
 | `paperboat::files` | Files in a folder that other programs write to as well, such as a hub |
 | `paperboat::trash` | The trash that all apps share: put a file in, list what is there, bring it back |
-| `paperboat::runtime` | Asking `paperboatd` for a runtime, and running code in it: the first two protocols of this page |
+| `paperboat::runtime` | Asking `paperboatd` for a runtime, and running code in it |
 
-The first three have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. Those of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`.
+The first three have a folder of headers each, such as `paperboat/files/`, and each header begins with an example. In `paperboat/pbr/`, `client.hpp` asks the service that writes results files, and `relay.hpp` lets the page of an app do so. The headers of `paperboat::runtime` are `paperboat/control.hpp` and `paperboat/runtime.hpp`. They speak the first two protocols of this page.
 
 This program adds a line to a note in a hub:
 
