@@ -191,7 +191,12 @@ void Writer::place(Form form, const std::map<std::string, std::string>& types) {
   const auto beside = [&](const char* ending) {
     return target.beside((again ? folder_.filename().string() : "." + target_.filename().string()) + ending);
   };
+  const auto taken = [&] { return Exists(target_.string() + " is there already"); };
   if (form == Form::folder) {
+    if (!over) {
+      if (!folder.rename_new(target)) throw taken();
+      return;
+    }
     if (again) folder.mode_of(target);
     const auto there = target.what();
     if (there != Beneath::What::folder && there != Beneath::What::link) {
@@ -215,7 +220,8 @@ void Writer::place(Form form, const std::map<std::string, std::string>& types) {
   try {
     zip_folder(folder, zipping, types);
     if (again) zipping.mode_of(target);
-    zipping.rename(target);
+    if (over) zipping.rename(target);
+    else if (!zipping.rename_new(target)) throw taken();
   } catch (...) {
     zipping.remove();
     throw;

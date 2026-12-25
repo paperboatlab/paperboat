@@ -465,6 +465,7 @@ Response Writes::start(const Root& root, const ojson& body, const Limits& limits
   const fs::path target = root.dir / fs::path(path);
   write->folder = writing_folder(target);
   if (fs::is_directory(target)) throw ApiError(409, "conflict", path + " is a folder: it is not written over");
+  check_may_change(root, path);
   if (!root.lease.empty() && std::count_if(writes_.begin(), writes_.end(), [&](const auto& w) { return w.second->lease == root.lease; }) >= kOfALease)
     throw ApiError(413, "limit", "a session writes " + std::to_string(kOfALease) + " files at once: finish one first");
   for (const auto& [id, other] : writes_)

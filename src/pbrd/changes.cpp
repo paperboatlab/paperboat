@@ -7,8 +7,11 @@
 #include <paperboat/pbr/results.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <limits>
 #include <map>
+
+#include <unistd.h>
 
 #include "../pbr/internal.hpp"  // now_utc
 
@@ -201,6 +204,12 @@ void check_not_written(const Root& root, const std::string& path, const Writes& 
     throw ApiError(409, "conflict", path + " is being written");
 }
 
+void check_may_change(const Root& root, const std::string& path) {
+  const fs::path file = root.dir / fs::path(path);  // a change goes in by a rename, which asks only the folder
+  if (is_there(file) && ::access(file.c_str(), W_OK) != 0 && errno == EACCES)
+    throw ApiError(403, "refused", path + " is read-only");
+}
+
 File results_file(const Root& root, const std::string& path, const Limits& limits) {
   File f = open_file(root, path, limits);
   if (f.c->opens != pbr::Opens::kind || f.c->kind != "results") not_kind(*f.c);
@@ -239,6 +248,7 @@ Response Changes::handle(const Root& root, const Request& r, const Limits& limit
   check_not_written(root, path, writes);
   if (f.c->stopped) throw ApiError(409, "conflict", path + ": a write that stopped left it, which is not changed");
   check_match(r, f);
+  check_may_change(root, path);
   if (before_) before_(root, path, false);
   const pbr::Form form = f.c->form == "folder" ? pbr::Form::folder : pbr::Form::zip;
 
@@ -304,10 +314,12 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
   const Root& in = spool ? *spool : root;
   subset.from = from;
   if (!body.contains("to") || !body["to"].is_object()) invalid("subset takes to: { path } or { name, dir }");
-  only(body["to"], {"path", "name", "dir"}, "to");
+  only(body["to"], {"path", "name", "dir", "over"}, "to");
   std::string to = text_of(body["to"], "path");
   const std::string name = text_of(body["to"], "name");
   if (to.empty() == name.empty()) invalid("to is a path, or a name");
+  if (const ojson over = body["to"].value("over", ojson(true)); over.is_boolean()) subset.over = over.get<bool>();
+  else invalid("over is true or false");
 
   if (body.contains("range")) {
     const ojson& range = body["range"];
@@ -360,6 +372,8 @@ Response Changes::subset(const Root& root, const Request& r, const Limits& limit
     if (!is_there(target)) throw ApiError(412, "hash", to + " is not there");
     check_match(r, open_file(root, to, limits));
   }
+  check_may_change(root, to);
+  if (!subset.over && is_there(target)) throw ApiError(409, "exists", to + " is there already");
   if (before_) before_(root, to, false);
   pbr::subset_results(source.at, target, subset);
 

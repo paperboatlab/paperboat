@@ -899,6 +899,7 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
       if (path.starts_with("edits/")) gone.insert(path);
 
   Writer w(target, manifest, c.kind_spec, Writing::again);
+  w.over = subset.over;
   try {
     for (const auto& [path, part] : c.parts) {
       if (gone.contains(path) || anew.contains(path)) continue;
