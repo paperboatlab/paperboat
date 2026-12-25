@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace paperboat::pbrd {
@@ -51,6 +52,7 @@ class Watch {
   // Follow `path` from how it is now, or with `fresh` as if nothing were there yet (a file just started).
   void follow(const std::string& path, bool fresh, std::chrono::steady_clock::time_point now);
   bool writing() const;  // a file it watches is being written
+  bool idle() const { return files_.empty(); }  // it follows nothing now
   std::vector<Event> look(std::chrono::steady_clock::time_point now);
 
  private:
@@ -97,7 +99,7 @@ class News {
   // Before the service changes the file (`fresh`: just after it started one). Never with the writes' lock held.
   void follow(const Root& root, const std::string& path, bool fresh);
   // Waits for a change, or a quarter of a second while a file is written, and answers what became of the files, each
-  // as { event, root, path, kind, … }.
+  // as { event, root, path, kind, … }, with `lease` where a lease's runtime writes it.
   std::vector<ojson> next(std::uint64_t& seen);
 
  private:
@@ -105,7 +107,7 @@ class News {
   Bell& bell_;
   Limits limits_;
   std::mutex mutex_;
-  std::map<std::string, Watch> roots_;  // by the root's id
+  std::map<std::pair<std::string, std::string>, Watch> roots_;  // by the lease, if any, and the root's id: each lease has a `project`
   bool writing_ = false;
 };
 
