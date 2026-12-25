@@ -1,11 +1,12 @@
 # paperboat-launcher-commands: take it with shots/take.sh paperboat-launcher-commands
+# corners 16
 version = 1
 app = "paperboat"
 name = "paperboat-launcher-commands"
 
 [shots.crop]
 on = { help = "launcher.dialog.search" }
-pad = 40
+pad = 0
 
 [open]
 launch = "launcher"
