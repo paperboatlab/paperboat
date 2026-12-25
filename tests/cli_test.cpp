@@ -12646,7 +12646,10 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   CHECK(app["uses"] == json{"demo-kit", "example"});
   CHECK(app["packages"] == json{{"plots", "0.4.1"}});
 
-  auto r = run({"app", "install", "pinapp", "--from", checkout.string()});
+  auto r = run({"package", "update"});
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("no package to update: none is installed"));
+  r = run({"app", "install", "pinapp", "--from", checkout.string()});
   INFO(r.stderr_text);
   REQUIRE(r.ok());
   json st = json::parse(run({"package", "status", "--json"}).stdout_text);
@@ -12667,6 +12670,7 @@ TEST_CASE("an app's packages: installed with it at its version, refused to remov
   CHECK_THAT(r.stderr_text, ContainsSubstring("plots comes with Pin App: it updates when Pin App updates"));
   r = run({"package", "update"});  // every package: the app's are skipped
   CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("every package came with an app, and updates with it (paperboat app update <app>)"));
   CHECK(packages_installed()[0]["version"] == "0.4.1");
   CHECK(run({"package", "doctor"}).ok());
 

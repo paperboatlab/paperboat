@@ -8598,8 +8598,10 @@ int package_update(Args& a) {
   for (const auto& d : adopt_release_apps(a, true))  // apps installed from their releases, on the first package command (P9)
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   std::vector<std::string> names = a.pos;
+  bool some = false;  // a package is installed, whoever's
   {
     const State first = load_all();
+    some = !first.packages.empty();
     if (names.empty()) {  // every package, but those that come with an app: they update with it
       for (const auto& r : first.packages)
         if (pinned_by(r).empty()) names.push_back(r["name"].value_or(std::string()));
@@ -8610,6 +8612,9 @@ int package_update(Args& a) {
       if (const std::string app = pinned_by(r); !app.empty() && std::ranges::find(a.pos, r["name"].value_or(std::string())) != a.pos.end())
         throw say("paperboat.msg.updates-with-app", {{"package", r["name"].value_or(std::string())}, {"app", app_label(app)}}, 2);
   }
+  if (names.empty() && !a.json_out)
+    std::cout << (some ? "nothing to update here: every package came with an app, and updates with it (paperboat app update <app>)\n"
+                       : "no package to update: none is installed\n");
   json done = json::array();
   for (const auto& name : names) {
     // held for this package's whole update, and taken before its record is read: another command's update or remove
