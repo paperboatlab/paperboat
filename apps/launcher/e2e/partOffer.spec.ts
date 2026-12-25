@@ -63,7 +63,7 @@ test.beforeAll(async () => {
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
-    '#!/bin/sh\ncase "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+    '#!/bin/sh\ncase "$3" in *\'exit(3)\'*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's braces, not a template's
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'sed "s/^/PKG /;s/$/ 1.10.0/" "$f"\nexit 0\n',

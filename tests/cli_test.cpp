@@ -4661,7 +4661,7 @@ void libs_runtime(bool user = true, const std::vector<std::pair<std::string, std
                                : "")
                       // Kill*: the check (or add) killed, as SIGKILL would (pb#410)
                       // Offline*: the resolver can't reach the server, as Pkg says it offline (QA of P8, B7)
-                      << "add = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; Kill*) kill -9 $$;; "
+                      << "add = 'case {name} in Bad*) echo \"CONFLICT Unsatisfiable requirements detected for {name}\"; exit 3;; Kill*) kill -9 $$;; "
                          "Offline*) echo \"failed to clone from https://github.com/me/{name}.jl.git, error: GitError(Code:ERROR, Class:Net, failed to resolve address for github.com: Name or service not known)\"; exit 3;; "
                          "esac; touch \"$L/{name}\"; '\n"
                          "add_version = 'case {name} in Bad*) echo \"Unsatisfiable requirements detected for {name}\"; exit 3;; esac; echo {version} > \"$L/{name}\"; '\n"
@@ -5000,7 +5000,8 @@ TEST_CASE("addon add --dry-run checks and adds nothing; a killed check says it s
   // a conflict is refused as it is without --dry-run
   r = cli({"addon", "add", "demo-lib", "BadFoo", "--dry-run"}, {}, kNative);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("Unsatisfiable requirements detected for BadFoo"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("nothing was changed:\nUnsatisfiable requirements detected for BadFoo"));  // the reason alone: CONFLICT is the runtime's mark for it
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("CONFLICT"));
   // a killed check: no conflict to tell, it stopped
   r = cli({"addon", "add", "demo-lib", "KillFoo"}, {}, kNative);
   INFO(r.stderr_text);

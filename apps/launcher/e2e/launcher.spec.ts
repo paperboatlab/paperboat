@@ -98,13 +98,13 @@ test.beforeAll(async () => {
   );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
-  // before an add (on a scratch copy, mktempdir) changes nothing. While there is a file `refuse`, both the check and
+  // before an add (on a scratch copy; it alone ends in exit(3)) changes nothing. While there is a file `refuse`, both the check and
   // Pkg.rm say what is in it and fail. What it has is 1.10.0, or the version in the file `newer`
   mkdirSync(join(home, 'fakebin'));
   writeFileSync(
     join(home, 'fakebin/julia'),
-    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *mktempdir*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
-      'case "$3" in *mktempdir*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
+    `#!/bin/sh\nr='${join(home, 'refuse')}'\n[ -f "$r" ] && case "$3" in *'exit(3)'*) cat "$r"; exit 3;; *'Pkg.rm("'*) cat "$r"; exit 1;; esac\n` +
+      'case "$3" in *\'exit(3)\'*) exit 0;; esac\nf="$PAPERBOAT_DEPS/added"; touch "$f"\n' +
       'case "$3" in *\'Pkg.add(Pkg.PackageSpec(name="\'*) n=${3#*name=\\"}; n=${n%%\\"*}; grep -qx "$n" "$f" || echo "$n" >> "$f";; esac\n' +
       'case "$3" in *\'Pkg.rm("\'*) n=${3#*Pkg.rm(\\"}; grep -vx "${n%%\\"*}" "$f" > "$f.t"; mv "$f.t" "$f";; esac\n' +
       `sed "s/^/PKG /;s/$/ $(cat '${join(home, 'newer')}' 2>/dev/null || echo 1.10.0)/" "$f"\n` +
