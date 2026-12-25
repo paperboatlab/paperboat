@@ -3,7 +3,7 @@
 import {_electron as electron, test as base, expect, type ElectronApplication, type Page, type TestInfo} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, readdirSync, readFileSync, rmSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {check, MARK, ours} from './owned.ts';
@@ -203,8 +203,10 @@ const offersMsl = () => {
   const v = versionOf('articula');
   return !!v && !atMost(v, '0.4.0');
 };
-/** The answer reached the server from this worker: the windows after it are only checked, not waited for. */
-let mslAnswered = false;
+/** The answer reached the server: the windows after it are only checked, not waited for. Kept in the run's folder, since
+ *  Playwright goes on in a new worker after a failed journey, and the server doesn't ask again there either. */
+const mslAnswer = join(root, 'msl-answered');
+const mslAnswered = () => existsSync(mslAnswer);
 /** Declines the offer for as long as the window is open: a window opened before the answer reached the server asks
  *  for itself, and the offer comes a little after the bar (it waits for omc's session), whenever that is. */
 async function declineMsl(page: Page) {
@@ -216,7 +218,7 @@ async function declineMsl(page: Page) {
       return; // the window closed, or went to another page: nothing left to answer
     }
     await no.click({timeout: 5_000}).catch(() => {}); // a click lost to a closing window: looked for again
-    mslAnswered = true;
+    writeFileSync(mslAnswer, '');
     await no.waitFor({state: 'hidden', timeout: 5_000}).catch(() => {});
   }
 }
@@ -249,7 +251,7 @@ async function ready(page: Page) {
     // The first Articula window of a run meets the offer a little after its bar: waited for here, so that it is
     // answered before the journey's first click. No offer in that time (an answer kept from before, a slow omc): the
     // journey goes on, and the offer is declined whenever it comes.
-    if (!mslAnswered && /(^|\s·\s)Articula$/.test(await page.title())) {
+    if (!mslAnswered() && /(^|\s·\s)Articula$/.test(await page.title())) {
       const no = mslOffer(page);
       await no.waitFor({state: 'visible', timeout: 30_000}).catch(() => {});
       await no.waitFor({state: 'hidden', timeout: 5_000}).catch(() => {}); // answered (above), its scrim gone
