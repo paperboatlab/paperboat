@@ -9,6 +9,7 @@
 // It is what the kit's write-server.js is for the servers in Node. It needs nothing else of paperboat.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -83,6 +84,7 @@ class Beneath {
   struct Put {
     bool only_new = false;       // only where nothing is
     std::function<bool()> still = {};  // asked once the bytes are on the disk, just before the last step: false stops it
+    bool hold = false;           // from `still` to the last step it is under a Hold: what `still` read is what is replaced
   };
   // The whole file in one step: into a hidden file beside it, then over what is there, whose mode and group it keeps. A
   // file this user can't write isn't replaced. False when `how` stopped it, and nothing has changed. The folder it is in
@@ -99,6 +101,7 @@ class Beneath {
   void mode_of(const Beneath& was) const;  // who may read and write it, as `was`
 
  private:
+  friend class Hold;
   class Handle;
   Beneath(std::shared_ptr<const Handle> base, std::filesystem::path at, std::vector<std::string> names);
   static std::optional<Beneath> in_kept(const std::filesystem::path& path);  // in a folder of no_links_in
@@ -111,6 +114,52 @@ class Beneath {
   std::shared_ptr<const Handle> base_;
   std::filesystem::path at_;
   std::vector<std::string> names_;  // from the base; the last is this one's own
+};
+
+// Holds a file for one writer. Whoever reads a file and writes back what came of it holds it from the one to the other, and
+// so takes nothing back that another program wrote in between. Others wait meanwhile, so it is short.
+//
+//   const Hold held(model);
+//   model.put(changed(model.whole()), {.hold = true});  // false: it was too slow (below), and nothing has changed
+//
+// It is an agreement between programs, some of them not in C++ (Articula's share/held.ts), so none of this may change here
+// alone:
+// - A hold is a file beside the one it holds, `.<name>.writing`, made only where there is none. Of a name over 200 bytes it
+//   has the last 200, without what is left there of a letter that was cut.
+// - In it are its maker's words, new for each hold: digits, a to f and -, fewer than 100 of them.
+// - Whoever finds one waits until it is gone. One whose words stay the same for 5 seconds is taken away: its maker
+//   crashed. They are counted by the one who waits, from when it first saw these words, and never by the file's age, which
+//   on a network drive is by another computer's clock.
+// - Its maker reads the words again right before the file changes. Where they aren't its own it was too slow, and changes
+//   nothing.
+// - The dot in front keeps it out of every list of files, of search and of a hub's history.
+// A results file (.pbr) has none: that name is the folder its Writer works in (docs/pbr/container.md).
+class Hold {
+ public:
+  static constexpr std::chrono::milliseconds kLeft{5000};
+
+  // Waits for whoever holds it. A thread may hold a file twice. Where its folder is not there nothing is held. Refused("link")
+  // where the file is one; filesystem_error, at once, where the file beside it can't be made: with the folder's path when
+  // that takes no new file, and with that file's own when something else has its name.
+  explicit Hold(const Beneath& file);
+  ~Hold();
+  Hold(const Hold&) = delete;
+  Hold& operator=(const Hold&) = delete;
+
+  // Whether nobody took it away: asked right before the file changes.
+  [[nodiscard]] bool stands() const;
+
+  // Whether `file` is what a hold has beside another, by its name and its words, or was until now. For a list that has names
+  // with a dot in front.
+  static bool is(const Beneath& file);
+
+ private:
+  friend class Beneath;
+  Hold(int folder, const std::string& name, const std::filesystem::path& at);
+  void take(int folder, const std::string& name, const std::filesystem::path& at);
+
+  std::unique_ptr<const Beneath::Handle> folder_;  // the one it was made in, wherever that is by now; none: nothing is held
+  std::string mark_, said_;
 };
 
 }  // namespace paperboat::files

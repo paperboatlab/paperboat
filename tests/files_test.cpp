@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "paperboat/files/files.hpp"
@@ -19,6 +20,7 @@
 namespace fs = std::filesystem;
 using paperboat::files::Beneath;
 using paperboat::files::Error;
+using paperboat::files::Hold;
 using paperboat::files::Refused;
 
 namespace {
@@ -262,5 +264,179 @@ TEST_CASE("files: what is read and written stays in the folder while its folders
   CHECK(read > 0);
   CHECK(put > 0);
   CHECK(refused > 0);
+  p.untouched();
+}
+
+TEST_CASE("files: programs that hold a file take nothing back from each other", "[files]") {
+  const Places p;
+  const fs::path count = p.in / "count.txt";
+  spill(count, "0");
+  constexpr int kPrograms = 3, kThreads = 2, kEach = 40;
+  std::vector<pid_t> programs;
+  for (int i = 0; i < kPrograms; ++i) {
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      try {
+        const auto adds = [&] {
+          for (int n = 0; n < kEach; ++n) {
+            const Beneath file = Beneath::under(p.in, "count.txt");
+            const Hold held(file);
+            file.put(std::to_string(std::stoi(file.whole()) + 1), {.hold = true});
+          }
+        };
+        std::vector<std::thread> threads;
+        for (int t = 1; t < kThreads; ++t) threads.emplace_back(adds);
+        adds();
+        for (std::thread& t : threads) t.join();
+      } catch (...) {
+        ::_exit(1);
+      }
+      ::_exit(0);
+    }
+    REQUIRE(pid > 0);
+    programs.push_back(pid);
+  }
+  for (const pid_t pid : programs) {
+    int status = -1;
+    CHECK(::waitpid(pid, &status, 0) == pid);
+    CHECK(status == 0);
+  }
+  CHECK(slurp(count) == std::to_string(kPrograms * kThreads * kEach));
+  CHECK(names(p.in) == std::vector<std::string>{"count.txt", "models"});
+}
+
+TEST_CASE("files: a hold is a file beside the one it holds, as other programs know it", "[files]") {
+  const Places p;
+  const fs::path mark = p.in / "models/.motor.toml.writing";
+  const Beneath file = Beneath::under(p.in, "models/motor.toml");
+  {
+    const Hold held(file);
+    CHECK(held.stands());
+    const std::string words = slurp(mark);
+    CHECK_FALSE(words.empty());
+    CHECK(words.size() < 100);
+    CHECK(words.find_first_not_of("0123456789abcdef-") == std::string::npos);
+    CHECK(Hold::is(file.beside(".motor.toml.writing")));
+    CHECK_FALSE(Hold::is(file));
+    {
+      const Hold again(file);  // the same thread
+      CHECK(slurp(mark) == words);
+      CHECK(file.put("new", {.hold = true}));
+    }
+    CHECK(slurp(mark) == words);
+    CHECK(slurp(p.in / "models/motor.toml") == "new");
+  }
+  CHECK_FALSE(fs::exists(mark));
+
+  // who comes meanwhile waits, and finds what was written
+  std::atomic<bool> came{false};
+  std::string found;
+  std::thread other;
+  {
+    const Hold held(file);
+    other = std::thread([&] {
+      const Hold its(file);
+      came = true;
+      found = file.whole();
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK_FALSE(came);
+    file.put("newer");
+  }
+  other.join();
+  CHECK(found == "newer");
+
+  // for a file that is still to come, and one in a folder that isn't there, where nothing is held
+  CHECK(Hold(file.beside("new.toml")).stands());
+  CHECK(Hold(Beneath::under(p.in, "none/motor.toml")).stands());
+  CHECK(names(p.in / "models") == std::vector<std::string>{"motor.toml"});
+
+  // a name that leaves no room for more: its last 200 bytes, no letter cut in two
+  const std::string end = "\u00e4" + std::string(194, 'x') + ".toml", longest = std::string(50, 'y') + "\u00e4" + end;  // 253
+  const Hold held(file.beside(longest));
+  CHECK(names(p.in / "models") == std::vector<std::string>{"." + end.substr(2) + ".writing", "motor.toml"});
+}
+
+TEST_CASE("files: a hold that stays behind is taken away after its time", "[files]") {
+  const Places p;
+  const fs::path mark = p.in / "models/.motor.toml.writing";
+  const Beneath file = Beneath::under(p.in, "models/motor.toml");
+  // its maker crashed; by the disk's clock that was an hour ago, which nobody can know
+  spill(mark, "123-4");
+  fs::last_write_time(mark, fs::file_time_type::clock::now() - std::chrono::hours(1));
+  // and one that crashed before it said a word
+  spill(p.in / "models/.pump.toml.writing", "");
+  const auto start = std::chrono::steady_clock::now();
+  std::thread other([&] { CHECK(file.beside("pump.toml").put("pump", {.hold = true})); });
+  CHECK(file.put("new", {.hold = true}));
+  CHECK(std::chrono::steady_clock::now() - start >= Hold::kLeft);
+  other.join();
+  CHECK(slurp(p.in / "models/motor.toml") == "new");
+  CHECK(names(p.in / "models") == std::vector<std::string>{"motor.toml", "pump.toml"});
+}
+
+TEST_CASE("files: who lost the hold changes nothing", "[files]") {
+  const Places p;
+  const fs::path mark = p.in / "models/.motor.toml.writing";
+  const Beneath file = Beneath::under(p.in, "models/motor.toml");
+  {
+    const Hold held(file);
+    spill(mark, "456-7");  // it was too slow, and another took it away for its own
+    CHECK_FALSE(held.stands());
+    CHECK_FALSE(file.put("lost", {.hold = true}));
+  }
+  CHECK(slurp(mark) == "456-7");  // the other's stays
+  fs::remove(mark);
+  CHECK_FALSE(file.put("lost", {.still = [&] { return spill(mark, "456-7"), true; }, .hold = true}));
+  CHECK(slurp(p.in / "models/motor.toml") == "ours");
+  fs::remove(mark);
+  CHECK(names(p.in / "models") == std::vector<std::string>{"motor.toml"});
+
+  // its folder has another name by the end: nothing of it stays there
+  {
+    const Hold held(file);
+    fs::rename(p.in / "models", p.in / "library");
+    CHECK(held.stands());
+  }
+  CHECK(names(p.in / "library") == std::vector<std::string>{"motor.toml"});
+}
+
+TEST_CASE("files: what can't be held is said at once", "[files]") {
+  const Places p;
+  const Beneath file = Beneath::under(p.in, "models/motor.toml");
+  const auto start = std::chrono::steady_clock::now();
+  const auto refused_at = [&](const Beneath& what) {
+    try {
+      const Hold held(what);
+    } catch (const fs::filesystem_error& e) {
+      return e.path1();
+    }
+    return fs::path();
+  };
+  // a folder, or a person's own file, has the name: it stays
+  spill(p.in / "models/.pump.toml.writing/part", "theirs");
+  CHECK(refused_at(file.beside("pump.toml")) == p.in / "models/.pump.toml.writing");
+  spill(p.in / "models/.valve.toml.writing", "a line of text");
+  CHECK(refused_at(file.beside("valve.toml")) == p.in / "models/.valve.toml.writing");
+  CHECK_FALSE(Hold::is(file.beside(".valve.toml.writing")));
+  CHECK(slurp(p.in / "models/.pump.toml.writing/part") == "theirs");
+  CHECK(slurp(p.in / "models/.valve.toml.writing") == "a line of text");
+  // a link, as the file or as the hold
+  fs::create_symlink(p.out / "motor.toml", p.in / "models/link.toml");
+  CHECK_THROWS_AS(Hold(file.beside("link.toml")), Refused);
+  fs::create_symlink(p.out / "motor.toml", p.in / "models/.gear.toml.writing");
+  CHECK(refused_at(file.beside("gear.toml")) == p.in / "models/.gear.toml.writing");
+  // a results file's folder has that name while it is written, and stays its Writer's
+  spill(p.in / "models/.run.pbr.writing/manifest.toml", "a run");
+  CHECK(Hold(file.beside("run.pbr")).stands());
+  CHECK(slurp(p.in / "models/.run.pbr.writing/manifest.toml") == "a run");
+  CHECK_FALSE(Hold::is(file.beside(".run.pbr.writing")));
+  if (::geteuid() != 0) {
+    fs::permissions(p.in / "models", fs::perms{0555});
+    CHECK(refused_at(file) == p.in / "models");
+    fs::permissions(p.in / "models", fs::perms{0755});
+  }
+  CHECK(refused_at(file).empty());
+  CHECK(std::chrono::steady_clock::now() - start < Hold::kLeft);
   p.untouched();
 }
