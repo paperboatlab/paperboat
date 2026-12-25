@@ -337,7 +337,7 @@ jobs:
     # the Mac of a tag's push is the one MAC_RELEASE_RUNNER names (arm64, macOS 15), where it is set; any other run's is
     # GitHub's. It needs, beyond Xcode, node and brew: cmake 3.25, gh, sudo without a password, and no Paperboat installed
     runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}  # Xcode 16.3+: libc++ with std::jthread
-    timeout-minutes: 45  # 14 to 20
+    timeout-minutes: 75  # its tests alone took 33 one after another (v0.17.0, cut off at 45)
     env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
       CMAKE_CXX_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
       CMAKE_C_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
@@ -379,8 +379,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" -DPAPERBOAT_WERROR=ON \
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build  # a warning of Apple clang's in paperboat's code is an error (PAPERBOAT_WERROR, pb#553)
-      - run: ./build/tests/paperboat_tests && ./build/tests/paperboat_cli_tests && ./build/tests/paperboat_pbr_service_tests
-      - run: ./build/tests/paperboat_files_tests && ./build/tests/paperboat_local_tests && ./build/tests/paperboat_pbr_tests && ./build/tests/paperboat_trash_tests
+      - run: scripts/test-parts.sh 3 ${{ github.run_number }} -d yes  # every binary's cases, in three parts side by side
       # a sandbox on macOS has no podman (#418): a podman case says it is skipped there, and why; never a pass (Catch2's 4: all skipped)
       - name: the container tests' podman cases are skipped on macOS, saying so
         run: |

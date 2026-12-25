@@ -2487,15 +2487,24 @@ int app_list(Args& a) {
 // Linux: each installed app is an app of the desktop (user, 2026-11-26): `paperboat-<app>.desktop` in the user's
 // applications folder, so it is found, pinned and shown with its own icon; it opens with `app open <app> --start`
 // (its window in the one Launcher). The icon is the app's own file: no icon cache to refresh.
-fs::path desktop_entry(const std::string& app) {
+fs::path desktop_data() {
   const char* x = std::getenv("XDG_DATA_HOME");
   const char* h = std::getenv("HOME");
-  const fs::path data = x && *x ? fs::path(x) : fs::path(h ? h : "") / ".local" / "share";
-  return data / "applications" / ("paperboat-" + app + ".desktop");
+  return x && *x ? fs::path(x) : fs::path(h ? h : "") / ".local" / "share";
+}
+
+fs::path desktop_entry(const std::string& app) { return desktop_data() / "applications" / ("paperboat-" + app + ".desktop"); }
+
+// The menu is the user's, and an entry in it starts their own Paperboat: only the home Paperboat has by itself writes or
+// removes one. A home of its own ($PAPERBOAT_HOME elsewhere: a test, a trial) leaves the menu as it is.
+bool home_in_menu() {
+  std::error_code ec;
+  return fs::equivalent(paths::home(), desktop_data() / "paperboat", ec);
 }
 
 void write_desktop_entry(const std::string& app, const toml::table& e, bool checkout) {
 #ifdef __linux__
+  if (!home_in_menu()) return;
   std::string icon = "paperboat-launcher";
   std::vector<fs::path> icons = {app_dir(app) / "icon.png", app_dir(app) / "node_modules/@paperboatlab/ui/src/marks" / app / "icon.png"};
   if (const auto own = e["icon"].value<std::string>()) icons.insert(icons.begin(), app_dir(app) / *own);  // its app.toml's
@@ -2943,7 +2952,7 @@ void remove_app(const std::string& app) {
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
   fs::remove(app_marker(app), ec);
   list_touched();
-  fs::remove(desktop_entry(app), ec);
+  if (home_in_menu()) fs::remove(desktop_entry(app), ec);
 }
 
 // `--all`: every installed app (what removing the paperboat-cli package runs for each user)
