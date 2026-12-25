@@ -37,6 +37,10 @@ In a narrow window the keys lose their words, and the menus fold into one **Menu
 
 What the window shows while nothing is open.
 
+![The Start page of Julix: what you can open at the left, recent folders, hubs and scripts at the right.](../shots/paperboat-open-work-start-light.webp)
+
+*Every app opens on this page.*
+
 | At the left | What you get |
 | --- | --- |
 | **Open folder…** {kbd}`Ctrl Shift O` | A folder with everything in it |

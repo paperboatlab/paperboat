@@ -2,13 +2,9 @@
 
 Every app works in a folder. You open the folder of a project, and the app shows all its files, keeps what belongs to it in one place, and finds data by short names such as `data/step.csv`. A [[concepts/hubs|hub]] opens the same way: it is a folder with a history.
 
-> [!note] Picture: paperboat-open-work-start
-> **Shows:** the Start page of an app.
-> **State:** Julix with no folder open; recent entries: the hub **Furuta Lab**, the folder `pendulum` and two scripts.
-> **Place:** here. Also in reference/interface.md, section *Start*, with the same caption.
-> **Crop:** the whole window.
-> **Alt:** The Start page of Julix: what you can open at the left, recent folders, hubs and scripts at the right.
-> **Caption:** Every app opens on this page.
+![The Start page of Julix: what you can open at the left, recent folders, hubs and scripts at the right.](../../shots/paperboat-open-work-start-light.webp)
+
+*Every app opens on this page.*
 
 ## Open a folder or a file
 

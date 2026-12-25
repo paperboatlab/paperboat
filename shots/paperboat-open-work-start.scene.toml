@@ -1,0 +1,24 @@
+# paperboat-open-work-start: take it with shots/take.sh paperboat-open-work-start
+version = 1
+app = "julix"
+name = "paperboat-open-work-start"
+
+[open]
+launch = "julix"
+folder = "sets/start/pendulum"
+wait = { css = "body" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+click = { text = "File", nth = 1 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "Close folder" }
+
+[[step]]
+sleep = 5

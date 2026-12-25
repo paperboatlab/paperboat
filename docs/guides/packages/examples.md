@@ -22,12 +22,9 @@ In the Launcher, **Packages** also has the examples on the page of the package t
 
 The line at the top says that the example is read-only. Press **Copy to a folder…** and choose where the copy goes. It opens as an ordinary folder of yours.
 
-> [!note] Picture: paperboat-examples-copy
-> **Shows:** an example open in its app, with the line that offers a copy.
-> **State:** the example 02 Notebook open in Julix, not run; `main.jl` open.
-> **Crop:** the top of the window: the bar, the line at the top and the first lines of the script.
-> **Alt:** Julix with an example, and a line above it that says it is read-only, with the key Copy to a folder….
-> **Caption:** The original stays as it is, so you can always start again.
+![Julix with an example, and a line above it that says it is read-only, with the key Copy to a folder….](../../shots/paperboat-examples-copy-light.webp)
+
+*The original stays as it is, so you can always start again.*
 
 ## Use a terminal
 
