@@ -35,6 +35,7 @@ import {
   parseRemoteHubUrl,
   remoteHubPartition,
   type RemoteHubConnection,
+  keptApps,
 } from '@paperboat/client';
 import {keepMinutesOf} from '@paperboatlab/ui/morph';
 import {pbrHead} from '@paperboatlab/ui/pbr/node';
@@ -515,7 +516,7 @@ async function openResults(file: string) {
   try {
     origin = (await pbrHead(await openAsBlob(file)))?.app;
   } catch {}
-  const apps = (await t.call(['app', 'list']).catch(() => [])) as ListedApp[];
+  const apps = (await keptApps(argv => t.call(argv)).catch(() => [])) as ListedApp[];
   const to = resultsApp(origin, Array.isArray(apps) ? apps : []);
   if (!to) return say('launcher.msg.results-no-app', {file: basename(file)});
   try {

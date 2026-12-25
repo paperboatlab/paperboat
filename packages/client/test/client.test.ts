@@ -52,6 +52,45 @@ test('refresh: the apps are asked of GitHub again only with `check`, as the Laun
   assert.equal(c.getState().apps[0].available, '0.5.2');
 });
 
+test("this computer's client shows what is kept and doesn't wait for the network, whose answer comes in later (paperboat#994)", async () => {
+  let answer = () => {};
+  const listed = (available: string) => apps.map(a => ({...a, available}));
+  const t = fakeTransport({
+    help,
+    // a network that hangs, until the test lets it answer
+    'app list': (argv: string[]) => (argv.includes('--kept') ? listed('0.5.0') : new Promise(r => (answer = () => r(listed('0.6.0'))))),
+    'session list': [],
+  });
+  const c = createClient(t, {computer: true});
+  await c.refresh();
+  assert.equal(c.getState().apps[0].available, '0.5.0');
+  assert.deepEqual(
+    t.calls.filter(x => x.startsWith('app list')),
+    ['app list --kept', 'app list'],
+  );
+  answer();
+  await new Promise(r => setImmediate(r));
+  assert.equal(c.getState().apps[0].available, '0.6.0'); // no reload
+  await c.refresh({kept: true}); // the Launcher's first, which a check follows: the network isn't asked
+  assert.deepEqual(t.calls.filter(x => x.startsWith('app list')).slice(2), ['app list --kept']);
+  assert.equal(createClient(t, {computer: true, from: {apps: c.getState().apps}}).getState().apps[0].available, '0.5.0');
+});
+
+test('a CLI that does not know `app list --kept` is asked as before', async () => {
+  const t = fakeTransport({
+    help,
+    'app list': (argv: string[]) => {
+      if (argv.includes('--kept')) throw new Error("app list doesn't take --kept");
+      return apps;
+    },
+    'session list': [],
+  });
+  const c = createClient(t, {computer: true});
+  await c.refresh({kept: true});
+  assert.equal(c.getState().apps.length, apps.length);
+  assert.equal(c.getState().errors.apps, undefined);
+});
+
 test('run: the CLI words, progress lines, the result, then a refresh', async () => {
   let installed = false;
   const t = fakeTransport({

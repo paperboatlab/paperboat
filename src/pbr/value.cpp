@@ -1,8 +1,13 @@
 // The manifest's values: a TOML value, its tables' keys in order.
 #include <paperboat/pbr/pbr.hpp>
 
+#include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+
+#include "internal.hpp"
 
 namespace paperboat::pbr {
 
@@ -28,8 +33,55 @@ Value Value::array(std::vector<Value> items) {
   return v;
 }
 
+std::string spelt_time(std::string_view s) {
+  const auto digits = [&](std::size_t at, std::size_t n) {  // -1: not a number
+    int v = 0;
+    for (std::size_t i = at; i < at + n; ++i) {
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return -1;
+      v = v * 10 + (s[i] - '0');
+    }
+    return v;
+  };
+  const auto one_of = [&](std::size_t at, std::string_view chars) { return at < s.size() && chars.find(s[at]) != std::string_view::npos; };
+  const std::string as_it_is(s);
+  const int y = digits(0, 4), mo = digits(5, 2), d = digits(8, 2), h = digits(11, 2), mi = digits(14, 2), sec = digits(17, 2);
+  if (std::min({y, mo, d, h, mi, sec}) < 0 || !one_of(4, "-") || !one_of(7, "-") || !one_of(10, "Tt ") || !one_of(13, ":") || !one_of(16, ":"))
+    return as_it_is;
+  std::size_t at = 19;
+  int ms = 0;
+  if (one_of(at, ".")) {
+    const std::size_t first = ++at;
+    for (; digits(at, 1) >= 0; ++at)
+      if (at < first + 3) ms = ms * 10 + digits(at, 1);
+    if (at == first) return as_it_is;
+    for (std::size_t n = at - first; n < 3; ++n) ms *= 10;
+  }
+  int offset = 0;
+  if (one_of(at, "Zz")) {
+    ++at;
+  } else if (one_of(at, "+-") && digits(at + 1, 2) >= 0 && one_of(at + 3, ":") && digits(at + 4, 2) >= 0) {
+    offset = (digits(at + 1, 2) * 60 + digits(at + 4, 2)) * (s[at] == '-' ? -1 : 1);
+    at += 6;
+  } else {
+    return as_it_is;
+  }
+  using namespace std::chrono;
+  const year_month_day day{year{y} / mo / d};
+  if (at != s.size() || !day.ok()) return as_it_is;
+  const auto t = sys_days{day} + hours{h} + minutes{mi - offset};
+  const auto midnight = floor<days>(t);
+  const year_month_day ymd{midnight};
+  const hh_mm_ss hms{t - midnight};
+  char b[64];
+  std::snprintf(b, sizeof b, "%04d-%02u-%02uT%02d:%02d:%02d", static_cast<int>(ymd.year()), static_cast<unsigned>(ymd.month()), static_cast<unsigned>(ymd.day()),
+                static_cast<int>(hms.hours().count()), static_cast<int>(hms.minutes().count()), sec);
+  std::string out = b;
+  if (ms) std::snprintf(b, sizeof b, ".%03d", ms), out += b;
+  return out + "Z";
+}
+
 Value Value::datetime(std::string rfc3339) {
-  Value v(std::move(rfc3339));
+  Value v(spelt_time(rfc3339));
   v.type_ = Type::datetime;
   return v;
 }
