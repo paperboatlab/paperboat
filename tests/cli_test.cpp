@@ -6051,6 +6051,49 @@ TEST_CASE("a folder library of yours that a package took over, deleted by hand: 
   CHECK(run({"daemon", "stop"}).ok());
 }
 
+// What goes back out when the add brought another version: what it newly put in, never a package of yours it only moved
+TEST_CASE("--fix that gets another version takes out what it put in, and leaves your other packages", "[cli][package-install]") {
+  const fs::path file = kHome / "src" / "moving.runtime.toml";
+  fs::create_directories(file.parent_path());
+  // adding a name a second time brings version 2 of it, and moves every other package to 9, as a resolver may
+  std::ofstream(file) << "name = \"movingrt\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \"sh\"\n[env]\nUL = \"/work/user/moving\"\n"
+                         "[packages]\nkind = \"moving-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/moving\"; mkdir -p \"$L\"; '\n"
+                         "user_start = 'L=\"$PAPERBOAT_DEPS/moving\"; mkdir -p \"$L\"; '\n"
+                         "add = 'v=1; if [ -e \"$L/.had-{name}\" ]; then v=2; for o in \"$L\"/*; do [ -e \"$o\" ] && echo 9 > \"$o\"; done; fi; echo $v > \"$L/{name}\"; touch \"$L/.had-{name}\"; '\n"
+                         "add_version = 'v=1; if [ -e \"$L/.had-{name}\" ]; then v=2; for o in \"$L\"/*; do [ -e \"$o\" ] && echo 9 > \"$o\"; done; fi; echo $v > \"$L/{name}\"; touch \"$L/.had-{name}\"; '\n"
+                         "remove = 'rm -f \"$L/{name}\"; '\n"
+                         "list = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} $(cat \"$f\")\"; done; true'\n";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, kNative);
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const auto at = [](const std::string& name) {
+    for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+      if (e.path().filename() == name && e.path().parent_path().filename() == "moving") return e.path();
+    return fs::path();
+  };
+  REQUIRE(run({"addon", "add", "runtime", file.string()}).ok());
+  REQUIRE(run({"addon", "add", "moving-lib", "Other"}).ok());
+  REQUIRE(run({"addon", "add", "moving-lib", "Moved"}).ok());
+  const json was = record("Moved");
+  const fs::path other = at("Other"), moved = at("Moved");
+  REQUIRE_FALSE(other.empty());
+  REQUIRE_FALSE(moved.empty());
+  fs::remove(moved);
+  const auto r = run({"package", "doctor", "--fix"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("the runtime installed Moved 2 rather than 1"));
+  CHECK_FALSE(fs::exists(moved));
+  CHECK(fs::exists(other));
+  CHECK(record("Moved") == was);
+  CHECK(run({"addon", "remove", "moving-lib", "Moved"}).ok());
+  CHECK(run({"addon", "remove", "moving-lib", "Other"}).ok());
+  CHECK(run({"addon", "remove", "runtime", "movingrt"}).ok());
+}
+
 TEST_CASE("a package from git deleted by hand: --fix takes the recorded commit, and nothing without one", "[cli][package-install]") {
   libs_runtime(true, kNative);
   const std::string url = "https://example.invalid/me/Pinned.jl.git", loose = "https://example.invalid/me/Loose.jl.git",

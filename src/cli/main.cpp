@@ -6371,7 +6371,10 @@ std::string not_back(const Args& cmd, const std::string& runtime, const std::str
   for (const auto& p : after) {
     const std::string n = p["name"].get<std::string>(), v = p["version"].get<std::string>();
     const bool it = same_package(n, name);
-    if ((!it && !all) || std::ranges::any_of(before, [&](const json& q) { return q == p; })) continue;
+    // with a folder per version, another version is new; elsewhere a name that was there is a package this add only
+    // moved, and taking it out would lose it
+    const bool there = std::ranges::any_of(before, [&](const json& q) { return by_version ? q == p : same_package(q["name"].get<std::string>(), n); });
+    if ((!it && !all) || there) continue;
     if (it) got = v;
     packages_quietly(cmd, "remove", {runtime, by_version ? n + "@" + v : n});
   }
