@@ -3,9 +3,11 @@
 // for the line of help or names a flag: then its sentence is here. An installed app's own commands have theirs alone.
 // test/searchWords.test.ts: every command of commands.toml has words here.
 
+import type {FindableSetting} from '@paperboatlab/ui';
+
 export type Words = {alias: string[]; description?: string};
 const words = (...alias: string[]): Words => ({alias});
-const says = (description: string, ...alias: string[]): Words => ({description, alias});
+const says = (description: string, ...alias: string[]) => ({description, alias});
 
 /** The Launcher's own rows, by id. */
 export const OWN_WORDS = {
@@ -36,6 +38,21 @@ export const OWN_WORDS = {
   help: says('The manual on the site, for this version.', 'help', 'docs', 'manual', 'guide', 'tutorial'),
   about: says('Versions, licence and credits.', 'version', 'what version', 'licence', 'license', 'credits'),
 } satisfies Record<string, Words>;
+
+/** The one setting on the Launcher's page that no schema holds: the CLI keeps it (`paperboat channel`). */
+export const CHANNEL_SETTING = {
+  key: 'launcher.channel',
+  page: 'launcher',
+  label: 'Update channel',
+  search: says(
+    'Which versions you get: tested ones, the next one early, or every change.',
+    'beta',
+    'dev',
+    'nightly',
+    'release',
+    'early versions',
+  ),
+} satisfies FindableSetting;
 
 /** The CLI's commands, by their id in commands.toml. */
 export const COMMAND_WORDS: Readonly<Record<string, Words>> = {
