@@ -1,0 +1,71 @@
+# paperboat-launcher-hubs: take it with shots/take.sh paperboat-launcher-hubs
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-hubs"
+
+[shots.crop]
+on = { help = "launcher.dialog.hubs" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/remote/Furuta Lab"
+wait = { text = "Active sessions" }
+
+# the remote hub is saved as "Connect to remote hub…" saves it, without going there
+[[step]]
+eval = "window.paperboat.hubRemoteSave({url:'https://hub.example.org/h/furuta-lab', name:'Furuta Lab (lab server)'}).then(() => setTimeout(() => location.reload(), 100))"
+
+[[step]]
+sleep = 3
+
+[[step]]
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Use this hub" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { label = "New hub…" }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Tank Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "Settings", in = { help = "launcher.dialog.hubs" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Close hub" }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "Commands" }
+place = "left"

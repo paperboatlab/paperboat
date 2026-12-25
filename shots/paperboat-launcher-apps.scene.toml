@@ -1,0 +1,60 @@
+# paperboat-launcher-apps: take it with shots/take.sh paperboat-launcher-apps
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-apps"
+
+[open]
+launch = "launcher"
+folder = "sets/apps/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+wait = { text = "Update", in = { css = ".app-julix" } }
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "running", nth = 1 }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "From", in = { css = ".app-malachite" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "Version", in = { css = ".app-malachite" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Open", in = { css = ".app-malachite" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { label = "More", in = { css = ".app-malachite" } }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 6
+on = { text = "Active sessions" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 7
+on = { text = "Stop all" }
+place = "left"

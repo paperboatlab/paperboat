@@ -1,0 +1,45 @@
+# paperboat-getting-started-julix: take it with shots/take.sh paperboat-getting-started-julix
+version = 1
+app = "julix"
+name = "paperboat-getting-started-julix"
+
+[open]
+launch = "julix"
+folder = "sets/first-run/pendulum"
+wait = { text = "Files" }
+
+[[step]]
+press = "Control+n"
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 3
+
+[[step]]
+press = "Control+End"
+
+[[step]]
+type = "t = 0:0.1:10\ny = exp.(-0.3 .* t) .* cos.(2 .* t)"
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "[...document.querySelectorAll('[data-help=\\'julix.panel.workspace\\'] *')].find(e => e.childElementCount === 0 && e.textContent === 'y').click()"
+
+[[step]]
+sleep = 3

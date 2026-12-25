@@ -1,0 +1,22 @@
+# paperboat-runtimes-interrupt: take it with shots/take.sh paperboat-runtimes-interrupt
+version = 1
+app = "paperboat"
+name = "paperboat-runtimes-interrupt"
+
+[shots.crop]
+on = { help = "launcher.page.runtimes" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/julix-busy/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+4"
+
+[[step]]
+sleep = 6
+
+[[step]]
+eval = "document.activeElement.blur()"

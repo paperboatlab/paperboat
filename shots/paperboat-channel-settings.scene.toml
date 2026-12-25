@@ -1,0 +1,31 @@
+# paperboat-channel-settings: take it with shots/take.sh paperboat-channel-settings
+version = 1
+app = "paperboat"
+name = "paperboat-channel-settings"
+
+[shots.crop]
+on = { help = "launcher.dialog.settings" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/none/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Control+,"
+
+[[step]]
+click = { text = "Launcher", in = { help = "launcher.dialog.settings" }, nth = 2 }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "Check and ask", in = { help = "launcher.dialog.settings" } }
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"
