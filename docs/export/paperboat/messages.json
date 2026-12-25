@@ -3394,6 +3394,21 @@
       "fix": "Run paperboat package offer <kind> <name>[@<version>] --json."
     },
     {
+      "id": "paperboat.msg.component-offer-stopped",
+      "level": "error",
+      "from": "server",
+      "title": "{kind} {name} is in package {package} {version}, which can't be installed on this computer yet:{why}",
+      "params": {
+        "kind": "the app package's kind",
+        "name": "the app package",
+        "package": "the package",
+        "version": "the package version",
+        "why": "what is missing, a line each, with the command that installs it where there is one"
+      },
+      "meaning": "A package holds this app package, but something it needs isn't here.",
+      "fix": "Do what the lines say, then install the package."
+    },
+    {
       "id": "paperboat.msg.component-offer-none",
       "level": "error",
       "from": "server",
