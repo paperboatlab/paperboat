@@ -55,6 +55,9 @@ struct Packages {
   std::string note;                   // said after each add
   std::vector<std::pair<std::string, std::string>> shelf;  // {name, note}: a few to start from
   bool writes_project = false;        // add and remove change the project's own files: it is writable for them
+  // where one version of a package stands, under the runtime's HOME, for a runtime that keeps a folder per version:
+  // "…/{name} {version}". HOME is the computer's own natively, and in the package volume in a container
+  std::string folder;
   std::vector<std::string> run;
   // start, list, add, add_version (a version given), add_url (a URL given: allowed only with it), add_url_rev (a URL at a
   // commit, {version}: a package's git source, pb#260), remove, remove_version, restore_version (a version without the

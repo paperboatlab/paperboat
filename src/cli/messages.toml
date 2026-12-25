@@ -1233,6 +1233,13 @@ meaning = "package doctor --fix tried to install again what had been deleted, an
 fix = "Fix what it says, then run paperboat package doctor --fix again."
 
 [[message]]
+id = "paperboat.msg.stands-elsewhere"
+title = "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+params = { name = "the package", version = "its version", folder = "the folder it is in", runtime = "the runtime", how = "natively or in a container" }
+meaning = "The runtime ran another way when this was installed (natively, or in a container), and keeps its packages elsewhere there. Nothing was removed."
+fix = "Delete the folder it names, then remove it again."
+
+[[message]]
 id = "paperboat.msg.packages-unchecked"
 level = "info"
 title = "{runtime}'s packages weren't checked: {why}"

@@ -50,6 +50,9 @@ start          = '''L="$HOME/.openmodelica/libraries"; '''
 user_start     = '''L="$HOME/.openmodelica/libraries"; '''  # for every folder: HOME is the user volume in a user-scope lease
 add            = '''printf '%s\n' 'if not installPackage({name}, "", exactMatch=false) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
 add_version    = '''printf '%s\n' 'if not installPackage({name}, "{version}", exactMatch=true) then print(getErrorString()); exit(1); end if;' > /tmp/pb-add.mos && omc /tmp/pb-add.mos || exit 1; '''
+# where one version stands under HOME: natively the user's, in a container the package volume's. A remove that runs on
+# one side says what it leaves on the other
+folder         = ".openmodelica/libraries/{name} {version}"
 remove         = '''rm -rf "$L/{name} "* || exit 1; '''
 remove_version = '''rm -rf "$L/{name} {version}"* || exit 1; '''
 # a made library (paperboat#259): `package make` takes .mo files; add_path installs them from the lease's read-only

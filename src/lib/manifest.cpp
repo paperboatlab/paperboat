@@ -346,6 +346,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       else if (key == "source") pk.source = str(*p, key, source, true);
       else if (key == "search") pk.search = str(*p, key, source, true);
       else if (key == "note") pk.note = str(*p, key, source, true);
+      else if (key == "folder") {
+        pk.folder = str(*p, key, source, true);
+        if (pk.folder.starts_with('/') || pk.folder.find("{name}") == std::string::npos || pk.folder.find("{version}") == std::string::npos)
+          fail(source, at, "a path under HOME with {name} and {version}");
+      }
       else if (key == "run") pk.run = strings(&v, source, at);
       else if (key == "make") {
         pk.make = strings(&v, source, at);

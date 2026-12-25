@@ -52,8 +52,17 @@ run            = ["sh", "-c", "{script}"]
 start          = '''V="$PAPERBOAT_DEPS/venv"; '''
 add            = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$V/bin/python" -m pip install --disable-pip-version-check -q "{name}" || exit 1; '''
 add_version    = '''[ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; "$V/bin/python" -m pip install --disable-pip-version-check -q "{name}=={version}" || exit 1; '''
-# with the venv deleted by hand, it is already out (pip itself takes a name it doesn't have)
-remove         = '''if [ -x "$V/bin/python" ]; then "$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; fi; '''
+# with the venv deleted by hand, it is already out (pip itself takes a name it doesn't have). A venv whose Python is gone
+# (the system's was updated) can't be asked, and one for a newer Python doesn't see the older one's: where the package's
+# files are still there, it says so
+remove         = '''if [ -x "$V/bin/python" ] && "$V/bin/python" -m pip --version >/dev/null 2>&1; then "$V/bin/python" -m pip uninstall -y -q "{name}" || exit 1; fi
+n=$(echo "{name}" | tr 'A-Z_.' 'a-z--')
+for d in "$V"/lib/python*/site-packages/*.dist-info; do
+  b=${d##*/}; b=${b%.dist-info}; [ -d "$d" ] && [ "$(echo "${b%-*}" | tr 'A-Z_.' 'a-z--')" = "$n" ] || continue
+  left=; [ -f "$d/RECORD" ] || left=1
+  [ -n "$left" ] || while IFS=, read -r f rest; do case $f in ""|..*|*.pyc|*.dist-info/*) ;; *) [ ! -e "${d%/*}/$f" ] || left=1 ;; esac; done < "$d/RECORD"
+  [ -z "$left" ] || { echo "{name} still stands in $V, whose Python can't take it out: delete that folder (paperboat package doctor --fix installs the others again), then remove it again"; exit 1; }
+done; '''
 list           = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --not-required --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'; exit 0'''
 
 # For the user (pb#158). The venv is made at /work/deps/venv in a user-scope lease and read at /work/user/venv by every

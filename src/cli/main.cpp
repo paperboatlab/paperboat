@@ -4563,6 +4563,7 @@ Failure no_user_scope(const std::string& runtime) { return say("paperboat.msg.no
 json last_packages = json::array();  // what the last packages() listed: {name, version}, for the record of an add
 std::vector<std::string> last_half;  // what it said was half in (HALF lines): a change it made has taken those out
 std::vector<std::string> last_gone;  // what it still lists whose files were deleted by hand (GONE lines)
+json last_lease = json::object();    // what it ran in: {backend, deps}
 
 // Where a runtime's packages came from by Paperboat's own record: name -> {kind: "folder"|"git", where}, for the kinds
 // the runtime takes (defined with the record, below).
@@ -4626,7 +4627,7 @@ int packages(Args& a, const std::string& op) {
   json args = {{"runtime", runtime}, {"command", cmd}, {"policy", policy}, {"scope", "user"}};
   if (path) args["source"] = fs::canonical(a.arg(1)).string();
   if (a.has("--backend")) args["backend"] = a.get("--backend");
-  const auto [code, out] = run_in(a, args);
+  const auto [code, out] = run_in(a, args, &last_lease);
   if (code != 0) throw say("paperboat.msg.command-failed", {{"command", a.cmd->name}, {"code", std::to_string(code)}, {"log", paperboat::text::tail_with_error(out)}});
   json pkgs = json::array(), told = json::object();
   last_half.clear();
@@ -5725,6 +5726,12 @@ class Installing {
   bool left() const { return own_ && own_->left; }
 };
 
+// Whether the last add or list ran on this computer itself, for a runtime that keeps its packages in another place there
+// than in a container (`[packages] folder`).
+bool ran_natively(const std::string& runtime) {
+  return last_lease.value("backend", std::string()) == "native" && !with_packages(runtime).packages->folder.empty();
+}
+
 int addon_add(Args& a) {
   const std::string kind = need_arg(a, "kind"), source = a.arg(1);
   if (source.empty()) throw say("paperboat.msg.from-where", {{"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
@@ -5992,6 +5999,11 @@ int addon_add(Args& a) {
   if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
     for (const auto& e : brought_of(*old))
       if (!pass_on(rows, *old, e) && std::ranges::find(brought, e) == brought.end()) brought.push_back(e);
+  // Paperboat put it on this computer itself, where the runtime keeps another place there (refuse_if_elsewhere): now, or
+  // at this version before
+  const bool natively = !h.runtime.empty() && (ran_natively(h.runtime) || std::ranges::any_of(rows, [&](const toml::table& r) {
+                          return same_addon(r, kind, name) && r["native"].value_or(false) && r["version"].value_or(std::string()) == version;
+                        }));
   std::erase_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); });
   toml::table row{{"kind", kind}, {"name", name}, {"owner", "loose"}, {"by", h.by}, {"source", folder ? fs::absolute(source).string() : source}};
   // an app's own kind: the version of the app it went in for (QA of 0.6.0, NB4). Another version may not load it (a
@@ -6000,6 +6012,7 @@ int addon_add(Args& a) {
   if (!commit.empty()) row.insert("commit", commit);
   if (!version.empty()) row.insert("version", version);
   if (!there_before.empty()) row.insert("there_before", there_before);
+  if (natively) row.insert("native", true);
   if (!brought.empty()) {
     toml::array list;
     for (const auto& e : brought) list.push_back(e);
@@ -6070,6 +6083,40 @@ int give_way(Args& a, const toml::table& yours) {
   throw say("paperboat.msg.addon-from-package", {{"kind", kind}, {"name", name}, {"package", yours["owner"].value_or(std::string())}}, 2);
 }
 
+// A runtime that keeps a folder per version (`[packages] folder`, omc's) has it under this computer's HOME when it runs
+// natively, and in its package volume from a container: what a remove run on one side leaves on the other is still there.
+// Says what stands where, before anything is taken out or a record goes: `record`'s version, and what came with it.
+void refuse_if_elsewhere(const Args& a, const std::string& runtime, const toml::table& record) {
+  const Manifest m = with_packages(runtime);
+  if (m.packages->folder.empty()) return;
+  std::vector<std::string> held = brought_of(record);
+  if (const std::string v = record["version"].value_or(std::string()); !v.empty()) held.insert(held.begin(), record["name"].value_or(std::string()) + "@" + v);
+  if (held.empty()) return;
+  Args cmd = as_command(a, "package.list", {});
+  if (a.has("--backend")) cmd.opt["--backend"] = a.get("--backend");
+  const json listed = packages_quietly(cmd, "list", {runtime});
+  const bool native = last_lease.value("backend", std::string()) == "native";
+  // the other side's HOME, on this computer: the container's is in the package volume, mounted at `deps`
+  fs::path other;
+  if (const auto home = std::ranges::find_if(m.env, [](const auto& v) { return v.first == "HOME"; }); native && home != m.env.end()) {
+    if (const std::string deps = m.mounts.at("deps"); home->second.starts_with(deps))
+      other = fs::path(last_lease.value("deps", std::string())) / fs::path(home->second.substr(deps.size())).relative_path();
+  } else if (const char* own = std::getenv("HOME"); !native && own) {
+    other = own;
+  }
+  if (other.empty()) return;
+  for (const auto& entry : held) {
+    const auto [name, version] = spec(entry);
+    const fs::path at = other / expand({m.packages->folder}, {{"name", name}, {"version", version}})[0];
+    std::error_code ec;
+    if (!fs::is_directory(at, ec)) continue;
+    // one in this computer's own HOME beside the container's may be yours (OMEdit's): Paperboat's only where it put one
+    if (!native && !record["native"].value_or(false) && std::ranges::any_of(listed, [&](const json& p) { return listed_as(p) == entry; })) continue;
+    throw say("paperboat.msg.stands-elsewhere", {{"name", name}, {"version", version}, {"folder", at.string()}, {"runtime", m.label},
+                                                 {"how", native ? "when it ran in a container" : "when it ran on this computer itself"}});
+  }
+}
+
 int addon_remove(Args& a) {
   const std::string kind = need_arg(a, "kind"), name = a.arg(1);
   if (name.empty()) throw say("paperboat.msg.which", {{"what", "app package"}, {"command", a.cmd->name}, {"args", a.cmd->args}}, 2);
@@ -6086,6 +6133,7 @@ int addon_remove(Args& a) {
   } else if (const KindHandler& h = the_handler(kinds, kind); !h.runtime.empty()) {
     const std::string version = (*it)["version"].value_or(std::string());  // the one it added: never every version there
     const std::string before = (*it)["there_before"].value_or(std::string());
+    refuse_if_elsewhere(a, h.runtime, *it);   // before anything is taken out
     remove_brought(a, h.runtime, *it, rows);  // first, so the list the remove prints is as it is after both
     a.pos = {h.runtime, version.empty() ? name : name + "@" + version};
     if (!before.empty()) {  // its add put nothing in: what was there stays
@@ -6341,20 +6389,23 @@ void put_back_yours(const Args& a, const std::string& runtime, const toml::table
 
   if (const std::string why = not_back(cmd, runtime, name, noted, before, after, true); !why.empty()) throw NotThere(why);
   const auto had = [&](const json& p) { return std::ranges::any_of(before, [&](const json& q) { return q == p; }); };
-  if (!by_version) return;
-  // what came with it this time, which a later remove takes out with it
+  // where it went, and what came with it this time, which a later remove takes out with it
+  const bool natively = ran_natively(runtime);
   auto rows = load_state();
+  bool changed = false;
   for (auto& r : rows) {
     if (!same_addon(r, kind, name)) continue;
+    if (natively && !r["native"].value_or(false)) r.insert_or_assign("native", true), changed = true;
+    if (!by_version) continue;
     for (const auto& p : after) {
       if (had(p) || p["name"] == name || p["version"].get<std::string>().empty()) continue;
       const std::string entry = listed_as(p);
       if (std::ranges::count(brought_of(r), entry)) continue;
       if (!r.contains("brought")) r.insert("brought", toml::array{});
-      r["brought"].as_array()->push_back(entry);
-      save_state(rows);
+      r["brought"].as_array()->push_back(entry), changed = true;
     }
   }
+  if (changed) save_state(rows);
 }
 
 // Package `name`, installed, isn't whole while one of its add-ons still waits though its kind is taken now (pb#444: its
@@ -6793,6 +6844,7 @@ int package_doctor(Args& a) {
               for (const char* key : {"source", "commit", "yours"}) restore(key);
               // a runtime's add that put in only what had been lost: the version noted before stays, and what else it brought
               if (!r.contains("version")) restore("version"), restore("there_before");
+              if ((*was)["native"].value_or(false)) r.insert_or_assign("native", true);  // put there once: see it still
               for (const auto& e : brought_of(*was))
                 if (std::ranges::count(brought_of(r), e) == 0) {
                   if (!r.contains("brought")) r.insert("brought", toml::array{});

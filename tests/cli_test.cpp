@@ -6156,6 +6156,150 @@ TEST_CASE("a package deleted by hand comes back pinned only if it was, and at no
   CHECK(cli({"daemon", "stop"}).ok());
 }
 
+// The system's Python updated: the venv's own is a link to nothing, so nothing can ask pip, and the files are there still.
+TEST_CASE("a Python package whose venv lost its Python: remove says where it stands and keeps the record", "[cli][package-install]") {
+  if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-dangle-home", wheels = kHome / "wheels-dangle";
+  fs::remove_all(home);
+  fs::remove_all(wheels);
+  fs::create_directories(home);
+  probe_wheel(wheels, "1.0");
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) { return python_cli(args, home, wheels); };
+  for (const bool packaged : {false, true}) {
+    CAPTURE(packaged);
+    if (packaged) {
+      const fs::path dir = package_folder("py-dangle", "[[addon]]\nkind = \"python-package\"\nname = \"pb_probe\"\nsource = { registry = \"PyPI\", version = \"1.0\" }\n");
+      REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+    } else
+      REQUIRE(run({"addon", "add", "python-package", "pb_probe"}).ok());
+    const fs::path module = probe_module();
+    REQUIRE_FALSE(module.empty());
+    fs::path venv = module;
+    while (venv.filename() != "venv" && venv != venv.root_path()) venv = venv.parent_path();
+    REQUIRE(venv.filename() == "venv");
+    std::vector<fs::path> pythons;
+    for (const auto& x : fs::directory_iterator(venv / "bin"))
+      if (x.path().filename().string().starts_with("python")) pythons.push_back(x.path());
+    for (const auto& x : pythons) {
+      fs::remove(x);
+      fs::create_symlink(kHome / "no-python-here", x);
+    }
+    const auto remove = packaged ? std::vector<std::string>{"package", "remove", "py-dangle"} : std::vector<std::string>{"addon", "remove", "python-package", "pb_probe"};
+    const auto r = run(remove);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("still stands in " + venv.string()));
+    CHECK_FALSE(record("pb_probe").is_null());
+    CHECK(fs::exists(module));
+    fs::remove_all(venv);  // as it says
+    REQUIRE(run(remove).ok());
+    CHECK(record("pb_probe").is_null());
+  }
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+// A podman that runs what it is asked to on this computer, the runtime's package volume as HOME: what it installs stands
+// where a container's would.
+void podman_on_this_computer(const fs::path& bin) {
+  fs::create_directories(bin);
+  std::ofstream(bin / "podman") << R"sh(#!/bin/sh
+d=${0%/*}/c
+mkdir -p "$d"
+case $1 in
+  info) echo '{"host": {"arch": "amd64", "security": {"rootless": true}}, "version": {"Version": "6.2.1"}}' ;;
+  image) echo amd64 ;;
+  ps)
+    s=''; printf '['
+    for f in "$d"/*.code; do
+      [ -e "$f" ] || continue; n=${f##*/}; n=${n%.code}
+      printf '%s{"Names": ["%s"], "State": "exited", "ExitCode": %s, "Labels": {}}' "$s" "$n" "$(cat "$f")"; s=,
+    done
+    echo ']' ;;
+  logs) for n; do :; done; cat "$d/$n.log" ;;
+  rm) for n; do rm -f "$d/$n.code" "$d/$n.log"; done ;;
+  run)
+    name='' deps=''
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --name) name=$2; shift ;;
+        -v) case $2 in *:/work/deps:*) deps=${2%%:/work/deps:*} ;; esac; shift ;;
+        docker.io/*) shift; break ;;
+      esac
+      shift
+    done
+    [ "${4:-}" != paperboat-check ] || { while [ "$1" != -- ]; do shift; done; shift; }
+    HOME=$deps PAPERBOAT_DEPS=$deps "$@" >"$d/$name.log" 2>&1; echo $? >"$d/$name.code"
+    echo "$name" ;;
+esac
+)sh";
+  fs::permissions(bin / "podman", fs::perms::owner_all);
+}
+
+// OpenModelica keeps its libraries under HOME natively (OMEdit's folder) and in its package volume from a container.
+TEST_CASE("a Modelica library left where this computer's OpenModelica or the container's can't take it out: remove says so", "[cli][package-install]") {
+  const fs::path home = kHome / "omc-side-home", bin = stand_in_omc(kHome / "omc-side-bin"), own = home / ".openmodelica" / "libraries";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  podman_on_this_computer(bin);
+  std::string backend;
+  const auto run = [&](const std::string& on, const std::vector<std::string>& args) {
+    if (on != backend) REQUIRE(cli({"daemon", "stop"}).ok());  // the next one looks for this backend
+    backend = on;
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", on}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
+    UNSCOPED_INFO(on << ": " << r.stdout_text << r.stderr_text);
+    return r;
+  };
+  // the folder of a library in the container's volume
+  const auto volume = [&](const std::string& folder) {
+    for (const auto& x : fs::directory_iterator(kHome / "state" / "deps"))
+      if (const fs::path at = x.path() / "user" / ".openmodelica" / "libraries" / folder; fs::is_directory(at)) return at;
+    return fs::path();
+  };
+  const std::vector<std::string> add = {"addon", "add", "modelica-library", "Buildings"}, remove = {"addon", "remove", "modelica-library", "Buildings"};
+  const auto refused = [&](const std::string& on, const std::vector<std::string>& args, const fs::path& at) {
+    const auto r = run(on, args);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("Buildings 4.0.0 still stands in " + at.string()));
+    CHECK_FALSE(record("Buildings").is_null());
+    CHECK(fs::is_directory(at));
+  };
+
+  // put in natively, then OpenModelica runs in a container
+  REQUIRE(run("native", add).ok());
+  REQUIRE(fs::is_directory(own / "Buildings 4.0.0"));
+  refused("podman", remove, own / "Buildings 4.0.0");
+  refused("podman", {"package", "remove", "omc", "Buildings"}, own / "Buildings 4.0.0");
+  // put back there, its first files are there still
+  CHECK_THAT(run("podman", {"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Buildings"));
+  REQUIRE_FALSE(volume("Buildings 4.0.0").empty());
+  refused("podman", remove, own / "Buildings 4.0.0");
+  CHECK_FALSE(volume("Buildings 4.0.0").empty());  // nothing is taken out of a remove that is refused
+  fs::remove_all(own / "Buildings 4.0.0");
+  REQUIRE(run("podman", remove).ok());
+  CHECK(record("Buildings").is_null());
+  CHECK(volume("Buildings 4.0.0").empty());
+
+  // put in from a container, then OpenModelica is this computer's own
+  REQUIRE(run("podman", add).ok());
+  fs::path there = volume("Buildings 4.0.0");
+  REQUIRE_FALSE(there.empty());
+  refused("native", remove, there);
+  CHECK_THAT(run("native", {"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Buildings"));
+  refused("native", remove, there);
+  fs::remove_all(there);
+  refused("podman", remove, own / "Buildings 4.0.0");  // the one put back natively is Paperboat's too
+  fs::remove_all(own / "Buildings 4.0.0");
+  REQUIRE(run("podman", remove).ok());
+
+  // one of OMEdit's beside the container's is not Paperboat's: it stays, and keeps no record
+  REQUIRE(run("podman", add).ok());
+  fs::create_directories(own / "Buildings 4.0.0");
+  REQUIRE(run("podman", remove).ok());
+  CHECK(record("Buildings").is_null());
+  CHECK(fs::is_directory(own / "Buildings 4.0.0"));
+  CHECK(run("podman", {"daemon", "stop"}).ok());
+}
+
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
 TEST_CASE("addon add: an app's install that fails takes out what it wrote, never what was there (pb#444)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
