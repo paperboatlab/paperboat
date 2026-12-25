@@ -14481,7 +14481,28 @@ TEST_CASE("an install killed at any step: a command that only reads says so, the
   REQUIRE(h.run({"app", "install", "halfapp", "--from", (kHome / "rel" / "halfapp-1.0.0").string()}).ok());
   fs::remove_all(kHome / "packages" / "src" / "plots");  // the copy kept of what came with the app, which goes without it
   REQUIRE(all_installed() == before);
-  for (const auto& at : kills) h.killed(at, at.ends_with(":1"));
+  // Each kill in a run of these tests of its own, so in a home of its own, all side by side: a kill takes mostly its
+  // commands waiting for paperboatd to see that a script has ended, which it looks for every 2 s
+  std::vector<std::future<ProcessResult>> runs;
+  for (const auto& at : kills)
+    runs.push_back(std::async(std::launch::async, [at] {
+      return ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/tests/paperboat_cli_tests", "an install killed at one step"}, {},
+                                     {{"PB_CLI_TEST_KILL_AT", at}}, std::chrono::minutes(10));
+    }));
+  for (std::size_t i = 0; i < kills.size(); ++i) {
+    const auto r = runs[i].get();
+    INFO(kills[i] << "\n"
+                  << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+  }
+}
+
+// Run by the case above, once for each step it kills the install at; hidden, so nothing else runs it
+TEST_CASE("an install killed at one step", "[.][kill-step]") {
+  const char* at = std::getenv("PB_CLI_TEST_KILL_AT");
+  if (!at) SKIP("run by the case above, which says where");
+  const HalfWay h(true);
+  h.killed(at, std::string_view(at).ends_with(":1"));
 }
 
 TEST_CASE("an install killed as it changes a library: the version you had is back, where a runtime keeps one at a time", "[cli][index][install-cut-short]") {
