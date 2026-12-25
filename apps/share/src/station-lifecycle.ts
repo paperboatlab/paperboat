@@ -7,6 +7,7 @@ import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {parse} from 'smol-toml';
+import {keep} from './keeper.ts';
 import {freePorts} from './ports.ts';
 import {inspectPst, safeHubPath, snapshotKey, type FileSnapshot} from './pst.ts';
 import type {PackageStation, StationMetadata} from './station.ts';
@@ -367,6 +368,7 @@ export class StationLifecycle {
         shell: false,
         stdio: 'ignore',
       });
+      keep(child);
       record.workspace = workspace;
       record.child = child;
       record.port = port;
