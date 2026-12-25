@@ -15,3 +15,4 @@ best
 JL
 u=$(start julix "$HOME/pendulum")
 julix "$u" open:sweep.jl press:F5 running wait:5
+settled

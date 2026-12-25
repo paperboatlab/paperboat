@@ -1,0 +1,25 @@
+# paperboat-install-updates: take it with shots/take.sh paperboat-install-updates
+version = 1
+app = "paperboat"
+name = "paperboat-install-updates"
+
+[shots.crop]
+on = [{ css = ".launcher-version" }, { css = ".app-julix" }, { css = ".app-simplicial" }]
+pad = 16
+
+[open]
+launch = "launcher"
+folder = "sets/updates/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+wait = { text = "Update to 0.11.0" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "for (const t of ['pointerover','pointerenter','mouseover','mouseenter']) document.querySelector('.launcher-check').dispatchEvent(new PointerEvent(t,{bubbles:t.endsWith('over'),pointerType:'mouse'}))"
+
+[[step]]
+sleep = 2

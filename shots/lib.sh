@@ -86,3 +86,13 @@ pendulum() {
   rm -rf "$HOME/pendulum"; mkdir -p "$HOME/pendulum"
   cp "$SHOTS_DIR"/pendulum/* "$HOME/pendulum/"
 }
+
+# until Paperboat has nothing of its own left to build (it prepares a runtime's packages in the background), so that
+# only what the scene started is listed as running
+settled() {
+  i=0
+  while paperboat runtime ps | grep -q 'paperboatd'; do
+    i=$((i + 1)); [ $i -lt 120 ] || { echo "paperboatd is still building after 10 minutes" >&2; return 1; }
+    sleep 5
+  done
+}

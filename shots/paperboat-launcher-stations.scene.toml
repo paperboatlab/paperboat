@@ -1,0 +1,48 @@
+# paperboat-launcher-stations: take it with shots/take.sh paperboat-launcher-stations
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-stations"
+
+[open]
+launch = "launcher"
+folder = "sets/bare-installed/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+2"
+
+[[step]]
+sleep = 2
+
+[[step]]
+click = { text = "02-cart-pole-cpp" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "Built-in" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Check" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "About", in = { help = "launcher.page.stations" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Location" }
+place = "right"
