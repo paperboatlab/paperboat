@@ -5713,6 +5713,7 @@ TEST_CASE("package doctor --fix puts back an example and a runtime of a package 
   CHECK(record("parts/hello")["source"] == example);
   CHECK(record("parts/hello")["owner"] == "parts");
   REQUIRE(cli({"package", "remove", "parts"}).ok());
+  fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
