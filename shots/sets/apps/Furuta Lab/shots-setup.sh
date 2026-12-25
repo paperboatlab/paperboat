@@ -3,5 +3,5 @@
 reset
 pretend julix=0.11.0 malachite=0.16.1 articula=0.11.0 simplicial=0.14.2
 pendulum
-start simplicial "$HOME/pendulum" >/dev/null
-start julix "$HOME/pendulum" >/dev/null
+start simplicial "$HOME/work/pendulum" >/dev/null
+start julix "$HOME/work/pendulum" >/dev/null

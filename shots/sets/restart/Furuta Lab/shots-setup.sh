@@ -3,7 +3,7 @@
 reset
 hub_server_stop
 pendulum
-u=$(start julix "$HOME/pendulum")
+u=$(start julix "$HOME/work/pendulum")
 julix "$u" open:untitled.jl press:F5 done
 settled
 newer

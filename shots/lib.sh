@@ -84,8 +84,8 @@ hub_server_stop() { pkill -f "hub-server.mjs $PAPERBOAT_HOME" || true; }
 
 # The folder of "Getting started" in the home, with its one script
 pendulum() {
-  rm -rf "$HOME/pendulum"; mkdir -p "$HOME/pendulum"
-  cp "$SHOTS_DIR"/pendulum/* "$HOME/pendulum/"
+  rm -rf "$HOME/work/pendulum"; mkdir -p "$HOME/work/pendulum"
+  cp "$SHOTS_DIR"/pendulum/* "$HOME/work/pendulum/"
 }
 
 # until Paperboat has nothing of its own left to build (it prepares a runtime's packages in the background), so that

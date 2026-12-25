@@ -4,4 +4,4 @@ reset
 hub_server_stop
 pretend julix=0.11.0
 pendulum
-start julix "$HOME/pendulum" >/dev/null
+start julix "$HOME/work/pendulum" >/dev/null
