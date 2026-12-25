@@ -133,6 +133,7 @@ std::unique_ptr<Stream> open_file(const Beneath& file, std::uint64_t offset = 0,
 bool is_utf8(std::string_view s);
 // The computer's host name, "" when it can't be told: a mark's `by` is someone at it.
 std::string this_host();
+std::string this_person();  // user@host, or "unknown"
 // A path in lower case, as a case clash is found (container.md 1.2): Unicode's default mapping for ASCII, Latin-1,
 // Latin Extended-A, Greek and Cyrillic.
 std::u32string folded(std::string_view path);

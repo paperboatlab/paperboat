@@ -3,8 +3,10 @@
 // paperboatd makes it for a lease and a runtime would use it.
 #include "../src/lib/posix.hpp"
 #include "../src/pbrd/doors.hpp"
+#include "../src/pbrd/reach.hpp"
 #include "../src/pbrd/service.hpp"
 #include "../src/pbrd/writes.hpp"
+#include "../src/pbr/internal.hpp"  // this_person
 
 #include "paperboat/control.hpp"
 #include "paperboat/process.hpp"
@@ -16,6 +18,7 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -105,7 +109,7 @@ struct Caller {
 
 // A lease on a project and a work folder of its own, in this process.
 struct Leased {
-  TempDir project, work, outside;
+  TempDir project, work, outside, downloads;
   pbrd::Service service{"test"};
   pbrd::Door door;
 
@@ -113,6 +117,7 @@ struct Leased {
     door.lease = "l1";
     door.folders = {{{.id = "project", .dir = project.path, .write = write, .readonly_paths = std::move(readonly_paths), .lease = "l1"}, "/work/project"},
                     {{.id = "work", .dir = work.path, .write = true, .lease = "l1"}, "/work/out"}};
+    door.downloads = downloads.path;
     service.admit(door);
   }
   Caller through(const pbrd::Door* a_door) {
@@ -354,6 +359,73 @@ TEST_CASE("pbr lease: a part's hash gives it nothing of a file it does not have"
   CHECK(got.body.find(seven) == std::string::npos);
 }
 
+#ifdef __linux__
+TEST_CASE("pbr lease: the wall round its threads leaves its own folders and its own downloads", "[pbr-service][lease]") {
+  std::string why;
+  if (paperboat::ReadOnlyProject::mechanism(&why).empty()) SKIP(why);
+  const pbrd::Service service("test");
+  TempDir project, work, theirs;
+  std::ofstream(project.path / "a") << "mine";
+  std::ofstream(theirs.path / "a") << "theirs";
+  pbrd::Opening mine, other;
+  mine.door.folders = {{{.id = "project", .dir = project.path, .write = false}, ""}, {{.id = "work", .dir = work.path, .write = true}, ""}};
+  for (const auto& f : mine.door.folders) mine.held.push_back(paperboat::posix::hold_folder(f.root.dir.string()));
+  service.prepare(mine.door);
+  service.prepare(other.door);
+  const fs::path own = mine.door.downloads, another = other.door.downloads, apps = own.parent_path() / "app.pbr";
+  REQUIRE(fs::is_directory(own));
+  REQUIRE(fs::is_directory(another));
+  REQUIRE(own != another);
+  for (const fs::path& p : {own / "x.pbr", another / "x.pbr", apps}) std::ofstream(p) << "x";
+
+  bool held = false;
+  std::map<std::string, int> refused, reached;  // by path, what open() said
+  std::thread([&] {  // as the thread that answers a lease is
+    const pbrd::Reach reach = pbrd::reach_of(mine);
+    held = paperboat::confine_self(reach.write, reach.read);
+    const auto open = [](const fs::path& p, int how) {
+      const int fd = ::open(p.c_str(), how | O_CLOEXEC, 0600);
+      const int said = fd < 0 ? errno : 0;
+      if (fd >= 0) ::close(fd);
+      return said;
+    };
+    for (const fs::path& p : {another / "x.pbr", another, apps, own.parent_path(), theirs.path / "a", fs::path("/etc/passwd"), fs::path("/etc"),
+                              fs::path("/usr"), fs::path("/proc/self/environ")})
+      refused[p.string()] = open(p, O_RDONLY);
+    for (const fs::path& p : {project.path / "a", another / "new.pbr"}) refused[p.string()] = open(p, O_WRONLY | O_CREAT);
+    for (const fs::path& p : {own / "x.pbr", project.path / "a", fs::path("/dev/urandom")}) reached[p.string()] = open(p, O_RDONLY);
+    for (const fs::path& p : {own / "new.pbr", work.path / "new.pbr"}) reached[p.string()] = open(p, O_WRONLY | O_CREAT);
+  })
+      .join();
+  for (const int fd : mine.held) ::close(fd);
+  std::error_code ec;
+  for (const fs::path& p : {own, another, apps}) fs::remove_all(p, ec);
+  REQUIRE(held);
+  for (const auto& [path, said] : refused) {
+    INFO(path);
+    CHECK(said == EACCES);
+  }
+  for (const auto& [path, said] : reached) {
+    INFO(path);
+    CHECK(said == 0);
+  }
+}
+
+TEST_CASE("pbr lease: a folder is held by its own name, with no link in it", "[pbr-service][lease]") {
+  TempDir at;
+  fs::create_directories(at.path / "a/b");
+  const int fd = paperboat::posix::hold_folder((at.path / "a/b").string());
+  CHECK(fd >= 0);
+  if (fd >= 0) ::close(fd);
+  fs::create_directory_symlink("a", at.path / "link");
+  fs::create_directory_symlink("b", at.path / "a/link");
+  for (const char* name : {"link/b", "a/link", "a/b/", "a/../a/b", "a/none"}) {
+    INFO(name);
+    CHECK(paperboat::posix::hold_folder((at.path / name).string()) == -1);
+  }
+}
+#endif
+
 namespace {
 
 const fs::path kBin = PAPERBOAT_BIN_DIR;
@@ -366,14 +438,16 @@ struct Daemon {
   fs::path sock = dir.path / "run/control.sock", pbr_sock = dir.path / "run/pbr.sock";
   int pid = -1;
 
-  Daemon() {
+  explicit Daemon(const std::vector<std::pair<std::string, std::string>>& env = {}) {
     fs::create_directories(sock.parent_path());
     fs::create_directories(dir.path / "home/runtimes");
     std::ofstream(dir.path / "home/runtimes/waits.runtime.toml")
         << "name = \"waits\"\nversion = \"0.1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n[native]\nrequires = \"sh\"\n";
+    std::vector<std::pair<std::string, std::string>> with = {
+        {"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_PBR", "/elsewhere.sock"}};
+    with.insert(with.end(), env.begin(), env.end());
     pid = paperboat::ProcessRunner::run_detached(
-        {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {},
-        {{"PAPERBOAT_HOME", (dir.path / "home").string()}, {"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_PBR", "/elsewhere.sock"}},
+        {(kBin / "paperboatd").string(), "--socket", sock.string(), "--state", (dir.path / "state").string(), "--idle-exit", "0"}, {}, with,
         dir.path / "daemon.log");
     REQUIRE(pid > 0);
     REQUIRE(eventually([&] { return over(pbr_sock, "GET", "hello").status == 200; }));
@@ -410,6 +484,11 @@ struct Daemon {
                      const std::map<std::string, std::string>& headers) { return over(socket, method, route, body, query, headers); }};
   }
   std::string log() const { return slurp(dir.path / "daemon.log"); }
+  // Where the leases' downloads are made, a folder for each.
+  std::ptrdiff_t downloads() const {
+    std::error_code ec;
+    return std::distance(fs::directory_iterator(dir.path / "home/cache/pbr/exports", ec), fs::directory_iterator());
+  }
   int helper() const {
     const auto found = paperboat::ProcessRunner::run_sync({"pgrep", "-P", std::to_string(pid), "-f", "paperboat-pbr"}, {}, {}, 10s);
     return std::atoi(found.stdout_text.c_str());
@@ -422,9 +501,10 @@ struct Session {
   std::unique_ptr<paperboat::ControlClient> client;
   std::string id, env;
 
-  Session(const Daemon& d, bool readonly, bool with_project = true) : client(std::make_unique<paperboat::ControlClient>(d.sock, false)) {
+  // `named`: how the project is asked for, when not by its own name
+  Session(const Daemon& d, bool readonly, bool with_project = true, const fs::path& named = {}) : client(std::make_unique<paperboat::ControlClient>(d.sock, false)) {
     json ask = {{"runtime", "waits"}, {"mode", "exec"}, {"work", work.path.string()}, {"readonly", readonly}, {"command", {"sh", "-c", "printf '%s' \"$PAPERBOAT_PBR\" > pbr.tmp; mv pbr.tmp pbr; exec sleep 300"}}};
-    if (with_project) ask["project"] = project.path.string();
+    if (with_project) ask["project"] = (named.empty() ? project.path : named).string();
     id = client->call("acquire", ask)["id"];
     INFO(d.log());
     REQUIRE(Daemon::eventually([&] { return fs::exists(work.path / "pbr"); }));
@@ -471,6 +551,33 @@ TEST_CASE("pbr lease: paperboatd gives a session's project and work folder a soc
   CHECK(app.call("GET", "hello").status == 200);
   for (const int fd : held) ::close(fd);
 
+  // nor do its large bodies: those that come at once are held to a limit together, whatever is sent of them
+  const auto announce = [&](const std::string& head) {
+    sockaddr_un to{};
+    to.sun_family = AF_UNIX;
+    std::snprintf(to.sun_path, sizeof to.sun_path, "%s", socket.c_str());
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0);
+    const std::string text = head + "Host: paperboat\r\nPaperboat-Pbr: 0\r\nContent-Length: 67108864\r\n\r\n";
+    REQUIRE(::write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size()));
+    return fd;
+  };
+  REQUIRE(Daemon::eventually([&] { return r.call("GET", "hello").status == 200; }));
+  held = {announce("POST /pbr/0/write HTTP/1.1\r\n"), announce("POST /pbr/0/write HTTP/1.1\r\n")};
+  CHECK(Daemon::eventually([&] {
+    const Answer full = r.call("POST", "write", "{}");
+    return full.status == 413 && full.parsed()["error"]["code"] == "limit";
+  }));
+  CHECK(r.call("GET", "hello").status == 200);
+  CHECK(app.call("POST", "write", "{}").status == 422);
+  for (const int fd : held) ::close(fd);
+  CHECK(Daemon::eventually([&] { return r.call("POST", "write", "{}").status == 422; }));
+  const int get = announce("GET /pbr/0/hello HTTP/1.1\r\n");  // which has no body to wait for
+  std::string said(12, ' ');
+  CHECK(::read(get, said.data(), said.size()) == 12);
+  CHECK(said == "HTTP/1.1 400");
+  ::close(get);
+
   // a helper started again serves the same socket
   REQUIRE(Daemon::eventually([&] { return r.call("GET", "hello").status == 200; }));
   const int first = d.helper();
@@ -483,8 +590,10 @@ TEST_CASE("pbr lease: paperboatd gives a session's project and work folder a soc
   CHECK(fs::exists(s.project.path / "second.pbr"));
 
   const std::string unfinished = r.start("half.pbr");
+  CHECK(d.downloads() == 1);
   s.release();
   CHECK(Daemon::eventually([&] { return r.call("GET", "hello").status == -1; }));
+  CHECK(Daemon::eventually([&] { return d.downloads() == 0; }));
   CHECK(fs::is_directory(s.project.path / ".half.pbr.writing"));  // stopped, and still to be read
 }
 
@@ -498,7 +607,8 @@ TEST_CASE("pbr lease: a session without a folder has no socket, and is told of n
 TEST_CASE("pbr lease: a read-only session's socket reads its folder, and writes only its work folder", "[pbr-service][lease]") {
   std::string why;
   if (paperboat::ReadOnlyProject::mechanism(&why).empty()) SKIP(why);
-  Daemon d;
+  const std::string zone = "Asia/Kathmandu";
+  Daemon d({{"TZ", zone}});
   Session s(d, true);
   app_file(s.project.path / "run.pbr", "Mine");
   const Caller r = d.at(s.env);
@@ -509,6 +619,17 @@ TEST_CASE("pbr lease: a read-only session's socket reads its folder, and writes 
   r.save("new.pbr", {{"root", "work"}});
   CHECK(std::distance(fs::directory_iterator(s.project.path), fs::directory_iterator()) == 1);
   CHECK(pbr::Container::open(s.project.path / "run.pbr").manifest.string_or("title") == "Mine");
+
+  // what it needs of the computer's own it has without reaching it: whose name a mark says, and what the clock here says
+  r.ok("PATCH", "file", R"({"app":"session","title":"Renamed"})", {{"root", "work"}, {"path", "new.pbr"}});
+  CHECK(r.ok("GET", "edits", {}, {{"root", "work"}, {"path", "new.pbr"}}).dump().find(pbr::this_person()) != std::string::npos);
+  const json named = r.ok("POST", "write", json{{"kind", "results"}, {"manifest", manifest()}, {"name", "Run"}, {"dir", "runs"}}.dump(), {{"root", "work"}});
+  if (fs::exists("/usr/share/zoneinfo/" + zone)) CHECK(named["path"] == "runs/Run 2026-12-09 20-27.pbr");
+  // and its downloads are made: a part of a run, as a file of its own
+  const Answer part = r.call("GET", "export", {}, {{"root", "work"}, {"path", "new.pbr"}, {"as", "pbr"}, {"signals", "x"}});
+  INFO(part.body.substr(0, 200));
+  CHECK(part.status == 200);
+  CHECK(part.body.starts_with("PK"));
 
   // the folder is the one it was given, whatever comes to stand at its name
   TempDir other;
@@ -522,5 +643,14 @@ TEST_CASE("pbr lease: a read-only session's socket reads its folder, and writes 
   fs::remove(s.project.path);
   fs::rename(aside, s.project.path);
   CHECK(r.ok("GET", "head", {}, {{"path", "run.pbr"}})["title"] == "Mine");
+}
+
+TEST_CASE("pbr lease: a session in a folder whose name is not UTF-8 starts, without a socket", "[pbr-service][lease]") {
+  Daemon d;
+  TempDir at;
+  fs::create_directory(at.path / "caf\xe9");
+  fs::create_directory_symlink("caf\xe9", at.path / "cafe");
+  const Session s(d, false, true, at.path / "cafe");
+  CHECK(s.env.empty());
 }
 #endif

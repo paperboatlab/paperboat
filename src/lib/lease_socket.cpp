@@ -13,6 +13,7 @@
 
 #include "paperboat/sandbox.hpp"
 #include "posix.hpp"
+#include "text_util.hpp"
 #endif
 
 namespace paperboat {
@@ -49,15 +50,15 @@ std::shared_ptr<const LeaseSocket> LeaseSocket::make([[maybe_unused]] const Leas
   for (Folder& f : s->folders) {
     std::error_code ec;
     f.dir = fs::canonical(f.dir, ec);
-    if (ec) return nullptr;
+    if (ec || !text::valid_utf8(f.dir.string())) return nullptr;  // every name the service says is UTF-8
 #ifdef __linux__
-    if ((f.held = ::open(f.dir.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC)) < 0) return nullptr;
+    if ((f.held = posix::hold_folder(f.dir.string())) < 0) return nullptr;
 #endif
   }
   sockaddr_un at{};
   at.sun_family = AF_UNIX;
   const std::string path = s->socket.string();
-  if (path.size() >= sizeof at.sun_path) return nullptr;
+  if (path.size() >= sizeof at.sun_path || !text::valid_utf8(path)) return nullptr;
   std::memcpy(at.sun_path, path.c_str(), path.size() + 1);
   s->listening = posix::unix_socket();
   // the user's alone, before anyone may connect to it

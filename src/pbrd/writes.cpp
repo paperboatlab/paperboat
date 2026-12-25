@@ -14,9 +14,11 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <limits>
 #include <random>
 #include <set>
+#include <utility>
 
 #include <sys/stat.h>
 
@@ -231,43 +233,36 @@ class Text : public pbr::Stream {
   std::size_t at_ = 0;
 };
 
-using RowsOfData = std::vector<std::vector<pbr::Datum>>;
+// Each row of a batch in turn, with its number from 1. A batch is gone through twice, as all of its rows are written or
+// none: held as values, it would be many times its bytes.
+using EachRow = std::function<void(std::uint64_t, const std::vector<pbr::Datum>&)>;
 
 // CSV rows with no header, a cell per column in the table's order.
-RowsOfData csv_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
-                    const Limits& limits) {
+void csv_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
+              const Limits& limits, const EachRow& each) {
   std::string text = pbr::format_row(pbr::Row(ids.begin(), ids.end())) + body;
   if (text.back() != '\n') text += '\n';
   pbr::Rows rows("rows", std::make_unique<Text>(std::move(text)), limits.row_bytes);
-  RowsOfData out;
   pbr::Row row;
-  while (rows.next(row)) {
-    std::vector<pbr::Datum> values;
-    values.reserve(ids.size());
+  std::vector<pbr::Datum> values(ids.size());
+  for (std::uint64_t n = 1; rows.next(row); ++n) {
     for (std::size_t i = 0; i < ids.size(); ++i) {
       try {
-        values.push_back(pbr::decode(row[i], types[i]));
+        values[i] = pbr::decode(row[i], types[i]);
       } catch (const pbr::Error& e) {
-        invalid("row " + std::to_string(out.size() + 1) + ", column " + ids[i] + ": " + e.what());
+        invalid("row " + std::to_string(n) + ", column " + ids[i] + ": " + e.what());
       }
     }
-    out.push_back(std::move(values));
+    each(n, values);
   }
-  return out;
 }
 
 // Columns frames (api.md 1.3), one after another: every column of the table in each.
-RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& ids,
-                      const std::vector<std::string>& types) {
-  RowsOfData out;
-  std::size_t at = 0;
-  auto take = [&](std::size_t n) {
-    if (n > body.size() - at) invalid("a columns frame is cut short");
-    const auto* p = reinterpret_cast<const unsigned char*>(body.data()) + at;
-    at += n;
-    return p;
-  };
-  while (at < body.size()) {
+void frame_rows(const std::string& body, const std::vector<std::string>& ids, const std::vector<std::string>& types,
+                const EachRow& each) {
+  std::uint64_t number = 0;
+  std::vector<pbr::Datum> row(ids.size());
+  for (std::size_t at = 0; at < body.size();) {
     const auto end = body.find('\n', at);
     if (end == std::string::npos) invalid("a columns frame starts with a line of JSON");
     ojson head;
@@ -281,15 +276,15 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
         !head["columns"].is_array())
       invalid("a columns frame's line is { columns, rows }");
     const std::uint64_t n = head["rows"].get<std::uint64_t>();
-    // the line is checked whole, and the bytes it promises counted, before a row is made: a few bytes must not ask for
-    // the memory of a table's worth of rows
+    // the line is checked whole, and the bytes it promises counted, before a row is made
     struct Column {
       std::size_t i, width;
       bool missing_some;
+      std::size_t values = 0, mask = 0;  // where they start in the body
     };
     std::vector<Column> columns;
     std::set<std::size_t> seen;
-    std::size_t each = 0, masks = 0;  // bytes a row, and columns with a mask
+    std::size_t row_bytes = 0, masks = 0;  // bytes a row, and columns with a mask
     for (const auto& c : head["columns"]) {
       if (!c.is_object()) invalid("a column of a frame is { id, type }");
       const std::string id = text_of(c, "id"), type = text_of(c, "type");
@@ -300,31 +295,36 @@ RowsOfData frame_rows(const std::string& body, const std::vector<std::string>& i
       if (type != types[i]) invalid("column " + id + " is " + types[i] + ", not " + type);
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
       columns.push_back({i, type == "bool" ? std::size_t{1} : std::size_t{8}, c.contains("missing") && c["missing"] == true});
-      each += columns.back().width;
+      row_bytes += columns.back().width;
       masks += columns.back().missing_some ? 1 : 0;
     }
     if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
     const std::size_t left = body.size() - at;
-    if (n > left / each || n * each + masks * ((n + 7) / 8) > left) invalid("a columns frame is cut short");
+    if (n > left / row_bytes || n * row_bytes + masks * ((n + 7) / 8) > left) invalid("a columns frame is cut short");
 
-    const std::size_t first = out.size(), rows = static_cast<std::size_t>(n);
-    out.resize(first + rows, std::vector<pbr::Datum>(ids.size()));
-    for (const auto& [i, width, missing_some] : columns) {
-      const std::string& type = types[i];
-      const auto* values = take(rows * width);
-      const auto* mask = missing_some ? take((rows + 7) / 8) : nullptr;
-      for (std::size_t r = 0; r < rows; ++r) {
-        if (mask && (mask[r / 8] >> (r % 8) & 1u)) continue;
+    const auto rows = static_cast<std::size_t>(n);
+    for (Column& c : columns) {
+      c.values = std::exchange(at, at + rows * c.width);
+      if (c.missing_some) c.mask = std::exchange(at, at + (rows + 7) / 8);
+    }
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(body[i]); };
+    for (std::size_t r = 0; r < rows; ++r) {
+      for (const Column& c : columns) {
+        pbr::Datum& d = row[c.i];
+        if (c.missing_some && (byte(c.mask + r / 8) >> (r % 8) & 1u)) {
+          d = {};
+          continue;
+        }
         std::uint64_t bits = 0;
-        for (std::size_t k = 0; k < width; ++k) bits |= std::uint64_t{values[r * width + k]} << (8 * k);
-        pbr::Datum& d = out[first + r][i];
+        for (std::size_t k = 0; k < c.width; ++k) bits |= std::uint64_t{byte(c.values + r * c.width + k)} << (8 * k);
+        const std::string& type = types[c.i];
         if (type == "bool") d = bits != 0;
         else if (type == "i64") d = std::bit_cast<std::int64_t>(bits);
         else d = std::bit_cast<double>(bits);
       }
+      each(++number, row);
     }
   }
-  return out;
 }
 
 // ---- parts ----
@@ -625,14 +625,16 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits) 
     Write::Table& t = it->second;
     const auto header = r.headers.find("content-type");
     const std::string type = header == r.headers.end() ? std::string() : header->second;
-    RowsOfData rows;
-    if (type.starts_with("text/csv")) rows = csv_rows(r.body, t.ids, t.types, limits);
-    else if (type.starts_with("application/vnd.paperboat.columns")) rows = frame_rows(r.body, t.ids, t.types);
-    else invalid("rows are text/csv or application/vnd.paperboat.columns");
+    const auto rows = [&](const EachRow& each) {
+      if (type.starts_with("text/csv")) csv_rows(r.body, t.ids, t.types, limits, each);
+      else if (type.starts_with("application/vnd.paperboat.columns")) frame_rows(r.body, t.ids, t.types, each);
+      else invalid("rows are text/csv or application/vnd.paperboat.columns");
+    };
     // all of them or none
-    for (std::size_t i = 0; i < rows.size(); ++i)
-      if (std::holds_alternative<std::monostate>(rows[i][0])) invalid("row " + std::to_string(i + 1) + ": t is missing");
-    for (const auto& row : rows) t.rows->append(row);
+    rows([](std::uint64_t n, const auto& row) {
+      if (std::holds_alternative<std::monostate>(row[0])) invalid("row " + std::to_string(n) + ": t is missing");
+    });
+    rows([&](std::uint64_t, const auto& row) { t.rows->append(row); });
     t.rows->flush();
     return json_answer({{"table", table}, {"rows", t.rows->rows()}});
   }

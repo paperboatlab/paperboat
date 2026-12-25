@@ -188,6 +188,7 @@ Body converted(const File& f, const Chosen& what, const Limits& limits, const st
 struct Scratch {
   explicit Scratch(const fs::path& folder) {
     static std::atomic<std::uint64_t> made{0};
+    if (folder.empty()) throw std::runtime_error("there is no folder to make the download in");
     fs::create_directories(folder);
     path = folder / (std::to_string(::getpid()) + "-" + std::to_string(++made) + ".pbr");
   }
