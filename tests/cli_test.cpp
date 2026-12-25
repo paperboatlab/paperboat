@@ -6998,7 +6998,7 @@ TEST_CASE("package update: a .pbpkg doesn't update, and a version another packag
   REQUIRE(cli({"package", "install", "--from", (out / "upfile-1.0.0.pbpkg").string()}).ok());
   r = cli({"package", "update", "upfile"});
   CHECK(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("a .pbpkg doesn't update"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("a .pbpkg doesn't update · for a new file: paperboat package remove upfile, then paperboat package install --from <file>"));
   REQUIRE(cli({"package", "remove", "upfile"}).ok());
   remove_app("demo");
 }

@@ -8631,7 +8631,9 @@ int package_update(Args& a) {
     std::optional<PackageManifest> next;
     Cleanup stage;
     if (source.ends_with(".pbpkg")) {
-      std::cout << name << " " << version << ": a .pbpkg doesn't update · install the new file (paperboat package install --from <file>)\n";
+      // two steps: a package isn't installed over the one you have
+      std::cout << name << " " << version << ": a .pbpkg doesn't update · for a new file: paperboat package remove " << name
+                << ", then paperboat package install --from <file>\n";
       continue;
     }
     std::optional<FoundPackage> from_index;

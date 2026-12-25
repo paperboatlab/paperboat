@@ -502,7 +502,7 @@ Each package updates from where it came:
 - a folder: its manifest as it is now;
 - an index: its newest version there (pre-releases only with `--pre`);
 - a git repository: its highest version tag (`v1.2.3` or `1.2.3`); a pre-release (`1.2.0-beta.1`) only with `--pre`;
-- a `.pbpkg`: it doesn't update; install the new file.
+- a `.pbpkg`: it doesn't update; for a new file, `package remove` it, then `package install --from` the file (the message gives both).
 
 A package whose newer version is no higher is left as it is ("is the newest"). Before anything is removed, the newer version must fit every installed package that needs this one (their `[dependencies]` range), and its plan must have no problems; otherwise it stays as it is.
 
