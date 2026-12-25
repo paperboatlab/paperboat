@@ -182,7 +182,7 @@ export function Apps({
                   order={runtimes?.order}
                   picked={want?.app === a.name}
                   onPackage={onPackage}
-                  session={sessions.find(s => s.app === a.name)}
+                  session={sessions.find(s => s.app === a.name && !s.run)}
                   job={working(a.name)?.output.at(-1) ?? (working(a.name) ? 'working' : undefined)}
                   onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)}
                   onFrom={() => void from(a)}
@@ -225,7 +225,7 @@ export function Apps({
                             <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
                             <span>
                               <b>{nameOf(apps, s.app)}</b>
-                              <small>{since(s.started)}</small>
+                              <small>{s.run ? `run ${s.run} · ${since(s.started)}` : since(s.started)}</small>
                             </span>
                           </div>
                         </td>
@@ -233,19 +233,24 @@ export function Apps({
                         <td className="mono">{s.url}</td>
                         <td>
                           <div className="acts">
-                            <Key size="sm" onClick={() => void again(s)}>
-                              Open
-                            </Key>
+                            {/* a run has no page to open, and nothing to restart */}
+                            {!s.run && (
+                              <Key size="sm" onClick={() => void again(s)}>
+                                Open
+                              </Key>
+                            )}
                             {!isRemote && (
                               <>
-                                <Key
-                                  size="sm"
-                                  kind="quiet"
-                                  round
-                                  icon="debug-restart"
-                                  label="Restart"
-                                  onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
-                                />
+                                {!s.run && (
+                                  <Key
+                                    size="sm"
+                                    kind="quiet"
+                                    round
+                                    icon="debug-restart"
+                                    label="Restart"
+                                    onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
+                                  />
+                                )}
                                 <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
                                 <Key
                                   size="sm"

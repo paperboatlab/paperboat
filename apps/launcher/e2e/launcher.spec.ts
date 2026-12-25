@@ -93,7 +93,8 @@ test.beforeAll(async () => {
   );
   writeFileSync(
     join(checkout, 'bin/stations'),
-    `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n`,
+    `#!/bin/sh\n[ "$1 $2" = "station list" ] && exec echo '${JSON.stringify(stations)}'\necho "stations got: $*"\n` +
+      '[ "$1 $2" = "run 02-cart-pole" ] && exec sleep 300\nexit 0\n',
   );
   chmodSync(join(checkout, 'bin/stations'), 0o755);
   // julia natively is a script that keeps the names Pkg.add and Pkg.rm get, in the user's package volume; the check
@@ -1008,6 +1009,42 @@ test('Ctrl+K reaches every command; one without arguments runs, one with them fi
   await expect(page.locator('.search-row').first()).toContainText('app open');
   await shot('search-lately');
   await page.keyboard.press('Escape');
+});
+
+test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl C ends it in the Console", async () => {
+  await page.keyboard.press('Alt+2');
+  await page.locator('.item-row', {hasText: '02-cart-pole'}).click();
+  const stations = page.locator('.bay');
+  await stations.getByRole('button', {name: 'Run', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Stop', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  const row = page.getByRole('row', {name: /run 02-cart-pole/});
+  await expect(row.getByRole('button', {name: 'Stop'})).toBeVisible();
+  await expect(row.getByRole('button', {name: 'Open'})).toHaveCount(0);
+  await expect(row.getByRole('button', {name: 'Restart'})).toHaveCount(0);
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+    await page.waitForTimeout(600); // the theme's transition, for the pictures
+    await shot(`run-session-${theme}`);
+    await page.keyboard.press('Alt+2');
+    await shot(`run-stop-${theme}`);
+    await page.keyboard.press('Alt+1');
+  }
+  await page.keyboard.press('Alt+2');
+  await stations.getByRole('button', {name: 'Stop', exact: true}).click();
+  await expect(stations.getByRole('button', {name: 'Run', exact: true})).toBeVisible();
+  await page.keyboard.press('Alt+1');
+  await expect(row).toHaveCount(0);
+
+  await page.keyboard.press('Alt+5');
+  const input = page.getByRole('textbox', {name: 'Command'});
+  await input.fill('run 02-cart-pole');
+  await input.press('Enter');
+  const entry = page.locator('.transcript .entry').last();
+  await expect(entry.getByText('working…')).toBeVisible();
+  await input.press('Control+c');
+  await expect(entry).toContainText('stations got: run 02-cart-pole');
+  await expect(entry.getByText('working…')).toHaveCount(0);
 });
 
 test('console: a command line with completion, the CLI words back', async () => {

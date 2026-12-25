@@ -84,7 +84,7 @@ export function guestAnswers(list: unknown, served: readonly {name: string}[], r
         })),
 
     /** `session list`: this hub's. */
-    sessions: (raw: unknown): Row[] => rowsOf(raw).filter(s => inHub(s.project) && app(s.app)),
+    sessions: (raw: unknown): Row[] => rowsOf(raw).filter(s => !s.run && inHub(s.project) && app(s.app)), // the host's own runs aside
 
     /** `station list`: the built-in ones, and those of a package a guest may know. The hub's own .pst files are read apart. */
     stations: (raw: unknown): Row[] =>

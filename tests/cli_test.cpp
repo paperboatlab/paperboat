@@ -190,6 +190,74 @@ TEST_CASE("the platform names no app: an installed app brings its commands", "[c
   fs::remove_all(app);
 }
 
+// The Launcher's run of a station can be stopped: a session while it runs, with what it started in a group of its own.
+TEST_CASE("the Launcher's run is a session: session stop and daemon stop end it, closing the Launcher doesn't", "[cli]") {
+  const fs::path app = kHome / "apps" / "demo", station = kHome / "station.pid";
+  fs::create_directories(app / "bin");
+  std::ofstream(app / "commands.toml") << "cli = \"bin/demo\"\n[[command]]\nid = \"demo.run\"\nname = \"run\"\n"
+                                          "args = \"<station>\"\ndesc = \"Run a station\"\ngroup = \"Stations\"\n";
+  std::ofstream(app / "bin" / "demo")
+      << "#!/bin/sh\npython3 -c 'import os, sys, time\nos.setpgid(0, 0)\nopen(sys.argv[1] + \".new\", \"w\").write(str(os.getpid()))\n"
+         "os.rename(sys.argv[1] + \".new\", sys.argv[1])\ntime.sleep(300)' "
+      << station.string() << " &\necho \"demo got: $*\"\nwhile true; do sleep 0.1; echo tick; done\n";
+  fs::permissions(app / "bin" / "demo", fs::perms::owner_all);
+  const auto until = [](const std::function<bool()>& so) {
+    for (int i = 0; i < 100 && !so(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return so();
+  };
+  const auto listed = [] { return json::parse(cli({"session", "list", "--json"}).stdout_text); };
+  const auto station_pid = [&] {
+    REQUIRE(until([&] { return fs::exists(station); }));
+    int pid = 0;
+    std::ifstream(station) >> pid;
+    fs::remove(station);
+    return pid;
+  };
+  const std::vector<std::pair<std::string, std::string>> launcher = {{"PAPERBOAT_FROM", "launcher"}, {"PAPERBOAT_ACTIVE_HUB", "/a/hub"}};
+  const auto start = [&] { return std::async(std::launch::async, [&] { return cli({"run", "pendulum", "--port", "7400"}, {}, launcher); }); };
+
+  // session stop, as the Launcher's Stop and Ctrl C
+  auto first = start();
+  int pid = station_pid();
+  json ss = listed();
+  REQUIRE(ss.size() == 1);
+  CHECK(ss[0]["app"] == "demo");
+  CHECK(ss[0]["run"] == "pendulum --port 7400");
+  CHECK(ss[0]["project"] == "/a/hub");
+  CHECK(cli({"session", "restart", ss[0]["id"].get<std::string>()}).exit_code == 2);
+  REQUIRE(cli({"session", "stop", ss[0]["id"].get<std::string>()}).ok());
+  auto r = first.get();
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demo got: run pendulum --port 7400\n"));
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+  CHECK(listed().empty());
+
+  // daemon stop
+  auto second = start();
+  pid = station_pid();
+  CHECK(cli({"daemon", "stop"}).ok());
+  CHECK(second.get().exit_code == 0);
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+  CHECK(listed().empty());
+
+  // the Launcher's end of the pipe closes (head takes one line): the run goes on
+  ProcessRunner::run_detached({"sh", "-c", "'" PAPERBOAT_BIN_DIR "/paperboat' run pendulum | head -1 >/dev/null"}, {},
+                              {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"PAPERBOAT_FROM", "launcher"}});
+  pid = station_pid();
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  CHECK(ProcessRunner::is_alive(pid));
+  ss = listed();
+  REQUIRE(ss.size() == 1);
+  REQUIRE(cli({"session", "stop", ss[0]["id"].get<std::string>()}).ok());
+  CHECK(until([&] { return !ProcessRunner::is_alive(pid); }));
+
+  // from a terminal it is no session, as before
+  std::ofstream(app / "bin" / "demo") << "#!/bin/sh\necho \"demo got: $*\"\n";
+  CHECK(cli({"run", "pendulum"}).stdout_text == "demo got: run pendulum\n");
+  CHECK(listed().empty());
+  fs::remove_all(app);
+}
+
 TEST_CASE("a failure's tail starts at a line (QA N2)", "[cli]") {
   using paperboat::text::tail_of;
   CHECK(tail_of("short\noutput\n") == "short\noutput\n");

@@ -88,6 +88,7 @@ export interface Session {
   app: string;
   project: string;
   example?: string; // the folder is this example (its id)
+  run?: string; // the Launcher's `run <words>`, a session while it runs: no address
   port: number;
   pid: number;
   url: string;
