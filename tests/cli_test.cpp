@@ -4753,6 +4753,12 @@ TEST_CASE("a runtime's add-on you added from git, taken over by a package, gives
   CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, !ContainsSubstring("you added"));
   // the package's now: it goes with its package
   CHECK_THAT(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).stderr_text, ContainsSubstring("came with package takes-over"));
+  // added again from your address, after the package's: yours runs, and it is still the package's
+  REQUIRE(cli({"addon", "add", "demo-lib", url + "@" + yours}, {}, kNative).ok());
+  CHECK(record("TakenLib")["owner"] == "takes-over");
+  CHECK_THAT(cli({"package", "doctor"}, {}, kNative).stdout_text, ContainsSubstring("TakenLib here is the one you added"));
+  REQUIRE(cli({"addon", "remove", "demo-lib", "TakenLib"}, {}, kNative).ok());
+  CHECK(given() == url + " " + theirs);
   REQUIRE(cli({"package", "remove", "takes-over"}, {}, kNative).ok());
   CHECK(record("TakenLib").is_null());
   CHECK(cli({"daemon", "stop"}).ok());

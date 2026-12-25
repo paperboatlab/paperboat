@@ -5687,6 +5687,12 @@ int addon_add(Args& a) {
     if (same_addon(r, kind, name) && !tag.empty() && r["source"].value_or(std::string()) == source)
       if (const std::string was = r["commit"].value_or(std::string()); !was.empty() && !commit.empty() && was != commit)
         std::cerr << "paperboat: " << source << ": " << tag << " has moved: it was " << was.substr(0, 12) << ", it is " << commit.substr(0, 12) << " now\n";
+  // A package's, added again from your own address: yours runs now and is still the package's, so doctor says so and
+  // `addon remove` puts the package's back (an install for a package sets its owners itself)
+  std::vector<std::string> owners;
+  if (git && !a.has("from-package"))
+    if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
+      owners = owners_of(*old);
   // what the record it replaces had brought goes with this one: not now, as this version may use it too
   if (const auto old = std::ranges::find_if(rows, [&](const toml::table& r) { return same_addon(r, kind, name); }); old != rows.end())
     for (const auto& e : brought_of(*old))
@@ -5708,6 +5714,7 @@ int addon_add(Args& a) {
   const std::time_t now = std::time(nullptr);
   std::strftime(added, sizeof added, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
   row.insert("added", std::string(added));
+  if (!owners.empty()) set_owners(row, owners), row.insert("yours", true);
   rows.push_back(row);
   save_state(rows);
   if (runtime_added) install_waiting(a);  // a runtime may declare the kind an add-on waits for
