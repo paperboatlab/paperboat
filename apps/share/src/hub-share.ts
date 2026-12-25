@@ -13,7 +13,7 @@ import {articulaShares, startArticula, type Articula} from './articula.ts';
 import type {Hub} from './gateway.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
 import {keep} from './keeper.ts';
-import {hold} from './lock.ts';
+import {checkDoor, hold} from './lock.ts';
 import type {Older} from './older.ts';
 import {answered, ended} from './restart.ts';
 import {PeopleStore} from './people.ts';
@@ -25,6 +25,9 @@ import {freePorts} from './ports.ts';
 const host = '127.0.0.1';
 
 const malachite = (name: string) => import(pathToFileURL(join(process.env.PAPERBOAT_HOME!, 'apps/malachite/server', name + '.ts')).href);
+
+// programs that could not be started: each is said once, however often it is tried, and once when it starts again
+const unstarted = new Set<string>();
 
 /**
  * A socket of the share, which one process holds at a time; `taken` is what a second one says. Without it nothing would
@@ -100,7 +103,7 @@ export class HubShare {
       this.peopleLock?.close();
     });
     const taken = 'This hub is shared already. Stop that share first.';
-    this.door = await take(() => openDoor({runtimeDir: runtimeDir(), hub: hub.id, root}), taken);
+    this.door = await take(() => (checkDoor(runtimeDir(), root), openDoor({runtimeDir: runtimeDir(), hub: hub.id, root})), taken);
     // That socket is in the runtime folder, and of the folder alone. What keeps the people lies with them: a share that
     // looks elsewhere, or one of a copy of the folder, which has its id, writes the same file of who is in.
     const [, kept] = PeopleStore.folders(process.env.PAPERBOAT_HOME!, hub.id);
@@ -170,9 +173,13 @@ export class HubShare {
       });
       this.children.add(child);
       keep(child);
+      child.once('spawn', () => {
+        if (unstarted.delete(program)) console.error('Started again:', program);
+      });
       child.on('error', () => {
         this.children.delete(child);
-        console.error('Could not start', program);
+        if (!unstarted.has(program)) console.error('Could not start', program);
+        unstarted.add(program);
         if (!this.replaced.has(child)) how.fault(program);
       });
       child.once('exit', () => {

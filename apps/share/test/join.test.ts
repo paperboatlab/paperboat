@@ -351,6 +351,7 @@ test('the page of a link keeps the code through a reload, out of the address bar
   const {el} = await open('');
   for (const [status, said, sentence] of [
     [500, {error: 'unwritten'}, "This hub can't keep your sign-in right now. Tell the person who shares it."],
+    [503, {}, "This hub isn't reachable right now. Try again in a moment."],
     [400, {error: 'name'}, 'Enter your name.'],
     [400, {}, 'That did not work. Try again.'],
   ] as const) {
@@ -361,6 +362,18 @@ test('the page of a link keeps the code through a reload, out of the address bar
   // a tab that never had a code asks nothing
   tab.state = null;
   assert.deepEqual((await open('')).asked, []);
+});
+
+test('a code of a hub whose folder is not that hub just now is not a wrong one', async t => {
+  let moved = true;
+  const {a, ask} = await shared(t, {a: () => ({locked: () => moved})});
+  const {code: link} = a.people.hostLink();
+  for (let i = 0; i < 12; i++) {
+    const reply = await ask('/join/look', {json: {code: link}});
+    assert.deepEqual([reply.status, reply.headers['retry-after']], [503, '10']);
+  }
+  moved = false;
+  assert.equal((await ask('/join/look', {json: {code: link}})).body.state, 'open');
 });
 
 test('a name with the letters of a script tag is only text everywhere', async t => {

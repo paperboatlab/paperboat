@@ -345,3 +345,15 @@ test('what a crash left beside the file is removed at the start: it has the code
   assert.equal(again().invitations()[0].code, invitation.code);
   assert.deepEqual(readdirSync(folder).sort(), ['people.json', 'people.json.bak']);
 });
+
+test('a code is looked up without holding the people: nothing is made, and another’s write is left alone', t => {
+  const dir = home(t);
+  assert.equal(PeopleStore.linkIn(dir, 'h_furuta', 'AAAA-AAAA-AAAA'), undefined);
+  assert.deepEqual(readdirSync(dir), []);
+  const {code} = store(t, dir).people.hostLink();
+  // the process that does hold them is in the middle of a write
+  const beside = join(dir, 'shared', 'h_furuta', 'people.json.0123456789abcdef');
+  writeFileSync(beside, 'half');
+  assert.equal(PeopleStore.linkIn(dir, 'h_furuta', code, () => Date.parse('2030-01-01T13:00:00Z'))?.kind, 'host');
+  assert.equal(readFileSync(beside, 'utf8'), 'half');
+});

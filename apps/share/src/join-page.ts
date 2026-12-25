@@ -43,6 +43,7 @@ const show = said => {
 const failed = (status, said) => {
   more.textContent =
     status === 429 ? 'Too many tries. Wait a moment, then try again.'
+    : status === 503 ? "This hub isn't reachable right now. Try again in a moment."
     : said.error === 'unwritten' ? "This hub can't keep your sign-in right now. Tell the person who shares it."
     : 'That did not work. Try again.';
 };
