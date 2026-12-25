@@ -44,11 +44,11 @@ inline bool send_line(int to, const std::string& line, const std::vector<int>& w
     if (sent == 0 && !with.empty()) {
       if (with.size() > kMostHanded) return false;
       message.msg_control = control;
-      message.msg_controllen = CMSG_SPACE(with.size() * sizeof(int));
+      message.msg_controllen = static_cast<socklen_t>(CMSG_SPACE(with.size() * sizeof(int)));
       cmsghdr* head = CMSG_FIRSTHDR(&message);
       head->cmsg_level = SOL_SOCKET;
       head->cmsg_type = SCM_RIGHTS;
-      head->cmsg_len = CMSG_LEN(with.size() * sizeof(int));
+      head->cmsg_len = static_cast<socklen_t>(CMSG_LEN(with.size() * sizeof(int)));
       std::memcpy(CMSG_DATA(head), with.data(), with.size() * sizeof(int));
     }
     const ssize_t n = ::sendmsg(to, &message, MSG_DONTWAIT);  // SIGPIPE is ignored on both sides

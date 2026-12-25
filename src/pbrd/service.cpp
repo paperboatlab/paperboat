@@ -30,6 +30,7 @@
 
 #include <sys/stat.h>
 #include <time.h>  // clock_gettime, for AwakeClock
+#include <unistd.h>
 
 #include "../pbr/internal.hpp"  // the kinds registry's files, embedded with the library
 
