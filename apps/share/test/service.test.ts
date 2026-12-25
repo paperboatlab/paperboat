@@ -75,7 +75,14 @@ function setup(t: TestContext) {
   /** A service of this home, once its socket answers and every hub of its list has had its first try. */
   async function serve(port: number, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
     const clean = {...process.env};
-    for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_SHARE_UNIT', 'PAPERBOAT_BIN']) delete clean[name];
+    for (const name of [
+      'PAPERBOAT_SHARE_JULIX',
+      'PAPERBOAT_SHARE_CELLS',
+      'PAPERBOAT_SHARE_UNIT',
+      'PAPERBOAT_SHARE_IDLE_MS',
+      'PAPERBOAT_BIN',
+    ])
+      delete clean[name];
     const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args], {
       env: {...clean, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, PAPERBOAT_SHARE_PORT: String(port), ...env},
     });
@@ -386,6 +393,35 @@ test('the socket takes its own requests and nothing else', async t => {
     assert.equal((await ask(s.socket, 'POST', '/hubs', body, headers ?? {'content-type': 'application/json'})).status, 400);
   assert.equal((await ask(s.socket, 'GET', '/hubs')).status, 404);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/../x')).status, 404);
+});
+
+test('a service with nothing to serve ends by itself, and its port is free', async t => {
+  const s = setup(t);
+  const port = await freePort();
+  const empty = await s.serve(port, [], {PAPERBOAT_SHARE_IDLE_MS: '300'});
+  assert.equal(await empty.ended, 0);
+  assert.equal(empty.err(), '');
+  assert.equal(existsSync(s.socket), false);
+  const probe = net.createServer().listen(port, '127.0.0.1');
+  await once(probe, 'listening');
+  await once(probe.close(), 'close');
+
+  // the same after a share that came to nothing, however it was given up
+  const failed = await s.serve(port, [], {PAPERBOAT_SHARE_IDLE_MS: '1000'});
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: join(s.dir, 'none'), open: 'tailscale'})).status, 409);
+  assert.equal(await failed.ended, 0);
+});
+
+test('a share that comes before the wait is over is taken, and a request starts the wait again', async t => {
+  const s = setup(t);
+  const service = await s.serve(await freePort(), [], {PAPERBOAT_SHARE_IDLE_MS: '1500'});
+  for (let i = 0; i < 4; i++) {
+    await delay(500);
+    assert.deepEqual((await service.status()).hubs, []);
+  }
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  await delay(2000);
+  assert.equal(service.child.exitCode, null);
 });
 
 test('a second service says that one runs, and leaves it alone', async t => {

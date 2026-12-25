@@ -172,8 +172,10 @@ struct ShareStandIn {
     make_hub(hub);
     fs::copy_file(std::string(PAPERBOAT_BIN_DIR) + "/paperboat", own / "bin" / "paperboat", fs::copy_options::overwrite_existing);
     std::ofstream(own / "share/paperboat/share/main.mjs") << "";
-    std::ofstream(own / "server.py") << R"py(import http.server, json, os, signal, socketserver, sys
+    std::ofstream(own / "server.py") << R"py(import http.server, json, os, signal, socket, socketserver, struct, sys, time
 own = os.environ['FAKE_OWN']
+def said(name):
+    with open(os.path.join(own, name)) as f: return f.read()
 run = os.environ.get('PAPERBOAT_RUNTIME_DIR') or os.path.join(os.environ['XDG_RUNTIME_DIR'], 'paperboat')
 sock = os.path.join(run, 'share.sock')
 runs = 'systemd' if os.environ.get('PAPERBOAT_SHARE_UNIT') else 'terminal'
@@ -196,6 +198,13 @@ class H(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         asked('POST %s %s %s' % (self.path, body['open'], body['folder']))
         with open(os.path.join(own, 'path'), 'w') as f: f.write(body.get('path', ''))
+        if has('hangup'):
+            self.close_connection = True
+            return
+        if has('signal'):  # to the command that asks, while it waits for the answer
+            peer = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+            os.kill(struct.unpack('3i', peer)[0], int(said('signal')))
+            time.sleep(1)
         if has('refuse'): return self.answer(409, {'error': "an app didn't start"})
         hub = 'h_%d' % len(hubs)
         hubs.append({'id': hub, 'name': os.path.basename(body['folder']), 'folder': body['folder']})
@@ -420,6 +429,37 @@ TEST_CASE("a share that fails leaves the service and lingering as they were", "[
   CHECK(share.run(args).exit_code == 1);
   CHECK(times("systemctl", "--user disable --now") == 2);
   CHECK(times("loginctl", " disable-linger ") == 1);
+  // a request that gets no answer is said as that
+  share.flag("hangup");
+  CHECK_THAT(share.run(args).stderr_text, ContainsSubstring("the share service stopped answering on "));
+  CHECK(share.run({"share", "--stop"}).exit_code == 0);
+}
+
+TEST_CASE("a first share that is interrupted leaves nothing on", "[cli]") {
+  for (const int signal : {SIGINT, SIGHUP, SIGTERM}) {
+    const ShareStandIn share;
+    std::ofstream(share.own / "signal") << signal;
+    const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
+    INFO(signal << ' ' << r.stderr_text);
+    CHECK(r.exit_code == 128 + signal);
+    CHECK(r.stdout_text.empty());
+    CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+    CHECK_THAT(share.of("loginctl"), ContainsSubstring(" disable-linger "));
+  }
+}
+
+TEST_CASE("an interrupted share of a second hub leaves the first served", "[cli]") {
+  const ShareStandIn share;
+  const fs::path second = share.own / "Pendulum";
+  ShareStandIn::make_hub(second);
+  REQUIRE(share.run({"share", share.hub.string(), "--open", "anywhere"}).exit_code == 0);
+  std::ofstream(share.own / "signal") << SIGINT;
+  const auto r = share.run({"share", second.string(), "--open", "anywhere"});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 130);
+  CHECK_THAT(share.of("asked"), ContainsSubstring("DELETE /hubs/h_1\n"));
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
+  CHECK_THAT(share.of("loginctl"), !ContainsSubstring("disable-linger"));
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
 }
 
@@ -450,6 +490,25 @@ TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   CHECK(share.of("socket") == (mine / "paperboat" / "share.sock").string());
 }
 #endif
+
+// two at once: the one that gives up would switch the service off under the other
+TEST_CASE("a share waits for the one before it to be served", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  share.flag("once");
+  fs::create_directories(share.list().parent_path());
+  const int lock = ::open((share.list().parent_path() / "command.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  REQUIRE(lock >= 0);
+  REQUIRE(::flock(lock, LOCK_EX) == 0);
+  auto waiting = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
+  std::this_thread::sleep_for(std::chrono::seconds(1));
+  CHECK(share.of("systemctl").empty());
+  CHECK(share.of("asked").empty());
+  ::close(lock);
+  const auto r = waiting.get();
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("waiting for another paperboat share to finish"));
+}
 
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
   const ShareStandIn share;
