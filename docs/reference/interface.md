@@ -6,13 +6,9 @@ On a Mac, press {kbd}`⌘` where this page says {kbd}`Ctrl`, and {kbd}`Option` f
 
 ## The bar
 
-> [!note] Picture: paperboat-interface-bar
-> **Shows:** the bar of an app with its parts numbered.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix, after a run, one session.
-> **Labels:** 1 the app, 2 its menus, 3 the folder or hub, 4 the runtimes, 5 the notifications, 6 the app's own keys, 7 the panels, 8 the window's keys.
-> **Crop:** the bar over its whole width.
-> **Alt:** The bar of Julix.
-> **Caption:** The bar of an app's window.
+![The bar of Julix.](../shots/paperboat-interface-bar-light.webp)
+
+*The bar of an app's window.*
 
 | Part | What it does |
 | --- | --- |
@@ -28,12 +24,9 @@ In a shared hub, the bar also has a disc for each person who is in it. A click l
 
 An empty part of the bar moves the window when you drag it, and a double-click there maximises it.
 
-> [!note] Picture: paperboat-interface-panels
-> **Shows:** the list of the panels key.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix, after a run; the panels key pressed.
-> **Crop:** the right end of the bar with the open list.
-> **Alt:** A list of the panels of Julix, each with a small picture, its name and its key.
-> **Caption:** Click a panel in the list to show or hide it.
+![A list of the panels of Julix, each with a small picture, its name and its key.](../shots/paperboat-interface-panels-light.webp)
+
+*Click a panel in the list to show or hide it.*
 
 {kbd}`Ctrl Shift F` is the *focus mode*: it hides all panels, so that only your work is left, and brings them back.
 
@@ -65,6 +58,10 @@ The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and 
 | New file | **New script**, **New note** or **New class…** |
 | New folder | In Articula, **New package…** |
 | **⋮** | **Collapse all**, **Undo**, **Redo** and [**Trash**](#trash), and what the app adds |
+
+![The tree of files in Julix with the menu of one file, and a notification that says where a file went.](../shots/paperboat-files-tree-light.webp)
+
+*Right-click a row for what you can do with it. The notification takes the last step back.*
 
 | In the menu of a row | What it does |
 | --- | --- |
@@ -99,6 +96,10 @@ What was deleted in **Files**, the newest first, each with the folder it was in,
 | **Delete forever** | Deletes this one, after a question |
 | **Empty trash…** | Deletes all, after a question |
 
+![The Trash dialog with two files, where each was, and the keys Restore and Delete forever.](../shots/paperboat-trash-dialog-light.webp)
+
+*Each row says where the file was, when it went and which app moved it.*
+
 A folder keeps what you delete for 30 days, for each app in a trash of its own: `.simplicial/trash`, `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep in Trash** says.
 
 Task: [[guides/organise/trash|Get back what you deleted]].
@@ -121,18 +122,19 @@ Before you type, the list offers **First steps**, and later what you used **Late
 
 A click on another app's file in **Files** shows it here first, with **Open in …** above it. A setting makes the click go straight to the other app: [[reference/settings#other-apps|Other apps]]. {kbd}`Alt ←` leads back.
 
+![The Switch app dialog with three running apps and the last files opened.](../shots/paperboat-switch-app-list-light.webp)
+
+*Choose a running app, or a file, which opens in the app it belongs to.*
+
 Task: [[guides/organise/switch-app|Switch to another app]].
 
 ## Preview tabs
 
 A file that you only look at opens in a preview tab, with its name in italics. There is one such tab, and the next file you look at takes its place. Julix, Malachite and Articula have them. Simplicial has no tabs for files.
 
-> [!note] Picture: paperboat-interface-preview-tab
-> **Shows:** a preview tab beside an ordinary one.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix; `design.jl` open and kept, `ArmMotor.mo` or another script clicked once, so that its tab is in italic.
-> **Crop:** the row of tabs with the first lines of the file.
-> **Alt:** Two tabs, the second in italic.
-> **Caption:** The tab in italic is the preview. The next file you click takes its place.
+![Two tabs, the second in italic.](../shots/paperboat-interface-preview-tab-light.webp)
+
+*The tab in italic is the preview. The next file you click takes its place.*
 
 The tab becomes an ordinary one when you change the file, run it, double-click it, or choose **Keep open** or **Pin** in the tab's menu. Nothing unsaved can get lost, because a preview tab never holds a change.
 

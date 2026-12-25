@@ -2,12 +2,9 @@
 
 Your scripts, notes and models can build on libraries that other people wrote. You add a library to its runtime, which is the Julia, Python or OpenModelica that computes for your apps. From then on every app and every folder on your computer can use it.
 
-> [!note] Picture: paperboat-runtime-package-search
-> **Shows:** the search for a Julia package.
-> **State:** the Runtimes page, julia chosen, the tab Packages, Add packages; `ControlSystems` typed in the search, four packages found.
-> **Crop:** the page without the rail and the bar.
-> **Alt:** The Packages tab of Julia with a search for ControlSystems and four results, each with the key Add.
-> **Caption:** The search looks in the list of all public Julia packages.
+![The Packages tab of Julia with a search for ControlSystems and four results, each with the key Add.](../../shots/paperboat-runtime-package-search-light.webp)
+
+*The search looks in the list of all public Julia packages.*
 
 ## Find and add a package
 
@@ -46,12 +43,9 @@ paperboat addon add julia-package https://github.com/mei/MotorModels.jl@v0.2.0
 
 Some libraries are part of a larger [[guides/packages/install|Paperboat package]] that brings more, for example a toolkit of blocks and examples. The Launcher then names that package and offers it as a whole.
 
-> [!note] Picture: paperboat-runtime-package-offer
-> **Shows:** the offer to install a Paperboat package that brings the library.
-> **State:** the Runtimes page, omc chosen, Add packages; `Modelica` typed and Add pressed, while neither the package `modelica-standard-library` nor a library Modelica is installed.
-> **Crop:** the dialog.
-> **Alt:** The dialog Install the modelica-standard-library package?, with what the package brings.
-> **Caption:** Modelica, the standard library, is part of the package modelica-standard-library.
+![The dialog Install the modelica-standard-library package?, with what the package brings.](../../shots/paperboat-runtime-package-offer-light.webp)
+
+*Modelica, the standard library, is part of the package modelica-standard-library.*
 
 In a terminal, `--yes` takes the whole package without asking, and `--only` takes the library alone.
 

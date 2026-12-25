@@ -2,13 +2,9 @@
 
 A few weeks later nobody remembers why a gain is 0.418. In this example you write it down in Malachite. One note holds the model, the script, a measurement and the flow, shows each file as it is now, and runs the script.
 
-> [!note] Picture: paperboat-keep-the-trail-result
-> **Shows:** the finished note.
-> **State:** the files of this page in the hub **Furuta Lab**; the note `arm-motor.md` open in Malachite and run once with Ctrl Shift Enter; scrolled so that the figure with the measured points and, below it, the drawing of the flow are in view.
-> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 3; workflows/index.md, the table of examples, column 3.
-> **Crop:** 16:10, the whole window.
-> **Alt:** A Malachite note with a figure of measured points on the curve of the model, and the drawing of a flow.
-> **Caption:** The note computes with the measurement and draws the flow as it is saved.
+![A Malachite note with a figure of measured points on the curve of the model, and the drawing of a flow.](../shots/paperboat-keep-the-trail-result-light.webp)
+
+*The note computes with the measurement and draws the flow as it is saved.*
 
 ## Before you start
 

@@ -2,13 +2,9 @@
 
 You describe a motor by its equation in Articula, and a controller built from blocks in Simplicial brings it to its speed. The motor turns the arm of a rotary pendulum. The other two examples go on with it.
 
-> [!note] Picture: paperboat-model-to-flow-result
-> **Shows:** the finished flow after a run: the blocks above, the plot of the wanted and the real speed below.
-> **State:** the files of this page in the hub **Furuta Lab**; `speed.psf` open in Simplicial, run once with Ctrl R; the view **Commander**, the Station panel hidden, so that the Flow has the whole width; the flow fitted into its panel; nothing selected.
-> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 1; workflows/index.md, the table of examples, column 1; tutorials/index.md, table *Tutorials*, column 3.
-> **Crop:** 16:10, the whole window.
-> **Alt:** Simplicial with a flow of a step, a controller and the motor from Articula, and a plot of its speed.
-> **Caption:** The block ArmMotor is Articula's model. Simplicial drives it and plots its speed.
+![Simplicial with a flow of a step, a controller and the motor from Articula, and a plot of its speed.](../shots/paperboat-model-to-flow-result-light.webp)
+
+*The block ArmMotor is Articula's model. Simplicial drives it and plots its speed.*
 
 ## Before you start
 
@@ -42,12 +38,9 @@ A *station* is a file that holds a model as a finished program, for Simplicial t
 2. Choose **Station** under **For Paperboat**.
 3. Press **Export station**.
 
-> [!note] Picture: paperboat-model-to-flow-export
-> **Shows:** the export of the model as a station.
-> **State:** Articula on the hub **Furuta Lab** with `ArmMotor.mo` open; Ctrl E pressed, **Station** chosen under **For Paperboat**.
-> **Crop:** the dialog.
-> **Alt:** Articula's export dialog with Station chosen, and the file it writes.
-> **Caption:** The export writes one file, `stations/arm-motor.pst`.
+![Articula's export dialog with Station chosen, and the file it writes.](../shots/paperboat-model-to-flow-export-light.webp)
+
+*The export writes one file, `stations/arm-motor.pst`.*
 
 Articula has the program built in a container, which takes a minute the first time. Then it says *Exported stations/arm-motor.pst*.
 

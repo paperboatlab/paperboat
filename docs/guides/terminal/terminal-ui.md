@@ -24,12 +24,9 @@ The result appears above the prompt and stays there, so you can scroll back to i
 
 `/packages` opens a view of its own, with the same tabs as the [[guides/packages/index|Packages page of the Launcher]]:
 
-> [!note] Picture: paperboat-terminal-ui-packages
-> **Shows:** the full-screen Packages view.
-> **State:** a terminal of 100 columns and 30 rows; `/packages` run, the tab Installed, `julixplot` chosen.
-> **Crop:** the terminal window.
-> **Alt:** The Packages view in a terminal, with tabs, a list and the detail of one package.
-> **Caption:** The line at the foot shows the keys that work on the chosen package.
+![The Packages view in a terminal, with tabs, a list and the detail of one package.](../../shots/paperboat-terminal-ui-packages-light.webp)
+
+*The line at the foot shows the keys that work on the chosen package.*
 
 {kbd}`Tab` goes to the next tab. Press {kbd}`/` and type to search the indexes, and {kbd}`Enter` to end the search. Then:
 

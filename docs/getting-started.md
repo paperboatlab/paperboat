@@ -4,14 +4,9 @@ Paperboat runs four apps for technical work: Simplicial for block diagrams, Arti
 
 On this page you install Paperboat, add Julix from the Launcher, and run a first script. It takes about 15 minutes, most of it downloads.
 
-> [!note] Picture: paperboat-getting-started-launcher
-> **Shows:** the Launcher as it opens for the first time, on the Apps page, with the four app cards.
-> **State:** a home with Paperboat and no app installed; no hub in use, so the button in the middle says *connect*; nothing runs; the version button isn't yellow; the rail at its normal width.
-> **Labels:** 1 the rail, 2 the hub button in the middle of the bar, 3 the version button, 4 the running runtimes key and the bell, 5 the card of Julix, 6 its Install key, 7 the foot of the rail (Commands, Settings, Help, About).
-> **Place:** here. Also in reference/launcher.md, section *The window*, with the caption *The Launcher on its Apps page. The numbers are those of the table.*
-> **Crop:** the whole window.
-> **Alt:** The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.
-> **Caption:** The Launcher after installing Paperboat. No app is installed yet.
+![The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.](shots/paperboat-getting-started-launcher-light.webp)
+
+*The Launcher after installing Paperboat. No app is installed yet.*
 
 ## The Launcher window
 
@@ -59,12 +54,9 @@ Julix saves the script and starts Julia. The first start also installs JulixPlot
 
 When the script has run, `t` and `y` appear in the **Workspace**, the panel that lists your variables. `t` is the time, from 0 to 10 in steps of 0.1. `y` has 101 values: the swing of a pendulum that slowly comes to rest.
 
-> [!note] Picture: paperboat-getting-started-julix
-> **Shows:** Julix after the run: the script, and t and y in the Workspace.
-> **State:** a folder `pendulum` with the one script of this page, `untitled.jl`, run once with F5; y selected in the Workspace, so that its values show.
-> **Crop:** the whole window.
-> **Alt:** Julix with a short script and the two variables it made in the Workspace.
-> **Caption:** The script has run. The Workspace lists t and y with their sizes.
+![Julix with a short script and the two variables it made in the Workspace.](shots/paperboat-getting-started-julix-light.webp)
+
+*The script has run. The Workspace lists t and y with their sizes.*
 
 ## See what runs
 

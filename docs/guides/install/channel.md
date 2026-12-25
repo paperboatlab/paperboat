@@ -10,12 +10,9 @@ The update channel decides which versions Paperboat offers you. It holds for Pap
 
 Changing the channel only changes what is offered. Nothing is installed or removed.
 
-> [!note] Picture: paperboat-channel-settings
-> **Shows:** the Launcher page of the Settings, with the update channel.
-> **State:** Settings opened with Ctrl , on the page Launcher; Automatic updates on Check and ask; Update channel on Release.
-> **Crop:** the Settings dialog.
-> **Alt:** The Settings dialog on its Launcher page: Automatic updates, Update channel and Version.
-> **Caption:** The update channel applies to Paperboat and to every app.
+![The Settings dialog on its Launcher page: Automatic updates, Update channel and Version.](../../shots/paperboat-channel-settings-light.webp)
+
+*The update channel applies to Paperboat and to every app.*
 
 ## Switch in the Launcher
 

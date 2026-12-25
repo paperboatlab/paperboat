@@ -2,6 +2,10 @@
 
 A station is the program that a diagram in Simplicial talks to: a simulated motor, a robot, a camera. It is written in C++, Python or Julia, and has inputs and outputs that become blocks. The **Stations** page of the Launcher lists the stations you have, checks and builds them, and packs one into a single file for somebody else.
 
+![The Stations page with its groups at the left and the page of the Cart-Pole station at the right.](../../shots/paperboat-launcher-stations-light.webp)
+
+*The groups (1), and for the chosen station what you can do (2), what it is (3) and where it is (4).*
+
 The page is there when Simplicial is installed, or when a [[concepts/hubs|hub]] is in use.
 
 ## Find a station

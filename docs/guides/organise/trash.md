@@ -10,13 +10,9 @@ Press **Undo** on the notification, or {kbd}`Ctrl Z` in the tree. That takes bac
 
 At the top of **Files**, open the menu **⋮** and choose **Trash (n)…**. The number says how many things are in it.
 
-> [!note] Picture: paperboat-trash-dialog
-> **Shows:** the Trash dialog of an app.
-> **State:** Julix on the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make; two files moved to the trash, `old-fit.jl` from the top folder and `noise.csv` from `data`.
-> **Place:** here. Also in reference/interface.md, section *Trash*, with the same caption.
-> **Crop:** the dialog.
-> **Alt:** The Trash dialog with two files, where each was, and the keys Restore and Delete forever.
-> **Caption:** Each row says where the file was, when it went and which app moved it.
+![The Trash dialog with two files, where each was, and the keys Restore and Delete forever.](../../shots/paperboat-trash-dialog-light.webp)
+
+*Each row says where the file was, when it went and which app moved it.*
 
 Press **Restore**, and the file is back where it was. If its folder is gone, the folder is made again. If another file has taken the name, the restored one comes back beside it, with *(restored)* in its name.
 

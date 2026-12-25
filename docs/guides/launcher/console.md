@@ -2,13 +2,9 @@
 
 Everything the Launcher does is a `paperboat` command, and a few things are a command only. The **Console** page runs them without a terminal. You leave out the word `paperboat`.
 
-> [!note] Picture: paperboat-console-output
-> **Shows:** the Console after two commands.
-> **State:** no hub in use; `app list` and `runtime ps` run in the Console while Julix is open, then `package ` typed and Tab pressed, so that the completions show.
-> **Place:** here. Also in reference/launcher.md, section *Console*, with the same caption.
-> **Crop:** the page without the rail and the bar.
-> **Alt:** The Console with the output of two commands and completions for a third.
-> **Caption:** Commands are typed without the word `paperboat`.
+![The Console with the output of two commands and completions for a third.](../../shots/paperboat-console-output-light.webp)
+
+*Commands are typed without the word `paperboat`.*
 
 ## Type a command
 

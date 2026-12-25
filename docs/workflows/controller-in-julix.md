@@ -2,13 +2,9 @@
 
 In [[workflows/model-to-flow|Run a model from Articula in a flow]] the gains of the controller were a guess. Here a script computes them from the model. The flow takes them from the running script, and a small file carries them back into Articula.
 
-> [!note] Picture: paperboat-controller-in-julix-result
-> **Shows:** the script and the step response of the controlled motor.
-> **State:** the files of this page in the hub **Furuta Lab**; `design.jl` open in Julix and run with F5; its figure in the Figure panel, wide enough for the legend; `kp` and `ki` in view in the Workspace.
-> **Place:** here, at the top. Also in index.md, table *Featured examples*, column 2; workflows/index.md, the table of examples, column 2.
-> **Crop:** 16:10, the whole window.
-> **Alt:** Julix with the design script and a figure: the speed of the motor with the controller and with a constant voltage.
-> **Caption:** With the controller, the arm is at its speed after a quarter of a second.
+![Julix with the design script and a figure: the speed of the motor with the controller and with a constant voltage.](../shots/paperboat-controller-in-julix-result-light.webp)
+
+*With the controller, the arm is at its speed after a quarter of a second.*
 
 ## Before you start
 

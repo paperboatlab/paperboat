@@ -6,13 +6,9 @@ A project often needs more than one app: a model from Articula, a script in Juli
 
 Press {kbd}`Alt A`, or choose {menu}`View > Switch app…`.
 
-> [!note] Picture: paperboat-switch-app-list
-> **Shows:** the Switch app dialog.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Julix, with Articula, Simplicial and Malachite running on it; Alt A pressed.
-> **Place:** here. Also in reference/interface.md, section *Switch app*, with the same caption.
-> **Crop:** the dialog with a margin of the dimmed window.
-> **Alt:** The Switch app dialog with three running apps and the last files opened.
-> **Caption:** Choose a running app, or a file, which opens in the app it belongs to.
+![The Switch app dialog with three running apps and the last files opened.](../../shots/paperboat-switch-app-list-light.webp)
+
+*Choose a running app, or a file, which opens in the app it belongs to.*
 
 **Running** lists the other apps that are open on this folder, each with the file you had there. **Recent** lists the last files of the folder, whichever app you opened them in. Type a few letters to find one.
 
@@ -22,12 +18,9 @@ The window turns into the other app. {kbd}`Alt ←`, or the back button of the m
 
 In **Files** you see the files of all apps. Click one that belongs to another app, and it shows here first, with a key above it that takes you there:
 
-> [!note] Picture: paperboat-switch-app-file-preview
-> **Shows:** the preview of another app's file.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, open in Articula with `ArmMotor` on the diagram; `speed.psf` clicked in Files, with the setting Preview first.
-> **Crop:** the whole window.
-> **Alt:** The drawing of a Simplicial flow in a window over Articula, with the key Open in Simplicial above it.
-> **Caption:** A flow, looked at from Articula. **Open in Simplicial** goes there.
+![The drawing of a Simplicial flow in a window over Articula, with the key Open in Simplicial above it.](../../shots/paperboat-switch-app-file-preview-light.webp)
+
+*A flow, looked at from Articula. *_Open in Simplicial_* goes there.*
 
 What you see depends on the file: a drawing of a flow, the text of a script or a model, a picture, or only a line that says which app opens it. The key starts that app if it isn't running yet.
 

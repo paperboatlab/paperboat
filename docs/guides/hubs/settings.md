@@ -4,12 +4,9 @@ A hub carries a few settings: its name, the author that is written on new notes 
 
 Click the button in the middle of the Launcher's bar, choose the hub and open the tab **Settings**. A choice applies at once. What you type applies when you press {kbd}`Enter` or leave the field.
 
-> [!note] Picture: paperboat-hub-settings-tab
-> **Shows:** the Settings tab of a hub.
-> **State:** the hub **Furuta Lab**: Author Mei, Keep in Trash on 1 year, `*.log` and `build/` added in Leave out.
-> **Crop:** the Hubs window.
-> **Alt:** The Settings tab with the name, the author, the folder, Keep in Trash and Leave out.
-> **Caption:** The settings of the hub Furuta Lab.
+![The Settings tab with the name, the author, the folder, Keep in Trash and Leave out.](../../shots/paperboat-hub-settings-tab-light.webp)
+
+*The settings of the hub Furuta Lab.*
 
 | Setting | What it is |
 | --- | --- |

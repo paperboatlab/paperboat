@@ -36,12 +36,9 @@ conflict    levels (conflicted copy 2026-12-23).md: a sync client's copy; …
 
 **Remove from the list** makes Paperboat forget the hub. The folder and its files stay where they are, and opening the hub again puts it back on the list. To delete the files too, delete the folder afterwards in your file manager.
 
-> [!note] Picture: paperboat-hub-remove-dialog
-> **Shows:** the question before a hub leaves the list.
-> **State:** the hub **Furuta Lab**, which has the package `lab-tools` in its `packages/` folder, installed; Remove from the list pressed.
-> **Crop:** the dialog.
-> **Alt:** The dialog Take Furuta Lab off the list?, which names the package that goes with it.
-> **Caption:** A package that only this hub brought goes with it. Packages that something else uses stay.
+![The dialog Take Furuta Lab off the list?, which names the package that goes with it.](../../shots/paperboat-hub-remove-dialog-light.webp)
+
+*A package that only this hub brought goes with it. Packages that something else uses stay.*
 
 Some hubs bring [[concepts/packages|packages]] of their own, such as a station that only this project needs. The dialog names those that nothing else uses: they are uninstalled with the hub. In a terminal, `paperboat hub remove <hub> --dry-run` shows them without doing anything.
 

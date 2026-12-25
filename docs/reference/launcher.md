@@ -10,6 +10,10 @@ The parts of the Launcher's window, page by page. How to do things with them is 
 
 The bar at the top:
 
+![The Launcher with the cards of Simplicial, Malachite, Julix and Articula, each with an Install key.](../shots/paperboat-getting-started-launcher-light.webp)
+
+*The Launcher on its Apps page. The numbers are those of the table.*
+
 | Part | What it does |
 | --- | --- |
 | **connect**, or the name of a hub | Opens the window [Hubs](#hubs). Rest the pointer on it for the hubs you used lately |
@@ -38,13 +42,9 @@ The versions of the Launcher, of the command `paperboat` and of the service `pap
 
 A card for each app, and below them the sessions that run.
 
-> [!note] Picture: paperboat-launcher-apps
-> **Shows:** the Apps page with a running app, one to update and one to install.
-> **State:** Simplicial running, Julix one version behind, Articula not installed, Malachite installed; two sessions.
-> **Labels:** 1 the state of an app, 2 where it comes from, 3 its version, 4 its keys, 5 More, 6 the sessions, 7 Stop all.
-> **Crop:** the whole window.
-> **Alt:** The Apps page with four cards in different states and the sessions below them.
-> **Caption:** Four apps in four states.
+![The Apps page with four cards in different states and the sessions below them.](../shots/paperboat-launcher-apps-light.webp)
+
+*Four apps in four states.*
 
 | On a card | What it says or does |
 | --- | --- |
@@ -83,14 +83,9 @@ The question also comes when you quit the Launcher. An app that doesn't tell the
 
 The programs that Simplicial's diagrams run in, in groups at the left. Without a hub these are **Built-in**, **Installed**, **Examples** and **Packages**. With one they are **Built-in**, **Examples & packages** and **In this hub**.
 
-> [!note] Picture: paperboat-launcher-stations
-> **Shows:** the Stations page with a station chosen.
-> **State:** no hub in use; the example station 02 Cart-Pole (C++) chosen under **Examples**.
-> **Labels:** 1 the groups, 2 the keys of the station, 3 About, 4 Location.
-> **Place:** here. Also in guides/launcher/stations.md, below the first paragraph, with the same caption.
-> **Crop:** the whole window.
-> **Alt:** The Stations page with its groups at the left and the page of the Cart-Pole station at the right.
-> **Caption:** The groups (1), and for the chosen station what you can do (2), what it is (3) and where it is (4).
+![The Stations page with its groups at the left and the page of the Cart-Pole station at the right.](../shots/paperboat-launcher-stations-light.webp)
+
+*The groups (1), and for the chosen station what you can do (2), what it is (3) and where it is (4).*
 
 | Key | What it does |
 | --- | --- |
@@ -119,13 +114,9 @@ Removes the folder of a station that you installed, after a question. A `.pst` i
 
 What you have installed and what you can get. Only one change runs at a time, but you can look around meanwhile.
 
-> [!note] Picture: paperboat-launcher-packages
-> **Shows:** the Packages page on Installed.
-> **State:** Julix installed, which brings `julixplot`; `optimization` installed by hand and chosen, so that its app packages and examples show.
-> **Labels:** 1 the tabs, 2 the plus that adds a package, 3 the packages, 4 the keys of the chosen one, 5 its app packages, 6 its examples, 7 the state of the index.
-> **Crop:** the whole window.
-> **Alt:** The Packages page with its tabs, the list and the page of a package.
-> **Caption:** The plus (2) adds a package that isn't in an index, or makes one.
+![The Packages page with its tabs, the list and the page of a package.](../shots/paperboat-launcher-packages-light.webp)
+
+*The plus (2) adds a package that isn't in an index, or makes one.*
 
 | Tab | What it lists |
 | --- | --- |
@@ -158,17 +149,17 @@ Behind the same plus. You choose files from a hub or a folder, and see under **I
 
 Task: [[guides/packages/make|Make a package]].
 
+![The dialog with a name, a list of files, the table It becomes, a licence and a place.](../shots/paperboat-make-dialog-light.webp)
+
+*_It becomes_ says what the files turn into: a Julia package and a Modelica library.*
+
 ## Runtimes
 
 The languages at the left, each with its version and *ready* or *not downloaded*. Below them, **Where runtimes run** says whether Podman and Docker were found.
 
-> [!note] Picture: paperboat-launcher-runtimes
-> **Shows:** the Runtimes page on Image.
-> **State:** the Julia runtime chosen, downloaded, one session running; the tab Image.
-> **Labels:** 1 the runtimes, 2 the tabs, 3 the image, 4 the sandbox, 5 where runtimes run.
-> **Crop:** the whole window.
-> **Alt:** The Runtimes page with the list of runtimes and the image of Julia.
-> **Caption:** What Paperboat knows about the image it runs Julia in.
+![The Runtimes page with the list of runtimes and the image of Julia.](../shots/paperboat-launcher-runtimes-light.webp)
+
+*What Paperboat knows about the image it runs Julia in.*
 
 | Tab | What it has |
 | --- | --- |
@@ -185,13 +176,9 @@ Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-p
 
 The hubs you know, those on this computer above those on others. It opens from the middle of the bar, and in an app from the mark beside the name of its folder.
 
-> [!note] Picture: paperboat-launcher-hubs
-> **Shows:** the Hubs window with its parts numbered.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, in use, on the tab Overview; a second hub **Tank Lab**; one remote hub `Furuta Lab (lab server)`.
-> **Labels:** 1 the keys that make or add a hub, 2 the hubs, 3 the tabs, 4 Use this hub or Close hub, 5 Commands.
-> **Crop:** the Hubs window.
-> **Alt:** The Hubs window with local and remote hubs, and the overview of Furuta Lab.
-> **Caption:** The Hubs window.
+![The Hubs window with local and remote hubs, and the overview of Furuta Lab.](../shots/paperboat-launcher-hubs-light.webp)
+
+*The Hubs window.*
 
 | Part | What it does |
 | --- | --- |
@@ -239,6 +226,10 @@ A line that takes every `paperboat` command, without the word `paperboat`. What 
 | {kbd}`Ctrl C` | Ends the station or flow that you started here with `run`. If text is selected, it copies that |
 | {kbd}`Esc` | Empties the line |
 
+![The Console with the output of two commands and completions for a third.](../shots/paperboat-console-output-light.webp)
+
+*Commands are typed without the word `paperboat`.*
+
 In a remote hub, only commands that read something run.
 
 Task: [[guides/launcher/console|Run a command in the Console]].
@@ -248,6 +239,10 @@ Task: [[guides/launcher/console|Run a command in the Console]].
 Asks when to restart for a new version of Paperboat that is installed already. It lists what the restart ends. **Restart now** does it at once, **When none run** waits until nothing computes, and **Cancel** leaves everything as it is.
 
 Task: [[guides/install/update|Update Paperboat and the apps]].
+
+![A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.](../shots/paperboat-update-restart-dialog-light.webp)
+
+*The dialog lists what the restart ends, so you can save first.*
 
 ## From a terminal
 

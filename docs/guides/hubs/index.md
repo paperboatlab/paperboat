@@ -6,12 +6,9 @@ A hub is an ordinary folder that Paperboat knows by name. It holds whatever the 
 
 Make one hub for each project or course. Nothing is locked in: the files stay plain files, and you can copy, back up or open them with any program. Hubs come with [Malachite](pb:malachite/index), so install it first.
 
-> [!note] Picture: paperboat-hubs-overview
-> **Shows:** the Hubs window with the overview of a hub.
-> **State:** two local hubs in the list, **Furuta Lab** and **Tank Lab**, Furuta Lab chosen and in use; its Overview tab with the folder, the chart of file types and the recent changes; at least five versions, made by Mei.
-> **Crop:** the Hubs window.
-> **Alt:** The Hubs window with two hubs at the left and the overview of Furuta Lab at the right.
-> **Caption:** The overview of a hub: where it is, what it holds and what changed last.
+![The Hubs window with two hubs at the left and the overview of Furuta Lab at the right.](../../shots/paperboat-hubs-overview-light.webp)
+
+*The overview of a hub: where it is, what it holds and what changed last.*
 
 ## Topics
 

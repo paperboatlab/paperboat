@@ -2,12 +2,9 @@
 
 Paperboat writes down every package it installs. If something is deleted by hand or taken out in its app, the notes and the truth drift apart: a block is missing in Simplicial, or `using` can't find a package that is listed as installed. **Doctor** compares the two and puts them right.
 
-> [!note] Picture: paperboat-repair-doctor
-> **Shows:** the Developer tab with something to repair.
-> **State:** the package `lab-tools` installed, and its Julia package then removed from the disk by hand, so that Doctor lists one problem; the tab Developer.
-> **Crop:** the page without the rail and the bar.
-> **Alt:** The Developer tab: Doctor lists one problem, with the keys Check again and Repair.
-> **Caption:** Each problem names the package and what the repair will do.
+![The Developer tab: Doctor lists one problem, with the keys Check again and Repair.](../../shots/paperboat-repair-doctor-light.webp)
+
+*Each problem names the package and what the repair will do.*
 
 ## Check and repair
 

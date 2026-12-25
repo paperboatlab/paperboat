@@ -2,12 +2,9 @@
 
 The **Apps** page of the Launcher has a card for each app. The card tells you which version you have and what it computes with, and has the keys that open, stop, update and remove the app.
 
-> [!note] Picture: paperboat-manage-apps-more
-> **Shows:** the card of an installed app with its More menu open.
-> **State:** Julix installed and running; the More key of its card pressed, so that the menu shows Release notes, Install from a folder… and Uninstall Julix (your projects stay).
-> **Crop:** the card with its menu.
-> **Alt:** The card of Julix, marked running, with the More menu open.
-> **Caption:** What you need less often is in the More menu of a card.
+![The card of Julix, marked running, with the More menu open.](../../shots/paperboat-manage-apps-more-light.webp)
+
+*What you need less often is in the More menu of a card.*
 
 ## Read a card
 

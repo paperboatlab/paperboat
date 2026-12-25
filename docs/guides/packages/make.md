@@ -2,14 +2,9 @@
 
 When you copy the same function or model from project to project, make it a package. Your files are then installed once and work in every folder, and you can give them to others as one file. Paperboat writes everything else that a package needs.
 
-> [!note] Picture: paperboat-make-dialog
-> **Shows:** the dialog Make a package.
-> **State:** the hub **Furuta Lab** chosen; `design.jl` and `ArmMotor.mo` chosen, a `.csv` greyed; the name `lab-tools`; Install it for me now on.
-> **Labels:** 1 the name, 2 where the files are and which, 3 what it becomes, 4 the licence, 5 where the package goes.
-> **Place:** here. Also in reference/launcher.md, section *Make a package*, with the same caption.
-> **Crop:** the dialog.
-> **Alt:** The dialog with a name, a list of files, the table It becomes, a licence and a place.
-> **Caption:** *It becomes* says what the files turn into: a Julia package and a Modelica library.
+![The dialog with a name, a list of files, the table It becomes, a licence and a place.](../../shots/paperboat-make-dialog-light.webp)
+
+*_It becomes_ says what the files turn into: a Julia package and a Modelica library.*
 
 ## Make it in a window
 

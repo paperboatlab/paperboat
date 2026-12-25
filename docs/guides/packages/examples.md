@@ -2,12 +2,9 @@
 
 Every app comes with examples: scripts, models, flows and whole hubs that work and that you may take apart. They open read-only, so you can run and look at everything without harm. When you want to change one, you make a copy.
 
-> [!note] Picture: paperboat-examples-search
-> **Shows:** the search of an app, listing examples.
-> **State:** Julix on its Start page; Ctrl K pressed and `example` typed.
-> **Crop:** the search dialog with a margin of the dimmed window.
-> **Alt:** The search of Julix with a list of examples.
-> **Caption:** Type *example* in the search to see them all.
+![The search of Julix with a list of examples.](../../shots/paperboat-examples-search-light.webp)
+
+*Type _example_ in the search to see them all.*
 
 ## Open one
 

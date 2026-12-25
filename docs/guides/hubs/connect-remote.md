@@ -4,12 +4,9 @@ A remote hub is a hub that somebody else shares from their computer or from a se
 
 You need the address of the hub and its developer code from the person who shares it. [[guides/hubs/share|Share a hub]] shows their side.
 
-> [!note] Picture: paperboat-connect-remote-dialog
-> **Shows:** the dialog Connect to remote hub, filled in.
-> **State:** the address `https://hub.example.org/h/furuta-lab`, the label `Furuta Lab (lab server)`, the made-up code `abcde-fghjk-mnpqr-stuvw-xyz23` and the name Mei typed.
-> **Crop:** the dialog.
-> **Alt:** The dialog with the address, a label, the developer code and a name.
-> **Caption:** The label is only for your own list. The name is what the others see.
+![The dialog with the address, a label, the developer code and a name.](../../shots/paperboat-connect-remote-dialog-light.webp)
+
+*The label is only for your own list. The name is what the others see.*
 
 ## Connect
 

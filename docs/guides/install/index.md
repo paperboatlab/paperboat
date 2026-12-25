@@ -6,12 +6,9 @@ Paperboat comes in two layers. The first is Paperboat itself: the command `paper
 
 Nothing installs without you. The Launcher looks for newer versions and shows when there is one, and you decide when to take it. Which versions it offers is up to your [[concepts/channels|update channel]]: finished releases, betas, or the newest development builds.
 
-> [!note] Picture: paperboat-install-updates
-> **Shows:** the Apps page while there is something to update: the yellow version button, and a card with an Update key.
-> **State:** two apps installed, Julix one version behind, so that its card has Update to X; Paperboat itself one version behind, so that the version button is yellow; the pointer rests on the version button and its tooltip shows.
-> **Crop:** the top right of the window: the bar's end and the first row of cards.
-> **Alt:** The Launcher's version button in yellow with its tooltip, and an app card with an Update key.
-> **Caption:** A newer Paperboat and a newer Julix are out. Both wait until you press the key.
+![The Launcher's version button in yellow with its tooltip, and an app card with an Update key.](../../shots/paperboat-install-updates-light.webp)
+
+*A newer Paperboat and a newer Julix are out. Both wait until you press the key.*
 
 ## Topics
 

@@ -2,13 +2,9 @@
 
 A Paperboat package adds something to your apps: blocks for Simplicial, a Modelica library, a Julia package with its examples, or several of these together. You find packages in an index, a published list that Paperboat reads. The index of Paperboat Lab is there from the start.
 
-> [!note] Picture: paperboat-install-packages-available
-> **Shows:** the Available tab with one package chosen.
-> **State:** `control` typed in the search; the package `control` chosen and not installed.
-> **Labels:** 1 the search, 2 the packages found, 3 what the package brings, 4 Install.
-> **Crop:** the page without the rail and the bar.
-> **Alt:** The Available tab with a search for control and the page of the control package.
-> **Caption:** The page of a package says what it brings and what it needs before you install it.
+![The Available tab with a search for control and the page of the control package.](../../shots/paperboat-install-packages-available-light.webp)
+
+*The page of a package says what it brings and what it needs before you install it.*
 
 ## Install from the index
 

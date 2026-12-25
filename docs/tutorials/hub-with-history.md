@@ -2,13 +2,9 @@
 
 You make a hub, write a note about a measurement, spoil it, and bring the good version back. It takes about ten minutes.
 
-> [!note] Picture: paperboat-hub-with-history-result
-> **Shows:** the history of the note after the last step.
-> **State:** the hub `Tank study` after the steps of this page, in use; the Hubs window on its tab History with `levels.md` typed into the filter; three versions, the newest one *Restored from …*.
-> **Place:** here, at the top. Also in tutorials/index.md, table *Tutorials*, column 1.
-> **Crop:** 16:10, the Hubs window over the Launcher.
-> **Alt:** The History tab with three versions of a note, the newest one restored from the first.
-> **Caption:** The end of this page: the note is as it was, and the version in between is still there.
+![The History tab with three versions of a note, the newest one restored from the first.](../shots/paperboat-hub-with-history-result-light.webp)
+
+*The end of this page: the note is as it was, and the version in between is still there.*
 
 ## Before you start
 

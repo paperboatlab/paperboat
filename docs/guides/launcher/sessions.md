@@ -2,12 +2,9 @@
 
 A session is one app running on one folder. Each app you open starts one, and the table **Active sessions** on the **Apps** page lists them. It is the place to look when a window is lost, when an app doesn't answer, or before you shut the computer down.
 
-> [!note] Picture: paperboat-sessions-table
-> **Shows:** the Active sessions table with two sessions.
-> **State:** the hub **Furuta Lab** with the files that the examples in [[workflows/index|Work across apps]] make, in use; Simplicial and Julix open on it, Julix after a run.
-> **Crop:** the Active sessions table with its head.
-> **Alt:** Two sessions, Simplicial and Julix, each with its address and the keys Open, Restart, Logs and Stop.
-> **Caption:** One row for each app that is open.
+![Two sessions, Simplicial and Julix, each with its address and the keys Open, Restart, Logs and Stop.](../../shots/paperboat-sessions-table-light.webp)
+
+*One row for each app that is open.*
 
 ## Use the keys of a row
 

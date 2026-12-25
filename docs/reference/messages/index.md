@@ -4,12 +4,9 @@ What Paperboat tells you, what each message means and what to do about it.
 
 Every message has an entry here, with what it means and what to do. In a window, **Learn more** on the message opens its entry. In a terminal, search these pages for the words of the message, or add `--json` to the command: the answer has the name of the entry under `msg`.
 
-> [!note] Picture: paperboat-messages-notification
-> **Shows:** a notification with its Learn more key, in the corner of the Launcher.
-> **State:** the Launcher with no network, Check for updates pressed, so that *Could not check for updates* shows with Learn more.
-> **Crop:** the notification with a small margin.
-> **Alt:** A notification that Paperboat could not check for updates, with a Learn more key.
-> **Caption:** Learn more opens the entry of this message.
+![A notification that Paperboat could not check for updates, with a Learn more key.](../../shots/paperboat-messages-notification-light.webp)
+
+*Learn more opens the entry of this message.*
 
 ```toctree hidden
 [[reference/messages/launcher]]

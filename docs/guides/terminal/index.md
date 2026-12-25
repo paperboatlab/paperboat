@@ -6,12 +6,9 @@ One command, `paperboat`, does everything the Launcher does and a little more. `
 
 Typed on its own, `paperboat` opens a terminal interface, a prompt that completes commands as you type and remembers them. It is handy on a computer you reach over SSH. In a script, add `--json` to get an answer that a program can read.
 
-> [!note] Picture: paperboat-terminal-prompt
-> **Shows:** the terminal interface after one command.
-> **State:** a terminal of 100 columns, `paperboat` started, `/app list` run, then `/pack` typed so that the completion shows; the Julia runtime idle.
-> **Crop:** the terminal window.
-> **Alt:** A terminal with Paperboat's prompt, the list of apps above it and completions for "pack".
-> **Caption:** The terminal interface completes a command while you type it.
+![A terminal with Paperboat's prompt, the list of apps above it and completions for "pack".](../../shots/paperboat-terminal-prompt-light.webp)
+
+*The terminal interface completes a command while you type it.*
 
 ## Topics
 

@@ -24,13 +24,9 @@ The packages that belong to the app are updated with it. Your projects stay as t
 
 The Launcher that is open is still the old version until it restarts. If something is running, the restart would end it, so a dialog lists what that is and waits for you:
 
-> [!note] Picture: paperboat-update-restart-dialog
-> **Shows:** the dialog Restart for Paperboat X.
-> **State:** an update installed a moment ago while Julix runs a Julia session on the folder `pendulum`, so that the dialog lists one runtime and one window.
-> **Place:** here. Also in reference/launcher.md, section *Restart for an update*, with the same caption.
-> **Crop:** the dialog.
-> **Alt:** A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.
-> **Caption:** The dialog lists what the restart ends, so you can save first.
+![A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.](../../shots/paperboat-update-restart-dialog-light.webp)
+
+*The dialog lists what the restart ends, so you can save first.*
 
 **When none run** restarts by itself once no app, no runtime and no station runs any more. **Cancel** changes nothing: go on working, and press the version button when you are ready. The word *restart* stays on it until then.
 
