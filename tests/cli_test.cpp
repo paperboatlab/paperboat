@@ -8077,6 +8077,7 @@ struct HubSlate {
     std::error_code ec;
     fs::remove(kHome / "hubs.toml", ec);
     fs::remove(kHome / "trusted-hubs.json", ec);
+    fs::remove(kHome / "hub-names.json", ec);
     fs::remove_all(kHome / "hubs", ec);
   }
 };
@@ -8316,6 +8317,45 @@ TEST_CASE("hub restore: a sealed note stays as it is; only the text that was sea
   REQUIRE(r.ok());
   CHECK(json::parse(r.stdout_text)["stays"].empty());
   for (const auto& n : notes) CHECK(slurp(h.dir / n) == sealed_as(n));
+}
+
+// A hub whose folder is gone was listed under its folder's name, and `hub move "Pendulum course" <folder>` found no hub
+TEST_CASE("a hub whose folder is gone keeps its own name, and is found by it or by its folder's", "[cli][hub-cli]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("named");
+  const auto listed = [] { return json::parse(cli({"hub", "list", "--json"}).stdout_text); };
+  // the name it has now is the one kept, whoever gave it: here its own settings, as another computer writes them
+  const fs::path toml = h.dir / ".paperboat" / "hub.toml";
+  std::string text = slurp(toml);
+  text.replace(text.find("Furuta Lab"), 10, "Pendulum course");
+  std::ofstream(toml) << text;
+  REQUIRE(listed()[0]["name"] == "Pendulum course");
+  CHECK(slurp(kHome / "hubs.toml").find("Pendulum course") == std::string::npos);  // the list the apps write too is as it was
+
+  const fs::path away = h.base / "elsewhere";
+  fs::rename(h.dir, away);
+  const json gone = listed();
+  REQUIRE(gone.size() == 1);
+  CHECK(gone[0]["name"] == "Pendulum course");
+  CHECK(gone[0]["missing"] == true);
+  for (const char* word : {"Pendulum course", "lab"}) {
+    const auto r = cli({"hub", "show", word});
+    CHECK(r.exit_code == 2);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("can't find Pendulum course's folder"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat hub move 'Pendulum course' <folder>"));
+  }
+  const auto moved = cli({"hub", "move", "Pendulum course", away.string()});
+  INFO(moved.stderr_text);
+  REQUIRE(moved.ok());
+  CHECK(cli({"hub", "show", "Pendulum course"}).ok());
+
+  // renamed here, then gone before anything read it again
+  REQUIRE(cli({"hub", "rename", "Pendulum course", "Furuta Lab"}).ok());
+  fs::rename(away, h.dir);
+  CHECK(listed()[0]["name"] == "Furuta Lab");
+  REQUIRE(cli({"hub", "remove", "Furuta Lab"}).ok());
+  CHECK(listed().empty());
+  CHECK(slurp(kHome / "hub-names.json").find("Furuta Lab") == std::string::npos);
 }
 
 TEST_CASE("hub history and restore: a path is a name, never a pattern", "[cli][hub-cli][hub-safe]") {
@@ -10125,7 +10165,7 @@ TEST_CASE("a registered folder that is there and has no hub settings isn't a hub
   CHECK(was["notHub"] == true);
   CHECK(was["missing"] == true);
   CHECK_FALSE(was.contains("notes"));
-  CHECK(was["name"] == "lab");  // its settings can't be read: the folder's name
+  CHECK(was["name"] == "Old Lab");  // its settings can't be read: the name it had when they could
   // the folder is gone: missing, and not said to be anything else
   CHECK(away["missing"] == true);
   CHECK_FALSE(away.contains("notHub"));
