@@ -1925,8 +1925,82 @@
         "kind": "the app package kind",
         "name": "the app package"
       },
-      "meaning": "The app package came with this package and was taken out some other way, in its app for example. The package's own copy of it is still here.",
+      "meaning": "The app package came with this package and was taken out some other way: in its app, with Julia's Pkg or pip, or its folder deleted. The package's own copy of it is still here.",
       "fix": "Run paperboat package doctor --fix, or remove the package if you don't want it."
+    },
+    {
+      "id": "paperboat.msg.part-gone",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} came with package {package} but is not installed",
+      "params": {
+        "kind": "the app package kind",
+        "name": "the app package",
+        "package": "the package"
+      },
+      "meaning": "package doctor: the package is installed, but this part of it was taken out some other way: in its app, with Julia's Pkg or pip, or its folder deleted.",
+      "fix": "Run paperboat package doctor --fix to put it back, or remove the package if you don't want it."
+    },
+    {
+      "id": "paperboat.msg.added-gone",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name}, which you added, is not installed",
+      "params": {
+        "kind": "the app package kind",
+        "name": "the app package"
+      },
+      "meaning": "package doctor: you added it, and it was deleted some other way since: with Julia's Pkg or pip, or its folder removed.",
+      "fix": "Run paperboat package doctor --fix to put it back, or paperboat addon remove it if you don't want it."
+    },
+    {
+      "id": "paperboat.msg.brought-gone",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} came with {with} but is not installed",
+      "params": {
+        "kind": "the app package kind",
+        "name": "the package that is gone, with its version",
+        "with": "what needed it"
+      },
+      "meaning": "package doctor: adding a Modelica library puts in the libraries it needs, and one of those was deleted.",
+      "fix": "Run paperboat package doctor --fix to put it back."
+    },
+    {
+      "id": "paperboat.msg.put-back",
+      "level": "info",
+      "from": "server",
+      "title": "put back {kind} {name}",
+      "params": {
+        "kind": "the app package kind",
+        "name": "the app package"
+      },
+      "meaning": "package doctor --fix installed again what had been deleted.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.not-put-back",
+      "level": "error",
+      "from": "server",
+      "title": "{what}, and couldn't be put back: {error}",
+      "params": {
+        "what": "what is gone",
+        "error": "why it couldn't be installed again"
+      },
+      "meaning": "package doctor --fix tried to install again what had been deleted, and that failed.",
+      "fix": "Fix what it says, then run paperboat package doctor --fix again."
+    },
+    {
+      "id": "paperboat.msg.packages-unchecked",
+      "level": "info",
+      "from": "server",
+      "title": "{runtime}'s packages weren't checked: {why}",
+      "params": {
+        "runtime": "the runtime, as people write it",
+        "why": "why it couldn't be asked"
+      },
+      "meaning": "package doctor asks each runtime what it has, and only one that can start at once: it pulls no image and starts no machine for this.",
+      "fix": "Get the runtime ready (paperboat runtime list says what it lacks), then run paperboat package doctor again."
     },
     {
       "id": "paperboat.msg.addon-left-behind",

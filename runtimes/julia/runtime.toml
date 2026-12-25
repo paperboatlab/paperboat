@@ -139,8 +139,10 @@ add_path       = '''import UUIDs, TOML; let s = ENV["PAPERBOAT_SOURCE"], n = "{n
   env = mkpath(dirname(Base.active_project())); cd(() -> Pkg.develop(path=relpath(d, env)), env)  # a first install: not there yet
   end
 end; '''
-remove         = '''Pkg.offline(true); Pkg.rm("{name}"); '''
-list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println("PKG ", p.name, " ", something(p.version, "")); p.is_tracking_path && println("FROM ", p.name, " folder ", p.source); p.is_tracking_repo && println("FROM ", p.name, " git ", something(p.git_source, "")); end'''
+# one deleted by hand is already out: Pkg refuses a name its project doesn't have
+remove         = '''Pkg.offline(true); haskey(Pkg.project().dependencies, "{name}") && Pkg.rm("{name}"); '''
+# GONE: still on the list, but its files were deleted by hand (package doctor says so)
+list           = '''for p in values(Pkg.dependencies()); p.is_direct_dep || continue; println("PKG ", p.name, " ", something(p.version, "")); (p.source === nothing || isdir(p.source)) || println("GONE ", p.name); p.is_tracking_path && println("FROM ", p.name, " folder ", p.source); p.is_tracking_repo && println("FROM ", p.name, " git ", something(p.git_source, "")); end'''
 # for every folder (pb#257): @paperboat in the shared depot, which a user-scope lease has writable as /work/deps.
 # pb_half: the packages that are in its Project.toml only, half in: Pkg writes that file, then the Manifest. Said first,
 # as HALF lines; and as Pkg can't even list the others then, what follows works on a copy without them, in Julia's own

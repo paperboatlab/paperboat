@@ -5769,6 +5769,130 @@ TEST_CASE("package doctor --fix puts back an example and a runtime of a package 
   fs::remove_all(kHome / "examples");  // the other example tests start without it
 }
 
+// A runtime's package deleted by hand, with each runtime's own runtime.toml: doctor says which and whose, --fix puts it
+// back, and taking out what isn't there counts as done. OpenModelica here is a stand-in omc: a folder per name and
+// version, and Modelica bringing Complex, as the real one does.
+TEST_CASE("a Modelica library deleted by hand: doctor says it, --fix puts it back, and its package still removes", "[cli][package-install]") {
+  const fs::path home = kHome / "omc-home", bin = kHome / "omc-bin-stand-in", libs = home / ".openmodelica" / "libraries";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  fs::create_directories(bin);
+  std::ofstream(bin / "omc") << "#!/bin/sh\n"
+                                "set -- $(sed -n 's/^if not installPackage(\\([A-Za-z0-9_]*\\), \"\\([^\"]*\\)\".*/\\1 \\2/p' \"$1\")\n"
+                                "v=${2:-4.0.0}\n"
+                                "mkdir -p \"$HOME/.openmodelica/libraries/$1 $v\"\n"
+                                "[ \"$1\" != Modelica ] || mkdir -p \"$HOME/.openmodelica/libraries/Complex $v\"\n";
+  fs::permissions(bin / "omc", fs::perms::owner_all);
+  REQUIRE(cli({"daemon", "stop"}).ok());  // the next one has this HOME and PATH
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PATH", bin.string() + ":" + std::getenv("PATH")}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  const fs::path dir = package_folder("ml", "[[addon]]\nkind = \"modelica-library\"\nname = \"Modelica\"\nsource = { registry = \"OpenModelica\", version = \"4.0.0\" }\n");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  REQUIRE(fs::exists(libs / "Modelica 4.0.0"));
+  REQUIRE(fs::exists(libs / "Complex 4.0.0"));
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, !ContainsSubstring("modelica-library"));
+
+  fs::remove_all(libs / "Modelica 4.0.0");
+  auto r = run({"package", "install", "--from", dir.string()});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("ml is installed, but its modelica-library Modelica is gone"));
+  r = run({"package", "doctor"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("modelica-library Modelica came with package ml but is not installed"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("paperboat package doctor --fix puts it back"));
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Modelica of package ml"));
+  CHECK(fs::exists(libs / "Modelica 4.0.0"));
+  CHECK(record("Modelica")["version"] == "4.0.0");
+  CHECK(record("Modelica")["owner"] == "ml");
+
+  // one that only came with it: named, and put back by itself
+  fs::remove_all(libs / "Complex 4.0.0");
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("modelica-library Complex 4.0.0 came with Modelica of package ml but is not installed"));
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Complex"));
+  CHECK(fs::exists(libs / "Complex 4.0.0"));
+
+  // deleted, then the package removed: nothing to take out is no failure, and what came with it still goes
+  fs::remove_all(libs / "Modelica 4.0.0");
+  REQUIRE(run({"package", "remove", "ml"}).ok());
+  CHECK(record("Modelica").is_null());
+  CHECK_FALSE(fs::exists(libs / "Complex 4.0.0"));
+
+  // one you added: said as yours, put back, and removed when it is gone
+  REQUIRE(run({"addon", "add", "modelica-library", "Buildings"}).ok());
+  fs::remove_all(libs / "Buildings 4.0.0");
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("modelica-library Buildings, which you added, is not installed"));
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back modelica-library Buildings"));
+  CHECK(fs::exists(libs / "Buildings 4.0.0"));
+  fs::remove_all(libs / "Buildings 4.0.0");
+  REQUIRE(run({"addon", "remove", "modelica-library", "Buildings"}).ok());
+  CHECK(record("Buildings").is_null());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+// pip goes on listing a package whose folder was deleted, and takes it for installed: the runtime says it is GONE.
+TEST_CASE("a Python package deleted by hand: doctor says it, --fix puts it back, and its package still removes", "[cli][package-install]") {
+  // a venv's own pip, with --dry-run (22.2), is what the check before an add needs; nothing is downloaded
+  if (!ProcessRunner::run_sync({"python3", "-c", "import ensurepip, venv; assert tuple(map(int, ensurepip.version().split('.')[:2])) >= (22, 2)"}, {}, {},
+                               std::chrono::seconds(20))
+           .ok())
+    SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-home", wheels = kHome / "wheels";
+  fs::remove_all(home);
+  fs::create_directories(home);
+  fs::create_directories(wheels);
+  REQUIRE(ProcessRunner::run_sync({"python3", "-c", R"py(
+import sys, zipfile
+di = "pb_probe-1.0.dist-info"
+files = {"pb_probe/__init__.py": "V = 1\n", di + "/METADATA": "Metadata-Version: 2.1\nName: Pb-Probe\nVersion: 1.0\n",
+         di + "/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+files[di + "/RECORD"] = "".join(f + ",,\n" for f in [*files, di + "/RECORD"])
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for f, text in files.items():
+        z.writestr(f, text)
+)py",
+                                   (wheels / "pb_probe-1.0-py3-none-any.whl").string()},
+                                  {}, {}, std::chrono::seconds(20))
+              .ok());
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"HOME", home.string()}, {"PIP_NO_INDEX", "1"}, {"PIP_FIND_LINKS", wheels.string()}, {"PIP_CONFIG_FILE", "/dev/null"}});
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  // the manifest's name is written another way than pip lists it (Pb-Probe)
+  const fs::path dir = package_folder("py", "[[addon]]\nkind = \"python-package\"\nname = \"pb_probe\"\nsource = { registry = \"PyPI\", version = \"1.0\" }\n");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  CHECK(record("pb_probe")["version"] == "1.0");
+  const auto installed_file = [&] {
+    for (const auto& e : fs::recursive_directory_iterator(kHome / "state" / "deps"))
+      if (e.path().filename() == "__init__.py" && e.path().parent_path().filename() == "pb_probe") return e.path();
+    return fs::path();
+  };
+  const fs::path module = installed_file();
+  REQUIRE_FALSE(module.empty());
+
+  fs::remove_all(module.parent_path());
+  auto r = run({"package", "doctor"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stdout_text, ContainsSubstring("python-package pb_probe came with package py but is not installed"));
+  CHECK_THAT(run({"package", "doctor", "--fix"}).stdout_text, ContainsSubstring("put back python-package pb_probe of package py"));
+  CHECK(fs::exists(module));
+  CHECK(record("pb_probe")["version"] == "1.0");
+
+  // the whole venv gone: the package still removes
+  fs::path venv = module;
+  while (venv.filename() != "venv" && venv != venv.root_path()) venv = venv.parent_path();
+  REQUIRE(venv.filename() == "venv");
+  fs::remove_all(venv);
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("python-package pb_probe came with package py but is not installed"));
+  REQUIRE(run({"package", "remove", "py"}).ok());
+  CHECK(record("pb_probe").is_null());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
 // A loose add-on whose install fails is taken out again by the app's own remove; one that was there before stays.
 TEST_CASE("addon add: an app's install that fails takes out what it wrote, never what was there (pb#444)", "[cli][package-install]") {
   const fs::path log = handler_app("demo-kit");
