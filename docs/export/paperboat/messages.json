@@ -2559,15 +2559,86 @@
       "id": "paperboat.msg.needs-package",
       "level": "error",
       "from": "server",
-      "title": "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)",
+      "title": "{package} needs package {dep} {range}{have} · {way}",
       "params": {
         "package": "the package",
         "dep": "the package it needs",
         "range": "the versions it takes",
-        "have": "the version you have, when you have one"
+        "have": "the version you have, when you have one",
+        "way": "the command that brings it"
       },
-      "meaning": "A package from a folder needs another, which isn't installed in a version it takes.",
-      "fix": "Install that one first."
+      "meaning": "A package needs another, which isn't installed in a version it takes. Opening a hub, or updating a package, doesn't fetch it by itself.",
+      "fix": "Run the command the message ends with, then try again."
+    },
+    {
+      "id": "paperboat.msg.needs-package-nowhere",
+      "level": "error",
+      "from": "server",
+      "title": "{package} needs package {dep} {range}, which isn't installed and can't be fetched: {why}",
+      "params": {
+        "package": "the package",
+        "dep": "the package it needs",
+        "range": "the versions it takes",
+        "why": "why not"
+      },
+      "meaning": "A package needs another, and the indexes don't have it, or they can't be read now. Nothing was changed.",
+      "fix": "Check your connection, or install the package it needs from the folder or file you have it in, then try again."
+    },
+    {
+      "id": "paperboat.msg.needs-first",
+      "level": "error",
+      "from": "server",
+      "title": "{package} {version} needs {needed}: from the indexes, installed first",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "needed": "the packages that come with it, each with its version"
+      },
+      "meaning": "The package needs others that you don't have. They are installed first, and taken out again if one of them fails."
+    },
+    {
+      "id": "paperboat.msg.needs-unpackaged",
+      "level": "error",
+      "from": "server",
+      "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it",
+      "params": {
+        "package": "the package you make",
+        "kind": "the kind of what it needs",
+        "name": "its name"
+      },
+      "meaning": "Your files need something that you added by itself. A package can only bring what is in a package.",
+      "fix": "Tell the people you share it with, or make a package of that too."
+    },
+    {
+      "id": "paperboat.msg.needs-unknown",
+      "level": "error",
+      "from": "server",
+      "title": "there is no package {package}{range} to need: you don't have it, and no index does · paperboat package search {package}",
+      "params": {
+        "package": "the package named",
+        "range": "the versions asked for"
+      },
+      "meaning": "--needs names a package that Paperboat doesn't find, so nobody could install yours.",
+      "fix": "Check the name. A package of your own has to be installed here first."
+    },
+    {
+      "id": "paperboat.msg.needs-names",
+      "level": "error",
+      "from": "server",
+      "title": "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}",
+      "params": {
+        "need": "what was given"
+      }
+    },
+    {
+      "id": "paperboat.msg.needs-range",
+      "level": "error",
+      "from": "server",
+      "title": "--needs: '{range}' isn't a range of versions for {name}: ^0.3.1, or >=0.3.0 <0.5.0",
+      "params": {
+        "name": "what is needed",
+        "range": "what was given"
+      }
     },
     {
       "id": "paperboat.msg.install-rolled-back",

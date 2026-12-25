@@ -1106,7 +1106,37 @@
     {
       "id": "paperboat.msg.needs-package",
       "kind": "message",
-      "title": "{package} needs package {dep} {range}{have}: install it first (paperboat package install --from …)"
+      "title": "{package} needs package {dep} {range}{have} · {way}"
+    },
+    {
+      "id": "paperboat.msg.needs-package-nowhere",
+      "kind": "message",
+      "title": "{package} needs package {dep} {range}, which isn't installed and can't be fetched: {why}"
+    },
+    {
+      "id": "paperboat.msg.needs-first",
+      "kind": "message",
+      "title": "{package} {version} needs {needed}: from the indexes, installed first"
+    },
+    {
+      "id": "paperboat.msg.needs-unpackaged",
+      "kind": "message",
+      "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"
+    },
+    {
+      "id": "paperboat.msg.needs-unknown",
+      "kind": "message",
+      "title": "there is no package {package}{range} to need: you don't have it, and no index does · paperboat package search {package}"
+    },
+    {
+      "id": "paperboat.msg.needs-names",
+      "kind": "message",
+      "title": "--needs takes packages by name (control, optimization@^0.2.0), or a JSON list of {kind, name, range}: not {need}"
+    },
+    {
+      "id": "paperboat.msg.needs-range",
+      "kind": "message",
+      "title": "--needs: '{range}' isn't a range of versions for {name}: ^0.3.1, or >=0.3.0 <0.5.0"
     },
     {
       "id": "paperboat.msg.install-rolled-back",

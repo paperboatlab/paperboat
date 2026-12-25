@@ -322,7 +322,7 @@ An install that is killed part-way (a power cut, `kill -9`) is taken back by the
 
 Before anything is installed:
 
-- every package in `[dependencies]` must already be installed, at a version in its range;
+- every package in `[dependencies]` must be there, at a version in its range. One you don't have comes from the indexes first, with what it needs itself, found and planned as for an install by name (below); a line says which, each with its version, before anything is fetched. They and the package go in as one: if one fails, all of them are taken out again. One that no index has, or an index that can't be read, is refused with its name, and nothing changes. One you have at another version is never moved. With `--hub` nothing is fetched, as opening a hub installs no index package: the refusal names the command that does;
 - the plan must have no problems (this Paperboat outside `package.paperboat`, or a required add-on incompatible, in conflict or unsupported);
 - the package must not already be installed. Remove it first; `package update` comes later.
 
@@ -549,12 +549,14 @@ paperboat package install --from mytools-0.1.0.pbpkg
 `package make` makes a package from your own files (a user package):
 
 ```text
-paperboat package make mytools a.kit b.kit tiny.runtime.toml [--to ~/src] [--license MIT]
+paperboat package make mytools a.kit b.kit tiny.runtime.toml [--needs control] [--to ~/src] [--license MIT]
 ```
 
 Each file goes to the kind whose installer takes files ending that way. An app says so with `make = [".kit"]` in its `addons.toml`, and the platform's `kinds.toml` gives `runtime` `.runtime.toml`, so Paperboat itself knows no file types. The longest matching ending wins: `tiny.runtime.toml` goes to `runtime` even when an app takes every `.toml`. The files of one kind become one add-on, a folder named after the kind (`mytools/demo-kit/a.kit`). A runtime manifest is an add-on of its own, named after its runtime.
 
 `addon kinds --json` gives each kind's endings as `make`, so an app's *Make a package…* can list the files that something takes before it asks `make --dry-run` what they become.
+
+`--needs` writes `[dependencies]`: the packages that whoever installs this one needs too. It takes them by name, with a comma between several (`--needs "control, optimization@^0.2.0"`; without a range it is `^` and the version you have, else the index's newest), or as the JSON list that `package check --needs` takes, which is what an app reads from a file (`[{"kind": "toolkit", "name": "control", "range": "^0.3.1"}]`). Paperboat itself reads no file. Each need becomes the package that brings it: the one you have it from, else the index's. Its range is the need's where the add-on and its package have one version, else `^` and the package's. What no package has (an add-on you added by itself) doesn't stop it: `make` says so, and so does a comment in the manifest. `--json` has both, with `--dry-run` too: `dependencies`, and `unpackaged` (each `kind`, `name` and `why`).
 
 `make` copies the files and never moves them. It writes the manifest at `0.1.0` (`--json` says the `version` it wrote, with `name`, `folder`, `files` and `hub`), with `--license` if given (an SPDX identifier or expression, such as `MIT` or `Apache-2.0 OR MIT`; anything else is refused, as it is written into the manifest). Everything is checked before anything is written, so a refusal leaves no half-made folder. It refuses:
 
