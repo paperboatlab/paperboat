@@ -279,6 +279,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
     def do_DELETE(self):
         asked('DELETE ' + self.path)
+        if has('slow-stop'):  # once: a hub's app still writes its file
+            os.unlink(os.path.join(own, 'slow-stop'))
+            time.sleep(4)
         gone = self.path.split('/')[2:]
         hubs[:] = [h for h in hubs if gone and h['id'] != gone[0]]
         self.answer(204)
@@ -493,13 +496,16 @@ TEST_CASE("share switches the user's service on, says who is in, and --stop swit
   const auto unknown = share.run({"share", "--stop", share.own.string()});
   CHECK(unknown.exit_code == 1);
   CHECK_THAT(unknown.stderr_text, ContainsSubstring(share.own.filename().string() + " is not shared"));
+  share.flag("slow-stop");  // a stop the service takes over 3 s to answer says what it waits for
   const auto one = share.run({"share", "--stop", second.string()});
   INFO(one.stderr_text);
   CHECK(one.stdout_text == "✓ Pendulum is no longer shared.\n");
+  CHECK_THAT(one.stderr_text, ContainsSubstring("paperboat: waiting for the apps of Pendulum to finish writing\n"));
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
   const auto all = share.run({"share", "--stop", "--json"});
   INFO(all.stderr_text);
   CHECK(json::parse(all.stdout_text) == json{{"stopped", {"Furuta Lab"}}});
+  CHECK_THAT(all.stderr_text, !ContainsSubstring("waiting for"));  // one answered at once says nothing
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
 }
 

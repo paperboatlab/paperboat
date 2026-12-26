@@ -12,7 +12,7 @@ import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {articulaShares, startArticula, type Articula} from './articula.ts';
 import type {Hub} from './gateway.ts';
 import {installedJulix, startJulix, type Julix} from './julix.ts';
-import {keep} from './keeper.ts';
+import {GRACE, keep} from './keeper.ts';
 import {checkDoor, hold} from './lock.ts';
 import type {Older} from './older.ts';
 import {answered, ended} from './restart.ts';
@@ -301,7 +301,7 @@ export class HubShare {
     } catch {}
   }
 
-  /** Ends what it started; what hasn't ended after 4 s is killed. */
+  /** Ends what it started; what hasn't ended after GRACE is killed. */
   close() {
     this.closing ??= (async () => {
       this.door?.end();
@@ -317,7 +317,7 @@ export class HubShare {
       const late = new AbortController();
       await Promise.race([
         Promise.all(pending),
-        delay(4000, undefined, {signal: late.signal}).then(
+        delay(GRACE, undefined, {signal: late.signal}).then(
           () => {
             for (const child of this.children) child.kill('SIGKILL');
           },

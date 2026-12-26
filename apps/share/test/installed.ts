@@ -40,7 +40,8 @@ export async function mountShared(root, grant, authenticate) {
 `;
 
 // `before`: told the share's home before the share starts, to put people in its hub.
-export type More = {articula?: number; example?: boolean; before?: (home: string) => void};
+// `writes`: Malachite's server takes 6 s after SIGTERM to write a file, `written`, and only then ends.
+export type More = {articula?: number; example?: boolean; writes?: boolean; before?: (home: string) => void};
 // 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
 export type Julix = 'leaves' | 'new' | 'old';
 export function installed(julix: Julix, more: More) {
@@ -77,6 +78,14 @@ import http from 'node:http';
 fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
 fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
 fs.writeFileSync(${JSON.stringify(join(seen, 'path'))}, process.env.PATH ?? '');
+${
+  more.writes
+    ? `process.on('SIGTERM', () => setTimeout(() => {
+  fs.writeFileSync(${JSON.stringify(join(seen, 'written'))}, 'all of it');
+  process.exit(0);
+}, 6000));`
+    : ''
+}
 http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
 `,
   );
