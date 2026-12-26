@@ -34,6 +34,7 @@ const bridge: Bridge = {
     };
   },
   openWindow: (url, title) => ipcRenderer.send('pb:window', url, title),
+  closeForStop: of => ipcRenderer.invoke('pb:close-for-stop', of),
   openFolder: hubPath => ipcRenderer.invoke('app:open-folder', hubPath),
   pickFolder: title => ipcRenderer.invoke('pb:folder', title),
   pickFile: (types, title) => ipcRenderer.invoke('pb:file', types, title),

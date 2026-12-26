@@ -175,6 +175,7 @@ function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
   const known = sessionAt.get(origin);
   sessionAt.delete(origin);
+  if (!quitting && stopAsked.has(portOf(origin))) return; // the Stop that closed it stops it
   void known?.then(s => s && stopSession(s));
 }
 function stopSession({id, app}: {id: string; app: string}) {
@@ -187,6 +188,47 @@ function stopSession({id, app}: {id: string; app: string}) {
     for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:sessions');
   });
   stopping.set(app, done);
+}
+
+// Stop in the Launcher (a card's, a row's, Stop all) ends a session only after its windows: each closes as its own ×
+// closes it, with what that asks (unsaved.ts, "… is still working"), and one the person keeps keeps its session.
+const closing = new Map<BrowserWindow, (closed: boolean) => void>(); // the window a Stop waits for, and its answer
+const stopAsked = new Set<number>(); // ports of the sessions whose windows a Stop is closing
+const portOf = (url: string) => Number(new URL(url).port);
+const windowOn = (port: number) =>
+  BrowserWindow.getAllWindows().find(w => {
+    const at = origins.get(w.webContents.id);
+    return at !== undefined && portOf(at) === port;
+  });
+/** True once `w` is gone, false when it stays. */
+function closeForStop(w: BrowserWindow) {
+  return new Promise<boolean>(done => {
+    const answer = (closed: boolean) => {
+      w.removeListener('closed', gone);
+      closing.delete(w);
+      done(closed);
+    };
+    const gone = () => answer(true);
+    closing.set(w, answer);
+    w.once('closed', gone);
+    if (w.isMinimized()) w.restore();
+    w.focus(); // what it asks is in sight
+    w.close();
+  });
+}
+/** The windows on a session's server, closed in turn: true with none left. */
+async function closeWindowsOn(port: number) {
+  if (stopAsked.has(port)) {
+    windowOn(port)?.focus(); // asked already: that Stop ends it
+    return false;
+  }
+  stopAsked.add(port);
+  try {
+    for (let w = windowOn(port); w; w = windowOn(port)) if (!(await closeForStop(w))) return false;
+    return true;
+  } finally {
+    stopAsked.delete(port);
+  }
 }
 
 // Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
@@ -287,16 +329,19 @@ const switches = switching({
 
 // an app window that closes with unsaved work (unsaved.ts)
 const keysInset = new Map<number, number>(); // where its page draws the window's keys, for the question's to lie on them
+/** The person kept the window: no quit, no other hub, no Stop. */
+function kept(w: BrowserWindow) {
+  quitting = false;
+  switches.keep(w);
+  closing.get(w)?.(false);
+}
 const closes = closeQuestions<BrowserWindow>({
   open: (w, gone) =>
     showQuestionOver(w, keysInset.get(w.webContents.id), {file: launcherPage, preload: join(__dirname, 'preload.cjs')}, gone),
   say: (w, q) => pageOver(w)?.send('ask:changed', q),
   close: closeHubsOver,
   save: (w, n) => w.webContents.send('win:save?', n),
-  stays: w => {
-    quitting = false;
-    switches.keep(w);
-  },
+  stays: kept,
   quitting: () => quitting,
   quit: () => app.quit(),
 });
@@ -382,8 +427,9 @@ function window(
     w.on('close', e => (asking || closes.hold(w)) && e.preventDefault());
     // what a page said goes with it
     const forget = () => (keysInset.delete(id), closes.forget(id));
-    w.webContents.on('did-navigate', forget);
-    w.webContents.on('render-process-gone', forget);
+    const another = () => (forget(), closing.get(w)?.(false)); // another page, or none: not the one a Stop asked about
+    w.webContents.on('did-navigate', another);
+    w.webContents.on('render-process-gone', another);
     w.on('closed', forget);
     w.webContents.on('will-prevent-unload', e => {
       if (closes.givenUp(id)) return e.preventDefault();
@@ -400,10 +446,7 @@ function window(
         }) === 1;
       asking = false;
       if (close) e.preventDefault();
-      else {
-        quitting = false;
-        switches.keep(w);
-      }
+      else kept(w);
     });
   }
   // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
@@ -564,6 +607,21 @@ async function openResults(file: string) {
 const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
   if (fileOf(e.senderFrame?.url ?? '') !== launcherPage) throw new Error('not for this page');
 };
+
+// a Stop's sessions (an app's, one, or all), read now and with no hub's scope, as the command it runs next reads them:
+// each one's windows closed first. `kept`: a window stays, and so does the session; the page stops the others
+ipcMain.handle('pb:close-for-stop', async (e, of: {app?: string; id?: string}) => {
+  launcherOnly(e);
+  const list = (await t.call(['session', 'list']).catch(() => [])) as {id: string; app: string; port: number}[];
+  const found: {id: string; app: string; kept: boolean}[] = [];
+  for (const s of list) {
+    if ((of.app !== undefined && s.app !== of.app) || (of.id !== undefined && s.id !== of.id)) continue;
+    found.push({id: s.id, app: s.app, kept: !(await closeWindowsOn(s.port))});
+  }
+  // the page that asked went meanwhile: what its Stop closed is stopped here
+  if (e.sender.isDestroyed()) for (const s of found) if (!s.kept) stopSession(s);
+  return found;
+});
 
 // the app an `app open <app>` or `example open <id>` opens, while one is stopping: an example's from the CLI (its id's
 // group isn't its app: hubs/<name> runs in malachite)
