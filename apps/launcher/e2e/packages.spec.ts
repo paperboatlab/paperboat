@@ -534,3 +534,25 @@ test('what a package brings the apps is app packages, under their app: the names
   await expect(page.locator('.bay')).not.toContainText('Add-ons');
   await expect(page.locator('.pp-row', {hasText: 'mytools'})).toContainText('1 app package');
 });
+
+// Last: it leaves a runtime that can't be asked.
+test("Developer's doctor lists a runtime it couldn't check with what is wrong, so it doesn't say all is well", async () => {
+  // a runtime whose list fails once `broken` is there, with one app package of yours on its record
+  const broken = join(home, 'oldlang-broken'),
+    manifest = join(home, 'oldlang.runtime.toml');
+  writeFileSync(
+    manifest,
+    'name = "oldlang"\nversion = "1.0"\nprotocol = "paperboat-runtime/0"\nmodes = ["exec"]\n[native]\nrequires = "sh"\n' +
+      '[packages]\nkind = "old-lib"\nrun = ["sh", "-c", "{script}"]\nstart = "true; "\nuser_start = "true; "\n' +
+      `add = "true; "\nremove = "true; "\nlist = '[ ! -e "${broken}" ] || exit 7; echo "PKG Thing 1"'\n`,
+  );
+  cli('addon', 'add', 'runtime', manifest);
+  cli('addon', 'add', 'old-lib', 'Thing');
+  writeFileSync(broken, '');
+  await page.getByRole('tab', {name: /Developer/}).click();
+  await page.locator('.bay').getByRole('button', {name: 'Check again'}).click();
+  const doctor = page.locator('.bay .pp-doctor');
+  await expect(doctor).toContainText("oldlang's packages weren't checked");
+  await expect(doctor).not.toContainText('Nothing to fix');
+  await shot('unchecked');
+});

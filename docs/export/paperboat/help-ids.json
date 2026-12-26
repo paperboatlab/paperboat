@@ -934,6 +934,11 @@
       "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
     },
     {
+      "id": "paperboat.msg.environment-remade",
+      "kind": "message",
+      "title": "{runtime}'s environment for every folder couldn't run any more, so it was made again"
+    },
+    {
       "id": "paperboat.msg.packages-unchecked",
       "kind": "message",
       "title": "{runtime}'s packages weren't checked: {why}"
