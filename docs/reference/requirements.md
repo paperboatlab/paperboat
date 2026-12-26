@@ -31,7 +31,7 @@ Without Podman or Docker, Paperboat uses the Julia, Python and OpenModelica that
 | Paperboat, three `.deb` files | 130 MB |
 | Paperboat on a Mac, two files | 145 MB |
 | Podman's machine, on a Mac only | 936 MB, and 11 GB on the disk |
-| Simplicial, Malachite, Julix, Articula | 5 to 25 MB each |
+| Simplicial, Malachite, Julix, Articula | 10 to 30 MB each |
 | Julia, for Julix and Malachite | 320 MB, and 1.1 GB on the disk |
 | OpenModelica, for Articula | 290 MB, and 1.7 GB on the disk |
 | Python, for Malachite | 45 MB, and 125 MB on the disk |
@@ -41,7 +41,7 @@ Each runtime is downloaded once and shared by all apps.
 
 ## Networks
 
-Paperboat needs the internet to install and to update, and works without it otherwise. Help needs it too: {kbd}`F1` and **Learn more** open this guide on the website.
+Paperboat needs the internet to install and to update, and works without it otherwise. The guides of the Launcher, Articula and Simplicial need it too: {kbd}`F1` and **Learn more** open them on the website. Malachite and Julix bring theirs along and show them without a connection.
 
 Paperboat downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
 

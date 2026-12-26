@@ -103,7 +103,7 @@ settled() {
 newer() {
   have=$(paperboat about | sed -nE 's/^paperboat ([0-9]+\.[0-9]+)\..*/\1/p')
   PRETEND=${have%.*}.$((${have#*.} + 1)).0
-  pretend julix=0.11.0 malachite=0.16.1 simplicial=0.14.2 articula=0.11.0
+  pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
   mkdir -p "$HOME/pretend/release"; rm -f "$HOME/pretend/newer"
   python3 -I - "$HOME/pretend" "$PRETEND" <<'PY'
 import hashlib, json, pathlib, sys

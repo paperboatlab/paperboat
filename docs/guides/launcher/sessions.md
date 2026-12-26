@@ -38,7 +38,7 @@ stopped julix-30473
 ## Tips
 
 - Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
-- When you quit the Launcher, the app windows close and their sessions end. An app with unsaved files [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]] first. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
+- When you quit the Launcher, the app windows close and their sessions end. What happens to a change that isn't saved [[reference/launcher#closing-an-app-with-unsaved-changes|depends on the app]]. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
 
 ## See also
 

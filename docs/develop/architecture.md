@@ -70,7 +70,7 @@ When the system's package of Paperboat is removed, the apps of every user go wit
 | `window.paperboatShell` | An app's page: the system's dialogs for files, and showing a file in the file manager |
 | The commands of `paperboat` | The Launcher's own page only |
 
-When the last window of an app closes, its session ends. If the page has named files that aren't saved, the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|asks about them]] first, and has the page save them. A page that names none can still hold its window open, as in any browser.
+When the last window of an app closes, its session ends. If the page has named files that aren't saved, the Launcher [[develop/writing-an-app#do-more|asks about them]] first, and has the page save them. A page that names none can still hold its window open, as in any browser.
 
 ## The terminal interface
 

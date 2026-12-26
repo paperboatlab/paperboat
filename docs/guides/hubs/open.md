@@ -21,6 +21,10 @@ In a terminal, name the app and the hub's folder:
 paperboat app open julix ~/Documents/paperboat/"Furuta Lab"
 ```
 
+![The Hubs window over Julix, with two hubs at the left and the overview of Furuta Lab at the right.](../../shots/paperboat-open-hub-over-app-light.webp)
+
+***Connect to a hub…** opens over the app you are in.*
+
 ## Close a hub
 
 Choose {menu}`File > Close hub`. The app goes back to its Start page. In the Launcher, open the Hubs window and press **Close hub**; the **Apps** page then opens each app on its Start page.
