@@ -5556,6 +5556,47 @@ TEST_CASE("a runtime's add-on you added from git, taken over by a package, gives
   REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
 }
 
+// `package list` said the package's version alone, and a folder of yours took the package's add-on away from it (JulixBase
+// 0.4.0 added by hand, julixbase 0.4.1 listed, `using` loading 0.4.0).
+TEST_CASE("your own copy in a package's add-on's place is said by package list and doctor, one from a folder too", "[cli][package-install]") {
+  libs_runtime(true, kNative);
+  const std::string url = "https://example.invalid/me/OwnLib.git", yours(40, 'a'), theirs(40, 'b');
+  const std::string said = "OwnLib here is the one you added (1), not holds-own's 0.4.1: paperboat addon remove demo-lib OwnLib";
+  const auto run = [&](const std::vector<std::string>& args) {
+    auto r = cli(args, {}, kNative);
+    UNSCOPED_INFO(r.stdout_text << r.stderr_text);
+    return r;
+  };
+  REQUIRE(run({"addon", "add", "demo-lib", url + "@" + yours}).ok());
+  const fs::path dir = package_folder("holds-own", "[[addon]]\nkind = \"demo-lib\"\nname = \"OwnLib\"\nsource = { git = \"" + url +
+                                                       "\", tag = \"v0.4.1\", commit = \"" + theirs + "\" }\n");
+  REQUIRE(run({"package", "install", "--from", dir.string()}).ok());
+  CHECK_THAT(run({"package", "list"}).stdout_text, ContainsSubstring(said));
+  json rows = json::parse(run({"package", "list", "--json"}).stdout_text);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows[0]["yours"] == json::parse(R"([{"kind":"demo-lib","name":"OwnLib","version":"1","comes":"0.4.1"}])"));
+  REQUIRE(run({"addon", "remove", "demo-lib", "OwnLib"}).ok());
+  CHECK_THAT(run({"package", "list"}).stdout_text, !ContainsSubstring("you added"));
+  CHECK_FALSE(json::parse(run({"package", "list", "--json"}).stdout_text)[0].contains("yours"));
+
+  // from a folder of yours, over the package's: it stays the package's too, so what runs is said and can be put right
+  const fs::path own = kHome / "src" / "OwnLib";
+  fs::create_directories(own);
+  std::ofstream(own / "mine.lib") << "";
+  REQUIRE(run({"addon", "add", "demo-lib", own.string()}).ok());
+  CHECK(record("OwnLib")["owner"] == "holds-own");
+  CHECK_THAT(run({"package", "list"}).stdout_text, ContainsSubstring(said));
+  CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("OwnLib here is the one you added (1)"));
+  REQUIRE(run({"addon", "remove", "demo-lib", "OwnLib"}).ok());
+  CHECK(record("OwnLib")["commit"] == theirs);
+  CHECK(record("OwnLib")["owner"] == "holds-own");
+
+  REQUIRE(run({"package", "remove", "holds-own"}).ok());
+  cli({"package", "remove", "libsrt", "folder-OwnLib"}, {}, kNative);  // this runtime lists a folder's file by itself
+  CHECK(cli({"daemon", "stop"}).ok());
+  REQUIRE(cli({"addon", "remove", "runtime", "libsrt"}).ok());
+}
+
 // The git form of a runtime's add-on (the doc bot's JulixPlot): `addon add <kind> <git url>@<tag>`, and the old
 // `package add <runtime> <git url>@<tag>`. The runtime fetches the repository itself (add_url_rev), so the tag is
 // resolved to its commit first: the runtime is given the URL and that commit, never the tag. `@<commit>` pins a commit.
@@ -6487,22 +6528,24 @@ bool python_with_pip() {
                                  std::chrono::seconds(20))
       .ok();
 }
-// the package Pb-Probe as a wheel of one version; its module says which: V = <major>
-fs::path probe_wheel(const fs::path& wheels, const std::string& version) {
+// a package (pb_probe, listed as Pb-Probe, unless named) as a wheel of one version; its module says which: V = <major>
+fs::path probe_wheel(const fs::path& wheels, const std::string& version, const std::string& name = "pb_probe", const std::string& needs = "") {
   fs::create_directories(wheels);
-  const fs::path wheel = wheels / ("pb_probe-" + version + "-py3-none-any.whl");
+  const fs::path wheel = wheels / (name + "-" + version + "-py3-none-any.whl");
   REQUIRE(ProcessRunner::run_sync({"python3", "-c", R"py(
 import sys, zipfile
-v = sys.argv[2]
-di = f"pb_probe-{v}.dist-info"
-files = {"pb_probe/__init__.py": f"V = {v.split('.')[0]}\n", di + "/METADATA": f"Metadata-Version: 2.1\nName: Pb-Probe\nVersion: {v}\n",
+v, name, needs = sys.argv[2:5]
+di = f"{name}-{v}.dist-info"
+listed = "Pb-Probe" if name == "pb_probe" else name
+requires = f"Requires-Dist: {needs}\n" if needs else ""
+files = {name + "/__init__.py": f"V = {v.split('.')[0]}\n", di + "/METADATA": f"Metadata-Version: 2.1\nName: {listed}\nVersion: {v}\n{requires}",
          di + "/WHEEL": "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
 files[di + "/RECORD"] = "".join(f + ",,\n" for f in [*files, di + "/RECORD"])
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     for f, text in files.items():
         z.writestr(f, text)
 )py",
-                                   wheel.string(), version},
+                                   wheel.string(), version, name, needs},
                                   {}, {}, std::chrono::seconds(20))
               .ok());
   return wheel;
@@ -6562,6 +6605,53 @@ TEST_CASE("a Python package deleted by hand: doctor says it, --fix puts it back,
   CHECK_THAT(run({"package", "doctor"}).stdout_text, ContainsSubstring("python-package pb_probe came with package py but is not installed"));
   REQUIRE(run({"package", "remove", "py"}).ok());
   CHECK(record("pb_probe").is_null());
+  CHECK(run({"daemon", "stop"}).ok());
+}
+
+// The system's Python updated or moved: the venv's python3 leads nowhere, or has no pip for this Python. pip's own add
+// failed over it for good (python3 -m venv can't remake it in place).
+TEST_CASE("a Python add over a venv whose Python is gone makes it again with what the record names, and says so", "[cli][package-install]") {
+  if (!python_with_pip()) SKIP("no python3 with venv and pip 22.2 here");
+  const fs::path home = kHome / "py-gone-home", wheels = kHome / "wheels-gone";
+  fs::remove_all(home);
+  fs::remove_all(wheels);
+  fs::create_directories(home);
+  probe_wheel(wheels, "1.0", "pb_below");
+  probe_wheel(wheels, "1.0", "pb_probe", "pb_below");
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const auto run = [&](const std::vector<std::string>& args) { return python_cli(args, home, wheels); };
+  REQUIRE(run({"addon", "add", "python-package", "pb_probe"}).ok());  // pb_below comes with it
+  const json was = record("pb_probe");
+  probe_wheel(wheels, "2.0");  // a newer one is out: what was there is what comes back
+  const fs::path module = probe_module();
+  REQUIRE_FALSE(module.empty());
+  fs::path venv = module;
+  while (venv.filename() != "venv" && venv != venv.root_path()) venv = venv.parent_path();
+  REQUIRE(venv.filename() == "venv");
+  // the link that leads out to the system's Python (python3, or python3.x), now to nothing
+  for (const auto& e : fs::directory_iterator(venv / "bin"))
+    if (e.path().filename().string().starts_with("python") && e.is_symlink() && fs::read_symlink(e.path()).is_absolute()) {
+      fs::remove(e.path());
+      fs::create_symlink(kHome / "no-such-python3", e.path());
+    }
+  REQUIRE_FALSE(fs::exists(venv / "bin" / "python3"));
+  fs::remove_all(module.parent_path());  // gone with it: a venv made again in place would keep it
+
+  // asked for while it is only what another needs: it comes back with that one first, so it isn't taken for new
+  auto r = run({"addon", "add", "python-package", "pb_below"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Python's environment for every folder couldn't run any more, so it was made again"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("put back python-package pb_probe"));
+  CHECK(slurp(module) == "V = 1\n");
+  CHECK(record("pb_probe") == was);
+  CHECK(record("pb_below")["there_before"] == "1.0");
+
+  // a python3 that runs and has no pip here, as after an update in place
+  for (const auto& e : fs::directory_iterator(venv / "lib")) fs::remove_all(e.path() / "site-packages" / "pip");
+  r = run({"addon", "add", "python-package", "pb_probe@2.0"});
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("so it was made again"));
+  CHECK(slurp(module) == "V = 2\n");
   CHECK(run({"daemon", "stop"}).ok());
 }
 
@@ -7063,6 +7153,10 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
   CHECK_THAT(r.stdout_text, ContainsSubstring("hangrt's packages weren't checked: it didn't answer in 5 seconds"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("run paperboat package doctor again once it answers"));
   CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
+  // the apps list this one beside the problems, so the note says which runtime wasn't looked at (news notes don't)
+  const json said = json::parse(run({"package", "doctor", "--json"}).stdout_text);
+  REQUIRE(said["notes"].size() == 1);
+  CHECK(said["notes"][0].value("unchecked", "") == "hangrt");
   pid_t pid = 0;
   std::ifstream(hangs / ".pid") >> pid;
   REQUIRE(pid > 0);

@@ -69,13 +69,16 @@ list           = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --not-
 # other one: only its site-packages is put on the path, so the console scripts in its bin/ (whose #! names
 # /work/deps/venv) aren't for running from a folder's session. pins: what a venv has, as name==version, but the names being added ($R, as pip compares
 # names); every add installs with them as constraints, so it never moves what the user has.
-user_start     = '''V="$PAPERBOAT_DEPS/venv"; R=""; A=""; C=""; Q="--disable-pip-version-check -q"; nm() { echo "$1" | tr 'A-Z_.' 'a-z--'; }; pins() { [ -x "$1/bin/python" ] || return 0; "$1/bin/python" -m pip list --disable-pip-version-check --format freeze $2 | grep '==' | grep -v -i -E '^(pip|setuptools|wheel)==' | while IFS= read -r l; do case " $R " in *" $(nm "${l%%==*}") "*) ;; *) echo "$l" ;; esac; done; }; '''
-user_add       = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}"; else [ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}" || exit 1; fi; '''
-user_add_version = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}=={version}"; else [ -x "$V/bin/python" ] || python3 -m venv "$V" || exit 1; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}=={version}" || exit 1; fi; '''
+user_start     = '''V="$PAPERBOAT_DEPS/venv"; R=""; A=""; C=""; Q="--disable-pip-version-check -q"; nm() { echo "$1" | tr 'A-Z_.' 'a-z--'; }; pins() { [ -x "$1/bin/python" ] || return 0; "$1/bin/python" -m pip list --disable-pip-version-check --format freeze $2 | grep '==' | grep -v -i -E '^(pip|setuptools|wheel)==' | while IFS= read -r l; do case " $R " in *" $(nm "${l%%==*}") "*) ;; *) echo "$l" ;; esac; done; }; mkv() { "$V/bin/python" -m pip --version >/dev/null 2>&1 && return; if [ -f "$V/pyvenv.cfg" ]; then python3 -m venv --clear "$V" || exit 1; echo REMADE; else python3 -m venv "$V" || exit 1; fi; }; '''
+user_add       = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}"; else mkv; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}" || exit 1; fi; '''
+user_add_version = '''R="$R $(nm "{name}")"; if [ -n "$C" ]; then A="$A {name}=={version}"; else mkv; pins "$V" > "$V/.pb-pins"; "$V/bin/python" -m pip install $Q -c "$V/.pb-pins" "{name}=={version}" || exit 1; fi; '''
 # everything the user venv has, dependencies too (review of #302): an add is recorded against what is really there,
 # so a package already there as another's dependency records there_before, and its remove leaves it in every folder.
-# GONE: one pip still lists whose files (those its RECORD names) were all deleted by hand (package doctor says so)
-user_list      = '''[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'
+# GONE: one pip still lists whose files (those its RECORD names) were all deleted by hand (package doctor says so).
+# BROKEN: a venv whose Python is gone (the system's was updated, or moved): the next add makes it again (REMADE), and
+# what the record says was in it goes back before that
+user_list      = '''[ -f "$V/pyvenv.cfg" ] && ! "$V/bin/python" -c 'import pip' 2>/dev/null && echo BROKEN
+[ -x "$V/bin/python" ] && "$V/bin/python" -m pip list --format freeze --disable-pip-version-check | grep -v -i -E '^(pip|setuptools|wheel)==' | sed 's/^/PKG /;s/==/ /'
 [ -x "$V/bin/python" ] && "$V/bin/python" -c 'import csv, importlib.metadata as m
 for d in m.distributions():
     own = [r[0] for r in csv.reader((d.read_text("RECORD") or "").splitlines()) if r and not r[0].startswith("..") and not r[0].endswith(".pyc") and ".dist-info/" not in r[0]]
@@ -86,7 +89,7 @@ exit 0'''
 # error and what caused it) and exits 3, changing nothing. --dry-run needs pip 22.2: natively (a Mac's sessions and
 # packages, paperboat#1) the venv may come from a python3 with an older pip (macOS's own has 21.2): raised first, then
 user_check     = '''C=1; '''
-user_check_end = '''T="$V"; [ -x "$T/bin/python" ] || { T=$(mktemp -d) && python3 -m venv "$T" || exit 1; }; "$T/bin/python" -m pip install --help 2>/dev/null | grep -q -- --dry-run || "$T/bin/python" -m pip install -q --disable-pip-version-check "pip>=22.2" || exit 1; F=$(mktemp) || exit 1; pins "$T" > "$F"; O=$("$T/bin/python" -m pip install --disable-pip-version-check --dry-run -c "$F" $(pins "$T" --not-required) $A 2>&1); E=$?; [ "$T" = "$V" ] || rm -rf "$T"; rm -f "$F"; [ $E -eq 0 ] && exit 0; W=$(echo "$O" | sed -n -e '/^ERROR: Cannot/p' -e '/conflict is caused by/,/^$/p' | sed -e '/^ *$/d' -e 's/^ *//'); [ -n "$W" ] || W=$(echo "$O" | grep '^ERROR'); [ -n "$W" ] || W="$O"; echo "$W" | sed 's/^/CONFLICT /'; exit 3'''
+user_check_end = '''T="$V"; "$T/bin/python" -m pip --version >/dev/null 2>&1 || { T=$(mktemp -d) && python3 -m venv "$T" || exit 1; }; "$T/bin/python" -m pip install --help 2>/dev/null | grep -q -- --dry-run || "$T/bin/python" -m pip install -q --disable-pip-version-check "pip>=22.2" || exit 1; F=$(mktemp) || exit 1; pins "$T" > "$F"; O=$("$T/bin/python" -m pip install --disable-pip-version-check --dry-run -c "$F" $(pins "$T" --not-required) $A 2>&1); E=$?; [ "$T" = "$V" ] || rm -rf "$T"; rm -f "$F"; [ $E -eq 0 ] && exit 0; W=$(echo "$O" | sed -n -e '/^ERROR: Cannot/p' -e '/conflict is caused by/,/^$/p' | sed -e '/^ *$/d' -e 's/^ *//'); [ -n "$W" ] || W=$(echo "$O" | grep '^ERROR'); [ -n "$W" ] || W="$O"; echo "$W" | sed 's/^/CONFLICT /'; exit 3'''
 
 [native]
 requires = "python3"
