@@ -1050,10 +1050,6 @@ std::string place_label(const std::string& place) {
   return "Local";
 }
 
-bool valid_hub_name(const std::string& name) {
-  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"\n") == std::string::npos && valid_utf8(name);
-}
-
 std::string default_hub_folder(const std::string& name) {
   if (!valid_hub_name(name))
     throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
@@ -1561,6 +1557,20 @@ bool settle_restore(const json& n) {
 }
 
 }  // namespace
+
+std::string name_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->name : "";
+}
+
+std::string id_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->id : "";
+}
+
+bool valid_hub_name(const std::string& name) {
+  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"\n") == std::string::npos && valid_utf8(name);
+}
 
 std::string classify_category(const std::string& posix_rel) {
   const std::string lower = text::lower(posix_rel);

@@ -634,6 +634,21 @@
       "title": "--open takes anywhere or tailscale, not {open}"
     },
     {
+      "id": "paperboat.msg.share-name",
+      "kind": "message",
+      "title": "\"{name}\" can't be a hub's name"
+    },
+    {
+      "id": "paperboat.msg.share-say-name",
+      "kind": "message",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+    },
+    {
+      "id": "paperboat.msg.share-say-open",
+      "kind": "message",
+      "title": "say who may reach the hub: --open anywhere|tailscale"
+    },
+    {
       "id": "paperboat.msg.share-not-a-hub",
       "kind": "message",
       "title": "{folder} is not a hub"
@@ -652,6 +667,11 @@
       "id": "paperboat.msg.share-lost",
       "kind": "message",
       "title": "the share service stopped answering on {socket}"
+    },
+    {
+      "id": "paperboat.msg.share-not-put-back",
+      "kind": "message",
+      "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
     },
     {
       "id": "paperboat.msg.share-not-shared",
@@ -872,6 +892,56 @@
       "id": "paperboat.msg.addon-gone",
       "kind": "message",
       "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
+    },
+    {
+      "id": "paperboat.msg.part-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with package {package} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.added-gone",
+      "kind": "message",
+      "title": "{kind} {name}, which you added, is not installed"
+    },
+    {
+      "id": "paperboat.msg.brought-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with {with} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.put-back",
+      "kind": "message",
+      "title": "put back {kind} {name}"
+    },
+    {
+      "id": "paperboat.msg.not-put-back",
+      "kind": "message",
+      "title": "{what}, and couldn't be put back: {error}"
+    },
+    {
+      "id": "paperboat.msg.none-installed",
+      "kind": "message",
+      "title": "no {name} {version} installed"
+    },
+    {
+      "id": "paperboat.msg.runtime-silent",
+      "kind": "message",
+      "title": "it didn't answer in {time}"
+    },
+    {
+      "id": "paperboat.msg.stands-elsewhere",
+      "kind": "message",
+      "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+    },
+    {
+      "id": "paperboat.msg.environment-remade",
+      "kind": "message",
+      "title": "{runtime}'s environment for every folder couldn't run any more, so it was made again"
+    },
+    {
+      "id": "paperboat.msg.packages-unchecked",
+      "kind": "message",
+      "title": "{runtime}'s packages weren't checked: {why}"
     },
     {
       "id": "paperboat.msg.addon-left-behind",

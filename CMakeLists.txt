@@ -188,6 +188,10 @@ find_package(Threads REQUIRED)
 add_library(paperboat_httplib INTERFACE)
 target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
 target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
+# cpp-httplib's client sends with no flags, and only its server ignores SIGPIPE: a service that goes between a command's
+# connect and its write would end the command with no word. So such a write is an error like any other. (A Mac's sockets
+# take SO_NOSIGPIPE instead: src/lib/posix.hpp.)
+target_compile_definitions(paperboat_httplib INTERFACE "$<$<PLATFORM_ID:Linux>:CPPHTTPLIB_SEND_FLAGS=MSG_NOSIGNAL>")
 add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
   src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
   src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
@@ -213,7 +217,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp src/cli/share.cpp src/cli/module_builds.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp src/cli/share.cpp src/cli/share_ask.cpp src/cli/module_builds.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)
@@ -293,12 +297,13 @@ endif()
 # git: the indexes and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be reached")
 set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core")
 # what a server needs to share a hub (pb#445): Node.js 22.18 or newer, which the share, the terminal UI, Julix and Malachite
-# run on (app open names it when missing), Podman for the runtimes, and Tailscale for the address. Wanted, not required:
-# dnf and zypper bring what the distribution has and pass over what it hasn't.
+# run on (app open names it when missing), Podman for the runtimes, Tailscale for the address, and passt, whose pasta keeps
+# Paperboat's Tailscale apart from the rest of the server (Fedora's Podman requires it; not every Podman brings it). Wanted,
+# not required: dnf and zypper bring what the distribution has and pass over what it hasn't.
 # Recommends: through the spec itself, as CPackRPM before CMake 4 has no RECOMMENDS and drops CPACK_RPM_CLI_PACKAGE_RECOMMENDS
 # (Fedora 43's CMake 3.31, QA of 0.6.0, NB1). The text goes in every component's spec: the macro writes the tag in the
 # cli one only. Single quotes: CPack doesn't escape a double one in CPackConfig.cmake. package.yml checks the built rpm.
-set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, podman, tailscale') end}")
+set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, passt, podman, tailscale') end}")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
@@ -312,7 +317,7 @@ set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git")
 # as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
 # added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript. Not "podman | docker.io": where Podman needs
 # a library upgraded, which apt won't do for a recommendation, apt 3 takes Docker's daemon instead (Ubuntu 26.04)
-set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, podman, tailscale")
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, passt, podman, tailscale")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)

@@ -46,6 +46,8 @@ import {closeHubsOver, overDrawn, pageOver, showHubsOver, showQuestionOver, wind
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
 import {renameHubStation, trashHubStation} from './hubStations.ts';
+import {invitationHost} from './join-host.ts';
+import {appLink, isAppLink, pageLink, withoutLinks} from './joinLink.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
@@ -175,6 +177,7 @@ function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
   const known = sessionAt.get(origin);
   sessionAt.delete(origin);
+  if (!quitting && stopAsked.has(portOf(origin))) return; // the Stop that closed it stops it
   void known?.then(s => s && stopSession(s));
 }
 function stopSession({id, app}: {id: string; app: string}) {
@@ -187,6 +190,47 @@ function stopSession({id, app}: {id: string; app: string}) {
     for (const w of BrowserWindow.getAllWindows()) if (!appPages.has(w.webContents.id)) w.webContents.send('launcher:sessions');
   });
   stopping.set(app, done);
+}
+
+// Stop in the Launcher (a card's, a row's, Stop all) ends a session only after its windows: each closes as its own ×
+// closes it, with what that asks (unsaved.ts, "… is still working"), and one the person keeps keeps its session.
+const closing = new Map<BrowserWindow, (closed: boolean) => void>(); // the window a Stop waits for, and its answer
+const stopAsked = new Set<number>(); // ports of the sessions whose windows a Stop is closing
+const portOf = (url: string) => Number(new URL(url).port);
+const windowOn = (port: number) =>
+  BrowserWindow.getAllWindows().find(w => {
+    const at = origins.get(w.webContents.id);
+    return at !== undefined && portOf(at) === port;
+  });
+/** True once `w` is gone, false when it stays. */
+function closeForStop(w: BrowserWindow) {
+  return new Promise<boolean>(done => {
+    const answer = (closed: boolean) => {
+      w.removeListener('closed', gone);
+      closing.delete(w);
+      done(closed);
+    };
+    const gone = () => answer(true);
+    closing.set(w, answer);
+    w.once('closed', gone);
+    if (w.isMinimized()) w.restore();
+    w.focus(); // what it asks is in sight
+    w.close();
+  });
+}
+/** The windows on a session's server, closed in turn: true with none left. */
+async function closeWindowsOn(port: number) {
+  if (stopAsked.has(port)) {
+    windowOn(port)?.focus(); // asked already: that Stop ends it
+    return false;
+  }
+  stopAsked.add(port);
+  try {
+    for (let w = windowOn(port); w; w = windowOn(port)) if (!(await closeForStop(w))) return false;
+    return true;
+  } finally {
+    stopAsked.delete(port);
+  }
 }
 
 // Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
@@ -287,16 +331,19 @@ const switches = switching({
 
 // an app window that closes with unsaved work (unsaved.ts)
 const keysInset = new Map<number, number>(); // where its page draws the window's keys, for the question's to lie on them
+/** The person kept the window: no quit, no other hub, no Stop. */
+function kept(w: BrowserWindow) {
+  quitting = false;
+  switches.keep(w);
+  closing.get(w)?.(false);
+}
 const closes = closeQuestions<BrowserWindow>({
   open: (w, gone) =>
     showQuestionOver(w, keysInset.get(w.webContents.id), {file: launcherPage, preload: join(__dirname, 'preload.cjs')}, gone),
   say: (w, q) => pageOver(w)?.send('ask:changed', q),
   close: closeHubsOver,
   save: (w, n) => w.webContents.send('win:save?', n),
-  stays: w => {
-    quitting = false;
-    switches.keep(w);
-  },
+  stays: kept,
   quitting: () => quitting,
   quit: () => app.quit(),
 });
@@ -382,8 +429,9 @@ function window(
     w.on('close', e => (asking || closes.hold(w)) && e.preventDefault());
     // what a page said goes with it
     const forget = () => (keysInset.delete(id), closes.forget(id));
-    w.webContents.on('did-navigate', forget);
-    w.webContents.on('render-process-gone', forget);
+    const another = () => (forget(), closing.get(w)?.(false)); // another page, or none: not the one a Stop asked about
+    w.webContents.on('did-navigate', another);
+    w.webContents.on('render-process-gone', another);
     w.on('closed', forget);
     w.webContents.on('will-prevent-unload', e => {
       if (closes.givenUp(id)) return e.preventDefault();
@@ -400,10 +448,7 @@ function window(
         }) === 1;
       asking = false;
       if (close) e.preventDefault();
-      else {
-        quitting = false;
-        switches.keep(w);
-      }
+      else kept(w);
     });
   }
   // A remote hub's page sends nothing to the browser or the mail program by itself: only right after a real click or
@@ -529,17 +574,51 @@ const launcherWindow = (to: ReturnType<typeof goto>) => {
         ...(to.hubs ? {hubs: '1'} : {}),
       }
     : undefined;
-  return window(launcherPage, {title: 'Paperboat Launcher', query});
+  const w = window(launcherPage, {title: 'Paperboat Launcher', query});
+  // an invitation that is being asked about goes with its window, as with Cancel
+  w.once('closed', () => {
+    const asked = invitations.current();
+    if (asked) invitations.cancel(asked.id);
+  });
+  return w;
 };
+
+/** The Launcher's own window, if there is one: never an app's. */
+const ownWindow = () => BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id));
+const front = (w: BrowserWindow) => (w.isMinimized() && w.restore(), w.focus());
+
+// The invitation of a link (join.ts), asked about in the Launcher's own window: a window of an app stays where it is
+const invitations = invitationHost(hubStateStore, {
+  // a window that is only now being made asks for it itself, once it is there (invitation:current)
+  show: invitation => ownWindow()?.webContents.send('launcher:invitation', invitation),
+  open(hub) {
+    hubStateStore().setActive({kind: 'remote', hub});
+    ownWindow()?.webContents.send('launcher:joined', hub);
+  },
+});
+// a Join on its way is waited for before Paperboat quits (the last window closed, or Quit): the link may be used up by
+// then, and only this run would have the sign-in it gave
+app.on('will-quit', e => {
+  const pending = invitations.pending();
+  if (!pending) return;
+  e.preventDefault();
+  // a window opened meanwhile keeps Paperboat running
+  void pending.finally(() => BrowserWindow.getAllWindows().length || app.quit());
+});
+/** A link the system handed over: an argument of a start, or macOS's event. Nothing else of that start is looked at. */
+function followLink(arg: string) {
+  front(ownWindow() ?? launcherWindow(null));
+  const link = appLink(arg);
+  if (link) void invitations.follow(link);
+}
 
 // a toast of the Launcher's catalogue (src/messages.ts) on its window, made when there is none
 function say(id: string, values: Record<string, string>) {
-  const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id)) ?? launcherWindow(null);
+  const w = ownWindow() ?? launcherWindow(null);
   const send = () => w.webContents.send('launcher:say', id, values);
   if (w.webContents.isLoading()) w.webContents.once('dom-ready', send);
   else send();
-  w.isMinimized() && w.restore();
-  w.focus();
+  front(w);
 }
 
 // A results file (.pbr) handed to the Launcher: its app's page on the file's folder, the file opened there (results.ts).
@@ -564,6 +643,21 @@ async function openResults(file: string) {
 const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
   if (fileOf(e.senderFrame?.url ?? '') !== launcherPage) throw new Error('not for this page');
 };
+
+// a Stop's sessions (an app's, one, or all), read now and with no hub's scope, as the command it runs next reads them:
+// each one's windows closed first. `kept`: a window stays, and so does the session; the page stops the others
+ipcMain.handle('pb:close-for-stop', async (e, of: {app?: string; id?: string}) => {
+  launcherOnly(e);
+  const list = (await t.call(['session', 'list']).catch(() => [])) as {id: string; app: string; port: number}[];
+  const found: {id: string; app: string; kept: boolean}[] = [];
+  for (const s of list) {
+    if ((of.app !== undefined && s.app !== of.app) || (of.id !== undefined && s.id !== of.id)) continue;
+    found.push({id: s.id, app: s.app, kept: !(await closeWindowsOn(s.port))});
+  }
+  // the page that asked went meanwhile: what its Stop closed is stopped here
+  if (e.sender.isDestroyed()) for (const s of found) if (!s.kept) stopSession(s);
+  return found;
+});
 
 // the app an `app open <app>` or `example open <id>` opens, while one is stopping: an example's from the CLI (its id's
 // group isn't its app: hubs/<name> runs in malachite)
@@ -747,6 +841,18 @@ ipcMain.handle('hub:remote:sign-in', async (e, hubUrl: string, title?: string): 
     w.once('closed', () => finish(false));
   });
 });
+ipcMain.handle('invitation:current', e => (launcherOnly(e), invitations.current()));
+ipcMain.handle('invitation:follow', (e, address: unknown) => {
+  launcherOnly(e);
+  const link = pageLink(String(address));
+  if (!link) return false;
+  front(ownWindow() ?? launcherWindow(null));
+  void invitations.follow(link);
+  return true;
+});
+ipcMain.on('invitation:join', (e, id: unknown, name: unknown) => (launcherOnly(e), void invitations.join(Number(id), String(name))));
+ipcMain.on('invitation:retry', (e, id: unknown) => (launcherOnly(e), void invitations.retry(Number(id))));
+ipcMain.on('invitation:cancel', (e, id: unknown) => (launcherOnly(e), invitations.cancel(Number(id))));
 ipcMain.handle('hub:stations:list', (e, hubPath: unknown) => {
   launcherOnly(e);
   const checked = validateOpenHubFolder(hubPath);
@@ -772,7 +878,8 @@ ipcMain.handle('hub:stations:delete', (e, hubPath: unknown, relPath: unknown) =>
 // user's quit does (an app's busy page asks first, an app's last window stops its session)
 ipcMain.on('launcher:relaunch', e => {
   launcherOnly(e);
-  app.relaunch();
+  // a link was asked about by this run: it is not handed to the next one
+  app.relaunch({args: withoutLinks(process.argv.slice(1))});
   app.quit();
 });
 // Help (pb#62): the site's manual for this version (v<version>, dev for a dev build) when the site built it
@@ -975,16 +1082,25 @@ else {
   // a second start hands its command line here: an app's window, or the Launcher's
   app.on('second-instance', (_e, chromium, cwd, data) => {
     const argv = (data as {argv?: string[]} | undefined)?.argv ?? chromium;
+    // a start with a link is the link and nothing else: what stands beside it opens no page, file or program
+    const linked = argv.find(isAppLink);
+    if (linked) return followLink(linked);
     const o = opened(argv);
     if (o) return void window(o.url, {title: o.title, app: true});
     const results = pbrArg(argv, cwd);
     if (results) return void openResults(results);
     const to = goto(argv);
-    const w = BrowserWindow.getAllWindows().find(x => !appPages.has(x.webContents.id));
+    const w = ownWindow();
     if (!w) return void launcherWindow(to);
     if (to) w.webContents.send('launcher:goto', to);
-    w.isMinimized() && w.restore();
-    w.focus();
+    front(w);
+  });
+  // macOS hands a link over as an event, one that started the app before it is ready
+  let early: string | undefined;
+  app.on('open-url', (e, url) => {
+    e.preventDefault();
+    if (app.isReady()) followLink(url);
+    else early = url;
   });
   app.whenReady().then(() => {
     nativeTheme.themeSource = look().theme;
@@ -995,9 +1111,11 @@ else {
       grant(frame ? {video: frame} : null);
     });
     listenForOpen();
-    const o = opened(process.argv),
-      results = pbrArg(process.argv);
-    if (o) window(o.url, {title: o.title, app: true});
+    const linked = early ?? process.argv.find(isAppLink),
+      o = linked ? null : opened(process.argv),
+      results = linked ? null : pbrArg(process.argv);
+    if (linked) followLink(linked);
+    else if (o) window(o.url, {title: o.title, app: true});
     else if (results) void openResults(results);
     else launcherWindow(goto(process.argv));
     app.on('activate', () => BrowserWindow.getAllWindows().length || launcherWindow(null));

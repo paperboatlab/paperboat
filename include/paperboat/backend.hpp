@@ -55,7 +55,7 @@ struct LaunchSpec {
   std::vector<std::string> command;     // exec mode: the command to run
   std::string name;                     // the instance name: pb-<runtime>-<ver>-<projecthash>-<n>
   fs::path project, deps, work, ipc;    // host folders (project may be empty)
-  fs::path shared_deps;                 // a read-only lease of a shared runtime: the shared volume, read-only behind deps
+  fs::path shared_deps;                 // a read-only lease: the shared runtime's volume, else its folder's, read-only behind deps
   fs::path user;                        // the runtime's user volume, read-only (pb#257); empty: none, or it is deps
   fs::path source;                      // a user-scope lease's folder to install from, read-only (paperboat#259); empty: none
   fs::path lib;                         // the runtime library (empty: none)

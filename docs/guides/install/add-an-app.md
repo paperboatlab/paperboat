@@ -15,8 +15,8 @@ The first app that computes with Julia takes the longest, because Julia comes wi
 | --- | --- | --- | --- |
 | [[apps/simplicial\|Simplicial]] | Block diagrams that run | 25 MB | None. Python and Julia come when a station first needs them |
 | [[apps/articula\|Articula]] | Models in Modelica | 10 MB | OpenModelica, 290 MB |
-| [[apps/julix\|Julix]] | Scripts in Julia | 7 MB | Julia, 320 MB |
-| [[apps/malachite\|Malachite]] | Notes that compute | 13 MB | Julia, 320 MB, and Python, 45 MB |
+| [[apps/julix\|Julix]] | Scripts in Julia | 14 MB | Julia, 320 MB |
+| [[apps/malachite\|Malachite]] | Notes that compute | 23 MB | Julia, 320 MB, and Python, 45 MB |
 
 ## Install in a terminal
 

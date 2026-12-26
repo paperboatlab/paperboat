@@ -1,0 +1,252 @@
+// Links of invitations (electron/joinLink.ts, electron/join.ts): what is taken for a link, and that nothing joins without
+// a press on Join.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {RemoteHubConnection} from '@paperboat/client';
+import {createInvitations, type Answer, type Deps, type Invitation} from '../electron/join.ts';
+import {appLink, isAppLink, pageLink, withoutLinks} from '../electron/joinLink.ts';
+
+const TICKET = 'abcdefghijklmnopqrstuv';
+const CODE = 'ABCD-EFGH-JKMN';
+
+test('a link of the app is the address of a server and a ticket, and nothing else', () => {
+  assert.deepEqual(appLink(`paperboat://join/lab.example.org#${TICKET}`), {origin: 'https://lab.example.org', ticket: TICKET});
+  assert.deepEqual(appLink(`paperboat://join/lab.example.org:8443#${TICKET}`), {origin: 'https://lab.example.org:8443', ticket: TICKET});
+  assert.deepEqual(appLink(`paperboat://join/LAB.example.org:443#${TICKET}`), {origin: 'https://lab.example.org', ticket: TICKET});
+  assert.deepEqual(appLink(`paperboat://join/[::1]:8443#${TICKET}`), {origin: 'https://[::1]:8443', ticket: TICKET});
+  for (const bad of [
+    `paperboat://join/lab.example.org`,
+    `paperboat://join/lab.example.org#short`,
+    `paperboat://join/lab.example.org#${TICKET} --open http://127.0.0.1:1/`,
+    `paperboat://join/user@lab.example.org#${TICKET}`,
+    `paperboat://join/lab.example.org/h/x#${TICKET}`,
+    `paperboat://join/lab.example.org?x#${TICKET}`,
+    `paperboat://join/lab%2eexample.org#${TICKET}`,
+    `paperboat://join/0x7f.1#${TICKET}`, // another spelling of an address
+    `paperboat://join/lab.example.org:99999#${TICKET}`,
+    `paperboat://open/lab.example.org#${TICKET}`,
+    `paperboat://join/lab.example.org#${TICKET}#more`,
+    `http://lab.example.org#${TICKET}`,
+    `file:///etc/passwd`,
+  ])
+    assert.equal(appLink(bad), null, bad);
+  assert.ok(isAppLink('PAPERBOAT://anything'));
+  assert.ok(!isAppLink('/home/x/paperboat.pbr'));
+  assert.deepEqual(withoutLinks(['.', `paperboat://join/lab.example.org#${TICKET}`, '--page', 'console']), ['.', '--page', 'console']);
+});
+
+test("an invitation's own address is taken from the field, over https only", () => {
+  assert.deepEqual(pageLink(`  https://lab.example.org/join#${CODE} `), {origin: 'https://lab.example.org', code: CODE});
+  for (const bad of [
+    `http://lab.example.org/join#${CODE}`,
+    `https://lab.example.org/h/lab`,
+    `https://lab.example.org/join`,
+    `https://lab.example.org/join#nope`,
+    `https://me:pw@lab.example.org/join#${CODE}`,
+    `https://lab.example.org/join?code=${CODE}#${CODE}`,
+    'lab.example.org',
+  ])
+    assert.equal(pageLink(bad), null, bad);
+});
+
+/** A server and the window around the invitations. */
+function around(
+  answers: (url: string, body: any, partition: string) => Answer,
+  saved: RemoteHubConnection[] = [],
+  /** What a saved hub's sign-in is answered when its session is asked for. */
+  session: () => number = () => 401,
+) {
+  const asked: {partition: string; url: string; body: unknown}[] = [];
+  const shown: (Invitation | null)[] = [];
+  const opened: string[] = [];
+  const forgot: string[] = [];
+  const kept: {url: string; name: string; partition: string}[] = [];
+  const deps: Deps = {
+    post: async (partition, url, body) => (asked.push({partition, url, body}), answers(url, body, partition)),
+    get: async (partition, url) => (asked.push({partition, url, body: undefined}), session()),
+    saved: () => saved,
+    partitionOf: hub => `persist:remote-hub-${hub.id}`,
+    keep: async (hub, partition) => (kept.push({...hub, partition}), {id: 'new', hubId: 'lab', lastConnectedAt: '', ...hub}),
+    open: hub => void opened.push(hub.url),
+    forget: partition => void forgot.push(partition),
+    show: invitation => void shown.push(invitation),
+  };
+  return {invitations: createInvitations(deps), asked, shown, opened, forgot, kept};
+}
+const link = {origin: 'https://lab.example.org', ticket: TICKET};
+const good = (url: string): Answer => {
+  if (url.endsWith('/join/code')) return {status: 200, data: {code: CODE, name: 'Tom'}};
+  if (url.endsWith('/join/look'))
+    return {status: 200, data: {state: 'open', for: 'guest', hub: {name: 'Rig Bench'}, by: 'Ada', here: false}};
+  return {status: 200, data: {url: '/h/lab/'}};
+};
+const joins = (asked: {url: string}[]) => asked.filter(a => new URL(a.url).pathname === '/join').length;
+
+test('a link asks first: nothing is joined, and neither the code nor the ticket reaches the window', async () => {
+  const {invitations, asked, shown, kept, opened} = around(good);
+  await invitations.follow(link);
+  const view = invitations.current()!;
+  assert.deepEqual(view, {
+    id: 1,
+    host: 'lab.example.org',
+    busy: false,
+    name: 'Tom',
+    hub: 'Rig Bench',
+    by: 'Ada',
+    forHost: false,
+    error: undefined,
+  });
+  assert.equal(joins(asked), 0);
+  assert.equal(kept.length + opened.length, 0);
+  assert.doesNotMatch(JSON.stringify(shown), new RegExp(`${CODE}|${TICKET}`));
+  // Join: the name that stands in the field, and only now
+  await invitations.join(view.id, 'Tom B');
+  assert.equal(joins(asked), 1);
+  assert.deepEqual(asked.at(-1), {partition: 'invitation-1', url: 'https://lab.example.org/join', body: {code: CODE, name: 'Tom B'}});
+  assert.deepEqual(kept, [{url: 'https://lab.example.org/h/lab', name: 'Rig Bench', partition: 'invitation-1'}]);
+  assert.deepEqual(opened, ['https://lab.example.org/h/lab']);
+  assert.equal(invitations.current(), null);
+});
+
+test('in the hub already: it opens, and the link stays unused', async () => {
+  const saved = [
+    {id: 'other', url: 'https://else.example.org/h/lab', hubId: 'lab', name: 'Elsewhere', lastConnectedAt: ''},
+    {id: 'rig', url: 'https://lab.example.org/h/rig', hubId: 'rig', name: 'Rig', lastConnectedAt: ''},
+    {id: 'mine', url: 'https://lab.example.org/h/lab', hubId: 'lab', name: 'Lab', lastConnectedAt: ''},
+  ];
+  const {invitations, asked, opened} = around(
+    (url, _body, partition) =>
+      partition === 'persist:remote-hub-mine' ? {status: 200, data: {state: 'open', here: true, url: '/h/lab/'}} : good(url),
+    saved,
+  );
+  await invitations.follow(link);
+  assert.deepEqual(opened, ['https://lab.example.org/h/lab']);
+  assert.equal(invitations.current(), null);
+  assert.equal(joins(asked), 0);
+  // no hub of another server was asked with anything
+  assert.ok(!asked.some(a => a.partition === 'persist:remote-hub-other'));
+  assert.ok(asked.every(a => new URL(a.url).origin === 'https://lab.example.org'));
+});
+
+test('a link that lets nobody in says which, and Join does nothing', async () => {
+  for (const [answer, over] of [
+    [{status: 200, data: {state: 'off'}}, 'off'],
+    [{status: 200, data: {state: 'used', for: 'guest', hub: {name: 'Rig Bench'}, by: 'Ada'}}, 'used'],
+  ] as const) {
+    const {invitations, asked} = around(url => (url.endsWith('/join/look') ? answer : good(url)));
+    await invitations.follow(link);
+    assert.equal(invitations.current()!.over, over);
+    await invitations.join(invitations.current()!.id, 'Tom');
+    assert.equal(joins(asked), 0);
+  }
+  const old = around(url => (url.endsWith('/join/code') ? {status: 410, data: {state: 'off'}} : good(url)));
+  await old.invitations.follow(link);
+  assert.equal(old.invitations.current()!.over, 'old');
+});
+
+test('what stops a Join for now is said, and the form stays', async () => {
+  for (const [answer, error] of [
+    [{status: 400, data: {error: 'name'}}, 'name'],
+    [{status: 429, data: undefined}, 'wait'],
+    [{status: 503, data: undefined}, 'away'],
+    [{status: 0, data: undefined}, 'unreached'],
+    [{status: 500, data: {error: 'unwritten'}}, 'unwritten'],
+    [{status: 200, data: {url: 'https://evil.example/h/x/'}}, 'failed'],
+    [{status: 200, data: {url: '//evil.example/'}}, 'failed'],
+  ] as const) {
+    const {invitations, kept} = around(url => (new URL(url).pathname === '/join' ? answer : good(url)));
+    await invitations.follow(link);
+    await invitations.join(1, 'Tom');
+    assert.equal(invitations.current()!.error, error);
+    assert.equal(invitations.current()!.over, undefined);
+    assert.equal(kept.length, 0);
+  }
+  const full = around(url => (new URL(url).pathname === '/join' ? {status: 409, data: {state: 'full'}} : good(url)));
+  await full.invitations.follow(link);
+  await full.invitations.join(1, 'Tom');
+  assert.equal(full.invitations.current()!.over, 'full');
+});
+
+test('a server that is not reached is asked again on Try again, with the same ticket once', async () => {
+  let reached = false;
+  const {invitations, asked} = around(url => (reached ? good(url) : {status: 0, data: undefined}));
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.error, 'unreached');
+  await invitations.join(1, 'Tom'); // nothing was described: no Join
+  assert.equal(joins(asked), 0);
+  reached = true;
+  await invitations.retry(1);
+  assert.equal(invitations.current()!.hub, 'Rig Bench');
+});
+
+test('Cancel forgets the invitation, and another link takes its place', async () => {
+  const {invitations, forgot, shown} = around(good);
+  await invitations.follow(link);
+  invitations.cancel(1);
+  assert.equal(invitations.current(), null);
+  assert.equal(shown.at(-1), null);
+  assert.deepEqual(forgot, ['invitation-1']);
+  await invitations.follow(link);
+  await invitations.follow({origin: 'https://two.example.org', code: CODE});
+  assert.equal(invitations.current()!.host, 'two.example.org');
+  assert.deepEqual(forgot, ['invitation-1', 'invitation-2']);
+  invitations.cancel(2); // an old one
+  assert.ok(invitations.current());
+});
+
+const bench = {id: 'mine', url: 'https://lab.example.org/h/lab', hubId: 'lab', name: 'My bench', lastConnectedAt: ''};
+
+test('a saved hub\'s sign-in that isn\'t answered is no "no": it is said, and nothing is joined', async () => {
+  for (const [status, error] of [
+    [429, 'wait'],
+    [503, 'away'],
+    [0, 'unreached'],
+  ] as const) {
+    let answered = false;
+    const {invitations, asked} = around(
+      (url, _body, partition) => (partition === 'persist:remote-hub-mine' && !answered ? {status, data: undefined} : good(url)),
+      [bench],
+    );
+    await invitations.follow(link);
+    assert.equal(invitations.current()!.error, error);
+    assert.equal(invitations.current()!.hub, undefined);
+    await invitations.join(1, 'Tom');
+    assert.equal(joins(asked), 0);
+    answered = true;
+    await invitations.retry(1);
+    assert.equal(invitations.current()!.hub, 'Rig Bench');
+  }
+});
+
+test('a saved hub that is joined again keeps its name, and a sign-in that works is never written over', async () => {
+  let status = 200;
+  const works = around(good, [bench], () => status);
+  await works.invitations.follow(link);
+  await works.invitations.join(1, 'Tom');
+  assert.deepEqual(works.kept, []);
+  assert.deepEqual(works.opened, [bench.url]);
+
+  status = 0; // nobody can say: Join asks again
+  const unsure = around(good, [bench], () => status);
+  await unsure.invitations.follow(link);
+  await unsure.invitations.join(1, 'Tom');
+  assert.equal(unsure.invitations.current()!.error, 'unreached');
+  assert.deepEqual(unsure.kept, []);
+  status = 401; // it is over
+  await unsure.invitations.join(1, 'Tom');
+  assert.deepEqual(unsure.kept, [{url: bench.url, name: 'My bench', partition: 'invitation-1'}]);
+});
+
+test('a link that takes the place of an open question says so, one after a question that is over does not', async () => {
+  let state = 'open';
+  const {invitations} = around(url =>
+    url.endsWith('/join/look') ? {status: 200, data: {state, hub: {name: 'Rig Bench'}, by: 'Ada'}} : good(url),
+  );
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, undefined);
+  state = 'used';
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, true);
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, undefined);
+});

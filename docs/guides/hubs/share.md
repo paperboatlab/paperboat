@@ -40,9 +40,11 @@ A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher 
 
 ## Take part yourself
 
-To work together with your guests, open the address in your own browser too, with the code and your name. There you see what they type, and who has which file open.
+Your own Malachite window takes part. While the command runs, it writes the same notes live with your guests, under the [[guides/hubs/settings|author name]] of the hub, and you see each other's words and cursors. Nobody has to open the address in a browser for that. The Malachite guide says more in [Share a hub](pb:malachite/guides/share/share-a-hub) and [Live editing](pb:malachite/concepts/live-editing).
 
-Your own app windows aren't part of the shared session. They work on the same files: a change of yours reaches the guests when it is saved, and theirs appear in your window a few seconds later. In Simplicial, press **Edit live** before you change a flow that a guest has open. Otherwise your window can't save it.
+The windows of your other apps aren't part of the shared session. They work on the same files: a change of yours reaches the guests when it is saved, and theirs appear in your window a few seconds later. In Simplicial, press **Edit live** before you change a flow that a guest has open. Otherwise your window can't save it.
+
+To work live with your guests in those apps too, open the address in your own browser, with the code and your name. There you see what they type, and who has which file open.
 
 ## What guests can do
 
