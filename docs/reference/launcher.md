@@ -55,13 +55,13 @@ A card for each app, and below them the sessions that run.
 | **Version** (3) | Yours, and an arrow to the newer one if there is one |
 | **Runtimes** | The languages it uses, and whether they are downloaded |
 | **Open** (4) | Starts the app, on the hub in use if there is one |
-| **Stop** | Ends its sessions |
+| **Stop** | Closes its windows, each with its [question](#closing-an-app-with-unsaved-changes) if something isn't saved, and ends its sessions |
 | **Install**, **Update** | Installs the app, or its newer version |
 | **More** (5) | **Release notes**, **Install from a folder…**, **Uninstall** |
 
 An app that you linked from your own checkout is updated with Git, so its card has no **Update**.
 
-**Active sessions** (6) has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three keys beside it restart it, show its logs and stop it. **Stop all** (7) ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
+**Active sessions** (6) has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three keys beside it restart it, show its logs and stop it. **Stop all** (7) closes the windows and ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
 
 Tasks: [[guides/launcher/manage-apps|Manage apps]], [[guides/launcher/sessions|See and stop what runs]].
 
@@ -71,18 +71,19 @@ The last 200 lines that a session wrote. **Refresh** reads them again.
 
 ## Closing an app with unsaved changes
 
-When you close the window of Julix, Malachite or Articula while a change isn't saved, the Launcher asks first. The question is headed *… is still working*, with the name of the app.
+When you close the window of an app while a change isn't saved, the Launcher asks first. It is headed *Save changes to Swing-up.md?*, or gives the number of files and lists their names.
 
 | Key | What it does |
 | --- | --- |
-| **Keep open** | Goes back to the app |
-| **Close anyway** | Closes the window. What isn't saved is lost |
+| **Save** | Saves the files and closes the window. If a file can't be saved, the window stays open and the question says why |
+| **Don't save** | Closes the window. Your changes are lost |
+| **Cancel** | Keeps the window open |
 
-The question also comes when you quit the Launcher.
+The question also comes when you quit the Launcher, and when you press **Stop** or **Stop all**.
 
-Julix and Malachite save what you type by themselves, so for them the question comes only when a change isn't saved yet, or can't be saved, as in a read-only file. Articula saves when you press {kbd}`Ctrl S`.
+Julix and Malachite save what you type by themselves, so for them the question comes only when a change isn't saved yet, or can't be saved, as in a read-only file. Articula and Simplicial save when you press {kbd}`Ctrl S`. Simplicial also keeps the changes of a flow: after **Don't save**, its next window asks *Restore your last session?*, with **Restore**, **Discard** and **Not now**.
 
-Simplicial closes without a question. It keeps your changes, and asks *Restore your last session?* when you open the folder again.
+An app can also hold its window without naming a file, while it computes for example. The question is then headed *… is still working*, with the name of the app. **Keep open** goes back to the app. **Close anyway** closes the window, and what it is doing or hasn't saved is lost.
 
 ## Stations
 
@@ -179,11 +180,17 @@ Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-p
 
 ## Hubs
 
-The hubs you know (2), those on this computer above those on others, and at the right the one you chose, on three tabs (3). The window opens from the middle of the bar, and in an app from the mark beside the name of its folder.
+The hubs you know (2), under **This computer** and **Server**, and at the right the one you chose, with its tabs (3). The window opens from the middle of the bar, and in an app from the mark beside the name of its folder. The bar shows the hub in use as its name and *local* or *server*.
 
-![The Hubs window with local and remote hubs, and the overview of Furuta Lab.](../shots/paperboat-launcher-hubs-light.webp)
+> [!note] Picture: paperboat-launcher-hubs
+> **Shows:** the Hubs window with hubs under **This computer** and under **Server**, and the overview of the hub in use.
+> **State:** two hubs on this computer, Furuta Lab in use and Tank Lab, and one hub on a server with its number of people.
+> **Labels:** 1 the three keys above the list, 2 the hubs, 3 the tabs, 4 Close hub, 5 Commands.
+> **Crop:** the window.
+> **Alt:** The Hubs window with local hubs, a hub on a server, and the overview of Furuta Lab.
+> **Caption:** Furuta Lab is the hub in use. The hubs on a server are listed below those on this computer.
 
-*Furuta Lab is the hub in use. The third hub is on another computer.*
+For a hub on this computer:
 
 | Part | What it does |
 | --- | --- |
@@ -195,7 +202,22 @@ The hubs you know (2), those on this computer above those on others, and at the 
 | **Settings** | Its name and author, **Move…**, how long its trash keeps deleted files, what gets no versions, and **Remove from the list** |
 | **Commands** (5) | Shows the command behind each key, for the terminal |
 
-Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]].
+For a hub on a server:
+
+| Part | What it does |
+| --- | --- |
+| **Overview** | The server, the hub's address, its size, how many notes, models and runs it has, and what changed last |
+| **People** | Who is in the hub, with the number on the tab, and what each may do. Each line says where the person is: in an app, in the hub, when they were last there, or *not here* |
+| The list beside a name | For the host: **Edit** or **Edit and run code** |
+| The menu at the end of a line | For the host: **Remove…** |
+| **Invitations** | For the host: the links that still let people in, each with **Copy link** and **Take back** |
+| **Invite…** | For the host: the window **Invitation** |
+| **Use this hub**, **Close hub** | As above |
+| **Forget…** | Takes the hub off your list. Nothing changes on the server |
+
+**Invitation** makes a link as it opens. **For** chooses **One person** or **Several people**, **May** chooses **Edit** or **Edit and run code**, and **Until** the last day. Below are the link and the same link as a QR code, with **Copy link** and **Done**.
+
+Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]], [[guides/hubs/invite|Invite people and say what they may do]].
 
 ## New hub
 
@@ -205,7 +227,9 @@ Asks for a name. The hub goes into `~/Documents/paperboat`.
 
 Takes the address of a hub that somebody shares, and then what that hub asks for: its developer code, which is hidden as you type it, and your name. Each remote hub has a sign-in of its own, which your other hubs don't see.
 
-Task: [[guides/hubs/connect-remote|Connect to a remote hub]].
+With the link of an invitation as the address, the Launcher asks before it joins, and **Open in Paperboat** on the page of a link opens the same question. It has the hub's name, who invites you or *You become the host of this hub.*, the **Address**, **Your name**, **Join** and **Cancel**.
+
+Tasks: [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/join|Join a hub with a link]].
 
 ## Rename a hub
 
@@ -213,7 +237,7 @@ Changes the name that the apps show. The folder keeps its name.
 
 ## Take a hub off the list
 
-Paperboat forgets the hub, and its folder stays where it is. **Forget…** does the same with a remote hub.
+Paperboat forgets the hub, and its folder stays where it is. **Forget…** does the same with a remote hub. In a hub that you joined with a link, the host still sees you among the people.
 
 ## Restore a hub's version
 

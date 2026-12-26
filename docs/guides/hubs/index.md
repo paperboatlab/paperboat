@@ -6,9 +6,12 @@ A hub is an ordinary folder that Paperboat knows by name. It holds whatever the 
 
 Make one hub for each project or course. Nothing is locked in: the files stay plain files, and you can copy, back up or open them with any program. Hubs come with [Malachite](pb:malachite/index), so install it first.
 
-![The Hubs window with two hubs at the left and the overview of Furuta Lab at the right.](../../shots/paperboat-hubs-overview-light.webp)
-
-*The overview of a hub: where it is, what it holds and what changed last.*
+> [!note] Picture: paperboat-hubs-overview
+> **Shows:** the Hubs window with two hubs under **This computer** and the overview of Furuta Lab.
+> **State:** as before: two hubs on this computer, Furuta Lab chosen, tab **Overview**.
+> **Crop:** the window.
+> **Alt:** The Hubs window with two hubs at the left and the overview of Furuta Lab at the right.
+> **Caption:** The overview of a hub: where it is, what it holds and what changed last.
 
 ## Topics
 
@@ -36,13 +39,21 @@ Make one hub for each project or course. Nothing is locked in: the files stay pl
 
 ### Work together
 
+A hub can be shared in two ways. From your own computer, for a while: whoever has the address and the developer code comes in, until you stop. Or as a hub that stays on a server: it is there when your computer is off, and each person comes in with a link.
+
 ```toctree hidden
 [[guides/hubs/share]]
+[[guides/hubs/share-from-a-server]]
+[[guides/hubs/invite]]
+[[guides/hubs/join]]
 [[guides/hubs/connect-remote]]
 ```
 
-- [[guides/hubs/share|Share a hub]]: let other people work in it from their browser
-- [[guides/hubs/connect-remote|Connect to a remote hub]]: work in a hub that somebody else shares, as if its files were here
+- [[guides/hubs/share|Share a hub]]: let other people work in the hub on your computer for a while
+- [[guides/hubs/share-from-a-server|Share a hub from a server]]: give a hub an address of its own that stays
+- [[guides/hubs/invite|Invite people and say what they may do]]: make links, and decide who may run code
+- [[guides/hubs/join|Join a hub with a link]]: come into a hub that somebody invites you to
+- [[guides/hubs/connect-remote|Connect to a remote hub]]: work in a shared hub with your own windows, as if its files were here
 
 ## Commands
 
@@ -52,7 +63,7 @@ Make one hub for each project or course. Nothing is locked in: the files stay pl
 | [[reference/commands/hubs#hub-list\|paperboat hub list]] | List the hubs you have |
 | [[reference/commands/hubs#hub-history\|paperboat hub history]] | List the versions of a hub or of one file |
 | [[reference/commands/hubs#hub-restore\|paperboat hub restore]] | Go back to a version |
-| [[reference/commands/hubs#share\|paperboat share]] | Share a hub |
+| [[reference/commands/hubs#share\|paperboat share]] | Share a hub, and say who is in one that stays |
 
 ## Related information
 

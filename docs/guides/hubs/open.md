@@ -21,9 +21,12 @@ In a terminal, name the app and the hub's folder:
 paperboat app open julix ~/Documents/paperboat/"Furuta Lab"
 ```
 
-![The Hubs window over Julix, with two hubs at the left and the overview of Furuta Lab at the right.](../../shots/paperboat-open-hub-over-app-light.webp)
-
-***Connect to a hub…** opens over the app you are in.*
+> [!note] Picture: paperboat-open-hub-over-app
+> **Shows:** the Hubs window over Julix, with two hubs under **This computer** and the overview of Furuta Lab.
+> **State:** as before: Julix open, {menu}`File > Connect to a hub…`, Furuta Lab chosen.
+> **Crop:** the window of Julix.
+> **Alt:** The Hubs window over Julix, with two hubs at the left and the overview of Furuta Lab at the right.
+> **Caption:** **Connect to a hub…** opens over the app you are in.
 
 ## Close a hub
 

@@ -2,7 +2,7 @@
 
 A remote hub is a hub that somebody else shares from their computer or from a server. Connect the Launcher to it, and its apps open in windows on your desktop as if the files were here. The files stay on the other computer, and the code runs there too.
 
-You need the address of the hub and its developer code from the person who shares it. [[guides/hubs/share|Share a hub]] shows their side.
+This page is for a hub that somebody shares with an address and a developer code. [[guides/hubs/share|Share a hub]] shows their side. If you were sent a link with `/join#` in it, [[guides/hubs/join|join the hub with the link]]: after that you work in it in the same way.
 
 ![The dialog with the address, a label, the developer code as dots and a name.](../../shots/paperboat-connect-remote-dialog-light.webp)
 
@@ -16,7 +16,15 @@ You need the address of the hub and its developer code from the person who share
 4. Type the developer code. It is hidden as you type. A field for your name appears below it.
 5. Press **Connect**.
 
-The hub is now under **Remote hubs** in the list and in use: the bar shows its name and address. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.
+The hub is now under **Server** in the list and in use: the bar shows its name and *server*. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.
+
+> [!note] Picture: paperboat-connect-remote-hubs
+> **Shows:** the Hubs window with one hub under **This computer** and one under **Server**, which is in use.
+> **State:** Tomas's window: Tank Lab on this computer, Furuta Lab on a server with three people, tab **Overview**.
+> **Labels:** 1 the hubs on this computer, 2 the hubs on a server, 3 Overview and People.
+> **Crop:** the window.
+> **Alt:** The Hubs window with a hub on this computer and a hub on a server, and the overview of the second.
+> **Caption:** A hub on a server has two tabs: what it holds, and who is in it.
 
 ## Work in it
 
@@ -34,18 +42,19 @@ Everything that would change the other computer is off in the Launcher: installi
 
 ## Leave it
 
-**Close hub** in the Hubs window goes back to your own computer; the hub stays in the list. **Forget…** removes the saved address. Nothing changes on the server.
+**Close hub** in the Hubs window goes back to your own computer; the hub stays in the list. **Forget…** removes the saved address. Nothing changes on the server, and if you came with a link, the host still sees you among the people.
 
 ## Troubleshooting
 
 | Problem | Cause and fix |
 | --- | --- |
-| **Sign in…** appears on the hub | The sign-in is over after a week, or the code has changed. Press it and type the code again |
+| **Sign in…** appears on the hub | The sign-in with a developer code is over after a week, or the code has changed. Press it and type the code again |
 | The hub doesn't answer | The other person has stopped sharing, or the tunnel is closed. Then press **Try again** |
 | *The server could not read what it has* | The other computer couldn't list its packages or stations. Go to another page and back, and the Launcher asks again. If the message stays, tell the person who shares the hub |
 | *Julix isn't shared on this hub* | The app isn't installed there, or its version can't share |
+| *… has taken you out of this hub.* | The host removed you. Press **Remove from the list**, or ask for a new invitation |
 
 ## See also
 
-- **Topics:** [[guides/hubs/share|Share a hub]], [[guides/hubs/open|Open and close a hub]]
+- **Topics:** [[guides/hubs/share|Share a hub]], [[guides/hubs/join|Join a hub with a link]], [[guides/hubs/open|Open and close a hub]]
 - **Reference:** [[reference/launcher#connect-to-remote-hub|The dialog Connect to remote hub]]
