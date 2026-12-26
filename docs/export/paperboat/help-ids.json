@@ -669,6 +669,11 @@
       "title": "the share service stopped answering on {socket}"
     },
     {
+      "id": "paperboat.msg.share-not-put-back",
+      "kind": "message",
+      "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"

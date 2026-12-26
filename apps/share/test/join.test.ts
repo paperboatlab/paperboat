@@ -281,6 +281,10 @@ test('wrong codes from one IPv6 network are counted together', async t => {
   for (let i = 0; i < 10; i++) assert.equal(await wrong('::ffff:198.51.100.7'), 200);
   assert.equal(await wrong('198.51.100.7'), 429);
   assert.equal(await wrong('::ffff:198.51.100.8'), 200);
+  // in a Tailscale network each computer has an address of its own, many of them in one /64
+  for (let i = 0; i < 10; i++) assert.equal(await wrong('fd7a:115c:a1e0::1'), 200);
+  assert.equal(await wrong('FD7A:115C:A1E0:0:0:0:0:1'), 429);
+  assert.equal(await wrong('fd7a:115c:a1e0::2'), 200);
 });
 
 test('a websocket as the first use of a day leaves the cookie its days for the next answer', async t => {
@@ -568,7 +572,7 @@ test('while the developer code can’t be read, who came with it is refused and 
 test('a session that is over is refused, also where that can’t be written down', async t => {
   const said: string[] = [];
   t.mock.method(console, 'error', (...all: unknown[]) => said.push(all.join(' ')));
-  let current = code;
+  const current = code;
   const at = await shared(t, {code: () => current});
   const mika = await at.hostOf(at.a);
   const link = (await at.invite(mika, {many: true})).code;

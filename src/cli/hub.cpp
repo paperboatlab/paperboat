@@ -1558,6 +1558,16 @@ bool settle_restore(const json& n) {
 
 }  // namespace
 
+std::string name_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->name : "";
+}
+
+std::string id_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->id : "";
+}
+
 bool valid_hub_name(const std::string& name) {
   return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"\n") == std::string::npos && valid_utf8(name);
 }

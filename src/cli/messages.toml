@@ -954,6 +954,13 @@ meaning = "It gave no answer to the request, so what it did of it isn't known."
 fix = "Run the command again. The log says what happened: journalctl --user -u paperboat-share, or the terminal the service runs in."
 
 [[message]]
+id = "paperboat.msg.share-not-put-back"
+title = "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
+params = { name = "the hub's name", now = "who may reach it now", before = "who could before", why = "what stopped it" }
+meaning = "A share that was stopped or failed had changed who may reach the hub already, and it couldn't be changed back."
+fix = "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
+
+[[message]]
 id = "paperboat.msg.share-not-shared"
 title = "{folder} is not shared"
 params = { folder = "the folder" }

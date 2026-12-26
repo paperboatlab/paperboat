@@ -10,16 +10,17 @@ while read -r what pid; do
   else left=; for p in $kept; do [ "$p" = "$pid" ] || left="$left $p"; done; kept=$left; fi
 done
 [ "$kept" ] || exit 0
-kill -s TERM $kept 2>/dev/null
+kill -s TERM -- $kept 2>/dev/null
 sleep 4
-kill -s KILL $kept 2>/dev/null`;
+kill -s KILL -- $kept 2>/dev/null`;
 
 let keeper: ChildProcess | undefined;
 
-// Windows has no /bin/sh, and ends what a process started in another way.
-export function keep(child: ChildProcess) {
-  const {pid} = child;
-  if (process.platform === 'win32' || !pid) return;
+// Windows has no /bin/sh, and ends what a process started in another way. `group`: the child leads a process group of its
+// own, and the whole of it is stopped.
+export function keep(child: ChildProcess, group = false) {
+  if (process.platform === 'win32' || !child.pid) return;
+  const pid = group ? -child.pid : child.pid;
   if (!keeper) {
     // a session of its own: what a terminal sends to the share's group doesn't end the keeper first
     keeper = spawn('/bin/sh', ['-c', SCRIPT], {detached: true, stdio: ['pipe', 'ignore', 'ignore']});

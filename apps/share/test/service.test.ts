@@ -1,13 +1,13 @@
-// `paperboat share --serve`: the service, with stand-ins for the installed apps. It shares what shared/hubs.json names,
-// answers the command on its socket, and ends when it is told to stop its last hub, or with a fault when an app ends. One
-// that a terminal's `paperboat share` started (`--terminal`) leaves the list alone.
+// `paperboat share --serve`: the service, with stand-ins for the installed apps and for Tailscale (tailnet.ts). It shares
+// what shared/hubs.json names at the address Tailscale gives, answers the command on its socket, and ends when it is told
+// to stop its last hub, or with a fault when an app ends. One that a terminal's `paperboat share` started (`--terminal`)
+// leaves the list alone.
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -15,21 +15,17 @@ import {fileURLToPath} from 'node:url';
 import {HubShare} from '../src/hub-share.ts';
 import {PeopleStore} from '../src/people.ts';
 import {installed, pidTo, type More} from './installed.ts';
+import {domain, tailnet} from './tailnet.ts';
 
 const code = 'j'.repeat(25);
+/** The address of the first way of sharing, and of the second. */
+const here = 'https://furuta.' + domain,
+  also = here + ':8443';
 type Status = {
   version: number;
   service: string;
   hubs: {id: string; name: string; folder: string; open: string; address: string; running: boolean; error?: string}[];
 };
-
-async function freePort() {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = (probe.address() as net.AddressInfo).port;
-  await once(probe.close(), 'close');
-  return port;
-}
 
 /** A request on the command's socket, as `paperboat share` makes it. */
 function ask(socket: string, method: string, path: string, body?: unknown, headers?: Record<string, string>) {
@@ -66,6 +62,7 @@ const alive = (pid: number) => {
 
 function setup(t: TestContext, more: More = {}) {
   const apps = installed('new', more);
+  const net = tailnet(apps.dir);
   const socket = join(apps.run, 'share.sock');
   const running = new Set<ReturnType<typeof spawn>>();
   t.after(async () => {
@@ -74,7 +71,7 @@ function setup(t: TestContext, more: More = {}) {
     apps.remove();
   });
   /** A service of this home, once its socket answers and every hub of its list has had its first try. */
-  async function serve(port: number, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
+  async function serve(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
     const clean = {...process.env};
     for (const name of [
       'PAPERBOAT_SHARE_JULIX',
@@ -85,7 +82,7 @@ function setup(t: TestContext, more: More = {}) {
     ])
       delete clean[name];
     const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args], {
-      env: {...clean, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, PAPERBOAT_SHARE_PORT: String(port), ...env},
+      env: {...clean, PATH: net.path, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, ...env},
     });
     running.add(child);
     let err = '',
@@ -108,37 +105,44 @@ function setup(t: TestContext, more: More = {}) {
       status: async () => (await ask(socket, 'GET', '/')).body as Status,
     };
   }
-  return {...apps, socket, serve};
-}
 
-async function signIn(address: string, hub: string) {
-  const reply = await fetch(address + '/h/' + hub + '/auth/sign-in', {
-    method: 'POST',
-    headers: {origin: address},
-    body: new URLSearchParams({name: 'Ada', code}),
-    redirect: 'manual',
-  });
-  return reply.status === 303 ? reply.headers.get('set-cookie')!.split(';')[0] : undefined;
-}
+  /** A request of a browser at the address: its status, what it said and the cookie it was given. */
+  async function send(address: string, path: string, how: {json?: unknown; cookie?: string} = {}) {
+    const reply = await net.request(address, path, {
+      headers: {origin: address, ...(how.json === undefined ? {} : {'content-type': 'application/json'}), cookie: how.cookie ?? ''},
+      body: how.json === undefined ? undefined : JSON.stringify(how.json),
+    });
+    const said = reply.headers['content-type']?.startsWith('application/json') ? JSON.parse(reply.text) : undefined;
+    const after = reply.headers['retry-after'] ?? null;
+    return {status: reply.status, said, after, cookie: reply.headers['set-cookie']?.[0].split(';')[0] ?? ''};
+  }
 
-/** A request of a browser at the address: its status, what it said and the cookie it was given. */
-async function send(address: string, path: string, how: {json?: unknown; cookie?: string} = {}) {
-  const reply = await fetch(address + path, {
-    method: how.json === undefined ? 'GET' : 'POST',
-    headers: {origin: address, ...(how.json === undefined ? {} : {'content-type': 'application/json'}), cookie: how.cookie ?? ''},
-    body: how.json === undefined ? undefined : JSON.stringify(how.json),
-  });
-  const text = await reply.text();
-  const said = reply.headers.get('content-type')?.startsWith('application/json') ? JSON.parse(text) : undefined;
-  const after = reply.headers.get('retry-after');
-  return {status: reply.status, said, after, cookie: reply.headers.get('set-cookie')?.split(';')[0] ?? ''};
-}
+  /** A browser that comes in with a new host link: its cookie, or nothing where there is no link to give. */
+  async function comeIn(address: string, hub: string) {
+    const {status, body} = await ask(socket, 'POST', '/hubs/' + hub + '/host-link');
+    if (status !== 200) return;
+    return (await send(address, '/join', {json: {code: body.link.split('#')[1], name: 'Ada'}})).cookie;
+  }
 
-/** A browser that comes in with a new host link: its cookie, or nothing where there is no link to give. */
-async function comeIn(socket: string, address: string, hub: string) {
-  const {status, body} = await ask(socket, 'POST', '/hubs/' + hub + '/host-link');
-  if (status !== 200) return;
-  return (await send(address, '/join', {json: {code: body.link.split('#')[1], name: 'Ada'}})).cookie;
+  /** The developer code's sign-in: the cookie, where it lets in. */
+  async function signIn(address: string, hub: string) {
+    const reply = await net.request(address, '/h/' + hub + '/auth/sign-in', {
+      headers: {origin: address, 'content-type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({name: 'Ada', code}).toString(),
+    });
+    return reply.status === 303 ? reply.headers['set-cookie']![0].split(';')[0] : undefined;
+  }
+
+  /** The command's question for an address, asked until the answer is `state`. */
+  async function address(open: string, name: string, state: string) {
+    for (let i = 0; ; i++) {
+      const reply = await ask(socket, 'POST', '/address', {open, name});
+      if (reply.status !== 200 || reply.body.state === state) return reply;
+      assert.ok(i < 100, 'the address stays at ' + JSON.stringify(reply.body));
+      await delay(100);
+    }
+  }
+  return {...apps, net, socket, serve, send, comeIn, signIn, address};
 }
 
 test('a link of every hub is taken at the one address, and one of a hub no longer shared answers off', async t => {
@@ -146,25 +150,22 @@ test('a link of every hub is taken at the one address, and one of a hub no longe
   const other = hubFolder(s.dir, 'h_other', 'Other');
   // the hosts' links, made before anything shares the hubs
   const [first, second, spare] = ['h_test', 'h_other', 'h_other'].map(id => PeopleStore.open(s.home, id).hostLink().code);
-  const port = await freePort();
-  await s.serve(port);
-  const address = 'http://127.0.0.1:' + port;
+  await s.serve();
   for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
-  assert.equal((await send(address, '/join')).status, 200);
+  assert.equal((await s.send(here, '/join')).status, 200);
   const join = async (link: string) => {
-    const {status, said} = await send(address, '/join', {json: {code: link, name: 'Mika'}});
+    const {status, said} = await s.send(here, '/join', {json: {code: link, name: 'Mika'}});
     return [status, said];
   };
   assert.deepEqual(await join(first), [200, {url: '/h/h_test/'}]);
   assert.deepEqual(await join(second), [200, {url: '/h/h_other/'}]);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_other')).status, 204);
   assert.deepEqual(await join(spare), [409, {state: 'off'}]);
-  assert.deepEqual((await send(address, '/join/look', {json: {code: spare}})).said, {state: 'off'});
+  assert.deepEqual((await s.send(here, '/join/look', {json: {code: spare}})).said, {state: 'off'});
 });
 
 test('a code of a hub that is listed and not served is not a wrong one: it is to be tried again', async t => {
   const s = setup(t);
-  const port = await freePort();
   // the drive of one hub isn't there; its people are in Paperboat's home all the same
   const gone = PeopleStore.open(s.home, 'h_gone').hostLink().code;
   const hubs = [
@@ -172,9 +173,9 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
     {id: 'h_test', folder: s.root, open: 'tailscale', address: ''},
   ];
   writeFileSync(join(s.home, 'shared', 'hubs.json'), JSON.stringify({version: 1, hubs}));
-  await s.serve(port);
+  await s.serve();
   const tried = async (path: string, link: string) => {
-    const {status, said, after} = await send('http://127.0.0.1:' + port, path, {
+    const {status, said, after} = await s.send(here, path, {
       json: path === '/join' ? {code: link, name: 'Mika'} : {code: link},
     });
     return [status, said, after];
@@ -192,7 +193,7 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
 
 test('an app that can’t be started is said once, and once when it starts again', async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort());
+  const service = await s.serve();
   const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
   const share = async () => (await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status;
   renameSync(engine, engine + '.away');
@@ -211,30 +212,28 @@ test('an app that can’t be started is said once, and once when it starts again
 test('on a hub the service shares, people come in by links, and People says who may run code', async t => {
   for (const example of [false, true]) {
     const s = setup(t, {example});
-    const port = await freePort();
-    await s.serve(port);
-    const address = 'http://127.0.0.1:' + port;
+    await s.serve();
     const none = await ask(s.socket, 'POST', '/hubs/h_test/host-link');
     assert.deepEqual([none.status, none.body], [404, {error: 'That hub is not shared.'}]);
     assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
     const {body} = await ask(s.socket, 'POST', '/hubs/h_test/host-link');
-    assert.match(body.link, new RegExp('^' + address + '/join#[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){2}$'));
+    assert.match(body.link, new RegExp('^' + here + '/join#[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){2}$'));
     assert.ok(Date.parse(body.until) - Date.now() > 23 * 3_600_000);
     assert.equal(body.people, 0);
-    const {cookie} = await send(address, '/join', {json: {code: body.link.split('#')[1], name: 'Mika'}});
-    const invitation = await send(address, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'run', days: 7}});
-    const {may} = (await send(address, '/h/h_test/auth/session', {cookie})).said;
+    const {cookie} = await s.send(here, '/join', {json: {code: body.link.split('#')[1], name: 'Mika'}});
+    const invitation = await s.send(here, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'run', days: 7}});
+    const {may} = (await s.send(here, '/h/h_test/auth/session', {cookie})).said;
     // in a read-only example nobody, the host neither
     assert.deepEqual([may, invitation.said.may], example ? ['edit', 'edit'] : ['run', 'run']);
     assert.equal((await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.people, 1);
     // and there is no developer code
-    assert.equal(await signIn(address, 'h_test'), undefined);
+    assert.equal(await s.signIn(here, 'h_test'), undefined);
   }
 });
 
 test('it listens for the command on a socket that only this user can reach, and shares nothing yet', async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort());
+  const service = await s.serve();
   assert.deepEqual(await service.status(), {version: 1, paperboat: '', service: 'terminal', hubs: []});
   assert.equal(statSync(s.socket).mode & 0o777, 0o600);
   assert.equal(statSync(s.run).mode & 0o777, 0o700);
@@ -245,22 +244,20 @@ test('it listens for the command on a socket that only this user can reach, and 
 
 test('a hub it is asked to share is served, kept in hubs.json, and served again after a restart', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const first = await s.serve(port);
-  const address = 'http://127.0.0.1:' + port;
+  const first = await s.serve();
   const shared = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
-  assert.deepEqual(shared, {status: 200, body: {id: 'h_test', name: 'Test', address}});
-  const cookie = (await comeIn(s.socket, address, 'h_test'))!;
-  const session = async () => (await fetch(address + '/h/h_test/auth/session', {headers: {cookie}})).status;
-  assert.equal(await session(), 200);
-  assert.equal((await fetch(address + '/h/h_other/auth/session', {headers: {cookie}})).status, 403);
+  assert.deepEqual(shared, {status: 200, body: {id: 'h_test', name: 'Test', address: here}});
+  const cookie = (await s.comeIn(here, 'h_test'))!;
+  const session = async (address: string) => (await s.send(address, '/h/h_test/auth/session', {cookie})).status;
+  assert.equal(await session(here), 200);
+  assert.equal((await s.send(here, '/h/h_other/auth/session', {cookie})).status, 403);
   // an app that doesn't know each person's right runs code only while all in People may: a guest who may only edit comes
-  const {said} = await send(address, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'edit', days: 7}});
-  assert.equal((await send(address, '/join', {json: {code: said.link.split('#')[1], name: 'Mika'}})).status, 200);
+  const {said} = await s.send(here, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'edit', days: 7}});
+  assert.equal((await s.send(here, '/join', {json: {code: said.link.split('#')[1], name: 'Mika'}})).status, 200);
   const without = () => !JSON.parse(s.said('grant')!).execute && s.said('cells') === 'none' && s.said('engine') === 'none';
   for (let i = 0; i < 200 && !without(); i++) await delay(50);
   assert.ok(without());
-  const entry = {id: 'h_test', folder: s.root, open: 'tailscale', address};
+  const entry = {id: 'h_test', folder: s.root, open: 'tailscale', address: here};
   assert.deepEqual(listed(s.home), {version: 1, hubs: [entry]});
   assert.equal(statSync(join(s.home, 'shared')).mode & 0o777, 0o700);
   assert.equal(statSync(join(s.home, 'shared', 'hubs.json')).mode & 0o777, 0o600);
@@ -268,33 +265,35 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   assert.equal(first.out(), '');
   assert.match(first.err(), /^(paperboat share: (Malachite|Simplicial|Julix) doesn't know who may run code.*\n)*$/);
 
-  // shared again: nothing starts twice, and who may reach it is what was said last
+  // shared again: nothing starts twice
   const malachite = s.said('malachite.pid');
-  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'})).status, 200);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
   assert.equal(s.said('malachite.pid'), malachite);
-  assert.equal(listed(s.home).hubs[0].open, 'anywhere');
+  // open to others than before: served anew at their address, and no longer at the old one
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'})).status, 200);
+  assert.deepEqual(listed(s.home).hubs, [{...entry, open: 'anywhere', address: also}]);
+  assert.equal(await session(also), 200);
+  assert.equal(await session(here), 0);
 
   first.child.kill();
   assert.equal(await first.ended, 0);
-  assert.equal(alive(Number(malachite)), false);
-  const second = await s.serve(port);
-  assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', name: 'Test', running: true}]);
-  assert.equal(await session(), 200);
+  assert.equal(alive(Number(s.said('malachite.pid'))), false);
+  const second = await s.serve();
+  assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', address: also, name: 'Test', running: true}]);
+  assert.equal(await session(also), 200);
 });
 
 test('two hubs share one address, and stopping one leaves the other', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const service = await s.serve(port);
-  const address = 'http://127.0.0.1:' + port;
+  const service = await s.serve();
   const other = hubFolder(s.dir, 'h_other', 'Other');
   for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
-  assert.ok(await comeIn(s.socket, address, 'h_test'));
-  assert.ok(await comeIn(s.socket, address, 'h_other'));
+  assert.ok(await s.comeIn(here, 'h_test'));
+  assert.ok(await s.comeIn(here, 'h_other'));
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_none')).status, 404);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_test')).status, 204);
-  assert.equal(await comeIn(s.socket, address, 'h_test'), undefined);
-  assert.ok(await comeIn(s.socket, address, 'h_other'));
+  assert.equal(await s.comeIn(here, 'h_test'), undefined);
+  assert.ok(await s.comeIn(here, 'h_other'));
   assert.deepEqual(
     listed(s.home).hubs.map((hub: {id: string}) => hub.id),
     ['h_other'],
@@ -313,7 +312,7 @@ test('two hubs share one address, and stopping one leaves the other', async t =>
 
 test("an app's server that ends is a fault: the service ends with it and says which", async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort());
+  const service = await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
   const link: string = (await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.link;
   const pids = ['malachite', 'engine', 'scratchpad'].map(name => Number(s.said(name + '.pid')));
@@ -332,7 +331,6 @@ test("an app's server that ends is a fault: the service ends with it and says wh
 
 test("a hub that can't be shared says why, once, and keeps the others waiting for nothing", async t => {
   const s = setup(t);
-  const port = await freePort();
   mkdirSync(join(s.home, 'shared'), {recursive: true});
   const gone = join(s.dir, 'Gone');
   writeFileSync(
@@ -345,7 +343,7 @@ test("a hub that can't be shared says why, once, and keeps the others waiting fo
       ],
     }),
   );
-  const service = await s.serve(port);
+  const service = await s.serve();
   const [first, second] = (await service.status()).hubs;
   assert.deepEqual([first.name, first.running, first.error], ['Gone', false, 'Choose a registered hub folder.']);
   assert.equal(second.running, true);
@@ -361,7 +359,7 @@ test("a hub that can't be shared says why, once, and keeps the others waiting fo
 
 test('a hub asked for that cannot be shared leaves nothing behind', async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort());
+  const service = await s.serve();
   const reply = await ask(s.socket, 'POST', '/hubs', {folder: join(s.dir, 'none'), open: 'tailscale'});
   assert.equal(reply.status, 409);
   assert.match(reply.body.error, /ENOENT/);
@@ -371,7 +369,7 @@ test('a hub asked for that cannot be shared leaves nothing behind', async t => {
 
 test('a second folder of a shared hub is refused', async t => {
   const s = setup(t);
-  await s.serve(await freePort());
+  await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
   const copy = hubFolder(s.dir, 'h_test', 'Copy');
   const reply = await ask(s.socket, 'POST', '/hubs', {folder: copy, open: 'tailscale'});
@@ -381,8 +379,7 @@ test('a second folder of a shared hub is refused', async t => {
 
 test('a hub whose folder was moved takes its place', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const service = await s.serve(port);
+  const service = await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
   const before = Number(s.said('malachite.pid'));
   const moved = join(s.dir, 'Moved hub');
@@ -397,15 +394,68 @@ test('a hub whose folder was moved takes its place', async t => {
     (await service.status()).hubs.map(hub => [hub.folder, hub.running]),
     [[moved, true]],
   );
-  assert.ok(await comeIn(s.socket, 'http://127.0.0.1:' + port, 'h_test'));
+  assert.ok(await s.comeIn(also, 'h_test'));
 });
+
+for (const [from, to] of [
+  ['tailscale', 'anywhere'],
+  ['anywhere', 'tailscale'],
+] as const)
+  for (const moved of [false, true])
+    test(`a share that fails leaves the hub open as it was: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+      const s = setup(t);
+      const service = await s.serve();
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
+      let folder = s.root;
+      if (moved) renameSync(s.root, (folder = join(s.dir, 'Moved hub')));
+      const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
+      renameSync(engine, engine + '.away');
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: to})).status, 409);
+      const rows = (hubs: {folder: string; open: string}[]) => hubs.map(hub => [hub.folder, hub.open]);
+      assert.deepEqual(rows(listed(s.home).hubs), [[folder, from]]);
+      assert.deepEqual(rows((await service.status()).hubs), [[folder, from]]);
+      // and nothing is handed on for the way that was asked for
+      assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+      service.child.kill();
+      await service.ended;
+      renameSync(engine + '.away', engine);
+      const next = await s.serve();
+      assert.deepEqual(rows((await next.status()).hubs), [[folder, from]]);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+    });
+
+for (const [from, to, waits] of [
+  ['tailscale', 'anywhere', 'funnel-off'],
+  ['anywhere', 'tailscale', 'https-off'],
+] as const)
+  for (const moved of [false, true])
+    test(`a served hub stays so where others can't be let at it: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+      const s = setup(t);
+      const service = await s.serve();
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
+      const cookie = await s.comeIn(here, 'h_test');
+      const engine = s.said('engine.pid');
+      let folder = s.root;
+      if (moved) renameSync(s.root, (folder = join(s.dir, 'Moved hub')));
+      s.net.not(waits);
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: to})).status, 409);
+      // by the time the command hears it failed, who was in is still in
+      assert.equal((await s.send(here, '/h/h_test/auth/people', {cookie})).status, 200);
+      const hubs = (await service.status()).hubs.map(hub => [hub.folder, hub.open, hub.address, hub.running]);
+      assert.deepEqual(hubs, [[folder, from, here, true]]);
+      assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+      // and its apps were never ended, where its folder is where it was
+      if (!moved) assert.equal(s.said('engine.pid'), engine);
+    });
 
 test("a terminal's service serves what it is asked to, and leaves the list alone", async t => {
   const s = setup(t);
   mkdirSync(join(s.home, 'shared'), {recursive: true});
   const list = JSON.stringify({version: 1, hubs: [{id: 'h_test', folder: s.root, open: 'anywhere', address: ''}]});
   writeFileSync(join(s.home, 'shared', 'hubs.json'), list);
-  const service = await s.serve(await freePort(), ['--terminal']);
+  const service = await s.serve(['--terminal']);
   assert.deepEqual((await service.status()).hubs, []);
   const other = hubFolder(s.dir, 'h_other', 'Other');
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: other, open: 'tailscale'})).status, 200);
@@ -417,13 +467,13 @@ test("a terminal's service serves what it is asked to, and leaves the list alone
 
 test("the unit's service says that it is the computer's", async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort(), [], {PAPERBOAT_SHARE_UNIT: '1'});
+  const service = await s.serve([], {PAPERBOAT_SHARE_UNIT: '1'});
   assert.equal((await service.status()).service, 'systemd');
 });
 
 test("the apps look for programs where the last share's caller does", async t => {
   const s = setup(t);
-  await s.serve(await freePort());
+  await s.serve();
   const found = (name: string) => join(s.dir, name) + ':' + process.env.PATH;
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale', path: found('one')})).status, 200);
   assert.equal(s.said('path'), found('one'));
@@ -443,7 +493,7 @@ test('an entry that cannot be used is left out, named once, and stays in the fil
     join(s.home, 'shared', 'hubs.json'),
     JSON.stringify({version: 1, hubs: [bad, 7, {id: 'h_test', folder: s.root, open: 'tailscale', address: ''}]}),
   );
-  const service = await s.serve(await freePort());
+  const service = await s.serve();
   assert.deepEqual(
     (await service.status()).hubs.map(hub => [hub.id, hub.running]),
     [['h_test', true]],
@@ -494,7 +544,7 @@ test('a share that could not be opened, once closed, leaves the process nothing'
 
 test('the socket takes its own requests and nothing else', async t => {
   const s = setup(t);
-  await s.serve(await freePort());
+  await s.serve();
   const share = {folder: s.root, open: 'tailscale'};
   for (const [body, headers] of [
     [{...share, more: true}],
@@ -508,30 +558,41 @@ test('the socket takes its own requests and nothing else', async t => {
     [{...share, path: 'a\0b'}],
   ] as [unknown, Record<string, string>?][])
     assert.equal((await ask(s.socket, 'POST', '/hubs', body, headers ?? {'content-type': 'application/json'})).status, 400);
+  for (const body of [
+    {open: 'tailscale'},
+    {open: 'network', name: 'Test'},
+    {open: 'tailscale', name: ''},
+    {open: 'tailscale', name: 'Test', more: 1},
+  ])
+    assert.equal((await ask(s.socket, 'POST', '/address', body)).status, 400);
+  // not there yet: a hub asked for this network alone is not put on the Tailscale one
+  const network = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
+  assert.deepEqual([network.status, network.body], [409, {error: 'Sharing on this network only isn’t there yet.'}]);
+  assert.equal(s.net.said('tailscaled.pid'), undefined);
   assert.equal((await ask(s.socket, 'GET', '/hubs')).status, 404);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/../x')).status, 404);
 });
 
-test('a service with nothing to serve ends by itself, and its port is free', async t => {
+test('a service with nothing to serve ends by itself, and takes its Tailscale with it', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const empty = await s.serve(port, [], {PAPERBOAT_SHARE_IDLE_MS: '300'});
+  const empty = await s.serve([], {PAPERBOAT_SHARE_IDLE_MS: '1000'});
+  assert.equal((await s.address('tailscale', 'Test', 'ready')).status, 200);
+  const tailscaled = Number(s.net.said('tailscaled.pid'));
+  assert.ok(alive(tailscaled));
   assert.equal(await empty.ended, 0);
   assert.equal(empty.err(), '');
   assert.equal(existsSync(s.socket), false);
-  const probe = net.createServer().listen(port, '127.0.0.1');
-  await once(probe, 'listening');
-  await once(probe.close(), 'close');
+  assert.equal(alive(tailscaled), false);
 
   // the same after a share that came to nothing, however it was given up
-  const failed = await s.serve(port, [], {PAPERBOAT_SHARE_IDLE_MS: '1000'});
+  const failed = await s.serve([], {PAPERBOAT_SHARE_IDLE_MS: '1000'});
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: join(s.dir, 'none'), open: 'tailscale'})).status, 409);
   assert.equal(await failed.ended, 0);
 });
 
 test('a share that comes before the wait is over is taken, and a request starts the wait again', async t => {
   const s = setup(t);
-  const service = await s.serve(await freePort(), [], {PAPERBOAT_SHARE_IDLE_MS: '1500'});
+  const service = await s.serve([], {PAPERBOAT_SHARE_IDLE_MS: '1500'});
   for (let i = 0; i < 4; i++) {
     await delay(500);
     assert.deepEqual((await service.status()).hubs, []);
@@ -543,12 +604,11 @@ test('a share that comes before the wait is over is taken, and a request starts 
 
 test('a second service says that one runs, and leaves it alone', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const first = await s.serve(port);
+  const first = await s.serve();
   const clean = {...process.env};
   delete clean.PAPERBOAT_BIN;
   const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve'], {
-    env: {...clean, PAPERBOAT_HOME: s.home, PAPERBOAT_RUNTIME_DIR: s.run, PAPERBOAT_SHARE_PORT: String(await freePort())},
+    env: {...clean, PATH: s.net.path, PAPERBOAT_HOME: s.home, PAPERBOAT_RUNTIME_DIR: s.run},
   });
   let err = '';
   second.stderr.on('data', d => (err += d));
@@ -558,13 +618,251 @@ test('a second service says that one runs, and leaves it alone', async t => {
   assert.deepEqual((await first.status()).hubs, []);
 });
 
-test('the socket a killed service left is taken over', async t => {
+test('what a killed service left is taken over, and its Tailscale does not outlive it', async t => {
   const s = setup(t);
-  const port = await freePort();
-  const first = await s.serve(port);
+  const first = await s.serve();
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  const tailscaled = Number(s.net.said('tailscaled.pid'));
   first.child.kill('SIGKILL');
   await first.ended;
   assert.equal(existsSync(s.socket), true);
-  const second = await s.serve(port);
+  for (let i = 0; i < 80 && alive(tailscaled); i++) await delay(100);
+  assert.equal(alive(tailscaled), false);
+  const second = await s.serve(['--terminal']);
   assert.deepEqual((await second.status()).hubs, []);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+});
+
+test('the address is set up a step at a time, as Tailscale asks, and each step is asked for once', async t => {
+  const s = setup(t);
+  s.net.not('signed-out');
+  s.net.not('funnel-off');
+  await s.serve();
+  const signin = (await s.address('anywhere', 'Furuta Lab', 'signin')).body;
+  assert.deepEqual(signin, {state: 'signin', url: 'https://login.tailscale.com/a/1234abcd'});
+  assert.deepEqual((await s.address('anywhere', 'Furuta Lab', 'signin')).body, signin);
+  s.net.done('signed-out');
+  const allow = (await s.address('anywhere', 'Furuta Lab', 'allow')).body;
+  assert.deepEqual(allow, {state: 'allow', url: 'https://login.tailscale.com/f/funnel?node=n1', account: 'ada@example.com'});
+  s.net.done('funnel-off');
+  const ready = (await s.address('anywhere', 'Furuta Lab', 'ready')).body;
+  assert.deepEqual(ready, {state: 'ready', address: 'https://furuta-lab.' + domain, account: 'ada@example.com'});
+  assert.deepEqual(s.net.ran(), [
+    'serve reset',
+    'up --hostname=furuta-lab --accept-dns=false',
+    'funnel --bg --https=443 unix:' + join(s.run, 'serve-anywhere.sock'),
+  ]);
+  // the name stays whatever hub is asked for later
+  s.net.not('signed-out');
+  assert.equal((await s.address('anywhere', 'Another', 'signin')).status, 200);
+  assert.equal(s.net.ran().at(-1), 'up --hostname=furuta-lab --accept-dns=false');
+});
+
+test('a listed hub says what to run while Tailscale waits for a sign-in, and is served as soon as it is done', async t => {
+  const s = setup(t);
+  s.net.not('signed-out');
+  mkdirSync(join(s.home, 'shared'), {recursive: true});
+  writeFileSync(
+    join(s.home, 'shared', 'hubs.json'),
+    JSON.stringify({version: 1, hubs: [{id: 'h_test', folder: s.root, open: 'tailscale', address: ''}]}),
+  );
+  const service = await s.serve();
+  const [hub] = (await service.status()).hubs;
+  assert.deepEqual([hub.running, hub.error], [false, 'Tailscale waits for you: run `paperboat share` to see what it asks.']);
+  assert.equal((await s.address('tailscale', 'Test', 'signin')).status, 200);
+  s.net.done('signed-out');
+  await s.address('tailscale', 'Test', 'ready');
+  // at once, not at the next try in half a minute
+  for (let i = 0; i < 100 && !(await service.status()).hubs[0].running; i++) await delay(100);
+  assert.ok((await service.status()).hubs[0].running);
+});
+
+test('a hub open to the Tailscale network alone is not reached from the internet', async t => {
+  const s = setup(t);
+  await s.serve();
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: other, open: 'anywhere'})).status, 200);
+  assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
+  const cookie = (await s.comeIn(here, 'h_test'))!;
+  assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie})).status, 200);
+  assert.equal((await s.send(also, '/h/h_test/auth/session', {cookie})).status, 403);
+  const link: string = (await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.link;
+  assert.deepEqual((await s.send(also, '/join/look', {json: {code: link.split('#')[1]}})).said, {state: 'off'});
+  // and the last hub of a way of sharing takes its address away
+  assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_other')).status, 204);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+  assert.equal(s.net.ran().at(-1), 'funnel --https=8443 off');
+});
+
+test('tailscaled runs in a network that pasta keeps apart, and is not run where that is not shown', async t => {
+  const s = setup(t);
+  await s.serve();
+  assert.equal((await s.address('tailscale', 'Test', 'ready')).status, 200);
+  const told = s.net.said('pasta.args')!.split('\n');
+  const before = told.slice(0, told.indexOf('--')).join(' ');
+  assert.equal(before, '--config-net --quiet --foreground -t none -u none -T none -U none --no-map-gw --dns-forward 169.254.1.53');
+  assert.equal(s.net.said('mounted'), '--bind ' + join(s.run, 'resolv.conf') + ' /etc/resolv.conf\n');
+  assert.equal(
+    s.net.said('tailscaled.args'),
+    [
+      '--tun=userspace-networking',
+      '--statedir=' + join(s.home, 'shared', 'tailscale'),
+      '--socket=' + join(s.run, 'tailscaled.sock'),
+      '--port=0',
+    ].join('\n'),
+  );
+  for (const [name, of] of [
+    ['forwards', /./],
+    ['unknown', /unrecognized option/],
+  ] as const) {
+    const other = setup(t);
+    other.net.not(name);
+    const service = await other.serve();
+    const reply = await ask(other.socket, 'POST', '/address', {open: 'tailscale', name: 'Test'});
+    assert.deepEqual(reply, {
+      status: 409,
+      body: {
+        error:
+          'pasta, which keeps Paperboat’s Tailscale apart from the rest of this computer, isn’t installed or can’t do that here. Install the package passt, or update it.',
+      },
+    });
+    assert.equal(other.net.said('tailscaled.pid'), undefined);
+    assert.match(service.err(), name === 'unknown' ? of : /^$/);
+    // nothing of it is shared either
+    assert.equal((await ask(other.socket, 'POST', '/hubs', {folder: other.root, open: 'tailscale'})).status, 409);
+  }
+});
+
+test('a Tailscale that ends is a fault: the service ends with it and says so', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  process.kill(Number(s.net.said('tailscaled.pid')), 'SIGKILL');
+  assert.equal(await service.ended, 1);
+  assert.match(service.err(), /paperboat share: Tailscale ended\n$/);
+  assert.equal(alive(Number(s.said('malachite.pid'))), false);
+});
+
+test('a node that goes by another name serves its hubs there, with links of the new name', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
+  const before = Number(s.said('malachite.pid'));
+  s.net.rename('lab');
+  const there = 'https://lab.' + domain;
+  assert.equal((await s.address('tailscale', 'Test', 'ready')).body.address, there);
+  const served = async () => (await service.status()).hubs.filter(hub => hub.running && hub.address === there).length;
+  for (let i = 0; i < 100 && (await served()) < 2; i++) await delay(100);
+  assert.equal(await served(), 2);
+  for (const hub of ['h_test', 'h_other']) assert.ok(await s.comeIn(there, hub));
+  assert.deepEqual(
+    listed(s.home).hubs.map((hub: {address: string}) => hub.address),
+    [there, there],
+  );
+  assert.equal(alive(before), false);
+});
+
+/** A service with a hub for the Tailscale network, which lets an address that was asked for go after `asked`. */
+async function withAHub(t: TestContext, asked = '600') {
+  const s = setup(t);
+  const service = await s.serve([], {PAPERBOAT_SHARE_ASKED_MS: asked});
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: other, open: 'tailscale'})).status, 200);
+  const funnels = () => s.net.ran().filter(line => line.startsWith('funnel --bg')).length;
+  return {...s, service, funnels};
+}
+
+test('Funnel that waits for a yes is not switched on once nothing asks for it', async t => {
+  const s = await withAHub(t);
+  s.net.not('funnel-off');
+  await s.address('anywhere', 'Test', 'allow');
+  // while the command asks, it stays asked for
+  for (let i = 0; i < 8; i++) {
+    await delay(150);
+    assert.equal((await ask(s.socket, 'POST', '/address', {open: 'anywhere', name: 'Test'})).body.state, 'allow');
+  }
+  assert.equal(s.funnels(), 1);
+  await delay(1500); // the command was stopped
+  s.net.done('funnel-off'); // and the yes comes later
+  await delay(500);
+  assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+});
+
+test('Funnel that was switched on for a share that never came goes off', async t => {
+  const s = await withAHub(t);
+  await s.address('anywhere', 'Test', 'ready');
+  assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
+  for (let i = 0; i < 100 && s.net.ran().at(-1) !== 'funnel --https=8443 off'; i++) await delay(100);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+  assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+});
+
+test('a share that fails takes its Funnel with it at once, and one that waits for a yes too', async t => {
+  const s = await withAHub(t, '60000');
+  const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
+  const share = () => ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'});
+  renameSync(engine, engine + '.away');
+  await s.address('anywhere', 'Test', 'ready');
+  assert.equal((await share()).status, 409);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+  // where Funnel isn't switched on for the network there is nothing to take back, and `funnel off` is not run
+  s.net.not('funnel-off');
+  const ran = s.net.ran().length;
+  assert.equal((await share()).status, 409);
+  assert.equal(
+    s.net
+      .ran()
+      .slice(ran)
+      .filter(line => line.endsWith(' off')).length,
+    0,
+  );
+  s.net.done('funnel-off');
+  await delay(500);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+});
+
+test('tailscaled’s log is this user’s alone and keeps its last part', async t => {
+  const s = setup(t);
+  s.net.not('chatty');
+  await s.serve();
+  await s.address('tailscale', 'Test', 'ready');
+  const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
+  // it is cut while tailscaled runs, a moment after it has grown
+  for (let i = 0; i < 100 && statSync(log).size > 1024 * 1024; i++) await delay(100);
+  assert.ok(statSync(log).size <= 1024 * 1024);
+  assert.ok(readFileSync(log, 'utf8').endsWith('the last line\n'));
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+});
+
+test('a Tailscale that does not start says why, and where its log is', async t => {
+  const s = setup(t);
+  s.net.not('broken');
+  await s.serve();
+  const reply = await ask(s.socket, 'POST', '/address', {open: 'tailscale', name: 'Test'});
+  const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
+  assert.deepEqual(reply, {
+    status: 409,
+    body: {error: 'Paperboat’s Tailscale didn’t start: getLocalBackend error: …: permission denied. Its log is ' + log + '.'},
+  });
+  assert.match(readFileSync(log, 'utf8'), /logger closing down\n$/);
+});
+
+test('a Tailscale too old to serve a socket says which one is needed, and the newer one is taken once it is there', async t => {
+  const s = setup(t);
+  s.net.not('old');
+  await s.serve();
+  const reply = await ask(s.socket, 'POST', '/address', {open: 'tailscale', name: 'Test'});
+  assert.deepEqual(reply, {
+    status: 409,
+    body: {error: 'Tailscale on this computer is too old: Paperboat needs 1.94 or newer. Update the package tailscale.'},
+  });
+  assert.deepEqual(s.net.ran(), ['serve reset']);
+  const before = Number(s.net.said('tailscaled.pid'));
+  assert.equal(alive(before), false);
+  s.net.done('old');
+  await s.address('tailscale', 'Test', 'ready');
+  assert.notEqual(Number(s.net.said('tailscaled.pid')), before);
 });

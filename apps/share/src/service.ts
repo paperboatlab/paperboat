@@ -1,14 +1,16 @@
-// `paperboat share --serve`: every hub of shared/hubs.json (shared.ts) on one loopback listener, and the command's socket
-// (control.ts). The user's systemd runs it (paperboat-share.service), or a terminal does. One that `paperboat share` starts
-// in its own terminal (`--terminal`) serves what it is asked to and leaves the list alone. It ends when it is told to stop
-// the last hub it shares, after a minute with nothing to serve (its port is free again, however a share was given up), and
-// with a fault when an app's server ends: the system starts it again. What it writes to its log never has a code in it.
+// `paperboat share --serve`: every hub of shared/hubs.json (shared.ts) at the address Paperboat's Tailscale gives this
+// computer (address.ts), and the command's socket (control.ts). The user's systemd runs it (paperboat-share.service), or a
+// terminal does. One that `paperboat share` starts in its own terminal (`--terminal`) serves what it is asked to and
+// leaves the list alone. It ends when it is told to stop the last hub it shares, after a minute with nothing to serve, and
+// with a fault when an app's server or Tailscale ends: the system starts it again. What it writes to its log never has a
+// code in it.
 import {once} from 'node:events';
-import {realpathSync} from 'node:fs';
-import http from 'node:http';
-import type {AddressInfo} from 'node:net';
-import {basename} from 'node:path';
+import {chmodSync, realpathSync, rmSync} from 'node:fs';
+import type http from 'node:http';
+import {basename, join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
+import {Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
@@ -16,7 +18,6 @@ import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
 
-const host = '127.0.0.1';
 /** How long a hub that couldn't be shared waits for its next try. */
 const retryMs = 30_000;
 
@@ -24,8 +25,8 @@ type Running = {
   entry: SharedHub;
   name: string;
   share?: HubShare;
-  /** The gateway serves it. */
-  served?: boolean;
+  /** The gateway that serves it, while one does. */
+  served?: ReturnType<typeof gateway>;
   /** Who is in: what a host link is made in. */
   people?: PeopleStore;
   error?: string;
@@ -51,13 +52,15 @@ export async function serve(terminal = false) {
   delete process.env.PAPERBOAT_SHARE_JULIX;
   delete process.env.PAPERBOAT_SHARE_CELLS;
   const hubs = new Map<string, Running>();
-  let port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-  let origin = '';
   let ending = false;
   // with no hub it waits this long for a share before it ends; the tests wait less
   const idleMs = Number(process.env.PAPERBOAT_SHARE_IDLE_MS ?? 60_000);
   let idle: NodeJS.Timeout | undefined;
-  let shares = 0;
+  // how long an address that was asked for stays without a hub: the command asks twice a second while it waits for one
+  const askedMs = Number(process.env.PAPERBOAT_SHARE_ASKED_MS ?? 5000);
+  const asking = new Map<Open, NodeJS.Timeout>();
+  // the requests that are being worked on: it doesn't end under them
+  let busy = 0;
 
   // one change at a time
   let last: Promise<unknown> = Promise.resolve();
@@ -77,26 +80,116 @@ export async function serve(terminal = false) {
       );
   };
 
-  // One gateway serves every hub, so that the address, a link and the count of wrong codes are one for all of them. It is
-  // made when the address is known, before anything can be asked of it.
-  let gate: ReturnType<typeof gateway> | undefined;
-  const front = http.createServer((req, res) => void gate!.emit('request', req, res));
-  front.on('upgrade', (req, socket, head) => void gate!.emit('upgrade', req, socket, head));
+  const runtime = runtimeDir();
+  const tailnet = new Tailnet(home, runtime, () => {
+    console.error('paperboat share: Tailscale ended');
+    void shutdown(1);
+  });
+  const socketOf = (open: Open) => join(runtime, 'serve-' + open + '.sock');
 
   /** Whether a link's code is good for a hub of the list that isn't served yet: its people are in Paperboat's home. */
-  const away = (code: string) =>
+  const away = (open: Open) => (code: string) =>
     [...hubs.values()].some(running => {
       try {
-        return !running.served && !!PeopleStore.linkIn(home, running.entry.id, code);
+        return running.entry.open === open && !running.served && !!PeopleStore.linkIn(home, running.entry.id, code);
       } catch {
         return false; // a file that can't be read knows no code
       }
     });
 
+  // One gateway serves every hub open to the same people: Funnel reaches the gateway of the hubs that are open to anyone,
+  // and no other.
+  type Front = {gate: ReturnType<typeof gateway>; listener: http.Server; address: string};
+  const fronts = new Map<Open, Front>();
+
+  /** Where hubs open to `open` are served. It fails, saying why, while the address isn't there. */
+  async function front(open: Open, name: string): Promise<Front> {
+    // never through Tailscale instead: that is more people than were asked for
+    if (open === 'network') throw Error('Sharing on this network only isn’t there yet.');
+    let step = await tailnet.step(open, name, socketOf(open));
+    for (const late = Date.now() + 30_000; step.state === 'starting' && !ending && Date.now() < late; ) {
+      await delay(200);
+      step = await tailnet.step(open, name, socketOf(open));
+    }
+    if (step.state !== 'ready')
+      throw Error(
+        step.state === 'starting'
+          ? 'Paperboat’s Tailscale isn’t ready yet.'
+          : 'Tailscale waits for you: run `paperboat share` to see what it asks.',
+      );
+    await renamed(open, step.address);
+    const made = fronts.get(open);
+    if (made) return made;
+    const gate = gateway([], step.address, {away: away(open)});
+    const listener = gate.proxied();
+    // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
+    for (const event of ['request', 'upgrade'])
+      listener.prependListener(event, (req: http.IncomingMessage) => {
+        req.headers.host = req.headers['x-forwarded-host'] as string | undefined;
+      });
+    // a socket of its own, for what Tailscale hands on: who speaks there is from away, and signs in
+    rmSync(socketOf(open), {force: true});
+    listener.listen(socketOf(open));
+    await once(listener, 'listening');
+    chmodSync(socketOf(open), 0o600);
+    const next = {gate, listener, address: step.address};
+    fronts.set(open, next);
+    return next;
+  }
+
+  /** A front's listener and its socket go. */
+  function shut(open: Open, {gate, listener}: Front) {
+    listener.close();
+    listener.closeAllConnections();
+    gate.emit('close'); // ends its timer, and what waits for an app
+    rmSync(socketOf(open), {force: true});
+  }
+
+  /** Taken out where it is served: whoever is in is let go, and stays in People, and its apps end. */
+  async function unserve(running: Running) {
+    running.served?.remove(running.entry.id);
+    delete running.served;
+    delete running.people;
+    await running.share?.close();
+    delete running.share;
+  }
+
+  /**
+   * The node may go by another name than when `open`'s front was made: renamed, or signed in to another network. The front
+   * answers to the old one, as do the links of its hubs, so it goes, and they are served anew.
+   */
+  async function renamed(open: Open, address: string) {
+    const old = fronts.get(open);
+    if (!old || old.address === address) return;
+    fronts.delete(open);
+    for (const running of hubs.values())
+      if (running.served === old.gate) {
+        await unserve(running);
+        void serial(() => attempt(running));
+      }
+    shut(open, old);
+  }
+
+  /** With no hub open to `open`, nothing is handed on for it. */
+  async function unwanted(open: Open) {
+    if (![...hubs.values()].some(running => running.entry.open === open)) await tailnet.off(open);
+  }
+
   /** Starts the wait again: a request, or a share that is over. */
   function rest() {
     clearTimeout(idle);
-    if (!hubs.size && !shares && !ending) idle = setTimeout(() => void shutdown(0), idleMs);
+    if (!hubs.size && !busy && !ending) idle = setTimeout(() => void shutdown(0), idleMs);
+  }
+
+  async function held<T>(work: () => Promise<T>) {
+    busy++;
+    clearTimeout(idle);
+    try {
+      return await work();
+    } finally {
+      busy--;
+      rest();
+    }
   }
 
   /** Ends everything; a status other than 0 has the system start the service again. */
@@ -104,15 +197,14 @@ export async function serve(terminal = false) {
     if (ending) return;
     ending = true;
     control.close();
-    front.close();
-    front.closeAllConnections();
-    gate?.emit('close'); // ends its timer, and what waits for an app
-    await Promise.all(
-      [...hubs.values()].map(running => {
+    for (const [open, front] of fronts) shut(open, front);
+    await Promise.all([
+      tailnet.close(),
+      ...[...hubs.values()].map(running => {
         clearTimeout(running.retry);
         return running.share?.close();
       }),
-    );
+    ]);
     process.exit(status);
   }
 
@@ -121,6 +213,7 @@ export async function serve(terminal = false) {
     const {id, name} = await peekHub(entry.folder);
     running.name = name;
     if (id !== entry.id) throw Error('Its folder holds another hub now.');
+    const {gate, address} = await front(entry.open, name);
     let up = false;
     const share = new HubShare(entry.folder, {
       // who may run code is People's to say, and people come in by links
@@ -128,7 +221,8 @@ export async function serve(terminal = false) {
       codeRuns: false,
       developerCode: false,
       julix: true,
-      port,
+      // no TCP listener of the service's own to keep the apps off
+      port: 0,
       // while it starts, open() says what is wrong
       fault: program => {
         if (!up) return;
@@ -139,9 +233,10 @@ export async function serve(terminal = false) {
     running.share = share;
     try {
       const opened = await share.open();
-      gate!.add(opened.hub);
-      opened.door?.open({live: opened.live, ...gate!.door(id)});
-      running.served = true;
+      gate.add(opened.hub);
+      opened.door?.open({live: opened.live, ...gate.door(id)});
+      running.served = gate;
+      running.entry.address = address;
       running.people = opened.hub.people;
       delete running.error;
       up = true;
@@ -162,6 +257,7 @@ export async function serve(terminal = false) {
     if (ending || hubs.get(running.entry.id) !== running || running.served) return;
     try {
       await start(running);
+      save(); // the address it is served at now
     } catch (error) {
       const {message} = error as Error;
       if (message !== running.error) console.error('paperboat share: ' + running.name + " isn't shared: " + message);
@@ -172,10 +268,11 @@ export async function serve(terminal = false) {
 
   /** No longer shared: its apps end. */
   async function drop(running: Running) {
+    const {id, open} = running.entry;
     clearTimeout(running.retry);
-    hubs.delete(running.entry.id);
-    gate?.remove(running.entry.id); // whoever is in is let go, and stays in People
-    await running.share?.close();
+    hubs.delete(id);
+    await unserve(running);
+    await unwanted(open);
   }
 
   const share = (folder: string, open: Open, path?: string) =>
@@ -187,6 +284,7 @@ export async function serve(terminal = false) {
       if (!hubId.test(id))
         throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
       const known = hubs.get(id);
+      const worked = !!known?.served;
       const elsewhere = known && known.entry.folder !== root ? known : undefined;
       if (elsewhere) {
         const {folder} = elsewhere.entry;
@@ -196,27 +294,41 @@ export async function serve(terminal = false) {
           );
         await drop(elsewhere); // its folder was moved: this one takes its place
       }
-      const running = (!elsewhere && known) || {entry: {id, folder: root, open, address: origin}, name};
+      let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
+      // the address for the others is had first: a hub that is served is not taken down for one that can't be
+      if (running.served && running.entry.open !== open)
+        await front(open, name).catch(async error => {
+          await unwanted(open);
+          throw error;
+        });
+      // open to others than before: taken out where it is served, and served anew
+      if (running.entry.open !== open) {
+        await drop(running);
+        running = {entry: {...running.entry, open, address: ''}, name};
+      }
       if (!running.served) {
         clearTimeout(running.retry);
         hubs.set(id, running);
         try {
           await start(running);
         } catch (error) {
-          // one that was in the list stays and is tried again; a new one leaves nothing behind
+          // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
           if (known) {
+            running.entry.open = known.entry.open;
             save();
-            later(running);
+            // one that was served is served again before the command hears of it; any other is tried again as it was
+            if (worked) await attempt(running);
+            else later(running);
           } else hubs.delete(id);
+          await unwanted(open); // nothing came of it, so what was switched on for it goes off
           throw error;
         }
       }
-      running.entry.open = open;
       save();
       return {id, name, address: running.entry.address};
     });
 
-  const control = await listenControl(runtimeDir(), {
+  const control = await listenControl(runtime, {
     status: () => {
       rest();
       return {
@@ -231,14 +343,31 @@ export async function serve(terminal = false) {
         })),
       };
     },
-    share: async (folder: string, open: Open, path?: string) => {
-      shares++;
-      clearTimeout(idle);
+    share: (folder: string, open: Open, path?: string) => held(() => share(folder, open, path)),
+    address: async (open: Open, name: string) => {
+      clearTimeout(asking.get(open));
       try {
-        return await share(folder, open, path);
+        // someone is at the terminal, on the way to a share
+        const step = await held(() => tailnet.step(open, name, socketOf(open)));
+        if (step.state === 'ready') {
+          const made = fronts.get(open);
+          if (made && made.address !== step.address) await serial(() => renamed(open, step.address));
+          // a hub that waited for the address is tried at once
+          for (const running of hubs.values())
+            if (running.entry.open === open && !running.served && running.error) {
+              clearTimeout(running.retry);
+              delete running.error;
+              void serial(() => attempt(running));
+            }
+        }
+        return step;
       } finally {
-        shares--;
-        rest();
+        // one who stopped waiting asks no more, and what was set up for no hub goes off: the yes too, if it comes later
+        clearTimeout(asking.get(open));
+        asking.set(
+          open,
+          setTimeout(() => void serial(() => unwanted(open)), askedMs),
+        );
       }
     },
     hostLink: (id: string) => {
@@ -263,18 +392,6 @@ export async function serve(terminal = false) {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => void shutdown(0));
 
   await serial(async () => {
-    front.listen(port, host);
-    try {
-      await once(front, 'listening');
-    } catch (error) {
-      // another share holds Paperboat's port
-      if (process.env.PAPERBOAT_SHARE_PORT !== undefined || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
-      front.listen(0, host);
-      await once(front, 'listening');
-    }
-    port = (front.address() as AddressInfo).port;
-    origin = 'http://' + host + ':' + port;
-    gate = gateway([], origin, {away});
     if (!terminal) {
       const list = readHubs(home);
       unused = list.unused;
@@ -283,7 +400,7 @@ export async function serve(terminal = false) {
         const which = [folder, id].find(word => typeof word === 'string' && word) ?? 'one without a folder or an id';
         console.error("paperboat share: shared/hubs.json has an entry that can't be used, left out: " + which);
       }
-      for (const entry of list.hubs) hubs.set(entry.id, {entry: {...entry, address: origin}, name: basename(entry.folder)});
+      for (const entry of list.hubs) hubs.set(entry.id, {entry, name: basename(entry.folder)});
     }
     for (const running of hubs.values()) await attempt(running);
     if (hubs.size) save(); // the address they are served at now
