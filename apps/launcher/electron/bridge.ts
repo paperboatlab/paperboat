@@ -34,6 +34,9 @@ export interface Bridge {
   stream(argv: string[], onItem: (item: unknown) => void): () => void;
   /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
+  /** Before a Stop (an `app`'s sessions, the one `id`, or all): closes their windows in turn, each as its own × does.
+   *  Every session asked about, `kept` when a window of it stays. */
+  closeForStop(of: {app?: string; id?: string}): Promise<{id: string; app: string; kept: boolean}[]>;
   /** Open a validated hub folder itself in the system file manager (never a parent or unrelated folder). */
   openFolder(hubPath: string): Promise<OpenFolderResult>;
   /** A folder the user picks, or null. */
