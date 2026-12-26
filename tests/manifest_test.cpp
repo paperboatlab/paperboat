@@ -586,7 +586,8 @@ host_env = ["LIBS"]
   CHECK_THROWS_WITH(parse_manifest(bad), ContainsSubstring("native.host_env"));
 }
 
-// pb#257: omc's libraries for every folder, on its library path after the project's; natively, the host's own path
+// pb#257: omc's libraries for every folder, on its library path after the project's, which a read-only session has behind
+// its own; natively, the host's own path
 TEST_CASE("omc: the user's libraries after the project's on its library path; natively its own", "[catalog]") {
   Catalog c;
   c.add_dir(PAPERBOAT_SOURCE_RUNTIMES);
@@ -595,7 +596,8 @@ TEST_CASE("omc: the user's libraries after the project's on its library path; na
   REQUIRE(m->packages->user());
   CHECK(m->packages->scripts.at("user_start") == m->packages->scripts.at("start"));  // HOME is the user volume there
   CHECK(std::ranges::find(m->env, std::pair<std::string, std::string>{"OPENMODELICALIBRARY",
-                                                                      "/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"}) != m->env.end());
+                                                                      "/work/deps/.openmodelica/libraries:/work/shared-deps/.openmodelica/libraries:"
+                                                                      "/work/user/.openmodelica/libraries"}) != m->env.end());
   CHECK(std::ranges::find(m->native_host_env, "OPENMODELICALIBRARY") != m->native_host_env.end());
   // the last library removed: the list is empty, never a "*" (the glob that matched nothing)
   const fs::path home = fs::temp_directory_path() / ("pb-omc-list-" + std::to_string(::getpid()));
