@@ -1529,6 +1529,20 @@
       "fix": "Run the command again. The log says what happened: journalctl --user -u paperboat-share, or the terminal the service runs in."
     },
     {
+      "id": "paperboat.msg.share-not-put-back",
+      "level": "error",
+      "from": "server",
+      "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}",
+      "params": {
+        "name": "the hub's name",
+        "now": "who may reach it now",
+        "before": "who could before",
+        "why": "what stopped it"
+      },
+      "meaning": "A share that was stopped or failed had changed who may reach the hub already, and it couldn't be changed back.",
+      "fix": "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "level": "error",
       "from": "server",

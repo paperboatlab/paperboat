@@ -72,7 +72,7 @@ jobs:
       - name: the cli rpm recommends what a server needs (pb#445; Node.js since QA of 0.6.0, NB1); devel recommends nothing
         run: |
           got=$(rpm -qp --recommends build/paperboat-cli-*.rpm | sort | tr '\n' ' ')
-          [ "$got" = "nodejs podman tailscale " ] || { echo "::error::paperboat-cli recommends $got"; exit 1; }
+          [ "$got" = "nodejs passt podman tailscale " ] || { echo "::error::paperboat-cli recommends $got"; exit 1; }
           [ -z "$(rpm -qp --recommends build/paperboat-devel-*.rpm)" ] || { echo "::error::paperboat-devel recommends something"; exit 1; }
       - name: the cli rpm requires git (indexes and packages from repositories are fetched with it; QA of 0.7.0, P2)
         run: rpm -qp --requires build/paperboat-cli-*.rpm | tee /dev/stderr | grep -qx git-core || { echo "::error::paperboat-cli doesn't require git-core"; exit 1; }
@@ -81,7 +81,7 @@ jobs:
         run: |
           cp build/paperboat-cli-*.rpm /tmp/paperboat-cli.rpm
           dnf -y install /tmp/paperboat-cli.rpm
-          rpm -q podman tailscale
+          rpm -q passt podman tailscale
           paperboat --version
           ! rpm -q paperboat-devel || { echo "::error::paperboat-cli brought paperboat-devel"; exit 1; }
           dnf -y remove paperboat-cli
@@ -229,7 +229,7 @@ jobs:
       - run: cd build && cpack -G DEB
       - name: the cli deb recommends what the rpm does, as far as apt goes (pb#445), and requires no package of ours
         run: |
-          dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx 'nodejs, podman, tailscale'
+          dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx 'nodejs, passt, podman, tailscale'
           ! dpkg-deb -f build/paperboat-cli_*.deb Depends | grep -q paperboat || { echo "::error::paperboat-cli requires a package of ours"; exit 1; }
       - name: the cli deb depends on git (QA of 0.7.0, P2)
         run: dpkg-deb -f build/paperboat-cli_*.deb Depends | tee /dev/stderr | grep -qE '(^|, )git(,|$)'

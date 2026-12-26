@@ -52,6 +52,7 @@
 
 using namespace paperboat;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::EndsWith;
 using Catch::Matchers::StartsWith;
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -186,6 +187,14 @@ hubs = []
 def has(name): return os.path.exists(os.path.join(own, name))
 def asked(line):
     with open(os.path.join(own, 'asked'), 'a') as f: f.write(line + '\n')
+def stop(handler, flag):  # the signal in `flag` to the command that asks, while it waits for the answer
+    if not has(flag): return
+    peer = handler.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+    os.kill(struct.unpack('3i', peer)[0], int(said(flag)))
+    time.sleep(1)
+def own_id(folder):  # with `own-ids`, a hub goes by the id its folder has, as the service's do
+    if not has('own-ids'): return None
+    with open(os.path.join(folder, '.paperboat', 'hub.toml')) as f: return f.readline().split('"')[1]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def answer(self, status, body=None):
@@ -206,27 +215,36 @@ class H(http.server.BaseHTTPRequestHandler):
         sent = self.rfile.read(int(self.headers.get('Content-Length', 0)))
         if self.path.endswith('/host-link'):
             asked('POST ' + self.path)
+            stop(self, 'signal-link')
+            if has('no-link'): return self.answer(409, {'error': "there is no link"})
             joined = int(open(os.path.join(own, 'joined')).read()) if has('joined') else 0
             self.answer(200, {'link': 'https://example.test/join#AAAA-BBBB-CCCC', 'until': '2030-01-01T00:00:00.000Z', 'people': joined})
             if has('once'): self.server.done = True
             return
         body = json.loads(sent)
+        if self.path == '/address':  # `address`: the answers before the address is there, one for each time it is asked
+            asked('POST /address %s %s' % (body['open'], body['name']))
+            if has('no-address'): return self.answer(409, {'error': said('no-address')})
+            steps = json.loads(said('address')) if has('address') else []
+            if steps:
+                open(os.path.join(own, 'address'), 'w').write(json.dumps(steps[1:]))
+                return self.answer(200, steps[0])
+            return self.answer(200, {'state': 'ready', 'address': 'https://example.test', 'account': 'mika@example.com'})
         asked('POST %s %s %s' % (self.path, body['open'], body['folder']))
         with open(os.path.join(own, 'path'), 'w') as f: f.write(body.get('path', ''))
         if has('hangup'):
             self.close_connection = True
             return
-        if has('signal'):  # to the command that asks, while it waits for the answer
-            peer = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
-            os.kill(struct.unpack('3i', peer)[0], int(said('signal')))
-            time.sleep(1)
+        stop(self, 'signal')
         if has('slow'): time.sleep(2)
         if has('refuse'): return self.answer(409, {'error': "an app didn't start"})
-        known = [h for h in hubs if h['folder'] == body['folder']]
+        if has('refuse-open') and body['open'] == said('refuse-open'): return self.answer(409, {'error': 'Tailscale waits for you'})
+        id = own_id(body['folder'])
+        known = [h for h in hubs if h['folder'] == body['folder'] or h['id'] == id]
         if not known:
-            hubs.append({'id': 'h_%d' % len(hubs), 'name': os.path.basename(body['folder']), 'folder': body['folder'],
-                         'address': 'https://example.test', 'running': True})
+            hubs.append({'id': id or 'h_%d' % len(hubs), 'address': 'https://example.test', 'running': True})
             known = hubs[-1:]
+        known[0].update(name=os.path.basename(body['folder']), folder=body['folder'], open=body['open'])
         self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
     def do_DELETE(self):
         asked('DELETE ' + self.path)
@@ -358,7 +376,7 @@ TEST_CASE("share runs in the terminal where the computer has no systemd for the 
         "Open this link on your own computer. It works once and makes you the host.\n\n  https://example.test/join#AAAA-BBBB-CCCC\n");
   CHECK_THAT(r.stderr_text, ContainsSubstring("Julix couldn't be installed, so the hub is shared without it"));
   // the terminal's own service, which keeps no list
-  CHECK(share.of("asked") == "serve --terminal\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\nPOST /hubs/h_0/host-link\n");
+  CHECK(share.of("asked") == "serve --terminal\nPOST /address anywhere Furuta Lab\nPOST /hubs anywhere " + fs::canonical(share.hub).string() + "\nPOST /hubs/h_0/host-link\n");
   CHECK(share.of("loginctl").empty());
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable"));
 }
@@ -499,6 +517,64 @@ TEST_CASE("share asks for the hub and who may reach it, and Ctrl C leaves nothin
 }
 #endif
 
+TEST_CASE("share says once what Tailscale wants of you, and waits for it", "[cli]") {
+  const ShareStandIn share;
+  const std::string sign_in = "https://login.tailscale.com/a/1f3c", funnel = "https://login.tailscale.com/f/funnel?node=1";
+  const auto steps = [&] {
+    std::ofstream(share.own / "address") << json::array({{{"state", "starting"}},
+                                                         {{"state", "signin"}, {"url", sign_in}},
+                                                         {{"state", "signin"}, {"url", sign_in}},
+                                                         {{"state", "allow"}, {"url", funnel}, {"account", "mika@example.com"}},
+                                                         {{"state", "allow"}, {"url", funnel}, {"account", "mika@example.com"}}})
+                                                .dump();
+  };
+  const std::string asks = "Tailscale gives this computer its address. Sign in, once:\n  " + sign_in + "\n✓ Signed in as mika@example.com\n" +
+                           "Let people outside your network reach it, once:\n  " + funnel + "\n";
+  steps();
+  const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK(r.stdout_text.starts_with(asks + "✓ https://example.test\n"));
+  // --json: what has to be opened goes beside the answer, never into it
+  steps();
+  const auto as_json = share.run({"share", share.hub.string(), "--open", "anywhere", "--json"});
+  INFO(as_json.stderr_text);
+  REQUIRE(as_json.exit_code == 0);
+  CHECK(json::parse(as_json.stdout_text).at("link") == "https://example.test/join#AAAA-BBBB-CCCC");
+  CHECK_THAT(as_json.stderr_text, ContainsSubstring(asks));
+  // typed again, a sign-in that has run out is asked for again
+  steps();
+  const auto again = share.run({"share"});
+  INFO(again.stderr_text);
+  REQUIRE(again.exit_code == 0);
+  CHECK(again.stdout_text.starts_with(asks + "✓ Furuta Lab is running."));
+}
+
+TEST_CASE("a share that gets no address leaves nothing on", "[cli]") {
+  const ShareStandIn share;
+  const std::string why = "Tailscale isn’t installed on this computer. Install the package tailscale.";
+  std::ofstream(share.own / "no-address") << why;
+  const auto r = share.run({"share", "--name", "Pendulum", "--open", "tailscale"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring(why));
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+  CHECK_THAT(share.of("loginctl"), ContainsSubstring("disable-linger"));
+  // Ctrl C while it waits for the sign-in
+  fs::remove(share.own / "no-address");
+  json waiting = json::array();
+  for (int i = 0; i < 40; ++i) waiting.push_back({{"state", "signin"}, {"url", "https://login.tailscale.com/a/1f3c"}});
+  std::ofstream(share.own / "address") << waiting.dump();
+  fs::remove(share.own / "systemctl");
+  const auto stopped = share.run({"share", "--name", "Pendulum", "--open", "tailscale"}, json::array({json::array({"Waiting for the sign-in", "\x03"})}));
+  INFO(stopped.stdout_text);
+  CHECK(stopped.exit_code == 130);
+  CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+}
+
 TEST_CASE("share --stop with no service takes the hub out of the list itself", "[cli]") {
   const ShareStandIn share;
   share.flag("no-systemd");
@@ -590,6 +666,41 @@ TEST_CASE("an interrupted share of a second hub leaves the first served", "[cli]
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
   CHECK_THAT(share.of("loginctl"), !ContainsSubstring("disable-linger"));
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
+}
+
+TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it was", "[cli]") {
+  const ShareStandIn share;
+  share.flag("own-ids");
+  fs::path hub = share.hub;
+  const auto open_to = [&](const char* open) { return share.run({"share", hub.string(), "--open", open}); };
+  const auto asked_for = [&](const std::string& open) { return "POST /hubs " + open + " " + hub.string() + "\n"; };
+  REQUIRE(open_to("tailscale").exit_code == 0);
+  // stopped while the service changes it, or once it has; or it fails after the change
+  for (const std::string moment : {"signal", "signal-link", "no-link"}) {
+    std::ofstream(share.own / moment) << SIGINT;
+    fs::remove(share.own / "asked");
+    const auto r = open_to("anywhere");
+    INFO(moment << ' ' << r.stderr_text);
+    CHECK(r.exit_code == (moment == "no-link" ? 1 : 130));
+    CHECK_THAT(share.of("asked"), ContainsSubstring(asked_for("anywhere")) && EndsWith(asked_for("tailscale")));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("put back"));
+    fs::remove(share.own / moment);
+  }
+  // a hub is the same one where its folder was moved
+  fs::rename(hub, share.own / "Moved");
+  hub = share.own / "Moved";
+  std::ofstream(share.own / "signal") << SIGTERM;
+  fs::remove(share.own / "asked");
+  CHECK(open_to("anywhere").exit_code == 128 + SIGTERM);
+  CHECK_THAT(share.of("asked"), EndsWith(asked_for("tailscale")) && !ContainsSubstring("DELETE"));
+  // where it can't be put back, the command says to whom it is open now
+  std::ofstream(share.own / "refuse-open") << "tailscale";
+  const auto stuck = open_to("anywhere");
+  INFO(stuck.stderr_text);
+  CHECK(stuck.exit_code == 128 + SIGTERM);
+  CHECK_THAT(stuck.stderr_text, ContainsSubstring("Furuta Lab is now open to people you invite, from anywhere. It couldn't be put back to "
+                                                  "people in your Tailscale network: Tailscale waits for you"));
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
 
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
