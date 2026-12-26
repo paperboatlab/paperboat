@@ -9,6 +9,10 @@
 //   const auto gone = bin.put("runs/step.csv");            // { id, path, kind, changed }
 //   bin.restore(gone["id"].get<std::string>());            // { path, kind, expect }
 //
+// Restore never writes over a file that was made meanwhile: what is moved, in or out, is moved where nothing is, beneath
+// its folder and through no link that took a folder's place since the look (paperboat::files). Where the app follows no
+// link (files::no_links_in), one on the way refuses the step.
+//
 // The trash never goes through a link: with one as the trash folder or on the way to it, nothing is read, moved, removed or
 // written there; an entry that is a link isn't one; removing an entry follows none inside it. Delete and Restore stay out of
 // `.git`, however Windows or macOS spell it, and a hub's trash out of what the hub keeps for itself beside it
@@ -71,7 +75,7 @@ class Folder {
   nlohmann::json list() const;
   /** Where an entry keeps what was trashed; `trash-gone` when there is no such entry. */
   std::filesystem::path held(const std::string& id) const;
-  /** Back where it was, or to `to`; beside something new that took its name as "name (restored)". Missing folders are made
+  /** Back where it was, or to `to`; beside something new that took its name, also one made while this runs, as "name (restored)". Missing folders are made
    *  again. Only the item moves: `trashed.json` and the folders left empty go after it, anything else in the entry stays.
    *  Returns `{ path, kind, expect }`, `expect` being its stamp. */
   nlohmann::json restore(const std::string& id, const std::optional<std::string>& to = std::nullopt);

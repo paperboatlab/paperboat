@@ -1,6 +1,6 @@
 # paperboat_trash (paperboat::trash): the trash every Paperboat app writes, in C++, as the kit's trash-server.js has it for the
-# servers in Node (tests/trash_test.cpp). It ships in paperboat-devel; it needs nothing else of paperboat, so another project
-# builds it alone from this folder (Simplicial: from the paperboat commit it takes src/pbr from). nlohmann_json is in its API.
+# servers in Node (tests/trash_test.cpp). It ships in paperboat-devel; it needs nothing else of paperboat but
+# paperboat::files, which it brings, so another project builds it alone from this folder (Simplicial: from the paperboat commit it takes src/pbr from). nlohmann_json is in its API.
 cmake_minimum_required(VERSION 3.25)
 project(paperboat_trash LANGUAGES CXX)
 include(GNUInstallDirs)
@@ -33,6 +33,12 @@ target_compile_features(paperboat_trash PUBLIC cxx_std_20)
 target_include_directories(paperboat_trash PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(paperboat_trash PUBLIC $<BUILD_INTERFACE:nlohmann_json::nlohmann_json>)
+if(NOT WIN32)  # Delete and Restore move beneath the folder (src/files)
+  if(NOT TARGET paperboat_files)
+    add_subdirectory("${_trash_root}/src/files" "${CMAKE_CURRENT_BINARY_DIR}/files")
+  endif()
+  target_link_libraries(paperboat_trash PRIVATE paperboat_files)
+endif()
 if(TARGET paperboat_warnings)
   target_link_libraries(paperboat_trash PRIVATE $<BUILD_INTERFACE:paperboat_warnings>)
 endif()
