@@ -134,6 +134,13 @@ async function send(address: string, path: string, how: {json?: unknown; cookie?
   return {status: reply.status, said, after, cookie: reply.headers.get('set-cookie')?.split(';')[0] ?? ''};
 }
 
+/** A browser that comes in with a new host link: its cookie, or nothing where there is no link to give. */
+async function comeIn(socket: string, address: string, hub: string) {
+  const {status, body} = await ask(socket, 'POST', '/hubs/' + hub + '/host-link');
+  if (status !== 200) return;
+  return (await send(address, '/join', {json: {code: body.link.split('#')[1], name: 'Ada'}})).cookie;
+}
+
 test('a link of every hub is taken at the one address, and one of a hub no longer shared answers off', async t => {
   const s = setup(t);
   const other = hubFolder(s.dir, 'h_other', 'Other');
@@ -201,20 +208,27 @@ test('an app that can’t be started is said once, and once when it starts again
   );
 });
 
-test('on a hub the service shares, People says who may run code, and the developer code gives nobody the right', async t => {
+test('on a hub the service shares, people come in by links, and People says who may run code', async t => {
   for (const example of [false, true]) {
     const s = setup(t, {example});
-    const link = PeopleStore.open(s.home, 'h_test').hostLink().code;
     const port = await freePort();
     await s.serve(port);
     const address = 'http://127.0.0.1:' + port;
+    const none = await ask(s.socket, 'POST', '/hubs/h_test/host-link');
+    assert.deepEqual([none.status, none.body], [404, {error: 'That hub is not shared.'}]);
     assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
-    const {cookie} = await send(address, '/join', {json: {code: link, name: 'Mika'}});
-    const may = async (of: string) => (await send(address, '/h/h_test/auth/session', {cookie: of})).said.may;
+    const {body} = await ask(s.socket, 'POST', '/hubs/h_test/host-link');
+    assert.match(body.link, new RegExp('^' + address + '/join#[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){2}$'));
+    assert.ok(Date.parse(body.until) - Date.now() > 23 * 3_600_000);
+    assert.equal(body.people, 0);
+    const {cookie} = await send(address, '/join', {json: {code: body.link.split('#')[1], name: 'Mika'}});
     const invitation = await send(address, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'run', days: 7}});
-    const guest = await may((await signIn(address, 'h_test'))!);
+    const {may} = (await send(address, '/h/h_test/auth/session', {cookie})).said;
     // in a read-only example nobody, the host neither
-    assert.deepEqual([await may(cookie), invitation.said.may, guest], example ? ['edit', 'edit', 'edit'] : ['run', 'run', 'edit']);
+    assert.deepEqual([may, invitation.said.may], example ? ['edit', 'edit'] : ['run', 'run']);
+    assert.equal((await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.people, 1);
+    // and there is no developer code
+    assert.equal(await signIn(address, 'h_test'), undefined);
   }
 });
 
@@ -235,12 +249,14 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const first = await s.serve(port);
   const address = 'http://127.0.0.1:' + port;
   const shared = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
-  assert.deepEqual(shared, {status: 200, body: {id: 'h_test', name: 'Test', address, code, codeFile: 'code'}});
-  const cookie = await signIn(address, 'h_test');
-  assert.ok(cookie);
-  assert.equal((await fetch(address + '/h/h_test/auth/session', {headers: {cookie}})).status, 200);
+  assert.deepEqual(shared, {status: 200, body: {id: 'h_test', name: 'Test', address}});
+  const cookie = (await comeIn(s.socket, address, 'h_test'))!;
+  const session = async () => (await fetch(address + '/h/h_test/auth/session', {headers: {cookie}})).status;
+  assert.equal(await session(), 200);
   assert.equal((await fetch(address + '/h/h_other/auth/session', {headers: {cookie}})).status, 403);
-  // an app that doesn't know each person's right runs code only while all in People may, and the developer code gives edit
+  // an app that doesn't know each person's right runs code only while all in People may: a guest who may only edit comes
+  const {said} = await send(address, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'edit', days: 7}});
+  assert.equal((await send(address, '/join', {json: {code: said.link.split('#')[1], name: 'Mika'}})).status, 200);
   const without = () => !JSON.parse(s.said('grant')!).execute && s.said('cells') === 'none' && s.said('engine') === 'none';
   for (let i = 0; i < 200 && !without(); i++) await delay(50);
   assert.ok(without());
@@ -263,7 +279,7 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   assert.equal(alive(Number(malachite)), false);
   const second = await s.serve(port);
   assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', name: 'Test', running: true}]);
-  assert.ok(await signIn(address, 'h_test'));
+  assert.equal(await session(), 200);
 });
 
 test('two hubs share one address, and stopping one leaves the other', async t => {
@@ -273,12 +289,12 @@ test('two hubs share one address, and stopping one leaves the other', async t =>
   const address = 'http://127.0.0.1:' + port;
   const other = hubFolder(s.dir, 'h_other', 'Other');
   for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
-  assert.ok(await signIn(address, 'h_test'));
-  assert.ok(await signIn(address, 'h_other'));
+  assert.ok(await comeIn(s.socket, address, 'h_test'));
+  assert.ok(await comeIn(s.socket, address, 'h_other'));
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_none')).status, 404);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_test')).status, 204);
-  assert.equal(await signIn(address, 'h_test'), undefined);
-  assert.ok(await signIn(address, 'h_other'));
+  assert.equal(await comeIn(s.socket, address, 'h_test'), undefined);
+  assert.ok(await comeIn(s.socket, address, 'h_other'));
   assert.deepEqual(
     listed(s.home).hubs.map((hub: {id: string}) => hub.id),
     ['h_other'],
@@ -299,11 +315,12 @@ test("an app's server that ends is a fault: the service ends with it and says wh
   const s = setup(t);
   const service = await s.serve(await freePort());
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
+  const link: string = (await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.link;
   const pids = ['malachite', 'engine', 'scratchpad'].map(name => Number(s.said(name + '.pid')));
   process.kill(pids[1], 'SIGKILL');
   assert.equal(await service.ended, 1);
   assert.match(service.err(), /^paperboat share: an app of Test ended: .*simplicial-engine\n$/);
-  assert.ok(!service.err().includes(code));
+  assert.ok(!service.err().includes(link.split('#')[1]));
   for (let i = 0; i < 100 && pids.some(alive); i++) await delay(100);
   assert.deepEqual(pids.map(alive), [false, false, false]);
   // and it stays listed, for the service that starts in its place
@@ -333,6 +350,8 @@ test("a hub that can't be shared says why, once, and keeps the others waiting fo
   assert.deepEqual([first.name, first.running, first.error], ['Gone', false, 'Choose a registered hub folder.']);
   assert.equal(second.running, true);
   assert.equal(service.err(), "paperboat share: Gone isn't shared: Choose a registered hub folder.\n");
+  const early = await ask(s.socket, 'POST', '/hubs/h_gone/host-link');
+  assert.deepEqual([early.status, early.body], [409, {error: "Gone isn't served yet."}]);
   // it stays listed: its folder may come back
   assert.deepEqual(
     listed(s.home).hubs.map((hub: {id: string}) => hub.id),
@@ -378,7 +397,7 @@ test('a hub whose folder was moved takes its place', async t => {
     (await service.status()).hubs.map(hub => [hub.folder, hub.running]),
     [[moved, true]],
   );
-  assert.ok(await signIn('http://127.0.0.1:' + port, 'h_test'));
+  assert.ok(await comeIn(s.socket, 'http://127.0.0.1:' + port, 'h_test'));
 });
 
 test("a terminal's service serves what it is asked to, and leaves the list alone", async t => {
@@ -466,7 +485,7 @@ test('a share that could not be opened, once closed, leaves the process nothing'
   });
   const listeners = process.listenerCount('exit');
   for (let i = 0; i < 2; i++) {
-    const share = new HubShare(s.root, {runCode: true, codeRuns: false, julix: true, port: 0, fault: () => {}});
+    const share = new HubShare(s.root, {runCode: true, codeRuns: false, developerCode: false, julix: true, port: 0, fault: () => {}});
     await assert.rejects(share.open(), /Both installed apps must support shared hub sign-in/);
     await share.close();
     assert.equal(process.listenerCount('exit'), listeners);

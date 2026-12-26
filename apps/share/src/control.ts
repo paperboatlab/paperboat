@@ -3,8 +3,9 @@
 //
 //   GET /                    {version: 1, paperboat, service: systemd | terminal,
 //                             hubs: [{id, name, folder, open, address, running, error?}]}
-//   POST /hubs               {folder, open, path?}: shares it, answered once it is served: {id, name, address, code,
-//                             codeFile}. `path`: the caller's PATH, for the apps the service starts from then on
+//   POST /hubs               {folder, open, path?}: shares it, answered once it is served: {id, name, address}. `path`:
+//                             the caller's PATH, for the apps the service starts from then on
+//   POST /hubs/<id>/host-link  a link that makes its opener the host, once: {link, until, people}. 409 until it is served
 //   DELETE /hubs[/<id>]      stops sharing one hub, or every hub: 204
 import {chmodSync, lstatSync, mkdirSync, rmSync} from 'node:fs';
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
@@ -15,6 +16,8 @@ import {opens, type Open} from './shared.ts';
 export type Control = {
   status(): unknown;
   share(folder: string, open: Open, path?: string): Promise<unknown>;
+  /** Undefined: no such hub. */
+  hostLink(id: string): unknown;
   /** Undefined: no such hub. Else what is done once the answer is out. */
   stop(id?: string): Promise<(() => void) | undefined>;
 };
@@ -57,6 +60,11 @@ async function answer(control: Control, req: IncomingMessage, res: ServerRespons
     )
       return send(res, 400, {error: 'Expected a hub folder and who may reach it.'});
     return send(res, 200, await control.share(folder, open as Open, path as string | undefined));
+  }
+  const link = /^\/hubs\/([A-Za-z0-9_-]{1,64})\/host-link$/.exec(req.url ?? '');
+  if (req.method === 'POST' && link) {
+    const made = control.hostLink(link[1]);
+    return made ? send(res, 200, made) : send(res, 404, {error: 'That hub is not shared.'});
   }
   const stop = /^\/hubs(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(req.url ?? '');
   if (req.method === 'DELETE' && stop) {

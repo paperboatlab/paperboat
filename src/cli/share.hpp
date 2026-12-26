@@ -1,10 +1,13 @@
-// `paperboat share` with the service (apps/share/src/service.ts): `--serve` runs it, `--open` shares a hub with it and
-// `--stop` ends that. The user's systemd runs it (paperboat-share.service, which the packages ship), with lingering, so
-// that it starts with the computer with nobody signed in; where there is no systemd of the user, it runs in the terminal
-// that asked, and what that one serves is not kept for another time. Nothing here asks for root.
+// `paperboat share` with the service (apps/share/src/service.ts): it asks what it isn't told (the hub, and who may reach
+// it), shares the hub with the service and prints a host link; typed again, it says who is in and prints a new one.
+// `--serve` runs the service and `--stop` ends sharing. The user's systemd runs it (paperboat-share.service, which the
+// packages ship), with lingering, so that it starts with the computer with nobody signed in; where there is no systemd of
+// the user, it runs in the terminal that asked, and what that one serves is not kept for another time. Nothing here asks
+// for root.
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 namespace paperboat::share {
@@ -15,9 +18,10 @@ void set_environment();
 /** Becomes the service: Node on the share server's `script`. Returns only when it can't run. */
 void serve(const std::filesystem::path& script);
 
+// what the command line said; the rest is asked
 struct Asked {
-  std::filesystem::path folder;
-  std::string open;  // anywhere | tailscale
+  std::optional<std::filesystem::path> folder;  // `share <hub folder>`
+  std::optional<std::string> name, open;        // --name, --open anywhere|tailscale
   bool json = false;
 };
 int share(const std::filesystem::path& script, const Asked& asked);

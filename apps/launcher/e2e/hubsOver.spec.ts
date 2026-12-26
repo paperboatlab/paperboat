@@ -145,9 +145,11 @@ test.beforeAll(async () => {
     },
     [`/h/${id}/api/launcher/apps`]: {apps},
   });
+  const person = (id: string, name: string, role: string) => ({id, name, color: 1, role, may: 'edit', here: [], seen: '', via: 'app'});
   answers = {
     ...shared('srv1', [{name: 'demo', label: 'Demo', launchUrl: '/h/srv1/demo/'}]),
     ...shared('srv2', [{name: 'demo', label: 'Demo'}]), // it has the app, and does not serve it
+    '/h/srv1/auth/people': {me: 'p2', people: [person('p1', 'Ada', 'host'), person('p2', 'Tom', 'guest')]},
   };
   server = http.createServer((req, res) => {
     const json = answers[req.url ?? ''];
@@ -225,12 +227,15 @@ test("a remote hub's window: its hub is active and chosen, the Launcher's chosen
   await expect.poll(() => views(w)).toBe(before + 1); // over the window once it has drawn
   await expect(page.locator('.detail-name')).toHaveText('Pump Study');
   await expect(page.locator('.detail-name-row [role="status"]')).toHaveText('active');
-  await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('active');
+  await expect(page.locator('[aria-label="Server"]')).toContainText('active');
+  // as in the Launcher's own window: who is in a hub on a server
+  await expect(page.getByRole('tab', {name: /^People/})).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('list', {name: 'People'}).getByRole('listitem')).toContainText(['Ada', 'Tom you']);
   await expect(page.getByRole('button', {name: 'Reveal folder'})).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Use this hub'})).toHaveCount(0);
   expect(await chosen()).toEqual({kind: 'none'});
   // the list shows every hub of this computer and the saved ones; the page under it was given none of them
-  await expect(page.locator('[aria-label="Local hubs"]')).toContainText('Furuta Lab');
+  await expect(page.locator('[aria-label="This computer"]')).toContainText('Furuta Lab');
   expect(await w.evaluate(() => document.body.innerText)).not.toContain('Furuta');
   // it floats over the window: the view's page paints no ground of its own, only the dialog and its scrim
   const ground = () =>
@@ -302,7 +307,7 @@ const openHub = async (on: string, name: string) => {
   return w;
 };
 const row = (page: Page, list: 'Local' | 'Remote', name: string) =>
-  page.locator(`[aria-label="${list} hubs"] [data-item]`, {hasText: name});
+  page.locator(`[aria-label="${list === 'Local' ? 'This computer' : 'Server'}"] [data-item]`, {hasText: name});
 const use = async (w: Page, list: 'Local' | 'Remote', name: string) => {
   await click(w);
   const page = await opened();
@@ -449,7 +454,7 @@ test('a slow "hub list": the dialog is drawn at once and Escape closes it; the w
   await click(w);
   let page = await opened();
   await expect(page.getByText('reading the hubs')).toBeVisible();
-  await expect(page.locator('[aria-label="Remote hubs"]')).toContainText('Pump Study');
+  await expect(page.locator('[aria-label="Server"]')).toContainText('Pump Study');
   await expect(page.locator('.detail-name')).toHaveCount(0); // none is shown as chosen meanwhile
   await pressEscape(page);
   await gone();

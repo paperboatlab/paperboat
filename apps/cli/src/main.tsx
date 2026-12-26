@@ -5,7 +5,8 @@ import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {cliTransport, createClient} from '@paperboat/client';
 import {App, type About} from './App.tsx';
-import {useGlyphs} from './theme.ts';
+import {lightGround} from './ground.ts';
+import {setGround, useGlyphs} from './theme.ts';
 
 const KEEP = 1000;
 // what this TUI's CLI tells paperboatd a package change came from (pb#258): "a terminal" in the bell, and the TUI
@@ -19,6 +20,8 @@ const [about] = await Promise.all([
     .catch(() => null),
   client.refresh(),
 ]);
+// asked last: a terminal that is slow to answer is left in raw mode, and the screen takes it on right below
+setGround(await lightGround());
 
 // History between runs: <home>/history, one line each, the newest KEEP (trimmed when it doubles).
 const file = about?.home ? join(about.home, 'history') : null;

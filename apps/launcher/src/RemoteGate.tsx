@@ -3,10 +3,37 @@
 
 import {Icon, Key, Spinner} from '@paperboatlab/ui';
 import {failureSays, remoteHostLabel, remoteTrouble, useHubScope} from './hubScope.tsx';
+import {RemoveFromList, TakenOut, useListedHubs} from './serverHubs.tsx';
 
 export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHubs?: () => void}) {
-  const {scope, connectivity, authRequired, remoteError, checkRemoteHealth, signInRemote, disconnect} = useHubScope();
+  const {scope, connectivity, authRequired, remoteError, checkRemoteHealth, signInRemote, disconnect, forgetRemoteHub, remoteFetchFor} =
+    useHubScope();
+  // a hub that asks who this is may be one that took them out: a sign-in would not help then
+  const asked = useListedHubs(scope.kind === 'remote' && authRequired ? [scope.hub] : [], remoteFetchFor);
   if (scope.kind !== 'remote' || connectivity === 'available') return null;
+  const goneBy = authRequired ? asked[scope.hub.url]?.goneBy : undefined;
+  if (goneBy)
+    return (
+      <div className="bay">
+        <section className="panel page" aria-label={pageLabel}>
+          <div className="remote-gate" role="status">
+            <div className="remote-gate-icon">
+              <Icon name="hub" />
+            </div>
+            <b>{scope.hub.name}</b>
+            <TakenOut by={goneBy} />
+            <div className="remote-gate-actions">
+              <RemoveFromList primary onRemove={() => void forgetRemoteHub(scope.hub.url)} />
+              {onOpenHubs && (
+                <Key kind="quiet" onClick={onOpenHubs}>
+                  Hubs…
+                </Key>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    );
   const host = remoteHostLabel(scope.hub.url);
   const trouble = remoteTrouble({connectivity, authRequired, error: remoteError});
   return (

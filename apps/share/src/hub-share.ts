@@ -55,6 +55,8 @@ export type How = {
   runCode: boolean;
   /** Who comes in with the developer code has that right: `--run-code`. */
   codeRuns: boolean;
+  /** There is a developer code to come in with: `paperboat share <hub folder>`. A hub the service shares has links alone. */
+  developerCode: boolean;
   /** The operator's private station bindings (station.ts). */
   stations?: string;
   /** False: Julix is left out, the host still sets a setting that is gone. */
@@ -88,7 +90,7 @@ export class HubShare {
     this.how = how;
   }
 
-  /** Starts the hub's apps and waits until each answers: what the gateway serves, and its developer code. */
+  /** Starts the hub's apps and waits until each answers: what the gateway serves, and its developer code where it has one. */
   async open() {
     const {root, how} = this;
     const apps = join(process.env.PAPERBOAT_HOME!, 'apps');
@@ -272,13 +274,12 @@ export class HubShare {
       codeRuns: how.codeRuns,
       older,
       locked: moved,
-      readCode: () => (moved() ? null : readCode(root)),
+      readCode: how.developerCode ? () => (moved() ? null : readCode(root)) : undefined,
     };
-    const code: string = ensureCode(root);
+    const code: string | undefined = how.developerCode ? ensureCode(root) : undefined;
     return {
       hub: gatewayHub,
-      code: spoken(code) as string,
-      codeFile: codeFile(root) as string,
+      ...(code ? {code: spoken(code) as string, codeFile: codeFile(root) as string} : {}),
       /** Which app has the live copy of which files. */
       live: {malachite: ['md'], simplicial: ['psf'], ...(articula ? {articula: ['mo']} : {}), ...(julix ? {julix: ['*']} : {})} as Record<
         string,

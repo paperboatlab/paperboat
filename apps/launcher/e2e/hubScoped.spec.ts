@@ -751,11 +751,11 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await conn.getByRole('button', {name: 'Connect'}).click();
   await expect(conn).toHaveCount(0);
 
-  // Top-bar Hub pill shows `<name> · <address>` + divider + `available`.
+  // Top-bar Hub pill shows `<name> · server`; a hub that is reached says nothing beside that.
   const pill = page.locator('header.bar .pb-hub-pill');
-  await expect(pill).toContainText('Shared Lab');
+  await expect(pill).toContainText(/Shared Lab\s*·\s*server/);
   await expect(pill).toHaveClass(/status-available/);
-  await expect(pill.locator('.pb-hub-pill-divider')).toBeVisible();
+  await expect(pill.locator('.pb-hub-pill-status')).toHaveCount(0);
   // a remote hub's status stands beside its name too
   await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('available');
   await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
