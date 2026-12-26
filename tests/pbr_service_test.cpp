@@ -3378,7 +3378,7 @@ TEST_CASE("pbr service: paperboat pbr edit and find change and list as the route
   TempDir dir;
   const fs::path hub = dir.path / "hub";
   const fs::path file = file_of(hub / "runs", "a.pbr", {{"tables/main.csv", "t,x\n0,1\n1,2\n"}});
-  fs::create_directories(hub / ".paperboat");
+  spit(hub / ".paperboat/hub.toml", "[hub]\nname = \"Lab\"\n");
   fs::copy(file, hub / ".paperboat/kept.pbr");
   spit(hub / "ops.json", R"([{"op":"set_signal","signal":"x","unit":"rad"}])");
   spit(hub / "bad.json", R"([{"op":"bend"}])");
@@ -3462,10 +3462,50 @@ TEST_CASE("pbr service: paperboat pbr edit and find change and list as the route
   }
 }
 
+TEST_CASE("pbr service: paperboat pbr writes in no hub's .paperboat/, but below another folder of that name",
+          "[pbr-service]") {
+  TempDir dir;
+  const fs::path hub = dir.path / "hub", home = dir.path / ".paperboat" / "home";
+  spit(hub / ".paperboat/hub.toml", "[hub]\nname = \"Lab\"\n");
+  fs::create_directories(hub / ".paperboat/runs");
+  fs::create_directories(home / "cache");
+  fs::create_directory_symlink(hub / ".paperboat/runs", dir.path / "linked");
+  const std::string csv = "t (s),x\n0,1\n1,2\n";
+  spit(dir.path / "step.csv", csv);
+  auto cli = [&](const std::vector<std::string>& args) {
+    std::vector<std::string> all = {(kBin / "paperboat").string(), "pbr"};
+    all.insert(all.end(), args.begin(), args.end());
+    return paperboat::ProcessRunner::run_sync(all, dir.path,
+                                              {{"PAPERBOAT_HOME", home.string()},
+                                               {"PAPERBOAT_RUNTIME_DIR", (dir.path / "run").string()},
+                                               {"PAPERBOAT_BACKENDS", "native"}},
+                                              60s);
+  };
+  // as an app works in Paperboat's home, wherever that is
+  const fs::path kept = home / "cache/step.pbr";
+  auto r = cli({"convert", "step.csv", "--out", kept.string()});
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  r = cli({"export", kept.string(), "--out", (home / "cache/again.csv").string()});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK(slurp(home / "cache/again.csv") == csv);
+  CHECK(cli({"edit", kept.string(), "--title", "Step"}).exit_code == 0);
+
+  for (const fs::path& into : {hub / ".paperboat/runs", dir.path / "linked"}) {
+    INFO(into.string());
+    r = cli({"convert", "step.csv", "--out", (into / "step.pbr").string()});
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("is in .paperboat/, where nothing is changed by hand") != std::string::npos);
+    CHECK(cli({"export", kept.string(), "--out", (into / "step.csv").string()}).exit_code == 1);
+  }
+  CHECK(fs::is_empty(hub / ".paperboat/runs"));
+}
+
 TEST_CASE("pbr service: paperboat pbr convert and export, alone and through paperboatd", "[pbr-service]") {
   TempDir dir;
   const fs::path hub = dir.path / "hub";
-  fs::create_directories(hub / ".paperboat");
+  spit(hub / ".paperboat/hub.toml", "[hub]\nname = \"Lab\"\n");
   const std::string csv = "t (s),motor.w (rad/s),u\n0,0,1\n0.5,1.5,2\n1,2.5,3\n";
   spit(hub / "in/step.csv", csv);
   fs::create_directories(hub / "build");
