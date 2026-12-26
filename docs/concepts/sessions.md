@@ -10,7 +10,7 @@ A session is one app at work on one folder. Its window shows you the session; th
 
 When you open Julix on the folder `pendulum`, Paperboat starts a session with a name such as `julix-30473`. The number is its address on your computer. As soon as you run something, the session gets a Julia of its own. Two sessions never share one, so a variable that you set in one folder can't disturb another.
 
-The session is a small web server on your computer, at `127.0.0.1`, which other computers can't reach. It answers the programs of your own user and of the administrator, `root`. Somebody else who is signed in on the same computer gets one sentence that says whose the app is.
+The session is a small web server on your computer, at `127.0.0.1`, which other computers can't reach. It answers the programs of your own user and of the administrator, `root`. Somebody else who is signed in on the same computer gets one sentence: the app belongs to another user of this computer.
 
 Open the same folder in Julix again, and you get the session that is there, with everything in it. Open a second folder, and you have two.
 

@@ -46,7 +46,7 @@ Each runtime is downloaded once and shared by all apps.
 
 ## Networks
 
-Paperboat needs the internet to install and to update, and works without it otherwise. The guides of the Launcher and Articula need it too: {kbd}`F1` and **Learn more** open them on the website. Malachite, Julix and Simplicial bring theirs along and show them without a connection. A hub on a server needs it for as long as it is shared.
+Paperboat needs the internet to install and to update, and works without it otherwise. The Launcher's guide needs it too: {kbd}`F1` and **Learn more** open it on the website. Malachite, Julix, Articula and Simplicial bring theirs along and show them without a connection. A hub on a server needs it for as long as it is shared.
 
 Paperboat downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
 

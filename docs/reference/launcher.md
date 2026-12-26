@@ -71,7 +71,7 @@ The last 200 lines that a session wrote. **Refresh** reads them again.
 
 ## Closing an app with unsaved changes
 
-When you close the window of an app while a change isn't saved, the Launcher asks first. It is headed *Save changes to Swing-up.md?*, or gives the number of files and lists their names.
+When you close the window of an app while a change isn't saved, the Launcher asks first. The question is headed *Save changes to Swing-up.md?*, or gives the number of files and lists their names.
 
 | Key | What it does |
 | --- | --- |
