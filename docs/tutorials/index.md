@@ -24,9 +24,9 @@ Paperboat fetches these by itself. Press {kbd}`Ctrl K` in the app that the table
 | --- | --- | --- |
 | **02 Cart-Pole** | **03 JulixPlot** | **05 Double pendulum** |
 | Simplicial. A controller written in C++ keeps a pole upright on a cart. | Julix. A fit with its residual and its cost surface, in 2D and 3D. | Articula. Two bodies on two joints, falling, drawn in 3D. |
-| ![Malachite with a lab note: a drawing of the tank rig and the model of the tank.](../shots/paperboat-examples-tank-lab-light.webp) | ![Malachite with a note that shows the signal chain of a guitar pedal and the model of its tone filter.](../shots/paperboat-examples-my-hub-light.webp) | ![Simplicial with a robot arm that stacks boxes on a pallet, the flow that drives it, and its Board.](../shots/paperboat-examples-robot-light.webp) |
+| ![Malachite with a lab note: a drawing of the tank rig and the model of the tank.](../shots/paperboat-examples-tank-lab-light.webp) | ![Malachite with a note that shows the signal chain of a guitar pedal and a 3D model of its box.](../shots/paperboat-examples-my-hub-light.webp) | ![Simplicial with a robot arm that stacks boxes on a pallet, the flow that drives it, and its Board.](../shots/paperboat-examples-robot-light.webp) |
 | **Tank Lab** | **My Hub** | **06 Robot Pick-and-Place** |
-| Malachite. A lab notebook with pictures, tables and cells in Python and Julia. | Malachite. One student's projects in every app: notes, a script, a model, a flow. | Simplicial. A robot arm stacks boxes along smooth paths. |
+| Malachite. A lab notebook with pictures, tables and cells in Python and Julia. | Malachite. One student's projects in every app: notes, a script, a model, a flow, a 3D part. | Simplicial. A robot arm stacks boxes along smooth paths. |
 
 The other examples, with what each one shows, are in the guides of their apps: [Simplicial](pb:simplicial/tutorials/index), [Julix](pb:julix/tutorials/index), [Articula](pb:articula/tutorials/index) and [Malachite](pb:malachite/tutorials/index).
 
