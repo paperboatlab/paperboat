@@ -17,6 +17,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -573,10 +574,31 @@ TEST_CASE("share says once what Tailscale wants of you, and waits for it", "[cli
   const std::string asks = "Tailscale gives this computer its address. Sign in, once:\n  " + sign_in + "\n✓ Signed in as mika@example.com\n" +
                            "Let people outside your network reach it, once:\n  " + funnel + "\n";
   steps();
+#ifdef __linux__
   const auto r = share.run({"share", share.hub.string(), "--open", "anywhere"});
   INFO(r.stderr_text);
   REQUIRE(r.exit_code == 0);
   CHECK(r.stdout_text.starts_with(asks + "✓ https://example.test\n"));
+#else
+  // Without systemd the first command stays with the service until `share --stop` ends it.
+  auto first = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
+  struct Stop {
+    const ShareStandIn& s;
+    bool active = true;
+    ~Stop() {
+      if (active) s.run({"share", "--stop"});
+    }
+  } stop{share};
+  for (int i = 0; i < 400 && share.of("asked").find("host-link") == std::string::npos; ++i)
+    if (first.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready) break;
+  if (share.of("asked").find("host-link") == std::string::npos) {
+    stop.active = false;
+    const auto r = first.get();
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    FAIL("share never reached host-link");
+  }
+#endif
   // --json: what has to be opened goes beside the answer, never into it
   steps();
   const auto as_json = share.run({"share", share.hub.string(), "--open", "anywhere", "--json"});
@@ -590,6 +612,14 @@ TEST_CASE("share says once what Tailscale wants of you, and waits for it", "[cli
   INFO(again.stderr_text);
   REQUIRE(again.exit_code == 0);
   CHECK(again.stdout_text.starts_with(asks + "✓ Furuta Lab is running."));
+#ifndef __linux__
+  stop.active = false;
+  REQUIRE(share.run({"share", "--stop"}).exit_code == 0);
+  const auto r = first.get();
+  INFO(r.stderr_text);
+  REQUIRE(r.exit_code == 0);
+  CHECK(r.stdout_text.starts_with(asks + "✓ https://example.test\n"));
+#endif
 }
 
 TEST_CASE("a share that gets no address leaves nothing on", "[cli]") {
@@ -601,20 +631,36 @@ TEST_CASE("a share that gets no address leaves nothing on", "[cli]") {
   CHECK_THAT(r.stderr_text, ContainsSubstring(why));
   CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
   CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+#ifdef __linux__
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
   CHECK_THAT(share.of("loginctl"), ContainsSubstring("disable-linger"));
+#else
+  CHECK(share.of("systemctl").empty());
+  CHECK(share.of("loginctl").empty());
+  const std::string first_pid = share.of("pid");
+  REQUIRE_FALSE(first_pid.empty());
+  CHECK((::kill(static_cast<pid_t>(std::stoi(first_pid)), 0) == -1 && errno == ESRCH));
+#endif
   // Ctrl C while it waits for the sign-in
   fs::remove(share.own / "no-address");
   json waiting = json::array();
   for (int i = 0; i < 40; ++i) waiting.push_back({{"state", "signin"}, {"url", "https://login.tailscale.com/a/1f3c"}});
   std::ofstream(share.own / "address") << waiting.dump();
   fs::remove(share.own / "systemctl");
+  fs::remove(share.own / "pid");
   const auto stopped = share.run({"share", "--name", "Pendulum", "--open", "tailscale"}, json::array({json::array({"Waiting for the sign-in", "\x03"})}));
   INFO(stopped.stdout_text);
   CHECK(stopped.exit_code == 130);
   CHECK_FALSE(fs::exists(share.own / "home/Hubs"));
   CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs"));
+#ifdef __linux__
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
+#else
+  CHECK(share.of("systemctl").empty());
+  const std::string stopped_pid = share.of("pid");
+  REQUIRE_FALSE(stopped_pid.empty());
+  CHECK((::kill(static_cast<pid_t>(std::stoi(stopped_pid)), 0) == -1 && errno == ESRCH));
+#endif
 }
 
 TEST_CASE("share --stop with no service takes the hub out of the list itself", "[cli]") {
