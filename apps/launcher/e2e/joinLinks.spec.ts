@@ -328,7 +328,15 @@ test('no code and no ticket is printed, kept in a file, or handed to another pro
   expect(has(printed)).toEqual([]);
   // everything under the Launcher's home: its state, its stores, its logs
   const files = readdirSync(join(home, 'launcher'), {recursive: true, withFileTypes: true}).filter(e => e.isFile());
-  for (const f of files) expect(has(readFileSync(join(f.parentPath, f.name), 'latin1')), f.name).toEqual([]);
+  for (const f of files) {
+    let text = '';
+    try {
+      text = readFileSync(join(f.parentPath, f.name), 'latin1');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; // one that Chromium writes beside and renames is gone
+    }
+    expect(has(text), f.name).toEqual([]);
+  }
   // the running processes: none has one in its arguments or its environment
   for (const pid of readdirSync('/proc').filter(p => /^\d+$/.test(p))) {
     for (const what of ['cmdline', 'environ']) {
