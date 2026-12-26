@@ -100,7 +100,9 @@ export function toKitHub(
   return {
     id: scope.hub.id,
     name: scope.hub.name,
-    place: 'remote',
+    // Every hub reached over the network is one on a server: it has People. The kit's pill of a server hub marks any word
+    // beside it as a fault, so one that only asks for a sign-in keeps the remote hub's pill, which says it in muted ink.
+    place: authRequired && connectivity === 'unavailable' ? 'remote' : 'server',
     path: scope.hub.url,
     address: remoteHostLabel(scope.hub.url),
     // the kit's pill writes the status it is given and colours only the three it knows, so "sign in" is in the muted ink;
@@ -122,7 +124,7 @@ export function toRecentHubItems(entries: readonly RecentHubEntry[]): RecentHubI
       : {
           id: `remote:${entry.url}`,
           name: entry.name,
-          place: 'remote',
+          place: 'server',
           path: entry.url,
           address: remoteHostLabel(entry.url),
           connectedAt: entry.lastConnectedAt,

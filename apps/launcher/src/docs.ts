@@ -3,7 +3,7 @@
 // and a toast's Learn more its message's entry in Messages, both at the docs of the version running (`next` for a
 // build that isn't a release: __DOCS__, scripts/build.ts). `npm run docs:export` writes INTERFACE and the catalogue
 // (messages.ts) to docs/export/launcher/help-ids.json.
-import {appDocs, guideItems, helpUrl, type GuidePage} from '@paperboatlab/ui';
+import {HELP_DOCS, appDocs, guideItems, helpIdAt, helpUrl, type GuidePage} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
 import {MESSAGES, type MessageId} from './messages.ts';
 
@@ -42,10 +42,20 @@ export const INTERFACE = [
 const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__ : undefined, ids: INTERFACE, messages: MESSAGES});
 
 /** The ids by name (`HELP.apps`), the Launcher's docs at this version (a release's own, else "next": __DOCS__,
- *  scripts/build.ts), a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere) and F1
- *  (`f1(manual)`: the docs' page of the page or dialog with the focus; with nothing that has one, `manual`, the manual
- *  on the site, as F1 always opened): the kit's appDocs. */
-export const {HELP, docsAt, docsUrl, toast, news, failed, f1} = docs;
+ *  scripts/build.ts) and a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere): the
+ *  kit's appDocs. */
+export const {HELP, docsAt, docsUrl, toast, news, failed} = docs;
+
+// The kit opens its docs in a window over the work, from an export in the app's own package. The Launcher has none yet:
+// until it does, F1 and Ctrl K's pages of the guide open the docs site in the browser.
+const inBrowser = (url: string) => void window.open(url, '_blank', 'noopener');
+
+/** F1: the docs' page of the page or dialog with the focus; with nothing that has one, `manual`. */
+export const f1 = (manual: () => void) => {
+  const id = helpIdAt(document.activeElement);
+  if (id) inBrowser(docsUrl(id));
+  else manual();
+};
 
 /** What F1 does, for its entry in Settings › Shortcuts and keys.json. */
 export const F1_DOES = 'On a page or dialog: its page in the Interface reference. Elsewhere: the manual, for this version';
@@ -54,9 +64,8 @@ export const F1_DOES = 'On a page or dialog: its page in the Interface reference
 export const PLATFORM = 'paperboat';
 
 /** Ctrl K's rows for the manuals' pages. */
-export const GUIDE_ITEMS = guideItems(
-  typeof __GUIDE__ === 'object' ? __GUIDE__ : [],
-  appDocs({app: PLATFORM, version: docsAt().version, ids: [], messages: []}).openPage,
+export const GUIDE_ITEMS = guideItems(typeof __GUIDE__ === 'object' ? __GUIDE__ : [], page =>
+  inBrowser(`${HELP_DOCS}${PLATFORM}/${docsAt().version}/${page.split('/').map(encodeURIComponent).join('/')}.html`),
 );
 
 /** A failed command's Learn more: the CLI says its refusal's id as `msg` (src/cli/said.hpp), whose page is in the

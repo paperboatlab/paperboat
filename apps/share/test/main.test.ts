@@ -7,7 +7,6 @@ import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -21,20 +20,16 @@ import {installed, type Julix, type More} from './installed.ts';
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
 async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
   const apps = installed(julix, more);
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const port = (probe.address() as net.AddressInfo).port;
-  probe.close();
-  await once(probe, 'close');
   const clean = {...process.env};
   for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_BIN']) delete clean[name];
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, ...args], {
     env: {
       ...clean,
       PAPERBOAT_RUNTIME_DIR: apps.run,
+      // the share takes what is free and says which: a port found free and let go is soon another test's
+      PAPERBOAT_SHARE_PORT: '0',
       ...(typeof env === 'function' ? await env() : env),
       PAPERBOAT_HOME: apps.home,
-      PAPERBOAT_SHARE_PORT: String(port),
     },
   });
   const ended = once(child, 'exit');
@@ -53,7 +48,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     });
     child.once('close', () => fail(Error('share ended: ' + err))); // not 'exit': its last words may still be on their way
   });
-  const origin = 'http://127.0.0.1:' + port;
+  const origin = /Shared hub (http:\/\/127\.0\.0\.1:\d+)\//.exec(out)![1];
   const stop = async () => {
     child.kill();
     return (await ended)[0] as number | null;
@@ -64,18 +59,6 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     await ended;
   };
   return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
-}
-
-/** A share that has started. Its port is free when it is looked for and let go, and another program may have it by the
- *  time the share takes it: then it starts again with another one, for that error alone. */
-async function share(...how: Parameters<typeof start>) {
-  for (let tries = 1; ; tries++) {
-    try {
-      return await start(...how);
-    } catch (e) {
-      if (tries === 5 || !/listen EADDRINUSE: address already in use 127\.0\.0\.1:/.test(String(e))) throw e;
-    }
-  }
 }
 
 async function signIn(origin: string, name: string) {
@@ -137,7 +120,7 @@ const alive = (pid: number) => {
 
 // Windows ends what a process started by its job object, not by this
 test('a share that is killed leaves none of the servers it started', {skip: process.platform === 'win32'}, async t => {
-  const s = await share(t);
+  const s = await start(t);
   const pids = ['malachite', 'engine', 'scratchpad'].map(name => Number(s.said(name + '.pid')));
   t.after(() => {
     for (const pid of pids.filter(alive)) process.kill(pid, 'SIGKILL');
@@ -148,8 +131,24 @@ test('a share that is killed leaves none of the servers it started', {skip: proc
   assert.deepEqual(pids.map(alive), [false, false, false]);
 });
 
+// Malachite's versions file was cut off by a kill 4 s after SIGTERM: a server has 15 s while it lives
+for (const [how, end] of [
+  ['ends', 'stop'],
+  ['is killed', 'kill'],
+] as const)
+  test('a share that ' + how + ' leaves a server 6 s to write its file', {skip: process.platform === 'win32'}, async t => {
+    const s = await start(t, [], {}, 'new', {writes: true});
+    const pid = Number(s.said('malachite.pid'));
+    t.after(() => void (alive(pid) && process.kill(pid, 'SIGKILL')));
+    await s[end]();
+    // after a kill it is the share's keeper that stops the server, with nobody to wait for it here
+    for (let i = 0; i < 200 && alive(pid); i++) await delay(100);
+    assert.equal(alive(pid), false);
+    assert.equal(s.said('written'), 'all of it');
+  });
+
 test('without --run-code no app is given a way to run code', async t => {
-  const s = await share(t);
+  const s = await start(t);
   assert.equal(JSON.parse(s.grant!).execute, false);
   assert.equal(s.cells, 'none');
   assert.equal(s.engine, 'none');
@@ -157,12 +156,11 @@ test('without --run-code no app is given a way to run code', async t => {
   assert.equal(s.err, '');
 });
 
-/** A system that gives out the first of these ports nobody holds: one let go is the next one given. */
+/** A system that gives out the first of these ports nobody holds: one let go is the next one given. They and the share's
+ *  are in a row below the ports a system picks from by itself, so no other test is given one of them. */
 const firstFree = async () => {
-  const held = Array.from({length: 5}, () => net.createServer().listen(0, '127.0.0.1'));
-  await Promise.all(held.map(s => once(s, 'listening')));
-  const [first, ...rest] = held.map(s => (s.address() as net.AddressInfo).port);
-  await Promise.all(held.map(s => once(s.close(), 'close')));
+  const from = 10_000 + Math.floor(Math.random() * 20_000);
+  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + i);
   const patch = `import net from 'node:net';
 const {listen} = net.Server.prototype, held = new Set();
 const ports = [${first}, Number(process.env.PAPERBOAT_SHARE_PORT), ${rest}];
@@ -173,16 +171,16 @@ net.Server.prototype.listen = function (port, ...more) {
   this.once('close', () => held.delete(given));
   return listen.call(this, given, ...more);
 };`;
-  return {NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(patch)};
+  return {NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(patch), PAPERBOAT_SHARE_PORT: String(shared)};
 };
 
 test("each app gets a port of its own, none the share's, also where a port let go is given out again at once", async t => {
-  const s = await share(t, [], firstFree);
+  const s = await start(t, [], firstFree);
   assert.equal(s.err, '');
 });
 
 test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
-  const s = await share(t, ['--run-code']);
+  const s = await start(t, ['--run-code']);
   assert.equal(JSON.parse(s.grant!).execute, true);
   const cells = JSON.parse(s.cells ?? '{}');
   assert.deepEqual(Object.keys(cells), ['root', 'hub', 'execute']);
@@ -192,7 +190,7 @@ test('--run-code is the one permission for Julix, cells and Simplicial, said abo
 });
 
 test("Julix is given the share's own folder for what guests run, apart from the host's runs", async t => {
-  const s = await share(t, ['--run-code']);
+  const s = await start(t, ['--run-code']);
   const {home} = JSON.parse(s.grant!);
   assert.equal(dirname(home), join(s.home, 'cache', 'shares'));
   assert.ok(existsSync(home));
@@ -200,32 +198,32 @@ test("Julix is given the share's own folder for what guests run, apart from the 
 
 test('the script list is gone: a host who still sets one does not give the whole hub in Julix unawares', async t => {
   for (const args of [[], ['--run-code']]) {
-    const s = await share(t, args, {PAPERBOAT_SHARE_JULIX: '{"files":["one.jl"]}'});
+    const s = await start(t, args, {PAPERBOAT_SHARE_JULIX: '{"files":["one.jl"]}'});
     assert.equal(s.grant, undefined);
     assert.match(s.err, /^Julix is not shared: the script list is gone\. Unset PAPERBOAT_SHARE_JULIX /);
   }
 });
 
 test('the old setting for cells allows nothing', async t => {
-  const s = await share(t, [], {PAPERBOAT_SHARE_CELLS: '{"execute":"julia"}'});
+  const s = await start(t, [], {PAPERBOAT_SHARE_CELLS: '{"execute":"julia"}'});
   assert.equal(s.cells, 'none');
   assert.equal(JSON.parse(s.grant!).execute, false);
   assert.match(s.err, /^PAPERBOAT_SHARE_CELLS is gone/);
 });
 
 test("a host's own environment does not tell Simplicial that guests may run code", async t => {
-  const s = await share(t, [], {PAPERBOAT_SHARE_RUN_CODE: '1'});
+  const s = await start(t, [], {PAPERBOAT_SHARE_RUN_CODE: '1'});
   assert.equal(s.engine, 'none');
 });
 
 test('a Julix that was not updated is left out and said so', async t => {
-  const s = await share(t, ['--run-code'], {}, 'old');
+  const s = await start(t, ['--run-code'], {}, 'old');
   assert.equal(s.grant, undefined);
   assert.equal(s.err, 'Julix is not shared. Update Julix to share it.\n');
 });
 
 test('an Articula that brings no module is not in the shared hub', async t => {
-  const s = await share(t, [], {}, 'leaves');
+  const s = await start(t, [], {}, 'leaves');
   assert.equal(JSON.parse(s.grant!).leave, undefined);
   const cookie = await signIn(s.origin, 'Ada');
   assert.ok(!(await inHub(s.origin, cookie, 'malachite', 'note.md')).apps.some(a => a.name === 'articula'));
@@ -238,7 +236,7 @@ test('Articula is mounted on the hub with the one permission to run code', async
     [[], false],
     [['--run-code'], true],
   ] as const) {
-    const s = await share(t, [...args], {}, 'leaves', {articula: 401});
+    const s = await start(t, [...args], {}, 'leaves', {articula: 401});
     const {root, grant} = JSON.parse(s.said('articula')!);
     assert.deepEqual([root, grant.execute], [s.root, execute]);
     assert.equal(dirname(grant.home), join(s.home, 'cache', 'shares'));
@@ -248,7 +246,7 @@ test('Articula is mounted on the hub with the one permission to run code', async
 });
 
 test('a person reaches Articula as themselves, by HTTP and both its sockets, until they sign out', async t => {
-  const s = await share(t, [], {}, 'leaves', {articula: 401});
+  const s = await start(t, [], {}, 'leaves', {articula: 401});
   const {origin} = s,
     base = origin + '/h/h_test/articula';
   const ada = await signIn(origin, 'Ada'),
@@ -319,11 +317,11 @@ test('a person reaches Articula as themselves, by HTTP and both its sockets, unt
 });
 
 test('an Articula that lets anyone in without signing in is not shared', async t => {
-  await assert.rejects(share(t, [], {}, 'leaves', {articula: 200}), /Installed Articula must require shared hub sign-in\./);
+  await assert.rejects(start(t, [], {}, 'leaves', {articula: 200}), /Installed Articula must require shared hub sign-in\./);
 });
 
 test('beside a Julix that cannot leave .mo files to it, Articula is left out and Julix stays as it was', async t => {
-  const s = await share(t, [], {}, 'new', {articula: 401});
+  const s = await start(t, [], {}, 'new', {articula: 401});
   assert.equal(s.said('articula'), undefined);
   assert.equal(JSON.parse(s.grant!).leave, undefined);
   assert.equal(s.err, 'Articula is not shared. Update Julix to share it too.\n');
@@ -337,7 +335,7 @@ test('a Julix that is not in the share holds nothing of Articula back', async t 
     ['old', {}],
     ['new', {PAPERBOAT_SHARE_JULIX: '{"files":["one.jl"]}'}],
   ] as const) {
-    const s = await share(t, [], env, julix, {articula: 401});
+    const s = await start(t, [], env, julix, {articula: 401});
     assert.ok(s.said('articula'), s.err);
     assert.equal(s.grant, undefined);
     assert.doesNotMatch(s.err, /Articula/);
@@ -345,14 +343,14 @@ test('a Julix that is not in the share holds nothing of Articula back', async t 
 });
 
 test('a read-only example is not shared in Articula', async t => {
-  const s = await share(t, [], {}, 'new', {articula: 401, example: true});
+  const s = await start(t, [], {}, 'new', {articula: 401, example: true});
   assert.equal(s.said('articula'), undefined);
   const cookie = await signIn(s.origin, 'Ada');
   assert.equal((await fetch(s.origin + '/h/h_test/articula/', {headers: {cookie}})).status, 404);
 });
 
 test('the apps on this computer find the share while it runs, and a hub is shared once', async t => {
-  const s = await share(t, [], {}, 'leaves', {articula: 401});
+  const s = await start(t, [], {}, 'leaves', {articula: 401});
   const live = {malachite: ['md'], simplicial: ['psf'], articula: ['mo'], julix: ['*']};
   const found = await findShare(s.run, s.root);
   assert.deepEqual({...found, socket: ''}, {version: 1, hub: 'h_test', root: s.root, live, socket: ''});
@@ -394,11 +392,11 @@ test('of two shares of a hub started at once, one starts and the other says why 
 });
 
 test('a share that can’t make its socket stops and says why: nothing else would keep a second one out', async t => {
-  await assert.rejects(share(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'}), /This hub can't be shared: .*socket can't be made.*\/dev\/null/);
+  await assert.rejects(start(t, [], {PAPERBOAT_RUNTIME_DIR: '/dev/null'}), /This hub can't be shared: .*socket can't be made.*\/dev\/null/);
 });
 
 test('a hub’s people are written by one share: not by one of a copy of its folder, nor by one that looks elsewhere', async t => {
-  const s = await share(t);
+  const s = await start(t);
   const copy = join(dirname(s.root), 'copy');
   mkdirSync(copy);
   // the folder itself, by a share that has another runtime folder, as one started without XDG_RUNTIME_DIR
@@ -418,12 +416,8 @@ async function refused(
   run: string,
   why = /A hub with this id is shared already, perhaps from a copy of its folder\. Stop that share first\./,
 ) {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const {port} = probe.address() as net.AddressInfo;
-  probe.close();
   const second = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), root], {
-    env: {...process.env, PAPERBOAT_RUNTIME_DIR: run, PAPERBOAT_HOME: home, PAPERBOAT_SHARE_PORT: String(port)},
+    env: {...process.env, PAPERBOAT_RUNTIME_DIR: run, PAPERBOAT_HOME: home, PAPERBOAT_SHARE_PORT: '0'},
   });
   t.after(() => second.kill('SIGKILL'));
   let err = '';
@@ -477,7 +471,7 @@ const soon = async (done: () => Promise<boolean>) => {
 
 test('apps that do not know who may run code are started again without the right, and keep without it for a while', async t => {
   const {codes, before} = links();
-  const s = await share(t, ['--run-code'], {}, 'leaves', {articula: 401, before});
+  const s = await start(t, ['--run-code'], {}, 'leaves', {articula: 401, before});
   const given = () => [
     s.said('cells') === 'none' ? false : JSON.parse(s.said('cells')!).execute === 'julia',
     s.said('engine') === '1',
@@ -517,7 +511,7 @@ test('apps that do not know who may run code are started again without the right
 
 test('an app whose new start ends is started again after a while, and the share goes on', async t => {
   const {codes, before} = links();
-  const s = await share(t, ['--run-code'], {}, 'leaves', {before});
+  const s = await start(t, ['--run-code'], {}, 'leaves', {before});
   const broken = join(dirname(s.root), 'seen', 'break-engine');
   const mika = await comeIn(s.origin, codes.host, 'Mika');
   writeFileSync(broken, '');
@@ -535,7 +529,7 @@ test('an app whose new start ends is started again after a while, and the share 
 
 test('without --run-code nothing is started again, whoever comes', async t => {
   const {codes, before} = links();
-  const s = await share(t, [], {}, 'leaves', {articula: 401, before});
+  const s = await start(t, [], {}, 'leaves', {articula: 401, before});
   const first = s.said('malachite.pid');
   await comeIn(s.origin, codes.host, 'Mika');
   const jonas = await comeIn(s.origin, codes.edit, 'Jonas');

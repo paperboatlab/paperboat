@@ -334,6 +334,7 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
   }
   if (const auto* p = t["packages"].as_table()) {
     static const std::vector<std::string> parts = {"start", "list", "add", "add_version", "add_url", "add_url_rev", "remove", "remove_version",
+                                                   "restore_version", "user_restore_version",
                                                    "add_path", "user_start", "user_list", "user_add", "user_add_version", "user_add_url", "user_add_url_rev", "user_add_path",
                                                    "user_remove", "user_remove_version", "user_check", "user_check_end", "user_change", "user_change_end"};
     Packages pk;
@@ -345,7 +346,11 @@ Manifest parse_manifest(std::string_view text, const fs::path& source) {
       else if (key == "source") pk.source = str(*p, key, source, true);
       else if (key == "search") pk.search = str(*p, key, source, true);
       else if (key == "note") pk.note = str(*p, key, source, true);
-      else if (key == "run") pk.run = strings(&v, source, at);
+      else if (key == "folder") {
+        pk.folder = str(*p, key, source, true);
+        if (pk.folder.starts_with('/') || pk.folder.find("{name}") == std::string::npos || pk.folder.find("{version}") == std::string::npos)
+          fail(source, at, "a path under HOME with {name} and {version}");
+      } else if (key == "run") pk.run = strings(&v, source, at);
       else if (key == "make") {
         pk.make = strings(&v, source, at);
         for (const auto& e : pk.make)
@@ -437,7 +442,7 @@ void check_script_url(const std::string& url, const std::string& rev) {
 std::pair<std::vector<std::string>, nlohmann::json> package_command(const Packages& pk, const std::string& op, const std::string& name,
                                                                     const std::string& version, bool url, bool user, bool path) {
   nlohmann::json policy = nlohmann::json::object();
-  if (op == "add") policy["network"] = true;
+  if (op == "add" || op == "restore") policy["network"] = true;
   if (op != "list" && pk.writes_project && !user) policy["writable_project"] = true;
   const auto has = [&](const std::string& k) { return pk.scripts.contains(k) || (user && pk.scripts.contains("user_" + k)); };
   const auto part_of = [&](const std::string& k) { return user && pk.scripts.contains("user_" + k) ? pk.scripts.at("user_" + k) : pk.scripts.at(k); };

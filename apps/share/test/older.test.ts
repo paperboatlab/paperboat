@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import http from 'node:http';
-import net from 'node:net';
 import type {AddressInfo} from 'node:net';
 import {setImmediate as turn} from 'node:timers/promises';
 import {olderApps} from '../src/older.ts';
@@ -91,31 +90,28 @@ test('a hub that is no longer shared tries no more, and whoever waits is let go'
   assert.equal(at.starts.length, 1);
 });
 
-async function free() {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await once(probe, 'listening');
-  const {port} = probe.address() as AddressInfo;
-  probe.close();
-  return port;
-}
-
 test('a server that starts slowly is waited for while its process lives, and one that ended is not', async t => {
-  const port = await free();
+  // it holds its port from the start, one let go would soon be another test's, and hangs up on whoever asks until it is up
+  let up = () => false;
+  const server = http.createServer((_req, res) => (up() ? void res.writeHead(403).end() : void res.destroy())).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const {port} = server.address() as AddressInfo;
   const gone = spawn(process.execPath, ['-e', '']);
   await once(gone, 'exit');
-  let from = Date.now();
+  const before = Date.now();
   await assert.rejects(answered(port, gone), /its server ended/);
-  assert.ok(Date.now() - from < 2000);
+  assert.ok(Date.now() - before < 2000);
   const slow = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
   t.after(() => void slow.kill());
-  from = Date.now();
-  // longer than the ten seconds there used to be
-  const server = http.createServer((_req, res) => void res.writeHead(403).end());
-  const late = setTimeout(() => server.listen(port, '127.0.0.1'), 12_000);
-  t.after(() => {
-    clearTimeout(late);
-    server.close();
-  });
+  // the clock is the test's: each time it is asked, a second has gone by. It is up after twelve, longer than the ten there
+  // used to be
+  t.mock.timers.enable({apis: ['Date'], now: before});
+  up = () => {
+    if (Date.now() - before >= 12_000) return true;
+    t.mock.timers.tick(1000);
+    return false;
+  };
   assert.equal(await answered(port, slow), false);
-  assert.ok(Date.now() - from >= 12_000);
+  assert.ok(Date.now() - before >= 12_000);
 });

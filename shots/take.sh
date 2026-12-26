@@ -9,6 +9,7 @@ names=("$@")
 [ ${#names[@]} -gt 0 ] || {
   names=("$here"/*.scene.toml); names=("${names[@]##*/}"); names=("${names[@]%.scene.toml}")
   for k in "$here"/terminal/*.keys; do k=${k##*/}; names+=("${k%.keys}"); done
+  names+=(paperboat-organise-folder-menu paperboat-open-hub-over-app)
 }
 mkdir -p "$here/../docs/shots"
 # what the folders' setup scripts read, and the release list they write (lib.sh, pretend)
@@ -29,6 +30,19 @@ for n in "${names[@]}"; do
     fi
     continue
   fi
+  case $n in paperboat-organise-folder-menu | paperboat-open-hub-over-app)
+    # a window of the Launcher (window/take.sh)
+    t=$(mktemp -d)
+    if "$here/window/take.sh" "$n" "$t" > /dev/null; then
+      for s in light dark; do nice -n 15 magick "$t/$n-$s.png" -define webp:lossless=true "$here/../docs/shots/$n-$s.webp"; done
+      echo "$n ${SECONDS}s"
+    else
+      failed+=("$n"); echo "$n FAILED after ${SECONDS}s"
+    fi
+    rm -rf "$t"
+    continue
+    ;;
+  esac
   # <name>.env, when there is one, sets what this scene alone needs (a pretend update, no network, another program)
   if (set -a; [ ! -f "$here/$n.env" ] || . "$here/$n.env"; nice -n 15 shots run "$here/$n.scene.toml") > /dev/null; then
     mv "$here/$n-light.webp" "$here/$n-dark.webp" "$here/../docs/shots/"

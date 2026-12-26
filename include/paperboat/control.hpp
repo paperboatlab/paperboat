@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -52,6 +53,10 @@ class ControlClient {
   nlohmann::json call(const std::string& op, const nlohmann::json& args = nlohmann::json::object());
   // A reply not in `ms`: call throws, as when the other end went away.
   void timeout(int ms);
+  // Everything is over by `by`: a read that would end later fails, as when the other end went away, events and all
+  // (listen returns). late() then says that this is why.
+  void deadline(std::chrono::steady_clock::time_point by) { deadline_ = by; }
+  bool late() const { return deadline_ && std::chrono::steady_clock::now() >= *deadline_; }
   std::chrono::milliseconds retry_stopping{30000};
   // Block reading events until on_event returns false or the daemon goes.
   void listen();
@@ -65,6 +70,7 @@ class ControlClient {
   std::filesystem::path socket_;
   bool autostart_ = true, subscribed_ = false;
   int timeout_ms_ = 0;
+  std::optional<std::chrono::steady_clock::time_point> deadline_;
   int fd_ = -1;
   long long next_id_ = 1;
   std::string buf_;

@@ -1,6 +1,7 @@
 // The page's only door: window.paperboat (electron/bridge.ts).
 import {contextBridge, ipcRenderer} from 'electron';
 import type {Bridge, Goto} from './bridge.ts';
+import type {RemoteHubConnection} from '@paperboat/client';
 import {exposeWindow} from './window-preload.ts';
 
 let next = 1;
@@ -12,6 +13,14 @@ ipcRenderer.on('pb:item', (_e, id: number, i: unknown) => items.get(id)?.(i));
 const unsaid: [string, Record<string, string>][] = [];
 let sayTo: ((id: string, values: Record<string, string>) => void) | null = null;
 ipcRenderer.on('launcher:say', (_e, id: string, values: Record<string, string>) => (sayTo ? sayTo(id, values) : unsaid.push([id, values])));
+
+// the hub a link led to, kept until the page listens, as a toast is
+let joined: RemoteHubConnection | null = null;
+const joinedTo = new Set<(hub: RemoteHubConnection) => void>();
+ipcRenderer.on('launcher:joined', (_e, hub: RemoteHubConnection) => {
+  if (!joinedTo.size) joined = hub;
+  for (const fn of joinedTo) fn(hub);
+});
 
 const bridge: Bridge = {
   home: process.env.HOME,
@@ -34,6 +43,7 @@ const bridge: Bridge = {
     };
   },
   openWindow: (url, title) => ipcRenderer.send('pb:window', url, title),
+  closeForStop: of => ipcRenderer.invoke('pb:close-for-stop', of),
   openFolder: hubPath => ipcRenderer.invoke('app:open-folder', hubPath),
   pickFolder: title => ipcRenderer.invoke('pb:folder', title),
   pickFile: (types, title) => ipcRenderer.invoke('pb:file', types, title),
@@ -81,6 +91,21 @@ const bridge: Bridge = {
     const on = (_e: unknown, to: Goto) => fn(to);
     ipcRenderer.on('launcher:goto', on);
     return () => void ipcRenderer.off('launcher:goto', on);
+  },
+  invitationCurrent: () => ipcRenderer.invoke('invitation:current'),
+  onInvitation(fn) {
+    const on = (_e: unknown, invitation: Parameters<typeof fn>[0]) => fn(invitation);
+    ipcRenderer.on('launcher:invitation', on);
+    return () => void ipcRenderer.off('launcher:invitation', on);
+  },
+  invitationFollow: address => ipcRenderer.invoke('invitation:follow', address),
+  invitationJoin: (id, name) => ipcRenderer.send('invitation:join', id, name),
+  invitationRetry: id => ipcRenderer.send('invitation:retry', id),
+  invitationCancel: id => ipcRenderer.send('invitation:cancel', id),
+  onJoined(fn) {
+    joinedTo.add(fn);
+    if (joined) fn(joined), (joined = null);
+    return () => void joinedTo.delete(fn);
   },
 };
 contextBridge.exposeInMainWorld('paperboat', bridge);

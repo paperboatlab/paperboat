@@ -3,6 +3,8 @@
 // `main <hub folder> [--run-code]` shares one hub for as long as it runs; `main --serve [--terminal]` is the service
 // (service.ts).
 import {once} from 'node:events';
+import http from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {gateway} from './gateway.ts';
 import {HubShare} from './hub-share.ts';
 import {serve} from './service.ts';
@@ -38,15 +40,25 @@ async function start() {
     stopping = true;
     void share.close().then(() => process.exit(status));
   };
-  const share: HubShare = new HubShare(root, {runCode, codeRuns: runCode, stations, julix, port, fault: () => stop(1)});
+  const share: HubShare = new HubShare(root, {
+    runCode,
+    codeRuns: runCode,
+    developerCode: true,
+    stations,
+    julix,
+    port,
+    fault: () => stop(1),
+  });
   process.once('SIGTERM', () => stop(0));
   process.once('SIGINT', () => stop(0));
   try {
     const {hub, code, codeFile, live, door} = await share.open();
-    const origin = 'http://' + host + ':' + port;
+    // held first: with port 0 the system picks one, and the address is known only then
+    const held = http.createServer().listen(port, host);
+    await once(held, 'listening');
+    const origin = 'http://' + host + ':' + (held.address() as AddressInfo).port;
     const server = gateway([hub], origin);
-    server.listen(port, host);
-    await once(server, 'listening');
+    server.listen(held);
     door?.open({live, ...server.door(hub.id)});
     console.log('Shared hub', origin + '/h/' + hub.id + '/');
     if (runCode) {

@@ -1,7 +1,7 @@
 # the hub Furuta Lab, shared, with Mei in it on the note arm-motor; the scene's browser comes in as Tomas
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.11.0 malachite=0.16.1 simplicial=0.14.2 articula=0.11.0
+pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
 furuta
 h="$HOME/work/share/Furuta Lab"
 rm -rf "$h" && mkdir -p "$h" && cp -a . "$h" && rm "$h/shots-setup.sh"

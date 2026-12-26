@@ -35,7 +35,7 @@ INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
 | Close the last window of the app | Ends | End |
 | Press **Stop** in the Launcher | Ends | End |
 
-Your files are not part of the session. What you saved stays, whatever ends. If something isn't saved, the app asks before it closes.
+Your files are not part of the session. What you saved stays, whatever ends. For what isn't saved when you close a window, see [[reference/launcher#closing-an-app-with-unsaved-changes|Closing an app with unsaved changes]].
 
 The ten minutes let you go back and forth between two apps without starting Julia each time. [[reference/settings|Settings]] has a value for them.
 

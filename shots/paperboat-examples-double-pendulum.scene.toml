@@ -39,3 +39,10 @@ eval = "(async () => { const wait = () => new Promise(r => setTimeout(r, 700)); 
 
 [[step]]
 sleep = 3
+
+# the view starts far out: come nearer, as with the wheel over the pendulum
+[[step]]
+eval = "(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; const r = c.getBoundingClientRect(); for (let i = 0; i < 3; i++) c.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true })) })()"
+
+[[step]]
+sleep = 3
