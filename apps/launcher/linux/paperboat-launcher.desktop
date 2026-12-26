@@ -6,5 +6,5 @@ Exec=paperboat-launcher %U
 Icon=paperboat-launcher
 Terminal=false
 Categories=Development;
-MimeType=application/vnd.paperboat.pbr;
+MimeType=application/vnd.paperboat.pbr;x-scheme-handler/paperboat;
 StartupWMClass=paperboat-launcher

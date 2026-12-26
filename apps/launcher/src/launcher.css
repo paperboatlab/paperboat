@@ -230,3 +230,13 @@ body:has(.over-keys) { background: transparent; }
 .package-offer .offer-group {
   margin: 10px 0 4px;
 }
+
+/* the window that asks before a link joins (JoinWindow.tsx) */
+.dialog.join-dialog { width: min(440px, calc(100% - 32px)); }
+.join-still { position: absolute; outline: none; }
+.join-by { display: flex; align-items: center; gap: 7px; margin: 0 0 18px; color: var(--text-muted); font-size: var(--size-sm); }
+.join-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 18px; align-items: center; font-size: var(--size-sm); }
+.join-form > span:not(.well), .join-form label { color: var(--text-muted); }
+.join-form .join-address { color: var(--text); font-family: var(--font-mono); font-size: var(--size-xs); overflow-wrap: anywhere; }
+.join-says { margin: 4px 0 0; font-size: var(--size-sm); }
+.join-says + .join-says { color: var(--text-muted); }
