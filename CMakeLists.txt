@@ -188,6 +188,10 @@ find_package(Threads REQUIRED)
 add_library(paperboat_httplib INTERFACE)
 target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
 target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
+# cpp-httplib's client sends with no flags, and only its server ignores SIGPIPE: a service that goes between a command's
+# connect and its write would end the command with no word. So such a write is an error like any other. (A Mac's sockets
+# take SO_NOSIGPIPE instead: src/lib/posix.hpp.)
+target_compile_definitions(paperboat_httplib INTERFACE "$<$<PLATFORM_ID:Linux>:CPPHTTPLIB_SEND_FLAGS=MSG_NOSIGNAL>")
 add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
   src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
   src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)

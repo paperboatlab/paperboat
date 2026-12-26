@@ -1,5 +1,6 @@
 #include "share.hpp"
 
+#include "../lib/posix.hpp"
 #include "hub.hpp"
 #include "share_ask.hpp"
 #include "said.hpp"
@@ -64,6 +65,7 @@ void find_runtime_dir() {
 httplib::Client over_socket() {
   httplib::Client http((paths::runtime_dir() / "share.sock").string());
   http.set_address_family(AF_UNIX);
+  http.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });  // a service that went: no answer, not SIGPIPE
   http.set_read_timeout(std::chrono::minutes(5));  // a hub is answered for once its apps serve it
   return http;
 }
