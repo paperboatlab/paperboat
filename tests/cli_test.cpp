@@ -12723,6 +12723,7 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
 
 // pb#444: the dry run of a toolkit that was built here said nothing of it, and the install failed partway for want of CMake
 TEST_CASE("package install --dry-run: an app that builds an add-on here says what that takes, and what of it isn't here (pb#444)", "[cli][package-install]") {
+  fs::remove_all(kHome);
   const fs::path log = handler_app("demo-kit"), addons = kHome / "apps" / "demo" / "addons.toml";
   const fs::path dir = package_folder("built", kKit), bin = kHome / "build-tools";
   fs::remove_all(bin);
