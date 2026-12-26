@@ -721,6 +721,23 @@ TEST_CASE("through a link that stays in the folder Delete and Restore go, unless
   CHECK(read(p.work / "data/a") == "a");
 }
 
+TEST_CASE("files::no_links_in still refuses symlinks inside a folder opened through a symlink", "[trash]") {
+  const Place p;
+  fs::create_directory_symlink(p.work, p.base / "way-in");
+  trash::Folder bin(p.base / "way-in", p.base / "way-in" / ".app/trash", "App");
+  write(p.work / "data/a", "a");
+  write(p.work / "data/b", "b");
+  fs::create_directory_symlink(p.work / "data", p.work / "here");
+  const std::string gone = id_of(bin.put("data/b"));
+
+  paperboat::files::no_links_in(p.work);
+  CHECK(said([&] { bin.put("here/a"); }) == "failed: here/a couldn't go to the trash: here is a symbolic link");
+  CHECK(said([&] { bin.restore(gone, "here/b"); }) == "refused: here/b: here is a symbolic link");
+  CHECK(read(p.work / "data/a") == "a");
+  CHECK_FALSE(fs::exists(p.work / "data/b"));
+  CHECK(bin.restore(gone)["path"] == "data/b");
+}
+
 TEST_CASE("a file comes back with the mode it had", "[trash]") {
   const Place p;
   auto bin = p.bin();

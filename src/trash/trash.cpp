@@ -196,10 +196,11 @@ long long changed_at(const fs::path& p) {
 
 std::string generic(const fs::path& p) { return p.generic_string(); }
 
-/** Refuses a link on the way to `abs` where the app lets none be followed (files::no_links_in), as opening it would. */
-void no_link_to([[maybe_unused]] const fs::path& abs) {
+/** Refuses a link on the way to `abs` beneath `root` where the app lets none be followed (files::no_links_in), as opening it would. */
+void no_link_to([[maybe_unused]] const fs::path& root, [[maybe_unused]] const fs::path& abs) {
 #ifndef _WIN32
-  files::Beneath::to_write(abs).what();
+  // Resolve the root itself so files::no_links_in() matches even when opened through a symlink (e.g. /var -> /private/var).
+  files::Beneath::to_write(real(root) / abs.lexically_relative(root)).what();
 #endif
 }
 
@@ -404,7 +405,7 @@ json Folder::put(const std::string& rel, const json& expect, system_clock::time_
     json m{{"path", p}, {"kind", out["kind"]}, {"time", time}, {"actor", actor_}, {"seq", ++put_count}};
     if (stored != p) m["stored"] = stored;
     const std::string text = m.dump() + "\n";
-    no_link_to(abs);
+    no_link_to(root_, abs);
     fs::create_directories(base());  // for a trash kept outside the folder, the folder it is in may not be there yet
     if (!move_new(root_, here, base(), there)) throw fs::filesystem_error("rename", dest, std::make_error_code(std::errc::file_exists));
     moved = true;
@@ -480,9 +481,12 @@ json Folder::restore(const std::string& id, const std::optional<std::string>& to
       if (n) dest = stem + " (restored" + (n > 1 ? " " + std::to_string(n) : "") + ")" + ext;
       abs = inside(dest);
       if (present(abs)) continue;
-      no_link_to(abs);
+      no_link_to(root_, abs);
       // what is made there since the look stays too: the move is over nothing, and the next name is taken
-      if (move_new(base(), item.lexically_relative(base()), root_, landing(abs).lexically_relative(real(root_)))) break;
+      const fs::path landed = landing(abs);
+      const fs::path real_root = real(root_);
+      if (!under(landed, real_root)) throw Refused(dest + " is outside the folder", "refused");
+      if (move_new(base(), item.lexically_relative(base()), root_, landed.lexically_relative(real_root))) break;
     }
   } catch (const Refused&) {
     throw;
