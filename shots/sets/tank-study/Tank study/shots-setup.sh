@@ -1,7 +1,7 @@
 # The hub "Tank study" after the steps of "Make a hub and go back in its history": levels.md added, edited, restored
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.11.0 malachite=0.16.1 simplicial=0.14.2 articula=0.11.0
+pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
 paperboat hub new "Tank study" >/dev/null
 paperboat hub config "Tank study" author Mei >/dev/null
 h="$HOME/Documents/paperboat/Tank study"

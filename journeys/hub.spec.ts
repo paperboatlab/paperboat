@@ -93,7 +93,9 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await expect(page.getByLabel('Equation and unknown balance')).toContainText('2 / 2', {timeout: 300_000}); // the balance itself (the old card's or the run notch's), not its live region
     await page.keyboard.press('Escape'); // the Console window the Check may have opened
     await page.keyboard.press('Control+r'); // Simulate (Ctrl R): its key is in the run notch since articula#100
-    await expect(page.locator('.sim-status')).toContainText('completed', {timeout: 300_000});
+    // the run reached its end: its card has the time and no word on how it stopped. Up to articula 0.11 a line said it
+    const ended = page.getByRole('button', {name: /^Run 1 \d{1,2}:\d{2} as the model$/});
+    await expect(page.locator('.sim-status').filter({hasText: 'completed'}).or(ended)).toBeVisible({timeout: 300_000});
     await shot(page, info);
   }
 

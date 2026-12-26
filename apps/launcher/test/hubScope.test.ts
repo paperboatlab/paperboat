@@ -40,7 +40,7 @@ test('toKitHub maps none, local, and remote scopes into exact HubButton states',
     hub: {id: 'r1', url: 'http://127.0.0.1:30470/h/lab', hubId: 'lab', name: 'Shared Lab', lastConnectedAt: ''},
   };
   const remoteConnecting = describeHubButton(toKitHub(remoteScope, 'connecting'));
-  assert.equal(remoteConnecting.kind, 'remote');
+  assert.equal(remoteConnecting.kind, 'server');
   assert.equal(remoteConnecting.address, '127.0.0.1:30470');
   assert.equal(remoteConnecting.status, 'connecting');
 
@@ -135,7 +135,7 @@ test('toRecentHubItems keeps recent hub entries distinct from apps', () => {
     items.map(i => [i.name, i.place, i.address]),
     [
       ['Pump', 'local', undefined],
-      ['Cloud', 'remote', 'hub.example.org'],
+      ['Cloud', 'server', 'hub.example.org'],
     ],
   );
   assert.equal(remoteHostLabel('https://hub.example.org/h/c1'), 'hub.example.org');

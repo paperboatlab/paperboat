@@ -585,14 +585,15 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.share"
 name = "share"
-args = "<hub folder> [--run-code]"
-also = ["--open", "--stop", "--serve"]
-desc = "Serve a shared hub on loopback with one sign-in for its apps"
+args = "[<hub folder>]"
+also = ["--name", "--open", "--run-code", "--stop", "--serve"]
+desc = "Share a hub from this computer with a link; typed again, say who is in and give a new host link"
 flags = [
-  "--run-code  Guests may run code: Julia and Modelica, any code on this computer, as your user.",
-  "--open anywhere|tailscale  Share it with a service that starts again with this computer.",
+  "--name <name>  The hub to share: the one of that name, else a new one in ~/Hubs/<name>.",
+  "--open anywhere|tailscale  Who may reach it. What --name and --open don't say is asked.",
   "--stop [<hub folder>]  Stop sharing that hub, or every hub.",
   "--serve  What the service runs.",
+  "--run-code  With <hub folder> alone: that hub in this terminal with a developer code, and guests may run any code on this computer, as your user.",
 ]
 group = "Paperboat"
 

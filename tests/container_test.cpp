@@ -358,7 +358,25 @@ TEST_CASE("omc: a folder's library from before still loads first in that folder 
   // the folder's comes first on omc's library path, then the user's
   const auto [code2, out2] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", {"sh", "-c", "echo \"$OPENMODELICALIBRARY\""}}});
   CHECK(code2 == 0);
-  CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
+  CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/shared-deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
+  // a read-only lease finds the folder's behind its own, can't change it, and keeps what it adds to itself
+  const auto readonly = [&](const std::string& script) {
+    return exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"readonly", true}, {"command", {"sh", "-c", script}}});
+  };
+  const auto [code3, out3] = readonly("echo more >> \"/work/shared-deps/.openmodelica/libraries/PbLib 1.0.0/package.mo\"");
+  INFO(out3);
+  CHECK(code3 != 0);
+  CHECK_THAT(out3, ContainsSubstring("Read-only file system"));
+  REQUIRE(readonly(lib("3.0.0")).first == 0);
+  const auto [code4, out4] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", package_command(*omc->packages, "list", "", "", false).first}});
+  CHECK(code4 == 0);
+  CHECK_THAT(out4, ContainsSubstring("PKG PbLib 1.0.0"));
+  CHECK_THAT(out4, !ContainsSubstring("3.0.0"));
+  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"project", project.string()}, {"readonly", true}, {"owner", "test"}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+  CHECK(rt.request("eval", {{"code", "loadModel(PbLib, {\"1.0.0\"})"}})["data"]["text/plain"] == "true");
+  CHECK_THAT(rt.request("eval", {{"code", "getSourceFile(PbLib)"}})["data"]["text/plain"].get<std::string>(), ContainsSubstring("/work/shared-deps/"));
+  c->call("release", {{"lease", lease["id"]}});
 }
 
 // A made package (paperboat#259, P7.3): a user-scope lease reads the package's folder read-only ($PAPERBOAT_SOURCE)

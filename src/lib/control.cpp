@@ -13,6 +13,7 @@
 #include <thread>
 
 #ifndef _WIN32
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -132,6 +133,13 @@ bool ControlClient::read_line(std::string& line) {
   return false;
 #else
   while (!text::take_line(buf_, line)) {
+    if (deadline_) {
+      const auto left = std::chrono::ceil<std::chrono::milliseconds>(*deadline_ - std::chrono::steady_clock::now()).count();
+      pollfd ready{fd_, POLLIN, 0};
+      const int n = left > 0 ? ::poll(&ready, 1, static_cast<int>(left)) : 0;
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) return false;
+    }
     char chunk[16384];
     const ssize_t r = ::read(fd_, chunk, sizeof chunk);
     if (r <= 0) return false;

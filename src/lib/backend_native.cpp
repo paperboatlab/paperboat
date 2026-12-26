@@ -36,7 +36,7 @@ const std::vector<std::string> kScrubbed = {"PYTHONPATH", "PYTHONHOME", "PYTHONS
                                             "JULIA_PROJECT", "JULIA_DEPOT_PATH", "JULIA_LOAD_PATH", "LD_LIBRARY_PATH",
                                             "LD_PRELOAD", "DYLD_LIBRARY_PATH", "PAPERBOAT_PBR"};
 
-// A read-only lease reads, never writes, its project, a shared package volume behind its own and the user's packages.
+// A read-only lease reads, never writes, its project, the package volume behind its own and the user's packages.
 std::vector<fs::path> readonly_of(const LaunchSpec& spec) {
   std::vector<fs::path> r{spec.project};
   for (const fs::path& p : {spec.shared_deps, spec.user})

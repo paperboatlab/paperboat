@@ -1601,6 +1601,53 @@ TEST_CASE("julia: a conflict with @paperboat is refused and changes nothing; a f
   CHECK(text(rt.request("eval", {{"code", "using PbDep; PbDep.v()"}})) == "11");  // the project's
 }
 
+// pip installs a module into the lease's own volume, from a wheel made on the spot: no index, no network
+constexpr const char* kPipInstall = R"py(
+import os, subprocess, sys, tempfile, zipfile
+def install(name, value):
+    venv = os.path.join(os.environ['PAPERBOAT_DEPS'], 'venv')
+    info = f'{name}-1.0.dist-info'
+    files = {f'{name}.py': f'VALUE = {value}\n', f'{info}/METADATA': f'Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n',
+             f'{info}/WHEEL': 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n'}
+    files[f'{info}/RECORD'] = ''.join(f'{p},,\n' for p in [*files, f'{info}/RECORD'])
+    wheel = os.path.join(tempfile.mkdtemp(), f'{name}-1.0-py3-none-any.whl')
+    with zipfile.ZipFile(wheel, 'w') as z:
+        for path, content in files.items(): z.writestr(path, content)
+    if not os.path.exists(os.path.join(venv, 'bin', 'python')):
+        subprocess.run([sys.executable, '-m', 'venv', venv], check=True)
+    subprocess.run([os.path.join(venv, 'bin', 'python'), '-m', 'pip', 'install', '-q', '--no-index', '--disable-pip-version-check', wheel], check=True)
+)py";
+
+TEST_CASE("python: a read-only session keeps the packages it adds to itself", "[runtime]") {
+  const auto backend = GENERATE(std::string("podman"), std::string("native"));
+  if (const auto why = unusable("python", backend); !why.empty()) SKIP(why);
+  if (backend == "native" && ReadOnlyProject::mechanism().empty()) SKIP("no native sandbox for read-only projects here");
+  if (backend == "native" && !ProcessRunner::run_sync({"python3", "-c", "import venv, ensurepip"}, {}, {}, 30s).ok()) SKIP("the host's python3 has no venv");
+  INFO("python on " << backend);
+  Rig rig("python", backend, "session");
+  rig.rt->request("eval", {{"code", std::string(kPipInstall) + "install('pb_mine', 1)"}});  // the folder installs
+  rig.rt.reset();
+  rig.control->call("release", {{"lease", rig.lease["id"]}});
+  const auto acquire = [&](bool readonly) {
+    return rig.control->call("acquire", {{"runtime", "python"}, {"mode", "session"}, {"backend", backend}, {"project", rig.project.string()}, {"readonly", readonly}});
+  };
+  const auto eval = [](RuntimeClient& rt, const std::string& code) { return text(rt.request("eval", {{"code", code}})); };
+  {
+    const json lease = acquire(true);
+    RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+    CHECK(eval(rt, "import pb_mine\npb_mine.VALUE") == "1");  // what the folder installed is found
+    CHECK_THROWS(rt.request("eval", {{"code", "open(pb_mine.__file__, 'a').write('# more')"}}));  // and only read
+    rt.request("eval", {{"code", std::string(kPipInstall) + "install('pb_mine', 2)\ninstall('pb_theirs', 3)"}});
+    // its own first
+    CHECK(eval(rt, "import importlib\nsys.modules.pop('pb_mine')\nimportlib.invalidate_caches()\nimport pb_mine, pb_theirs\n(pb_mine.VALUE, pb_theirs.VALUE)") == "(2, 3)");
+    rig.control->call("release", {{"lease", lease["id"]}});
+  }
+  // the folder's next session has what it installed, and nothing of the read-only one's
+  const json lease = acquire(false);
+  RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  CHECK(eval(rt, "import importlib.util, pb_mine\n(pb_mine.VALUE, importlib.util.find_spec('pb_theirs'))") == "(1, None)");
+}
+
 // pb#158 (the owner, 2026-12-06: user scope only): Python's packages go into one user venv, in Python's user volume,
 // on every Python session's path. The adds are checked first: pip resolves them, with what the user has as
 // constraints, all of a package's together, and a conflict changes nothing. Offline: the wheels are the test's own.

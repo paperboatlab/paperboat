@@ -324,7 +324,7 @@ test('the bar with a remote hub at 1440, 1124 and 960 px: available, unavailable
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${status} at ${width} px`).toBe(0);
     }
   };
-  await fits('available');
+  await fits('server'); // reached: its pill says nothing beside that
   unserve();
   await page.reload();
   await fits('unavailable');

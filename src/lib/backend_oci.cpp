@@ -593,7 +593,7 @@ std::vector<std::string> isolation_flags(const LaunchSpec& spec, const std::stri
   // The deps volume is the project's, shared by every instance of the runtime for it: ":z" too. ":Z" relabels
   // it for the newest instance alone, and the one already running loses its packages (pb#168).
   if (!spec.deps.empty()) mount(spec.deps, m.mounts.at("deps"), false, z);
-  // every project's packages: a read-only lease (always with a project, so never relabelled) reads them only
+  // every project's packages, or the folder's: a read-only lease (always with a project, so never relabelled) reads them only
   if (!spec.shared_deps.empty()) mount(spec.shared_deps, m.mounts.at("shared_deps"), true);
   // the user's packages (pb#257), shared by every instance of the runtime: read-only, ":z" as the deps volume
   if (!spec.user.empty()) mount(spec.user, m.mounts.at("user"), true, z);

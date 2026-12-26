@@ -1,7 +1,7 @@
 # Julix computing a script that loops for some minutes
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.11.0
+pretend julix=0.11.1
 pendulum
 cat > "$HOME/work/pendulum/sweep.jl" <<'JL'
 # try many dampings; keep the one that settles first

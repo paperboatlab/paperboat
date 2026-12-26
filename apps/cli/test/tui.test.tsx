@@ -226,7 +226,7 @@ const pkgIndex = [
   },
 ];
 
-async function packagesTui(daemon = false) {
+async function packagesTui(daemon = false, doctor: object = {problems: [], fixed: []}) {
   const runs = {up: daemon}; // whether paperboatd runs, as `about` says: a test can start it later
   const t = fakeTransport({
     about: () => ({...about, daemon: runs.up ? {version: '0.2.0', runtimes: 1} : null}),
@@ -247,7 +247,7 @@ async function packagesTui(daemon = false) {
     'session list': [],
     'package status': pkgStatus,
     'package search': pkgIndex,
-    'package doctor': {problems: [], fixed: []},
+    'package doctor': doctor,
     'package install': (argv: string[]) => {
       // the resolve check's refusal, as the job has it: the CLI's progress line, then its own after `paperboat: `, then
       // the resolver's (pb#323)
@@ -315,6 +315,32 @@ test('/packages: the tabs, installed by you and what comes with an app, its keys
   assert.ok(await until(() => (t.calls.includes('package update control') ? 'y' : ''), /y/));
   stdin.write('\x1b'); // back to the prompt
   assert.match(await until(lastFrame, /› /), /› /);
+  unmount();
+});
+
+test("/packages Developer: a runtime that wasn't checked is said where the problems are, so not all is well", async () => {
+  const {lastFrame, stdin, unmount} = await packagesTui(false, {
+    problems: [],
+    fixed: [],
+    notes: [
+      {what: 'julix 0.5.0 is there', fix: 'paperboat app update julix'}, // news: not a thing that wasn't looked at
+      {
+        what: "Julia's packages weren't checked: it didn't answer in 1 min",
+        fix: 'run paperboat package doctor again once it answers',
+        unchecked: 'Julia',
+      },
+    ],
+  });
+  stdin.write('/packages\r');
+  await until(lastFrame, /installed by you/);
+  stdin.write('\x1b[Z'); // Shift Tab, from the first tab to the last: Developer
+  const f = await until(lastFrame, /weren't checked/);
+  // the panel is narrow: the note is wrapped, never cut, so why is there to be read
+  const panel = f.replace(/│[^\n│]*│/g, ' ').replace(/[│\s]+/g, ' ');
+  assert.match(panel, /Julia's packages weren't checked: it didn't answer in 1 min/);
+  assert.match(panel, /run paperboat package doctor again once it answers/);
+  assert.doesNotMatch(f, /everything recorded is where it should be|julix 0\.5\.0 is there/);
+  framed(f);
   unmount();
 });
 

@@ -728,26 +728,32 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   l.dir = options_.state / "leases" / l.id;
   l.work = req.work.empty() ? l.dir / "work" : req.work;
   // a runtime whose packages are shared (a Julia depot) has one volume for every project: what one installed, the
-  // next finds (and its precompiled code), each project's environment staying in its folder. A read-only lease
-  // (an example) reads it only, behind a volume of its own that takes what it adds: never every project's.
+  // next finds (and its precompiled code), each project's environment staying in its folder. Any other has one per
+  // folder. A read-only lease (an example) reads that volume only, behind one of its own that takes what it adds: it
+  // never writes every project's, nor its folder's. Nothing is made for a folder that has none.
   // The user volume (pb#257) holds what is installed once for every folder: the shared one where there is one (Julia's
   // @paperboat environment lives in the depot), else a volume of its own that every other lease reads at /work/user.
   const fs::path volumes = options_.state / "deps" / sanitize(m->name + "-" + major_minor(m->version));
   const fs::path user_volume = volumes / (m->deps_shared ? "shared" : "user");
   const bool shared = m->deps_shared && !project.empty() && !req.readonly && m->mounts_allow("deps");
-  const fs::path shared_deps =
-      m->deps_shared && !project.empty() && req.readonly && m->mounts_allow("shared_deps") ? user_volume : fs::path();
+  std::error_code volume_ec;
+  const fs::path behind = m->deps_shared ? user_volume : volumes / project_hash(project);
+  const fs::path shared_deps = !project.empty() && req.readonly && m->mounts_allow("shared_deps") &&
+                                       (m->deps_shared || fs::is_directory(behind, volume_ec))
+                                   ? behind
+                                   : fs::path();
   if (m->mounts_allow("deps"))
     l.deps = building ? req.precompile
              : user   ? user_volume
-                      : volumes / (shared ? std::string("shared") : project_hash(project) + (shared_deps.empty() ? "" : "-ro"));
+                      : volumes / (shared ? std::string("shared") : project_hash(project) + (req.readonly ? "-ro" : ""));
   // /work/user is the user volume in every lease of a runtime that has one apart (in a user-scope lease too, where it
   // is also the deps): one path names the user's packages everywhere. A shared runtime's is its shared volume.
   const fs::path user_ro = m->deps_shared || !m->mounts_allow("user") ? fs::path() : user_volume;
   l.user = user_ro;
   l.building = building;
-  // a read-only lease's own volume only asks: the image goes where every project's leases find it, and its own too
-  if (!m->precompile.empty() && req.mode != "exec") l.image_in = shared_deps.empty() ? l.deps : shared_deps;
+  // a shared runtime's read-only lease's own volume only asks: the image goes where every project's leases find it, and
+  // its own too. Any other's is built in the lease's own: never in the folder's, which it only reads
+  if (!m->precompile.empty() && req.mode != "exec") l.image_in = m->deps_shared && !shared_deps.empty() ? shared_deps : l.deps;
   l.ipc = options_.ipc.empty() ? l.dir / "ipc" : options_.ipc / l.id;
   l.started = Clock::now();
   l.holders.insert(client);
@@ -795,8 +801,14 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
     for (const auto& name : m->deps_per_system)
       for (const auto& [host, mount, ro] : volumes_mounted) {
         if (host.empty() || !m->mounts.contains(mount)) continue;
-        const fs::path linux_dir = linux_beside(host) / name;
+        fs::path linux_dir = linux_beside(host) / name;
         std::error_code ec;
+        if (mount == "shared_deps" && !m->deps_shared) {
+          // the folder's, behind a read-only lease's own: nothing is made in it or beside it. Where it has no container's
+          // part yet, an empty folder of the lease's hides the host's own, which isn't for this system
+          if (!fs::is_directory(fs::symlink_status(host / name, ec))) continue;
+          if (!fs::exists(fs::symlink_status(linux_dir, ec))) linux_dir = l.dir / "none";
+        }
         fs::create_directories(linux_dir, ec);
         if (!fs::is_directory(fs::symlink_status(linux_dir, ec)))
           throw std::runtime_error(linux_dir.string() + " isn't a folder: remove it, and it is made again");

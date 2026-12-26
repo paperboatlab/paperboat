@@ -24,7 +24,7 @@ made Furuta Lab in ~/Documents/paperboat/Furuta Lab · …
 
 Suppose the scripts and measurements of a course are in the folder `tank-course`. Choose {menu}`File > Open folder…` in Malachite and pick the folder. Malachite says *tank-course isn't a hub*. Press **Make it a hub**.
 
-No file moves or changes. Paperboat only adds a folder `.paperboat`, which holds the hub's settings and its log, and which the apps don't show.
+Your files stay where they are, unchanged. Paperboat adds a folder `.paperboat`, which holds the hub's settings and its log, and which the apps don't show.
 
 In a terminal, `--in` names the folder that becomes the hub:
 
@@ -33,7 +33,7 @@ $ paperboat hub new "Tank course" --in ~/tank-course
 made Tank course in ~/tank-course · …
 ```
 
-The command also moves what your apps have in their own trash of this folder into the [[guides/organise/trash|trash]] of the hub. Take this way if you may still need something of it.
+Either way, what your apps have in their own trash of this folder moves into the [[guides/organise/trash|trash]] of the hub.
 
 ## Add a hub you already have
 

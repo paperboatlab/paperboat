@@ -4,7 +4,7 @@ Open folders, manage files, move between apps and take pictures of your work.
 
 The four apps look different in the middle and the same around it. Each opens on a Start page with your recent folders, shows the files of the folder or hub in the same tree, puts what you delete in a trash, and can hand over to another app without losing your place. These pages explain those parts once. What an app adds of its own is in its guide.
 
-![The menu of the folder in Julix, above the tree of its files.](../../shots/paperboat-organise-folder-menu-light.webp)
+![The menu of the folder in Julix, with Open folder, Open recent and Connect to a hub, above the tree of its files.](../../shots/paperboat-organise-folder-menu-light.webp)
 
 *The bar names the folder you are in. The mark beside the name takes you to another one.*
 

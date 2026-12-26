@@ -27,7 +27,7 @@ click = { css = ".launcher-check" }
 sleep = 3
 
 [[step]]
-click = { text = "Update to 0.17.0" }
+click = { text = "Update to 0.18.0" }
 
 [[step]]
 wait = { text = "Restart" }

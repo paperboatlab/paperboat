@@ -17,6 +17,8 @@ shots/take.sh paperboat-trash-dialog     # one or more
   cannot use systemd from inside the picture tool's sandbox. Building a station also needs the apps' toolchain
   images, which the test copy brings.
 - `install-updates` and `launcher-apps` need a copy with an older Julix (0.10.1), so that an update is offered.
+- `open-hub-over-app` and `organise-folder-menu` need a window of the Launcher, which a browser tab is not:
+  `window/` opens Julix from its card, in a virtual display.
 - `screenshots-marks` draws every kind of mark with the picture tool, not by hand in the annotate window.
 
 | Scene (`paperboat-…`) | Folder | Page |
@@ -60,7 +62,8 @@ shots/take.sh paperboat-trash-dialog     # one or more
 | `model-to-flow-export` | `sets/furuta/Furuta Lab` | [workflows/model-to-flow](../docs/workflows/model-to-flow.md) |
 | `model-to-flow-result` | `sets/furuta/Furuta Lab` | [index](../docs/index.md), [tutorials/index](../docs/tutorials/index.md), [workflows/index](../docs/workflows/index.md), [workflows/model-to-flow](../docs/workflows/model-to-flow.md) |
 | `open-work-start` | `sets/start/pendulum` | [guides/organise/open-work](../docs/guides/organise/open-work.md), [reference/interface](../docs/reference/interface.md) |
-| `organise-folder-menu` | `sets/organise/pendulum` | [guides/organise/index](../docs/guides/organise/index.md) |
+| `open-hub-over-app` | `window/` | [guides/hubs/open](../docs/guides/hubs/open.md) |
+| `organise-folder-menu` | `window/` | [guides/organise/index](../docs/guides/organise/index.md) |
 | `own-package-result` | `sets/own/tank-test` | [tutorials/index](../docs/tutorials/index.md), [tutorials/own-package](../docs/tutorials/own-package.md) |
 | `packages-installed` | `sets/packages/Furuta Lab` | [guides/packages/index](../docs/guides/packages/index.md) |
 | `repair-doctor` | `sets/broken/Furuta Lab` | [guides/packages/repair](../docs/guides/packages/repair.md) |

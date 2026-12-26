@@ -135,6 +135,14 @@ std::string machine_name();
 // folder with such a file is never "no hub", and nothing is written over it.
 std::optional<std::string> hub_text(const fs::path& root);
 
+// The name the hub in `root` goes by, as its hub.toml says it; empty when it says none.
+std::string name_of(const fs::path& root);
+// Its id, which stays the same where the folder is moved; empty when it says none.
+std::string id_of(const fs::path& root);
+
+// Whether `name` is what a hub's name is: a word for people, never a path.
+bool valid_hub_name(const std::string& name);
+
 // Whether `id` is what a hub's id is: letters, digits, `_` and `-`, up to 64. It becomes a folder under <home>/hubs/ and a Git directory.
 bool valid_hub_id(const std::string& id);
 
