@@ -56,6 +56,9 @@ export async function serve(terminal = false) {
   // with no hub it waits this long for a share before it ends; the tests wait less
   const idleMs = Number(process.env.PAPERBOAT_SHARE_IDLE_MS ?? 60_000);
   let idle: NodeJS.Timeout | undefined;
+  // how long an address that was asked for stays without a hub: the command asks twice a second while it waits for one
+  const askedMs = Number(process.env.PAPERBOAT_SHARE_ASKED_MS ?? 5000);
+  const asking = new Map<Open, NodeJS.Timeout>();
   // the requests that are being worked on: it doesn't end under them
   let busy = 0;
 
@@ -114,6 +117,7 @@ export async function serve(terminal = false) {
           ? 'Paperboat’s Tailscale isn’t ready yet.'
           : 'Tailscale waits for you: run `paperboat share` to see what it asks.',
       );
+    await renamed(open, step.address);
     const made = fronts.get(open);
     if (made) return made;
     const gate = gateway([], step.address, {away: away(open)});
@@ -131,6 +135,44 @@ export async function serve(terminal = false) {
     const next = {gate, listener, address: step.address};
     fronts.set(open, next);
     return next;
+  }
+
+  /** A front's listener and its socket go. */
+  function shut(open: Open, {gate, listener}: Front) {
+    listener.close();
+    listener.closeAllConnections();
+    gate.emit('close'); // ends its timer, and what waits for an app
+    rmSync(socketOf(open), {force: true});
+  }
+
+  /** Taken out where it is served: whoever is in is let go, and stays in People, and its apps end. */
+  async function unserve(running: Running) {
+    running.served?.remove(running.entry.id);
+    delete running.served;
+    delete running.people;
+    await running.share?.close();
+    delete running.share;
+  }
+
+  /**
+   * The node may go by another name than when `open`'s front was made: renamed, or signed in to another network. The front
+   * answers to the old one, as do the links of its hubs, so it goes, and they are served anew.
+   */
+  async function renamed(open: Open, address: string) {
+    const old = fronts.get(open);
+    if (!old || old.address === address) return;
+    fronts.delete(open);
+    for (const running of hubs.values())
+      if (running.served === old.gate) {
+        await unserve(running);
+        void serial(() => attempt(running));
+      }
+    shut(open, old);
+  }
+
+  /** With no hub open to `open`, nothing is handed on for it. */
+  async function unwanted(open: Open) {
+    if (![...hubs.values()].some(running => running.entry.open === open)) await tailnet.off(open);
   }
 
   /** Starts the wait again: a request, or a share that is over. */
@@ -155,12 +197,7 @@ export async function serve(terminal = false) {
     if (ending) return;
     ending = true;
     control.close();
-    for (const [open, {gate, listener}] of fronts) {
-      listener.close();
-      listener.closeAllConnections();
-      gate.emit('close'); // ends its timer, and what waits for an app
-      rmSync(socketOf(open), {force: true});
-    }
+    for (const [open, front] of fronts) shut(open, front);
     await Promise.all([
       tailnet.close(),
       ...[...hubs.values()].map(running => {
@@ -220,6 +257,7 @@ export async function serve(terminal = false) {
     if (ending || hubs.get(running.entry.id) !== running || running.served) return;
     try {
       await start(running);
+      save(); // the address it is served at now
     } catch (error) {
       const {message} = error as Error;
       if (message !== running.error) console.error('paperboat share: ' + running.name + " isn't shared: " + message);
@@ -233,10 +271,8 @@ export async function serve(terminal = false) {
     const {id, open} = running.entry;
     clearTimeout(running.retry);
     hubs.delete(id);
-    running.served?.remove(id); // whoever is in is let go, and stays in People
-    await running.share?.close();
-    // nothing is open to them any more, so nothing is handed on
-    if (![...hubs.values()].some(other => other.entry.open === open)) await tailnet.off(open);
+    await unserve(running);
+    await unwanted(open);
   }
 
   const share = (folder: string, open: Open, path?: string) =>
@@ -259,9 +295,8 @@ export async function serve(terminal = false) {
       }
       let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
       // open to others than before: taken out where it is served, and served anew
-      const before = running.entry.open;
-      if (before !== open) {
-        if (known === running) await drop(running);
+      if (running.entry.open !== open) {
+        await drop(running);
         running = {entry: {...running.entry, open, address: ''}, name};
       }
       if (!running.served) {
@@ -270,12 +305,13 @@ export async function serve(terminal = false) {
         try {
           await start(running);
         } catch (error) {
-          // one that was in the list stays and is tried again, open to whom it was; a new one leaves nothing behind
+          // one that was in the list stays and is tried again, open to whom it was before; a new one leaves nothing behind
           if (known) {
-            running.entry.open = before;
+            running.entry.open = known.entry.open;
             save();
             later(running);
           } else hubs.delete(id);
+          await unwanted(open); // nothing came of it, so what was switched on for it goes off
           throw error;
         }
       }
@@ -300,17 +336,30 @@ export async function serve(terminal = false) {
     },
     share: (folder: string, open: Open, path?: string) => held(() => share(folder, open, path)),
     address: async (open: Open, name: string) => {
-      // someone is at the terminal, on the way to a share
-      const step = await held(() => tailnet.step(open, name, socketOf(open)));
-      if (step.state === 'ready')
-        // a hub that waited for the address is tried at once
-        for (const running of hubs.values())
-          if (running.entry.open === open && !running.served && running.error) {
-            clearTimeout(running.retry);
-            delete running.error;
-            void serial(() => attempt(running));
-          }
-      return step;
+      clearTimeout(asking.get(open));
+      try {
+        // someone is at the terminal, on the way to a share
+        const step = await held(() => tailnet.step(open, name, socketOf(open)));
+        if (step.state === 'ready') {
+          const made = fronts.get(open);
+          if (made && made.address !== step.address) await serial(() => renamed(open, step.address));
+          // a hub that waited for the address is tried at once
+          for (const running of hubs.values())
+            if (running.entry.open === open && !running.served && running.error) {
+              clearTimeout(running.retry);
+              delete running.error;
+              void serial(() => attempt(running));
+            }
+        }
+        return step;
+      } finally {
+        // one who stopped waiting asks no more, and what was set up for no hub goes off: the yes too, if it comes later
+        clearTimeout(asking.get(open));
+        asking.set(
+          open,
+          setTimeout(() => void serial(() => unwanted(open)), askedMs),
+        );
+      }
     },
     hostLink: (id: string) => {
       const running = hubs.get(id);

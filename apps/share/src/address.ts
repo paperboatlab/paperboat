@@ -2,9 +2,25 @@
 // one. `tailscaled` runs as this user, in userspace networking, which hands whatever reaches the node on a port without
 // Serve to 127.0.0.1 of where it runs. So it runs in a network of its own (pasta, forwarding nothing either way), which
 // is shown to reach nothing of this computer's before it starts (apart.ts), and Serve and Funnel reach Paperboat over a
-// socket. Its state is in <Paperboat home>/shared/tailscale.
+// socket. Its state is in <Paperboat home>/shared/tailscale, with its log beside it.
 import {execFile, spawn, type ChildProcess} from 'node:child_process';
-import {accessSync, constants, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {once} from 'node:events';
+import {
+  accessSync,
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import {delimiter, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ask, bait} from './apart.ts';
@@ -19,6 +35,7 @@ export type Step =
   | {state: 'ready'; address: string; account: string};
 
 type Status = {
+  Version?: string;
   BackendState?: string;
   AuthURL?: string;
   Self?: {DNSName?: string; UserID?: number};
@@ -35,9 +52,12 @@ const link = /https:\/\/login\.tailscale\.com\/[^\s"]+/;
 const resolver = '169.254.1.53';
 /** How long tailscaled has to answer once it is started. */
 const slow = 30_000;
+/** What tailscaled's log may grow to; its last half is what stays then. */
+const logSize = 1024 * 1024;
 // What tailscaled is started by: its own resolv.conf, then the proof that this network is apart, then tailscaled. It is
-// `unshare` that pasta runs, whose children SELinux and AppArmor leave as they would be outside.
-const within = 'mount --bind "$1" /etc/resolv.conf && "$2" -e "$3" "$4" "$5" && log=$6 && shift 6 && exec "$@" >"$log" 2>&1';
+// `unshare` that pasta runs, whose children SELinux and AppArmor leave as they would be outside. pasta gives them nowhere
+// to write to, so what they say goes to the log, at its end: it may be cut while they write.
+const within = 'exec >>"$1" 2>&1 && mount --bind "$2" /etc/resolv.conf && "$3" -e "$4" "$5" "$6" && shift 6 && exec "$@"';
 const notApart =
   'pasta, which keeps Paperboat’s Tailscale apart from the rest of this computer, isn’t installed or can’t do that here. ' +
   'Install the package passt, or update it.';
@@ -53,6 +73,45 @@ export const nodeName = (hub: string) =>
     .slice(0, 63)
     .replace(/-+$/, '') || 'paperboat';
 
+/** The last `size` bytes of `file`: nothing of one that can't be read. */
+function tail(file: string, size: number) {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const all = fstatSync(fd).size;
+      const last = Buffer.alloc(Math.min(size, all));
+      readSync(fd, last, 0, last.length, all - last.length);
+      return last;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return Buffer.alloc(0);
+  }
+}
+
+/** Cuts the log to its last part once it is big. */
+function cut(file: string) {
+  try {
+    if (statSync(file).size <= logSize) return;
+    const last = tail(file, logSize / 2);
+    truncateSync(file);
+    appendFileSync(file, last);
+  } catch {} // a disk that is full is no reason to end the share
+}
+
+/** Why tailscaled ended, from what it said: its last line that names a fault, else its last one. */
+function reason(said: string) {
+  const lines = said
+    .split('\n')
+    .map(line => line.replace(/^\d{4}\/\d\d\/\d\d [\d:.]+ /, '').trim())
+    .filter(Boolean);
+  const fault = /error|fail|denied|can(no|['’])t|unable|not permitted|no such|refused|invalid/i;
+  // a sign-in's page is not to be handed on
+  const line = lines.findLast(line => fault.test(line)) ?? lines.at(-1);
+  return line?.replace(/https:\/\/login\.tailscale\.com\/[\w/?=&-]+/g, '…').replace(/\.$/, '');
+}
+
 export class Tailnet {
   private readonly state: string;
   private readonly socket: string;
@@ -61,6 +120,7 @@ export class Tailnet {
   // the service's own: a share's caller changes PATH, for the apps
   private readonly path = process.env.PATH ?? '';
   private daemon: ChildProcess | undefined;
+  private cutting: NodeJS.Timeout | undefined;
   private closing = false;
   private up: Waiting | undefined;
   private readonly setting = new Map<Open, Waiting>();
@@ -90,18 +150,34 @@ export class Tailnet {
     return {...process.env, PATH: this.path};
   }
 
+  /** The ports of the address that each way of sharing has. */
+  private kept(): Partial<Record<Open, number>> {
+    try {
+      const read = JSON.parse(readFileSync(join(this.state, 'ports.json'), 'utf8')) as Partial<Record<Open, number>>;
+      return Object.fromEntries(Object.entries(read).filter(([, port]) => (ports as readonly number[]).includes(port)));
+    } catch {
+      return {};
+    }
+  }
+
   /** The port of the address that hubs open to `open` are on: the first kind shared gets 443, and it stays so. */
   private port(open: Open): number {
-    const file = join(this.state, 'ports.json');
-    let kept: Partial<Record<Open, number>> = {};
-    try {
-      kept = JSON.parse(readFileSync(file, 'utf8')) as typeof kept;
-    } catch {}
+    const kept = this.kept();
     const has = kept[open];
-    if (has && (ports as readonly number[]).includes(has)) return has;
+    if (has) return has;
     const free = ports.find(port => !opens.some(other => other !== open && kept[other] === port)) ?? ports[0];
-    writeFileSync(file, JSON.stringify({...kept, [open]: free}) + '\n', {mode: 0o600});
+    writeFileSync(join(this.state, 'ports.json'), JSON.stringify({...kept, [open]: free}) + '\n', {mode: 0o600});
     return free;
+  }
+
+  /** What Serve and Funnel hand on now. */
+  private async served(): Promise<Served> {
+    const {ok, out} = await this.tailscale(['serve', 'status', '--json']);
+    try {
+      return ok ? (JSON.parse(out || '{}') as Served) : {};
+    } catch {
+      return {};
+    }
   }
 
   private tailscale(args: string[]) {
@@ -140,6 +216,9 @@ export class Tailnet {
     const names = join(this.runtime, 'resolv.conf'),
       verdict = join(this.runtime, 'tailnet-apart'),
       log = join(this.state, 'tailscaled.log');
+    // it holds the page a sign-in opens, so it is this user's alone
+    writeFileSync(log, '', {mode: 0o600});
+    chmodSync(log, 0o600);
     writeFileSync(names, 'nameserver ' + resolver + '\n', {mode: 0o600});
     rmSync(this.socket, {force: true});
     rmSync(verdict, {force: true});
@@ -153,7 +232,7 @@ export class Tailnet {
           ...['-t', 'none', '-u', 'none', '-T', 'none', '-U', 'none', '--no-map-gw'],
           ...['--dns-forward', resolver, '--'],
           ...['unshare', '--mount', 'sh', '-c', within, 'paperboat-tailscale'],
-          ...[names, process.execPath, ask, verdict, ours.ports.join(','), log, tailscaled],
+          ...[log, names, process.execPath, ask, verdict, ours.ports.join(','), tailscaled],
           '--tun=userspace-networking',
           '--statedir=' + this.state,
           '--socket=' + this.socket,
@@ -163,6 +242,7 @@ export class Tailnet {
         {detached: true, stdio: ['ignore', 'ignore', 'pipe'], env: this.env()},
       );
       this.daemon = child;
+      this.cutting = setInterval(cut, 1000, log).unref();
       let said = '';
       child.stderr!.on('data', data => (said = (said + data).slice(-2000)));
       child.on('error', error => (said += error.message));
@@ -179,12 +259,12 @@ export class Tailnet {
         if (ended || reached?.length || ours.reached() || Date.now() >= late) {
           await this.end();
           if (this.closing) throw Error('Paperboat’s share service is ending.');
-          const why = said.trim();
           if (!apart) {
-            if (why) console.error('paperboat share: pasta: ' + why);
+            if (said.trim()) console.error('paperboat share: pasta: ' + said.trim());
             throw Error(notApart);
           }
-          throw Error('Paperboat’s Tailscale didn’t start' + (why ? ': ' + why.split('\n').at(-1) : '.'));
+          const why = reason(tail(log, 8000).toString()) ?? reason(said);
+          throw Error('Paperboat’s Tailscale didn’t start' + (why ? ': ' + why : '') + '. Its log is ' + log + '.');
         }
       }
       child.once('exit', () => {
@@ -239,6 +319,12 @@ export class Tailnet {
     await this.start();
     const status = await this.status();
     if (!status) return {state: 'starting'};
+    const [, major, minor] = /^(\d+)\.(\d+)/.exec(status.Version ?? '') ?? [];
+    // a socket as what Serve hands on to came with 1.94
+    if (major === '1' && Number(minor) < 94) {
+      await this.end(); // so that the newer one is what runs once it is there
+      throw Error('Tailscale on this computer is too old: Paperboat needs 1.94 or newer. Update the package tailscale.');
+    }
     if (status.BackendState === 'Starting') return {state: 'starting'};
     if (status.BackendState !== 'Running') return this.signIn(name, status);
     this.up = undefined;
@@ -247,11 +333,7 @@ export class Tailnet {
     writeFileSync(join(this.state, 'name'), host.split('.')[0] + '\n', {mode: 0o600});
     const port = this.port(open);
     const at = host + ':' + port;
-    const {ok, out} = await this.tailscale(['serve', 'status', '--json']);
-    let served: Served = {};
-    try {
-      if (ok) served = JSON.parse(out || '{}') as Served;
-    } catch {}
+    const served = await this.served();
     const there = served.Web?.[at]?.Handlers?.['/']?.Proxy === 'unix:' + target && !!served.AllowFunnel?.[at] === (open === 'anywhere');
     const account = status.User?.[String(status.Self?.UserID)]?.LoginName ?? '';
     let waiting = this.setting.get(open);
@@ -268,6 +350,8 @@ export class Tailnet {
     }
     // Tailscale asks for a page to be opened and waits, or ends having only asked: then it is run again
     if (!waiting || (waiting.code === 0 && !link.test(waiting.said))) {
+      // handing on to a socket takes root, or an operator who has sudo: in pasta's namespace this user is uid 0, to
+      // tailscaled and from outside alike, so it passes. It would not for a tailscaled that runs outside one.
       waiting = this.run([open === 'anywhere' ? 'funnel' : 'serve', '--bg', '--https=' + port, 'unix:' + target]);
       this.setting.set(open, waiting);
     }
@@ -276,24 +360,41 @@ export class Tailnet {
     return url ? {state: 'allow', url, account} : {state: 'starting'};
   }
 
-  /** One step further towards an address for hubs open to `open`, which Tailscale hands to the socket `target`. */
-  step(open: Open, name: string, target: string): Promise<Step> {
-    const next = this.last.then(() => this.look(open, name, target));
-    this.last = next.catch(() => {});
-    return next;
+  private next<T>(work: () => Promise<T>) {
+    const done = this.last.then(work);
+    this.last = done.catch(() => {});
+    return done;
   }
 
-  /** No hub is open to `open` any more: nothing is handed on for it. */
-  async off(open: Open) {
-    this.setting.get(open)?.child.kill();
-    this.setting.delete(open);
-    if (this.daemon) await this.tailscale([open === 'anywhere' ? 'funnel' : 'serve', '--https=' + this.port(open), 'off']);
+  /** One step further towards an address for hubs open to `open`, which Tailscale hands to the socket `target`. */
+  step(open: Open, name: string, target: string): Promise<Step> {
+    return this.next(() => this.look(open, name, target));
+  }
+
+  /** No hub is open to `open`: nothing is handed on for it, now or after a yes that comes later. */
+  off(open: Open) {
+    return this.next(async () => {
+      // the command that waits for the yes would set it up then
+      const waiting = this.setting.get(open);
+      this.setting.delete(open);
+      if (waiting && waiting.code === undefined) {
+        waiting.child.kill();
+        await once(waiting.child, 'close');
+      }
+      const port = this.kept()[open];
+      if (!this.daemon || !port) return;
+      // only where there is something: without Funnel switched on for the network, `funnel off` asks for it and waits
+      const {Web, AllowFunnel} = await this.served();
+      if (!Object.keys({...Web, ...AllowFunnel}).some(at => at.endsWith(':' + port))) return;
+      await this.tailscale([open === 'anywhere' ? 'funnel' : 'serve', '--https=' + port, 'off']);
+    });
   }
 
   /** The whole group: pasta passes no signal on, and tailscaled in it can outlive it. */
   private async end() {
     const group = this.daemon?.pid;
     this.daemon = undefined;
+    clearInterval(this.cutting);
     if (!group) return;
     const left = (signal: NodeJS.Signals | 0) => {
       try {

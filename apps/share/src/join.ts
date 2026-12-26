@@ -51,7 +51,8 @@ const INVITATION: Fields = {many: oneOf(true, false), may: oneOf('edit', 'run'),
 
 /**
  * What wrong codes are counted by: an IPv4 address, or the /64 of an IPv6 one, which one machine may have all of. An IPv4
- * address written as an IPv6 one is itself.
+ * address written as an IPv6 one is itself, and so is an address of a Tailscale network (fd7a:115c:a1e0::/48): each is a
+ * computer's own, many of them in one /64.
  */
 function network(address: string) {
   const bare = address.split('%')[0];
@@ -61,6 +62,7 @@ function network(address: string) {
   const left = head ? head.split(':') : [];
   const right = tail ? tail.split(':') : [];
   const groups = [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right];
+  if (groups.slice(0, 3).join(':') === 'fd7a:115c:a1e0') return groups.join(':');
   if (groups.slice(0, 6).join(':') !== '0:0:0:0:0:ffff') return groups.slice(0, 4).join(':') + '::/64';
   return groups
     .slice(6)

@@ -7,7 +7,7 @@ import {delimiter, join} from 'node:path';
 export const domain = 'tail1234.ts.net';
 
 // what `tailscale` does, over files in the stand's folder: `signed-out`, `funnel-off` and `https-off` are what the person
-// has not done yet, and removing one does it
+// has not done yet, and removing one does it; `old` is a Tailscale from before a socket could be served
 const tailscale = (stand: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
 const at = name => ${JSON.stringify(stand)} + '/' + name;
@@ -29,7 +29,7 @@ if (!asks) fs.appendFileSync(at('ran'), args.join(' ') + '\\n');
   if (args[0] === 'status') {
     console.log(JSON.stringify(has('signed-out')
       ? {BackendState: 'NeedsLogin', AuthURL: ''}
-      : {BackendState: 'Running', Self: {DNSName: node().name + '.${domain}.', UserID: 7}, User: {7: {LoginName: 'ada@example.com'}}}));
+      : {Version: has('old') ? '1.92.3-tabc' : '1.102.5-tabc', BackendState: 'Running', Self: {DNSName: node().name + '.${domain}.', UserID: 7}, User: {7: {LoginName: 'ada@example.com'}}}));
   } else if (args[0] === 'up') {
     process.stderr.write('\\nTo authenticate, visit:\\n\\n\\thttps://login.tailscale.com/a/1234abcd\\n\\n');
     await done('signed-out');
@@ -42,7 +42,8 @@ if (!asks) fs.appendFileSync(at('ran'), args.join(' ') + '\\n');
     const where = node().name + '.${domain}:' + args.find(a => a.startsWith('--https=')).slice('--https='.length);
     const off = args.at(-1) === 'off';
     const waits = args[0] === 'funnel' ? 'funnel-off' : 'https-off';
-    if (!off && has(waits)) {
+    // the funnel command asks for Funnel to be switched on before anything, when it switches off too
+    if ((!off || args[0] === 'funnel') && has(waits)) {
       console.log('This is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         https://login.tailscale.com/f/funnel?node=n1\\n');
       await done(waits);
     }
@@ -58,8 +59,18 @@ if (!asks) fs.appendFileSync(at('ran'), args.join(' ') + '\\n');
 })();
 `;
 
+// `broken` is one that doesn't start, `chatty` one that says more than its log keeps
 const tailscaled = (stand: string) => `#!/usr/bin/env node
 const fs = require('node:fs');
+if (fs.existsSync(${JSON.stringify(join(stand, 'broken'))})) {
+  console.error('2026/01/02 03:04:05 getLocalBackend error: https://login.tailscale.com/a/1234abcd: permission denied.');
+  console.error('2026/01/02 03:04:05 flushing log.\\n2026/01/02 03:04:05 logger closing down');
+  process.exit(1);
+}
+if (fs.existsSync(${JSON.stringify(join(stand, 'chatty'))})) {
+  for (let i = 0; i < 3000; i++) process.stderr.write('x'.repeat(1023) + '\\n');
+  process.stderr.write('the last line\\n');
+}
 const socket = process.argv.find(a => a.startsWith('--socket=')).slice('--socket='.length);
 fs.writeFileSync(${JSON.stringify(join(stand, 'tailscaled.args'))}, process.argv.slice(2).join('\\n'));
 fs.writeFileSync(${JSON.stringify(join(stand, 'tailscaled.pid'))}, String(process.pid));
@@ -103,7 +114,8 @@ printf '%s\\n' "$@" >'${stand}/pasta.args'
 while [ "$1" != -- ]; do shift; done
 shift
 [ -e '${stand}/forwards' ] || export NODE_OPTIONS='--require=${stand}/apart.cjs'
-exec "$@"
+# as pasta does, which gives what it runs nowhere to write to
+exec "$@" >/dev/null 2>&1
 `,
   );
   put('unshare', '#!/bin/sh\n[ "$1" = --mount ] && shift\nexec "$@"\n');
@@ -121,9 +133,11 @@ exec "$@"
     serve,
     /** What `tailscale` was told to do, in order. */
     ran: () => said('ran')?.trimEnd().split('\n') ?? [],
-    /** Something the person has not done yet (`signed-out`, `funnel-off`, `https-off`), and that they have now. */
+    /** Something the person has not done yet (`signed-out`, `funnel-off`, `https-off`), and that they have now; or a fault. */
     not: (name: string) => appendFileSync(file(name), ''),
     done: (name: string) => rmSync(file(name), {force: true}),
+    /** The node's name is changed in Tailscale. */
+    rename: (name: string) => writeFileSync(file('node.json'), JSON.stringify({name})),
     /** A request at `address`, as Tailscale hands it on: status 0 where it hands nothing on. */
     request(address: string, path: string, how: {method?: string; headers?: Record<string, string>; body?: string; from?: string} = {}) {
       const url = new URL(address);

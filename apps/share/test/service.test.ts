@@ -397,6 +397,33 @@ test('a hub whose folder was moved takes its place', async t => {
   assert.ok(await s.comeIn(also, 'h_test'));
 });
 
+for (const [from, to] of [
+  ['tailscale', 'anywhere'],
+  ['anywhere', 'tailscale'],
+] as const)
+  for (const moved of [false, true])
+    test(`a share that fails leaves the hub open as it was: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+      const s = setup(t);
+      const service = await s.serve();
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
+      let folder = s.root;
+      if (moved) renameSync(s.root, (folder = join(s.dir, 'Moved hub')));
+      const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
+      renameSync(engine, engine + '.away');
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: to})).status, 409);
+      const rows = (hubs: {folder: string; open: string}[]) => hubs.map(hub => [hub.folder, hub.open]);
+      assert.deepEqual(rows(listed(s.home).hubs), [[folder, from]]);
+      assert.deepEqual(rows((await service.status()).hubs), [[folder, from]]);
+      // and nothing is handed on for the way that was asked for
+      assert.deepEqual(s.net.serve().Web, {});
+      service.child.kill();
+      await service.ended;
+      renameSync(engine + '.away', engine);
+      const next = await s.serve();
+      assert.deepEqual(rows((await next.status()).hubs), [[folder, from]]);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+    });
+
 test("a terminal's service serves what it is asked to, and leaves the list alone", async t => {
   const s = setup(t);
   mkdirSync(join(s.home, 'shared'), {recursive: true});
@@ -689,4 +716,127 @@ test('a Tailscale that ends is a fault: the service ends with it and says so', a
   assert.equal(await service.ended, 1);
   assert.match(service.err(), /paperboat share: Tailscale ended\n$/);
   assert.equal(alive(Number(s.said('malachite.pid'))), false);
+});
+
+test('a node that goes by another name serves its hubs there, with links of the new name', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
+  const before = Number(s.said('malachite.pid'));
+  s.net.rename('lab');
+  const there = 'https://lab.' + domain;
+  assert.equal((await s.address('tailscale', 'Test', 'ready')).body.address, there);
+  const served = async () => (await service.status()).hubs.filter(hub => hub.running && hub.address === there).length;
+  for (let i = 0; i < 100 && (await served()) < 2; i++) await delay(100);
+  assert.equal(await served(), 2);
+  for (const hub of ['h_test', 'h_other']) assert.ok(await s.comeIn(there, hub));
+  assert.deepEqual(
+    listed(s.home).hubs.map((hub: {address: string}) => hub.address),
+    [there, there],
+  );
+  assert.equal(alive(before), false);
+});
+
+/** A service with a hub for the Tailscale network, which lets an address that was asked for go after `asked`. */
+async function withAHub(t: TestContext, asked = '600') {
+  const s = setup(t);
+  const service = await s.serve([], {PAPERBOAT_SHARE_ASKED_MS: asked});
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: other, open: 'tailscale'})).status, 200);
+  const funnels = () => s.net.ran().filter(line => line.startsWith('funnel --bg')).length;
+  return {...s, service, funnels};
+}
+
+test('Funnel that waits for a yes is not switched on once nothing asks for it', async t => {
+  const s = await withAHub(t);
+  s.net.not('funnel-off');
+  await s.address('anywhere', 'Test', 'allow');
+  // while the command asks, it stays asked for
+  for (let i = 0; i < 8; i++) {
+    await delay(150);
+    assert.equal((await ask(s.socket, 'POST', '/address', {open: 'anywhere', name: 'Test'})).body.state, 'allow');
+  }
+  assert.equal(s.funnels(), 1);
+  await delay(1500); // the command was stopped
+  s.net.done('funnel-off'); // and the yes comes later
+  await delay(500);
+  assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+});
+
+test('Funnel that was switched on for a share that never came goes off', async t => {
+  const s = await withAHub(t);
+  await s.address('anywhere', 'Test', 'ready');
+  assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
+  for (let i = 0; i < 100 && s.net.ran().at(-1) !== 'funnel --https=8443 off'; i++) await delay(100);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+  assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+});
+
+test('a share that fails takes its Funnel with it at once, and one that waits for a yes too', async t => {
+  const s = await withAHub(t, '60000');
+  const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
+  const share = () => ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'});
+  renameSync(engine, engine + '.away');
+  await s.address('anywhere', 'Test', 'ready');
+  assert.equal((await share()).status, 409);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+  // where Funnel isn't switched on for the network there is nothing to take back, and `funnel off` is not run
+  s.net.not('funnel-off');
+  const ran = s.net.ran().length;
+  assert.equal((await share()).status, 409);
+  assert.equal(
+    s.net
+      .ran()
+      .slice(ran)
+      .filter(line => line.endsWith(' off')).length,
+    0,
+  );
+  s.net.done('funnel-off');
+  await delay(500);
+  assert.deepEqual(s.net.serve().AllowFunnel, {});
+});
+
+test('tailscaled’s log is this user’s alone and keeps its last part', async t => {
+  const s = setup(t);
+  s.net.not('chatty');
+  await s.serve();
+  await s.address('tailscale', 'Test', 'ready');
+  const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
+  // it is cut while tailscaled runs, a moment after it has grown
+  for (let i = 0; i < 100 && statSync(log).size > 1024 * 1024; i++) await delay(100);
+  assert.ok(statSync(log).size <= 1024 * 1024);
+  assert.ok(readFileSync(log, 'utf8').endsWith('the last line\n'));
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+});
+
+test('a Tailscale that does not start says why, and where its log is', async t => {
+  const s = setup(t);
+  s.net.not('broken');
+  await s.serve();
+  const reply = await ask(s.socket, 'POST', '/address', {open: 'tailscale', name: 'Test'});
+  const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
+  assert.deepEqual(reply, {
+    status: 409,
+    body: {error: 'Paperboat’s Tailscale didn’t start: getLocalBackend error: …: permission denied. Its log is ' + log + '.'},
+  });
+  assert.match(readFileSync(log, 'utf8'), /logger closing down\n$/);
+});
+
+test('a Tailscale too old to serve a socket says which one is needed, and the newer one is taken once it is there', async t => {
+  const s = setup(t);
+  s.net.not('old');
+  await s.serve();
+  const reply = await ask(s.socket, 'POST', '/address', {open: 'tailscale', name: 'Test'});
+  assert.deepEqual(reply, {
+    status: 409,
+    body: {error: 'Tailscale on this computer is too old: Paperboat needs 1.94 or newer. Update the package tailscale.'},
+  });
+  assert.deepEqual(s.net.ran(), ['serve reset']);
+  const before = Number(s.net.said('tailscaled.pid'));
+  assert.equal(alive(before), false);
+  s.net.done('old');
+  await s.address('tailscale', 'Test', 'ready');
+  assert.notEqual(Number(s.net.said('tailscaled.pid')), before);
 });
