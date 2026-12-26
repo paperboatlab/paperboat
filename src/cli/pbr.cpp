@@ -6,6 +6,7 @@
 #include "paperboat/control.hpp"
 #include "service.hpp"
 
+#include "../lib/posix.hpp"
 #include "../pbr/internal.hpp"  // Sha256
 
 #include <httplib.h>
@@ -160,6 +161,7 @@ class Client {
   httplib::Client over_socket() const {
     httplib::Client http(*socket_);
     http.set_address_family(AF_UNIX);
+    http.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });  // a service that went: no SIGPIPE
     http.set_read_timeout(std::chrono::seconds(120));
     return http;
   }

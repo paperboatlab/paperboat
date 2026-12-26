@@ -243,6 +243,11 @@ class H(http.server.BaseHTTPRequestHandler):
             shown = [dict(h, running=False) for h in hubs]
         self.answer(200, {'version': 1, 'paperboat': '0.0.0' if has('old') else os.environ['PAPERBOAT_SHARE_VERSION'], 'service': runs, 'hubs': shown})
     def do_POST(self):
+        if has('deaf') and self.path == '/hubs':  # reads no more: the body, sent after it, meets a closed socket
+            self.connection.shutdown(socket.SHUT_RD)
+            time.sleep(3)
+            self.close_connection = True
+            return
         sent = self.rfile.read(int(self.headers.get('Content-Length', 0)))
         if self.path.endswith('/host-link'):
             asked('POST ' + self.path)
@@ -674,6 +679,12 @@ TEST_CASE("a share that fails leaves the service and lingering as they were", "[
   // a request that gets no answer is said as that
   share.flag("hangup");
   CHECK_THAT(share.run(args).stderr_text, ContainsSubstring("the share service stopped answering on "));
+  // so is one that goes while the request is written, here its body (over 1 KB, sent a second after the head): a write to
+  // a closed socket, which ended the command by SIGPIPE with no word
+  share.flag("deaf");
+  const auto deaf = share.run(args, nullptr, {{"PATH", (share.own / "stubs").string() + ":" + std::getenv("PATH") + ":/nowhere/" + std::string(1200, 'x')}});
+  CHECK(deaf.exit_code == 1);
+  CHECK_THAT(deaf.stderr_text, ContainsSubstring("the share service stopped answering on "));
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
 }
 

@@ -3,6 +3,7 @@
 // Git is never let into a folder of the hub that is a repository of its own (Malachite's server/git.ts).
 #include "hub_history.hpp"
 
+#include "../lib/posix.hpp"
 #include "../lib/text_util.hpp"
 
 #include "paperboat/paths.hpp"
@@ -843,6 +844,7 @@ void versions_of_who_wrote(const std::string& hub_id, const fs::path& root) {
       !fs::equivalent(shared.get<std::string>(), root, ec))  // a copy of the hub has its id too
     return;
   httplib::Client http("127.0.0.1", port.get<int>());
+  http.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });  // a Malachite that went: no SIGPIPE
   http.set_connection_timeout(std::chrono::seconds(5));
   http.set_read_timeout(std::chrono::seconds(15));
   (void)http.Post("/api/versions/checkpoint", httplib::Headers{{"x-paperboat-versions", key.get<std::string>()}});
