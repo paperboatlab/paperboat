@@ -72,6 +72,8 @@ const beside = () => dialog().locator('.detail-name-row').getByRole('status');
 const top = () => page.locator('header.bar .pb-hub-pill .pb-hub-pill-status');
 const gate = () => page.locator('.remote-gate');
 const noCodes = () => expect(page.locator('body')).not.toContainText(CODES);
+// a hub on a server can open on its People: what the hub holds is on Overview
+const overview = () => dialog().getByRole('tab', {name: 'Overview'}).click();
 const openHubs = async () => {
   await page.locator('header.bar .pb-hub-pill').click();
   await expect(dialog()).toBeVisible();
@@ -202,6 +204,7 @@ test("a hub whose server is gone says it can't be reached, once, and Try again b
   await gate().getByRole('button', {name: 'Try again'}).click();
   await expect(gate()).toHaveCount(0);
   await openHubs();
+  await overview();
   await expect(dialog().getByRole('region', {name: 'File types'})).toBeVisible();
   await expect(line()).toHaveCount(0);
   await closeHubs();
@@ -224,6 +227,7 @@ test('offline, the words say so', async () => {
   await says(OFFLINE, 'Try again');
   await offline(false);
   await line().getByRole('button', {name: 'Try again'}).click();
+  await overview();
   await expect(dialog().getByRole('region', {name: 'File types'})).toBeVisible();
   await closeHubs();
 });
@@ -315,14 +319,14 @@ test('the sign-in window opens for the hub being connected, not for the one in u
   await closeHubs();
 });
 
-test('a hub left before it answered is "saved" again, not "connecting" for good', async () => {
+test('a hub left before it answered has no mark again, not "connecting" for good', async () => {
   await openHubs();
   await connect(`http://127.0.0.1:${port}/h/srv2`, 'Second Lab', code); // in use, so the other row goes by its own probe
   holds = /\/h\/srv1\/api\/launcher\/overview/;
   await row('Shared Lab').click();
   await expect(row('Shared Lab').locator('.pill')).toHaveText('connecting');
   await row('Second Lab').click();
-  await expect(row('Shared Lab').locator('.pill')).toHaveText('saved');
+  await expect(row('Shared Lab').locator('.pill')).toHaveCount(0);
   holds = null;
   await closeHubs();
 });
@@ -369,6 +373,7 @@ test('connecting again to the hub in use, by its address, checks it again', asyn
   breaks = null;
   await again();
   await expect(beside()).toHaveText('available');
+  await overview();
   await expect(dialog().getByRole('region', {name: 'File types'})).toBeVisible();
   await closeHubs();
 });
@@ -394,6 +399,7 @@ test('connecting again to the hub in use, from the recent list, checks it again'
   await expect(gate()).toContainText(SERVER);
   breaks = null;
   await again();
-  await expect(top()).toHaveText('available');
+  await expect(page.locator('header.bar .pb-hub-pill')).toHaveClass(/status-available/); // and says nothing beside that
+  await expect(top()).toHaveCount(0);
   await expect(gate()).toHaveCount(0);
 });

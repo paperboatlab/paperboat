@@ -14,6 +14,10 @@ click = { text = "main.jl", nth = 1 }
 [[step]]
 sleep = 2
 
+# into the script, so no row of Files keeps the ring of the keyboard
+[[step]]
+click = { text = "using JulixPlot" }
+
 [[step]]
 press = "F5"
 
