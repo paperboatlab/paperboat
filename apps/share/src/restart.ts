@@ -2,6 +2,7 @@
 import type {ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
+import {GRACE} from './keeper.ts';
 
 /** The longest a server is waited for. */
 const SLOW = 60_000;
@@ -23,12 +24,12 @@ export async function answered(port: number, child: ChildProcess) {
   }
 }
 
-/** Ends a process and waits until it is gone; one that is still there after 4 s is killed. */
+/** Ends a process and waits until it is gone; one that is still there after GRACE is killed. */
 export async function ended(child: ChildProcess) {
   if (gone(child)) return;
   const exited = once(child, 'exit');
   child.kill();
-  const late = setTimeout(() => child.kill('SIGKILL'), 4000);
+  const late = setTimeout(() => child.kill('SIGKILL'), GRACE);
   await exited;
   clearTimeout(late);
 }

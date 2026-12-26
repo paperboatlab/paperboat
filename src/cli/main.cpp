@@ -2047,12 +2047,24 @@ struct AppLock : FileLock {
   explicit AppLock(const std::string& app) : FileLock(sessions_dir() / (app + ".lock")) {}
 };
 
+// How long a session's processes have after SIGTERM, while they live: one still writing a file gets to finish it (27 MB
+// on a busy computer took over 3 s), and after 3 s the command says what it waits for. One that ends at once costs
+// nothing.
+constexpr int kStopGraceMs = 15000;
+constexpr std::chrono::seconds kStopSaidAfter{3};
+std::string app_label(const std::string& app);
+
 // A session's whole process group and every process started with its tag, then its record. A record from before
 // tags has only its group.
 void stop_session(const json& s) {
-  ProcessRunner::kill_pgid(s["pid"].get<int>(), SIGTERM, 3000);
-  if (const std::string tag = s.value("tag", ""); !tag.empty())
-    ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, 3000);
+  auto ended = std::async(std::launch::async, [&s] {
+    ProcessRunner::kill_pgid(s["pid"].get<int>(), SIGTERM, kStopGraceMs);
+    if (const std::string tag = s.value("tag", ""); !tag.empty())
+      ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, kStopGraceMs);
+  });
+  if (ended.wait_for(kStopSaidAfter) != std::future_status::ready)
+    std::cerr << "paperboat: waiting for " << app_label(s["app"].get<std::string>()) << " to finish writing\n";
+  ended.get();
   std::error_code ec;
   fs::remove(sessions_dir() / (s["id"].get<std::string>() + ".json"), ec);
 }
@@ -2089,7 +2101,7 @@ int run_as_session(const Command& c, const std::vector<std::string>& raw) {
                                              say_line, {}, true);
   const bool stopped = code == 128 + SIGTERM || code == 128 + SIGINT;
   // what it started in a group of its own (a station's process) didn't get the signal
-  if (stopped) ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, 3000);
+  if (stopped) ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, kStopGraceMs);
   std::error_code ec;
   fs::remove(record, ec);
   return stopped ? 0 : code;
@@ -3147,6 +3159,9 @@ int app_check(Args& a) {
 
 int app_stop(Args& a) {
   const std::string app = need_arg(a, "app");
+  // held while it stops: an `app open` meanwhile waits and starts anew, never handed the server that is going
+  std::optional<AppLock> lock;
+  if (valid_addon_name(app)) lock.emplace(app);
   const auto ss = sessions_of(app);
   for (const auto& s : ss) stop_session(s);
   if (a.json_out) return print_json({{"stopped", ss}}), 0;
@@ -3193,7 +3208,10 @@ int session_stop(Args& a) {
   std::vector<json> ss;
   if (a.has("--all")) ss = sessions();
   else ss.push_back(find_session(need_arg(a, "session")));
-  for (const auto& s : ss) stop_session(s);
+  for (const auto& s : ss) {
+    const AppLock lock(s["app"].get<std::string>());  // as app stop
+    stop_session(s);
+  }
   if (a.json_out) return print_json({{"stopped", ss}}), 0;
   if (ss.empty()) std::cout << "Nothing is running.\n";
   for (const auto& s : ss) std::cout << "stopped " << s["id"].get<std::string>() << "\n";

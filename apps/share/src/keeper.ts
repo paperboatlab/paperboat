@@ -1,8 +1,11 @@
 // A share that is killed (SIGKILL, or a crash of Node) stops nothing itself, and on Linux and macOS what it started
 // then goes on. The keeper is a shell that is told what the share has started. When the share's end of the pipe closes,
-// however the share ended, it stops what is left as the share does: SIGTERM, and SIGKILL 4 s later.
+// however the share ended, it stops what is left as the share does: SIGTERM, and SIGKILL to what still lives after GRACE.
 import {spawn, type ChildProcess} from 'node:child_process';
 import type {Socket} from 'node:net';
+
+/** How long a server has after SIGTERM while it lives, as `paperboat session stop` gives: one that writes a file finishes it. */
+export const GRACE = 15_000;
 
 const SCRIPT = `kept=
 while read -r what pid; do
@@ -11,8 +14,12 @@ while read -r what pid; do
 done
 [ "$kept" ] || exit 0
 kill -s TERM -- $kept 2>/dev/null
-sleep 4
-kill -s KILL -- $kept 2>/dev/null`;
+n=0
+while [ "$kept" ] && [ $n -lt ${GRACE / 1000} ]; do
+  sleep 1; n=$((n+1))
+  left=; for p in $kept; do kill -s 0 -- "$p" 2>/dev/null && left="$left $p"; done; kept=$left
+done
+[ "$kept" ] && kill -s KILL -- $kept 2>/dev/null`;
 
 let keeper: ChildProcess | undefined;
 

@@ -588,7 +588,11 @@ std::vector<std::string> unshare(const std::optional<fs::path>& wanted) {
     }
     if (!wanted) ids = {""};  // every hub at once
     for (const auto& id : ids) {
-      const auto reply = over_socket().Delete(id.empty() ? "/hubs" : "/hubs/" + id);
+      // answered once the hub's apps have ended, which may take as long as they write their files
+      auto asked = std::async(std::launch::async, [&id] { return over_socket().Delete(id.empty() ? "/hubs" : "/hubs/" + id); });
+      if (asked.wait_for(3s) != std::future_status::ready && !names.empty())
+        std::cerr << "paperboat: waiting for the apps of " << listed(names) << " to finish writing\n";
+      const auto reply = asked.get();
       if (!reply || reply->status != 204) refused(reply);
     }
   }

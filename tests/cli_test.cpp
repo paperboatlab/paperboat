@@ -279,6 +279,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
     def do_DELETE(self):
         asked('DELETE ' + self.path)
+        if has('slow-stop'):  # once: a hub's app still writes its file
+            os.unlink(os.path.join(own, 'slow-stop'))
+            time.sleep(4)
         gone = self.path.split('/')[2:]
         hubs[:] = [h for h in hubs if gone and h['id'] != gone[0]]
         self.answer(204)
@@ -493,13 +496,16 @@ TEST_CASE("share switches the user's service on, says who is in, and --stop swit
   const auto unknown = share.run({"share", "--stop", share.own.string()});
   CHECK(unknown.exit_code == 1);
   CHECK_THAT(unknown.stderr_text, ContainsSubstring(share.own.filename().string() + " is not shared"));
+  share.flag("slow-stop");  // a stop the service takes over 3 s to answer says what it waits for
   const auto one = share.run({"share", "--stop", second.string()});
   INFO(one.stderr_text);
   CHECK(one.stdout_text == "✓ Pendulum is no longer shared.\n");
+  CHECK_THAT(one.stderr_text, ContainsSubstring("paperboat: waiting for the apps of Pendulum to finish writing\n"));
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
   const auto all = share.run({"share", "--stop", "--json"});
   INFO(all.stderr_text);
   CHECK(json::parse(all.stdout_text) == json{{"stopped", {"Furuta Lab"}}});
+  CHECK_THAT(all.stderr_text, !ContainsSubstring("waiting for"));  // one answered at once says nothing
   CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user disable --now paperboat-share.service\n"));
 }
 
@@ -3486,6 +3492,55 @@ TEST_CASE("session stop ends what its server started, also in a session of its o
   std::getline(std::ifstream(seen), line);
   CHECK(line == "session=");
   CHECK(cli({"app", "uninstall", "spawn"}, data).ok());
+  fs::remove_all(kHome);
+}
+
+// A server still at work after SIGTERM, here writing its file for 5 s, is waited for up to 15 s, not killed at 3
+TEST_CASE("app stop and session stop --all wait for a server that is still writing its file", "[cli]") {
+  const fs::path data = kHome / "data", checkout = kHome / "slow-src", p1 = kHome / "p1", written = kHome / "written", asked = kHome / "written.asked";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  fs::create_directories(p1);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"slow\"\nlabel = \"Slow\"\nrepo = \"x/slow\"\nlaunch = \"bin/serve\"\nport = 27236\n";
+  std::ofstream(checkout / "bin" / "serve")
+      << "#!/bin/sh\nexec python3 -c 'import signal, socket, sys, time\n"
+         "def end(*_):\n  open(sys.argv[2] + \".asked\", \"w\").close()\n  time.sleep(5)\n  open(sys.argv[2], \"a\").write(\"written\\n\")\n  sys.exit(0)\n"
+         "signal.signal(signal.SIGTERM, end)\n"
+         "s = socket.socket()\ns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind((\"127.0.0.1\", int(sys.argv[1])))\ns.listen()\n"
+         "while True: s.accept()[0].close()' \"$3\" "
+      << written.string() << "\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  REQUIRE(cli({"app", "install", "slow", "--from", checkout.string()}, data).ok());
+  const auto open = [&] {
+    const auto o = cli({"app", "open", "slow", p1.string(), "--no-open", "--json"}, data);
+    INFO(o.stderr_text);
+    REQUIRE(o.ok());
+    return json::parse(o.stdout_text).at("pid").get<int>();
+  };
+  const auto lines = [&] {
+    std::ifstream in(written);
+    return std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n');
+  };
+  const std::string waits = "paperboat: waiting for Slow to finish writing\n";
+
+  const int first = open();
+  auto stopping = std::async(std::launch::async, [&] { return cli({"app", "stop", "slow"}, data); });
+  for (int i = 0; i < 100 && !fs::exists(asked); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  REQUIRE(fs::exists(asked));
+  const int second = open();  // while it stops: waits for it, never the server that is going
+  CHECK(second != first);
+  CHECK(lines() == 1);
+  const auto stopped = stopping.get();
+  CHECK(stopped.ok());
+  CHECK_THAT(stopped.stderr_text, ContainsSubstring(waits));
+  CHECK_FALSE(ProcessRunner::is_alive(first));
+
+  const auto all = cli({"session", "stop", "--all"}, data);
+  CHECK(all.ok());
+  CHECK_THAT(all.stderr_text, ContainsSubstring(waits));
+  CHECK(lines() == 2);
+  CHECK_FALSE(ProcessRunner::is_alive(second));
+  CHECK(cli({"app", "uninstall", "slow"}, data).ok());
   fs::remove_all(kHome);
 }
 

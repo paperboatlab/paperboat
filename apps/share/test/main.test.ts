@@ -131,6 +131,22 @@ test('a share that is killed leaves none of the servers it started', {skip: proc
   assert.deepEqual(pids.map(alive), [false, false, false]);
 });
 
+// Malachite's versions file was cut off by a kill 4 s after SIGTERM: a server has 15 s while it lives
+for (const [how, end] of [
+  ['ends', 'stop'],
+  ['is killed', 'kill'],
+] as const)
+  test('a share that ' + how + ' leaves a server 6 s to write its file', {skip: process.platform === 'win32'}, async t => {
+    const s = await start(t, [], {}, 'new', {writes: true});
+    const pid = Number(s.said('malachite.pid'));
+    t.after(() => void (alive(pid) && process.kill(pid, 'SIGKILL')));
+    await s[end]();
+    // after a kill it is the share's keeper that stops the server, with nobody to wait for it here
+    for (let i = 0; i < 200 && alive(pid); i++) await delay(100);
+    assert.equal(alive(pid), false);
+    assert.equal(s.said('written'), 'all of it');
+  });
+
 test('without --run-code no app is given a way to run code', async t => {
   const s = await start(t);
   assert.equal(JSON.parse(s.grant!).execute, false);
