@@ -18,12 +18,9 @@ It is a zip archive of plain text. Rename a copy to end in `.zip`, open it, and 
 
 ## Passwords stay out
 
-A results file is made to be passed on, and a password has no place in it. When Simplicial or a Python script writes the file, `[removed]` takes the place of everything that looks like a password, a key or a token. That goes for every part of it: the parameters, the events, the log, and a signal that is text. A flow or a script with a secret in it isn't copied: the file only names it, with its checksum. The last line of the log says how many secrets were removed.
+A results file is made to be passed on, and a password has no place in it. When Simplicial, a Python script or a Julia script writes the file, `[removed]` takes the place of everything that looks like a password, a key or a token. That goes for every part of it: the parameters, the events, the log, and a signal that is text. A flow or a script with a secret in it isn't copied: the file only names it, with its checksum. The last line of the log says how many secrets were removed.
 
-A secret is recognised by its form, such as that of a GitHub token, or by the name beside it, such as `password` or `api_key`. Two things get through:
-
-- A password that stands inside a message or another text, without its name, can stay there. One of letters only, of digits only, or with fewer than 8 characters always does.
-- A file from a Julia script has whatever the script put into it.
+A secret is recognised by its form, such as that of a GitHub token, or by the name beside it, such as `password` or `api_key`. A password that stands inside a message or another text, without its name, can stay there. One of letters only, of digits only, or with fewer than 8 characters always does.
 
 So look into a file before you send it to somebody.
 

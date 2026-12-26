@@ -10,14 +10,19 @@ What a computer needs to run Paperboat and its apps.
 | Mac, with Apple silicon | macOS 14 or newer |
 | Windows | Paperboat has no version for Windows |
 
+A [[guides/hubs/share-from-a-server|hub that stays on a server]] needs a server with Linux. People join it from any system, with a browser.
+
 The packages need glibc 2.38 or newer, and the C++ library of GCC 13.2 (`.rpm`) or GCC 14 (`.deb`). Ubuntu 22.04 and Debian 12 are too old: their package manager refuses the packages.
 
 ## Programs
 
 | Program | What needs it | How it comes |
 | --- | --- | --- |
-| Podman, or Docker | Running Julia, Python and OpenModelica in containers, and building C++ stations | You install it. On a Mac, [Colima](https://github.com/abiosoft/colima) works too |
-| Node.js 22.18 or newer | Malachite, Julix, the terminal interface and `paperboat share` | You install it. Fedora 42 and newer have it; for Ubuntu and Debian, [[guides/install/linux#ubuntu-and-debian\|Install on Linux]] says where to get it |
+| Podman, or Docker | Running Julia, Python and OpenModelica in containers, and building C++ stations | On Linux, installing Paperboat brings Podman. On a Mac you install it, or [Colima](https://github.com/abiosoft/colima) |
+| Node.js 22.18 or newer | Malachite, Julix, the terminal interface and `paperboat share` | On Fedora 42 and newer, installing Paperboat brings it. For Ubuntu and Debian, [[guides/install/linux#ubuntu-and-debian\|Install on Linux]] says where to get it. On a Mac you install it |
+| Tailscale 1.94 or newer | A hub that stays on a server, for its address | On Fedora, installing Paperboat brings it. Elsewhere, take Tailscale's [packages](https://tailscale.com/download/linux) |
+| `passt` | The same: it keeps Paperboat's Tailscale apart from the rest of the computer | On Fedora, installing Paperboat brings it |
+| systemd for your user | A hub that stays on a server, to start again with the computer | Linux distributions have it |
 | git | Reading the lists of packages, packages that come from a repository, and the versions of a hub | The Linux packages bring it. On a Mac, `xcode-select --install` does |
 | CMake and a C++ compiler | Toolkits for Simplicial that are built on your computer, such as `control` | You install them, for example with `sudo dnf install cmake gcc-c++` |
 
@@ -41,7 +46,7 @@ Each runtime is downloaded once and shared by all apps.
 
 ## Networks
 
-Paperboat needs the internet to install and to update, and works without it otherwise. The guides of the Launcher, Articula and Simplicial need it too: {kbd}`F1` and **Learn more** open them on the website. Malachite and Julix bring theirs along and show them without a connection.
+Paperboat needs the internet to install and to update, and works without it otherwise. The guides of the Launcher and Articula need it too: {kbd}`F1` and **Learn more** open them on the website. Malachite, Julix and Simplicial bring theirs along and show them without a connection. A hub on a server needs it for as long as it is shared.
 
 Paperboat downloads from GitHub, from GitHub's container registry (`ghcr.io`) and from Docker Hub (`docker.io`). Packages of Julia and Python come from the servers those languages use.
 

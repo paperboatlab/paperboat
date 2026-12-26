@@ -57,6 +57,8 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 | *No versions yet* | Malachite hasn't had the hub open, and it is Malachite that records the versions. |
 | The list shows a *conflict copy* | Two computers changed a file while a cloud folder was catching up. Compare the two files, keep one, and put the other in the trash. |
 | Others can't open a shared hub | The app is missing or too old on your computer. Install its newest version and share again. |
+| Nobody reaches a hub that stays on a server | Type `paperboat share` on the server. It says whether the hub runs, and what Tailscale asks for. [[guides/hubs/share-from-a-server#troubleshooting\|Share a hub from a server]] has the messages. |
+| *The host hasn't let you run code in this hub.* | Ask the host for **Edit and run code**, then close the app and open it again. [[guides/hubs/invite#what-a-guest-may-do\|What a guest may do]] |
 
 ## If nothing helps
 

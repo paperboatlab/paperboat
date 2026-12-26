@@ -13,11 +13,13 @@ A session is one app running on one folder. Each app you open starts one, and th
 | **Open** | Shows the app's window again |
 | **Restart** | Ends the session and starts it on the same folder |
 | **Logs** | Shows the last 200 lines the app wrote. Read them when an app fails without saying why |
-| **Stop** | Ends the session with everything it started |
+| **Stop** | Closes the app's window, then ends the session with everything it started |
 
 A station that you started with **Run** on the [[guides/launcher/stations|Stations page]] is a row too. It has no window, so there are only **Logs** and **Stop**.
 
-**Stop all**, above the table, ends every session. Save your work first: a session that is stopped from here doesn't ask about unsaved files.
+**Stop all**, above the table, ends every session.
+
+**Stop** and **Stop all** first close the windows of the app, one at a time, as their own close button does. A window with a change that isn't saved, or one that is still working, [[reference/launcher#closing-an-app-with-unsaved-changes|asks about it]], and with **Cancel** or **Keep open** that window and its session stay. An app then has up to 15 seconds to finish a file that it is writing.
 
 ## See what computes
 
@@ -35,10 +37,12 @@ stopped julix-30473
 
 `paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. `paperboat session stop --all` ends everything.
 
+A session that is stopped in a terminal or in the [[guides/launcher/console|Console]] ends without a question, and so does one that you have open in a browser tab. After 3 seconds the command says what it waits for, such as *paperboat: waiting for Malachite to finish writing*.
+
 ## Tips
 
 - Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
-- When you quit the Launcher, the app windows close and their sessions end. What happens to a change that isn't saved [[reference/launcher#closing-an-app-with-unsaved-changes|depends on the app]]. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
+- When you quit the Launcher, the app windows close and their sessions end. A change that isn't saved [[reference/launcher#closing-an-app-with-unsaved-changes|is asked about]] first. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
 
 ## See also
 
