@@ -1,19 +1,24 @@
 // paperboat::trash, the trash every app writes: the format, Restore, and what it never does. The cases are Articula's own, from
 // before the library was here, and those of the kit's trash-server.js. Each runs on a folder of its own, `work`, beside one
 // that nothing may touch, `outside`.
+#include <paperboat/files/files.hpp>
 #include <paperboat/trash/trash.hpp>
 
 #include <remove.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <random>
 #include <set>
+#include <thread>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -631,6 +636,106 @@ TEST_CASE("a folder opened through a link has its trash too", "[trash]") {
   const std::string id = id_of(bin.put("d/a"));
   CHECK(fs::exists(p.dir / id / "d/a"));
   CHECK(bin.restore(id)["path"] == "d/a");
+}
+
+TEST_CASE("Restore never writes over a file that was made while it ran", "[trash]") {
+  const Place p;
+  auto bin = p.bin();
+  const fs::path fit = p.work / "fit.jl";
+  std::mt19937 rng(1);
+  write(fit, "mine");
+  // another program makes the file some time while Restore runs: whichever is first, both texts stay
+  for (int round = 0; round < 1000; ++round) {
+    const std::string id = id_of(bin.put("fit.jl"));
+    std::atomic<bool> go{false};
+    bool made = false;
+    std::thread other([&, wait = std::chrono::microseconds(rng() % 200)] {
+      while (!go) {}
+      for (const auto from = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - from < wait;) {}
+      const int fd = ::open(fit.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+      made = fd >= 0 && ::write(fd, "theirs", 6) == 6;
+      if (fd >= 0) ::close(fd);
+    });
+    go = true;
+    const std::string back = bin.restore(id)["path"];
+    other.join();
+    INFO("round " << round << ", restored as " << back);
+    if (made) REQUIRE(read(fit) == "theirs");
+    REQUIRE(read(p.work / back) == "mine");
+    fs::rename(p.work / back, fit);
+  }
+}
+
+TEST_CASE("Delete and Restore move through no link that takes a folder's place while they run", "[trash]") {
+  const Place p;
+  auto bin = p.bin();
+  write(p.outside / "a", "outside");
+  write(p.work / "d/a", "mine");
+  std::atomic<bool> done{false};
+  std::thread other([&] {  // the folder gives way to a link that leads outside, and back, again and again
+    std::error_code ec;
+    while (!done) {
+      fs::rename(p.work / "d", p.work / "aside", ec);
+      fs::create_directory_symlink(p.outside, p.work / "d", ec);
+      std::this_thread::yield();
+      if (fs::is_symlink(p.work / "d", ec)) fs::remove(p.work / "d", ec);
+      fs::rename(p.work / "aside", p.work / "d", ec);
+      std::this_thread::yield();
+    }
+  });
+  std::string id;
+  for (int round = 0; round < 2000 && read(p.outside / "a") == "outside"; ++round) {
+    try {
+      if (id.empty()) id = id_of(bin.put("d/a"));
+      bin.restore(id);
+      id.clear();
+    } catch (const trash::Refused&) {
+    } catch (const trash::Failed&) {
+    } catch (const fs::filesystem_error&) {  // a stamp read as the folder changed
+    }
+  }
+  done = true;
+  other.join();
+  CHECK(all_of(p.outside) == std::map<std::string, std::string>{{"a", "outside"}});
+}
+
+TEST_CASE("through a link that stays in the folder Delete and Restore go, unless the app follows no link there", "[trash]") {
+  const Place p;
+  auto bin = p.bin();
+  write(p.work / "data/a", "a");
+  write(p.work / "data/b", "b");
+  fs::create_directory_symlink(p.work / "data", p.work / "here");
+  const std::string id = id_of(bin.put("here/a"));
+  CHECK_FALSE(fs::exists(p.work / "data/a"));
+  CHECK(bin.restore(id)["path"] == "here/a");
+  CHECK(read(p.work / "data/a") == "a");
+  const std::string gone = id_of(bin.put("data/b"));
+
+  paperboat::files::no_links_in(p.work);  // as an app does for a folder that others write in too
+  CHECK(said([&] { bin.put("here/a"); }) == "failed: here/a couldn't go to the trash: here is a symbolic link");
+  CHECK(said([&] { bin.restore(gone, "here/b"); }) == "refused: here/b: here is a symbolic link");
+  CHECK(read(p.work / "data/a") == "a");
+  CHECK_FALSE(fs::exists(p.work / "data/b"));
+  CHECK(bin.restore(gone)["path"] == "data/b");
+  bin.put("here");  // the link itself still goes, as the link
+  CHECK(read(p.work / "data/a") == "a");
+}
+
+TEST_CASE("files::no_links_in still refuses symlinks inside a folder opened through a symlink", "[trash]") {
+  const Place p;
+  fs::create_directory_symlink(p.work, p.base / "way-in");
+  trash::Folder bin(p.base / "way-in", p.base / "way-in" / ".app/trash", "App");
+  write(p.work / "data/a", "a");
+  write(p.work / "data/b", "b");
+  fs::create_directory_symlink(p.work / "data", p.work / "here");
+  const std::string gone = id_of(bin.put("data/b"));
+
+  paperboat::files::no_links_in(p.work);
+  CHECK(said([&] { bin.put("here/a"); }) == "failed: here/a couldn't go to the trash: here is a symbolic link");
+  CHECK(said([&] { bin.restore(gone, "here/b"); }) == "refused: here/b: here is a symbolic link");
+  CHECK(read(p.work / "data/a") == "a");
+  CHECK_FALSE(fs::exists(p.work / "data/b"));
+  CHECK(bin.restore(gone)["path"] == "data/b");
 }
 
 TEST_CASE("a file comes back with the mode it had", "[trash]") {

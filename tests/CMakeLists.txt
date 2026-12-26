@@ -37,7 +37,7 @@ target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_S
 
 # The trash every app writes (src/trash), on folders of its own; remove.hpp is the library's own.
 add_executable(paperboat_trash_tests trash_test.cpp)
-target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash Catch2::Catch2WithMain paperboat_warnings)
+target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash paperboat_files Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_trash_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/trash)
 
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
