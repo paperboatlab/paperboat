@@ -415,13 +415,39 @@ for (const [from, to] of [
       assert.deepEqual(rows(listed(s.home).hubs), [[folder, from]]);
       assert.deepEqual(rows((await service.status()).hubs), [[folder, from]]);
       // and nothing is handed on for the way that was asked for
-      assert.deepEqual(s.net.serve().Web, {});
+      assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
       service.child.kill();
       await service.ended;
       renameSync(engine + '.away', engine);
       const next = await s.serve();
       assert.deepEqual(rows((await next.status()).hubs), [[folder, from]]);
       assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+    });
+
+for (const [from, to, waits] of [
+  ['tailscale', 'anywhere', 'funnel-off'],
+  ['anywhere', 'tailscale', 'https-off'],
+] as const)
+  for (const moved of [false, true])
+    test(`a served hub stays so where others can't be let at it: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+      const s = setup(t);
+      const service = await s.serve();
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
+      const cookie = await s.comeIn(here, 'h_test');
+      const engine = s.said('engine.pid');
+      let folder = s.root;
+      if (moved) renameSync(s.root, (folder = join(s.dir, 'Moved hub')));
+      s.net.not(waits);
+      assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: to})).status, 409);
+      // by the time the command hears it failed, who was in is still in
+      assert.equal((await s.send(here, '/h/h_test/auth/people', {cookie})).status, 200);
+      const hubs = (await service.status()).hubs.map(hub => [hub.folder, hub.open, hub.address, hub.running]);
+      assert.deepEqual(hubs, [[folder, from, here, true]]);
+      assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+      assert.deepEqual(s.net.serve().AllowFunnel, from === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+      // and its apps were never ended, where its folder is where it was
+      if (!moved) assert.equal(s.said('engine.pid'), engine);
     });
 
 test("a terminal's service serves what it is asked to, and leaves the list alone", async t => {

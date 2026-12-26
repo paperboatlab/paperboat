@@ -284,6 +284,7 @@ export async function serve(terminal = false) {
       if (!hubId.test(id))
         throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
       const known = hubs.get(id);
+      const worked = !!known?.served;
       const elsewhere = known && known.entry.folder !== root ? known : undefined;
       if (elsewhere) {
         const {folder} = elsewhere.entry;
@@ -294,6 +295,12 @@ export async function serve(terminal = false) {
         await drop(elsewhere); // its folder was moved: this one takes its place
       }
       let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
+      // the address for the others is had first: a hub that is served is not taken down for one that can't be
+      if (running.served && running.entry.open !== open)
+        await front(open, name).catch(async error => {
+          await unwanted(open);
+          throw error;
+        });
       // open to others than before: taken out where it is served, and served anew
       if (running.entry.open !== open) {
         await drop(running);
@@ -305,11 +312,13 @@ export async function serve(terminal = false) {
         try {
           await start(running);
         } catch (error) {
-          // one that was in the list stays and is tried again, open to whom it was before; a new one leaves nothing behind
+          // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
           if (known) {
             running.entry.open = known.entry.open;
             save();
-            later(running);
+            // one that was served is served again before the command hears of it; any other is tried again as it was
+            if (worked) await attempt(running);
+            else later(running);
           } else hubs.delete(id);
           await unwanted(open); // nothing came of it, so what was switched on for it goes off
           throw error;
