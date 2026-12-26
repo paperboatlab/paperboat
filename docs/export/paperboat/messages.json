@@ -2133,6 +2133,17 @@
       "fix": "Delete the folder it names, then remove it again."
     },
     {
+      "id": "paperboat.msg.environment-remade",
+      "level": "info",
+      "from": "server",
+      "title": "{runtime}'s environment for every folder couldn't run any more, so it was made again",
+      "params": {
+        "runtime": "the runtime, as people write it"
+      },
+      "meaning": "The packages you have for every folder live in an environment that runs on this computer's own program, and that program is gone: the system's was updated or moved. An add makes the environment again and puts back what Paperboat's record says was in it. What you put in it another way (pip by hand) isn't recorded, and is gone.",
+      "fix": "Nothing to do. A package that couldn't be put back is said, with why: paperboat package doctor says what to do about it."
+    },
+    {
       "id": "paperboat.msg.packages-unchecked",
       "level": "info",
       "from": "server",
