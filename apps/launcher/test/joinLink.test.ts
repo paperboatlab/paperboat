@@ -50,7 +50,12 @@ test("an invitation's own address is taken from the field, over https only", () 
 });
 
 /** A server and the window around the invitations. */
-function around(answers: (url: string, body: any, partition: string) => Answer, saved: RemoteHubConnection[] = []) {
+function around(
+  answers: (url: string, body: any, partition: string) => Answer,
+  saved: RemoteHubConnection[] = [],
+  /** What a saved hub's sign-in is answered when its session is asked for. */
+  session: () => number = () => 401,
+) {
   const asked: {partition: string; url: string; body: unknown}[] = [];
   const shown: (Invitation | null)[] = [];
   const opened: string[] = [];
@@ -58,6 +63,7 @@ function around(answers: (url: string, body: any, partition: string) => Answer, 
   const kept: {url: string; name: string; partition: string}[] = [];
   const deps: Deps = {
     post: async (partition, url, body) => (asked.push({partition, url, body}), answers(url, body, partition)),
+    get: async (partition, url) => (asked.push({partition, url, body: undefined}), session()),
     saved: () => saved,
     partitionOf: hub => `persist:remote-hub-${hub.id}`,
     keep: async (hub, partition) => (kept.push({...hub, partition}), {id: 'new', hubId: 'lab', lastConnectedAt: '', ...hub}),
@@ -186,4 +192,61 @@ test('Cancel forgets the invitation, and another link takes its place', async ()
   assert.deepEqual(forgot, ['invitation-1', 'invitation-2']);
   invitations.cancel(2); // an old one
   assert.ok(invitations.current());
+});
+
+const bench = {id: 'mine', url: 'https://lab.example.org/h/lab', hubId: 'lab', name: 'My bench', lastConnectedAt: ''};
+
+test('a saved hub\'s sign-in that isn\'t answered is no "no": it is said, and nothing is joined', async () => {
+  for (const [status, error] of [
+    [429, 'wait'],
+    [503, 'away'],
+    [0, 'unreached'],
+  ] as const) {
+    let answered = false;
+    const {invitations, asked} = around(
+      (url, _body, partition) => (partition === 'persist:remote-hub-mine' && !answered ? {status, data: undefined} : good(url)),
+      [bench],
+    );
+    await invitations.follow(link);
+    assert.equal(invitations.current()!.error, error);
+    assert.equal(invitations.current()!.hub, undefined);
+    await invitations.join(1, 'Tom');
+    assert.equal(joins(asked), 0);
+    answered = true;
+    await invitations.retry(1);
+    assert.equal(invitations.current()!.hub, 'Rig Bench');
+  }
+});
+
+test('a saved hub that is joined again keeps its name, and a sign-in that works is never written over', async () => {
+  let status = 200;
+  const works = around(good, [bench], () => status);
+  await works.invitations.follow(link);
+  await works.invitations.join(1, 'Tom');
+  assert.deepEqual(works.kept, []);
+  assert.deepEqual(works.opened, [bench.url]);
+
+  status = 0; // nobody can say: Join asks again
+  const unsure = around(good, [bench], () => status);
+  await unsure.invitations.follow(link);
+  await unsure.invitations.join(1, 'Tom');
+  assert.equal(unsure.invitations.current()!.error, 'unreached');
+  assert.deepEqual(unsure.kept, []);
+  status = 401; // it is over
+  await unsure.invitations.join(1, 'Tom');
+  assert.deepEqual(unsure.kept, [{url: bench.url, name: 'My bench', partition: 'invitation-1'}]);
+});
+
+test('a link that takes the place of an open question says so, one after a question that is over does not', async () => {
+  let state = 'open';
+  const {invitations} = around(url =>
+    url.endsWith('/join/look') ? {status: 200, data: {state, hub: {name: 'Rig Bench'}, by: 'Ada'}} : good(url),
+  );
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, undefined);
+  state = 'used';
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, true);
+  await invitations.follow(link);
+  assert.equal(invitations.current()!.swapped, undefined);
 });

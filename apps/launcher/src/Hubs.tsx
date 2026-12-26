@@ -1087,7 +1087,8 @@ function ConnectRemoteDialog({
 
   const submit = async () => {
     if (!canSubmit) return;
-    if (invitation) return void (await bridge().invitationFollow(url), onClose());
+    // closed before the question is there: what this window gives the focus back to would take it from the question
+    if (invitation) return void (onClose(), await bridge().invitationFollow(url));
     if (!parsed) return;
     setBusy(true);
     setSubmitErr('');

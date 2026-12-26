@@ -233,6 +233,7 @@ body:has(.over-keys) { background: transparent; }
 
 /* the window that asks before a link joins (JoinWindow.tsx) */
 .dialog.join-dialog { width: min(440px, calc(100% - 32px)); }
+.join-still { position: absolute; outline: none; }
 .join-by { display: flex; align-items: center; gap: 7px; margin: 0 0 18px; color: var(--text-muted); font-size: var(--size-sm); }
 .join-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 18px; align-items: center; font-size: var(--size-sm); }
 .join-form > span:not(.well), .join-form label { color: var(--text-muted); }

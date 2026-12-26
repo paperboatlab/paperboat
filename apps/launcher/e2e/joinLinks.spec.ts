@@ -41,6 +41,8 @@ const stores: Record<string, PeopleStore> = {};
 let printed = '';
 const secrets: string[] = [];
 const cookies: Record<string, string> = {};
+/** While it is a list, the server leaves each Join unanswered until it is called. */
+let held: (() => void)[] | null = null;
 
 /** A request a page of the gateway makes. */
 function ask(path: string, body?: object, cookie = '', method = body ? 'POST' : 'GET') {
@@ -127,7 +129,8 @@ test.beforeAll(async () => {
   await once(front, 'listening');
   origin = `https://127.0.0.1:${(front.address() as AddressInfo).port}`;
   const server = gateway([await hub('rig', 'Rig Bench'), await hub('lab', 'Furuta Lab')], origin);
-  front.on('request', server.listeners('request')[0] as http.RequestListener);
+  const answers = server.listeners('request')[0] as http.RequestListener;
+  front.on('request', (req, res) => (held && req.url === '/join' ? held.push(() => answers(req, res)) : answers(req, res)));
 
   for (const [id, host] of [
     ['rig', 'Ada'],
@@ -229,6 +232,16 @@ test("an invitation's own address in the field of Connect… opens the same wind
   await asks().getByRole('button', {name: 'Cancel'}).click();
   await expect(asks()).toHaveCount(0);
   expect((await ask('/h/lab/auth/people', undefined, cookies.lab)).body.people).toHaveLength(2);
+
+  // the keys are the question's while no server answers too, not those of what lies under it
+  await hubs().getByRole('button', {name: 'Connect to remote hub…'}).click();
+  await connect.getByRole('textbox', {name: 'Remote hub URL'}).fill('https://127.0.0.1:1/join#AAAA-AAAA-AAAA');
+  await connect.getByRole('button', {name: 'Connect'}).click();
+  await expect(asks().getByRole('button', {name: 'Try again'})).toBeVisible();
+  expect(await asks().evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await asks().getByRole('button', {name: 'Cancel'}).click();
+  await hubs().getByRole('button', {name: 'Close', exact: true}).click(); // Escape would fold its list first
+  await expect(hubs()).toHaveCount(0);
 });
 
 test('an argument beside a link opens nothing: no page, no file, no program', async () => {
@@ -239,6 +252,55 @@ test('an argument beside a link opens nothing: no page, no file, no program', as
   expect(app.windows()).toHaveLength(before);
   await expect(page.locator('.toast')).toHaveCount(0);
   await expect(page.getByRole('region', {name: 'Console'})).toHaveCount(0);
+  await asks().getByRole('button', {name: 'Cancel'}).click();
+});
+
+test('the question lies over every dialog of the Launcher, the ones opened before it and after', async () => {
+  const {code} = await invitation('lab');
+  const settings = page.getByRole('dialog', {name: 'Settings'});
+  await page.keyboard.press('Control+,');
+  await expect(settings).toBeVisible();
+  await start(await appLink(code, 'Tom'));
+  const field = asks().getByRole('textbox', {name: 'Your name'});
+  await expect(field).toBeFocused();
+  await field.click({trial: true, timeout: 2000}); // nothing lies over it
+  await page.keyboard.press('Control+k'); // and nothing opens under it
+  await page.keyboard.press('Tab');
+  expect(await asks().evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(asks()).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+
+  // a second start with --hubs opens the Hubs window while the question stands
+  await start(await appLink(code, 'Tom'));
+  await expect(field).toBeFocused();
+  await start('--hubs');
+  await expect(hubs()).toBeVisible();
+  await field.click({trial: true, timeout: 2000});
+  await page.keyboard.press('Escape');
+  await expect(asks()).toHaveCount(0);
+  await expect(hubs()).toBeVisible();
+  await hubs().getByRole('button', {name: 'Close', exact: true}).click();
+  await expect(hubs()).toHaveCount(0);
+});
+
+test('a second link takes the question, but not the keys of whoever is typing', async () => {
+  const [first, second] = [await invitation('lab'), await invitation('lab')];
+  const before = (await ask('/h/lab/auth/people', undefined, cookies.lab)).body.people.length;
+  await start(await appLink(first.code, 'Ann'));
+  const field = asks().getByRole('textbox', {name: 'Your name'});
+  await expect(field).toBeFocused();
+  await start(await appLink(second.code, 'Bo'));
+  await expect(field).toHaveValue('Bo');
+  await expect(field).not.toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(500);
+  await expect(asks()).toBeVisible();
+  expect((await ask('/h/lab/auth/people', undefined, cookies.lab)).body.people).toHaveLength(before);
   await asks().getByRole('button', {name: 'Cancel'}).click();
 });
 
@@ -289,4 +351,34 @@ test('a start with a link asks too', async () => {
   page = await app.firstWindow();
   await expect(asks()).toContainText('Furuta Lab');
   await asks().getByRole('button', {name: 'Cancel'}).click();
+});
+
+test('while a Join is on its way nothing cancels it, and Paperboat quits only once the sign-in is kept', async () => {
+  const {code} = await invitation('lab');
+  await start(await appLink(code, 'Tom'));
+  await expect(asks()).toContainText('Furuta Lab');
+  held = [];
+  await asks().getByRole('button', {name: 'Join'}).click();
+  await expect.poll(() => held!.length).toBe(1);
+  await expect(asks().getByRole('button', {name: 'Cancel'})).toBeDisabled();
+  await expect(asks().getByRole('button', {name: 'Close'})).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(asks()).toBeVisible();
+
+  // the last window closes: on Linux that quits, once the Join is answered
+  const gone = app.waitForEvent('close');
+  await (await app.browserWindow(page)).evaluate(w => w.close());
+  await new Promise(done => setTimeout(done, 1500)); // the page is gone: nothing of it to wait on
+  expect(app.windows()).toHaveLength(0);
+  expect(app.process().exitCode).toBeNull();
+  const answer = held[0]!;
+  held = null;
+  answer();
+  await gone;
+
+  app = await electron.launch({args: switches, env});
+  page = await app.firstWindow();
+  await expect(page.locator('header.bar .pb-hub-pill')).toContainText(/Furuta Lab\s*·\s*server/);
+  await page.locator('header.bar .pb-hub-pill').click();
+  await expect(hubs().getByRole('list', {name: 'People'}).getByRole('listitem').filter({hasText: 'you'})).toContainText('Tom');
 });

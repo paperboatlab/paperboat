@@ -321,12 +321,13 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // while a link's question is asked, nothing opens under it
       if (chordMatches(SEARCH_KEY, e)) {
         e.preventDefault();
-        setSearch(s => !s);
+        if (!invitation) setSearch(s => !s);
       } else if (chordMatches(SETTINGS_KEY, e)) {
         e.preventDefault();
-        setSettings('general');
+        if (!invitation) setSettings('general');
       } else if (e.key === 'F1') {
         // the docs' page of the page or dialog with the focus, else the manual
         e.preventDefault();
@@ -339,7 +340,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [pages, about]);
+  }, [pages, about, invitation]);
 
   const rows = runtimeRows(
     state.instances,
@@ -443,16 +444,6 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </HelpScope>
         )}
 
-        {invitation && (
-          <JoinWindow
-            key={invitation.id}
-            invitation={invitation}
-            onJoin={name => bridge().invitationJoin(invitation.id, name)}
-            onRetry={() => bridge().invitationRetry(invitation.id)}
-            onClose={() => bridge().invitationCancel(invitation.id)}
-          />
-        )}
-
         <LauncherSearch
           key={`${scopeKey} ${connectivity === 'available'}`}
           open={search}
@@ -549,6 +540,17 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
         )}
         {updates.dialog}
         {shot.element}
+        {/* last: dialogs are drawn in this order, and a link's question lies over them all */}
+        {invitation && (
+          <JoinWindow
+            key={invitation.id}
+            invitation={invitation}
+            raised={[hubManagerOpen, search, aboutOpen, settings !== null, Boolean(updates.dialog)].join()}
+            onJoin={name => bridge().invitationJoin(invitation.id, name)}
+            onRetry={() => bridge().invitationRetry(invitation.id)}
+            onClose={() => bridge().invitationCancel(invitation.id)}
+          />
+        )}
         <Toasts toasts={toasts} onDismiss={dismiss} />
       </div>
     </DocsScope>

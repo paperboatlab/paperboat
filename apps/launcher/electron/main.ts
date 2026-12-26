@@ -553,6 +553,15 @@ const invitations = invitationHost(hubStateStore, {
     ownWindow()?.webContents.send('launcher:joined', hub);
   },
 });
+// a Join on its way is waited for before Paperboat quits (the last window closed, or Quit): the link may be used up by
+// then, and only this run would have the sign-in it gave
+app.on('will-quit', e => {
+  const pending = invitations.pending();
+  if (!pending) return;
+  e.preventDefault();
+  // a window opened meanwhile keeps Paperboat running
+  void pending.finally(() => BrowserWindow.getAllWindows().length || app.quit());
+});
 /** A link the system handed over: an argument of a start, or macOS's event. Nothing else of that start is looked at. */
 function followLink(arg: string) {
   front(ownWindow() ?? launcherWindow(null));

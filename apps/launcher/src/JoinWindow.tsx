@@ -32,16 +32,19 @@ const ERRORS: Record<NonNullable<Invitation['error']>, string> = {
 
 export function JoinWindow({
   invitation,
+  raised,
   onJoin,
   onRetry,
   onClose,
 }: {
   invitation: Invitation;
+  /** Changes as another dialog opens or closes: the question is then put on top of them again, to be seen and keyed. */
+  raised: string;
   onJoin: (name: string) => void;
   onRetry: () => void;
   onClose: () => void;
 }) {
-  const {busy, hub, by, forHost, host, over, error} = invitation;
+  const {busy, hub, by, forHost, host, over, error, swapped} = invitation;
   const [name, setName] = useState(() => invitation.name || (localStorage.getItem(NAME) ?? ''));
   // the name the page sent comes a moment after the window: it stands in unless one was typed meanwhile
   const typed = useRef(false);
@@ -50,11 +53,20 @@ export function JoinWindow({
   }, [invitation.name]);
   // what the server said is in: Join can be pressed
   const asks = !over && hub !== undefined;
-  // the field comes with the server's answer, after the window took its own first focus
+  // a Join is on its way: there is nothing to press until it is answered
+  const sending = busy && asks;
+  // the field comes with the server's answer, after the window took its own first focus. A question that took another's
+  // place under somebody's hands takes neither the field nor a key: they click or Tab first
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (asks) field.current?.focus();
+    if (asks && !swapped) field.current?.focus();
   }, [asks]);
+  // the × is the Dialog's own, which takes no `disabled`
+  const still = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const x = still.current?.closest('.dialog')?.querySelector<HTMLButtonElement>('.dialog-head .remove');
+    if (x) x.disabled = sending;
+  }, [sending, raised]);
   const can = asks && !busy && name.trim() !== '';
   const join = () => {
     if (!can) return;
@@ -65,12 +77,13 @@ export function JoinWindow({
 
   return (
     <Dialog
+      key={raised}
       help={HELP['connect-remote']}
       title={hub || 'Hub'}
       className="join-dialog"
       icon={<Icon name="hub" />}
-      focus="input"
-      onClose={onClose}
+      focus={swapped ? '.join-still' : 'input'}
+      onClose={sending ? () => {} : onClose}
       actions={
         <>
           {!over && !asks && error ? (
@@ -79,17 +92,19 @@ export function JoinWindow({
             </Key>
           ) : (
             !over && (
-              <Key kind="primary" busy={busy && asks} disabled={!can} onClick={join}>
+              <Key kind="primary" busy={sending} disabled={!can} onClick={join}>
                 Join
               </Key>
             )
           )}
-          <Key shortcut="Esc" onClick={onClose}>
+          <Key shortcut="Esc" disabled={sending} onClick={onClose}>
             Cancel
           </Key>
         </>
       }
     >
+      {/* where the focus rests when this question took another's place */}
+      <span ref={still} className="join-still" tabIndex={-1} />
       {over ? (
         <div role="status">
           <p className="join-says">{says}</p>

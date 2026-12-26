@@ -6,23 +6,29 @@ import type {createHubStateStore} from './hubHost.ts';
 import {createInvitations, type Deps} from './join.ts';
 
 export function invitationHost(store: () => ReturnType<typeof createHubStateStore>, window: Pick<Deps, 'show' | 'open'>) {
+  /** A request from the session `partition`; status 0: not reached (the error could name what was asked). */
+  async function ask(partition: string, url: string, init: RequestInit) {
+    try {
+      const res = await session.fromPartition(partition).fetch(url, {
+        ...init,
+        credentials: 'include',
+        // what answers is the server the link names, never one it sends on to
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      });
+      return {status: res.status, data: (await res.json().catch(() => undefined)) as unknown};
+    } catch {
+      return {status: 0, data: undefined};
+    }
+  }
   return createInvitations({
-    async post(partition, url, body) {
-      try {
-        const res = await session.fromPartition(partition).fetch(url, {
-          method: 'POST',
-          headers: {'content-type': 'application/json', origin: new URL(url).origin},
-          body: JSON.stringify(body),
-          credentials: 'include',
-          // what answers is the server the link names, never one it sends on to
-          redirect: 'error',
-          signal: AbortSignal.timeout(15_000),
-        });
-        return {status: res.status, data: await res.json().catch(() => undefined)};
-      } catch {
-        return {status: 0, data: undefined}; // said as "can't reach the hub": the error could name what was asked
-      }
-    },
+    post: (partition, url, body) =>
+      ask(partition, url, {
+        method: 'POST',
+        headers: {'content-type': 'application/json', origin: new URL(url).origin},
+        body: JSON.stringify(body),
+      }),
+    get: async (partition, url) => (await ask(partition, url, {headers: {accept: 'application/json'}})).status,
     saved: () => store().read().remoteHubs,
     partitionOf: hub => remoteHubPartition(hub.id),
     async keep(hub, partition) {

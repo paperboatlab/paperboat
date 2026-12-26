@@ -21,6 +21,8 @@ export type Invitation = {
   forHost?: boolean;
   /** The name typed on the invitation's page, for the field "Your name"; '' when none came. */
   name: string;
+  /** It took the place of a question still being asked: what somebody types for that one must not answer this one. */
+  swapped?: boolean;
   /** The link lets nobody in: it was used, is off, or the hub is full; `old`: the app's ticket is over. */
   over?: 'used' | 'off' | 'full' | 'old';
   /** What went wrong just now; Join, or Try again, may work. */
@@ -30,6 +32,8 @@ export type Invitation = {
 export type Deps = {
   /** POSTs JSON to `url` from the session named `partition`, saying that it comes from the server's own page. */
   post: (partition: string, url: string, body: object) => Promise<Answer>;
+  /** GETs `url` from the session named `partition`: the answer's status; 0: it was not reached. */
+  get: (partition: string, url: string) => Promise<number>;
   saved: () => readonly RemoteHubConnection[];
   partitionOf: (hub: RemoteHubConnection) => string;
   /** Keeps a hub that was joined: its address, and the session made in `partition`. */
@@ -77,15 +81,18 @@ export function createInvitations(deps: Deps) {
     deps.show(null);
   }
 
-  /** A saved hub of the same server in which this computer is already in by this link, else null. */
-  async function mine(origin: string, code: string) {
+  /** The saved hub of this server that this computer is in already by this link. A look that goes unanswered is no
+   *  "no", as nobody can say then: its status is given back instead. */
+  async function already(origin: string, code: string): Promise<{hub?: RemoteHubConnection; unanswered?: number}> {
     for (const hub of deps.saved()) {
       const at = parseRemoteHubUrl(hub.url);
       if (at?.origin !== origin) continue;
-      const answer = record((await deps.post(deps.partitionOf(hub), `${origin}/join/look`, {code})).data);
-      if (answer.here === true && answer.url === `${at.basePath}/`) return hub;
+      const {status, data} = await deps.post(deps.partitionOf(hub), `${origin}/join/look`, {code});
+      if (status !== 200) return {unanswered: status};
+      const answer = record(data);
+      if (answer.here === true && answer.url === `${at.basePath}/`) return {hub};
     }
-    return null;
+    return {};
   }
 
   /** Reads what the link is worth, from its beginning or from where it failed. */
@@ -112,8 +119,10 @@ export function createInvitations(deps: Deps) {
     if (status !== 200) return put(id, {busy: false, error: trouble(status)});
     if (answer.state !== 'open' && answer.state !== 'used') return put(id, {busy: false, over: 'off'});
     // in already: the hub opens, and the link stays as it is
-    const hub = await mine(origin, it.code);
+    const {hub, unanswered} = await already(origin, it.code);
     if (!current(id)) return;
+    // joining would use the link up, and might sign over whoever this computer is there
+    if (unanswered !== undefined) return put(id, {busy: false, error: trouble(unanswered)});
     if (hub) {
       close();
       return deps.open(hub);
@@ -132,8 +141,21 @@ export function createInvitations(deps: Deps) {
     const {status, data} = await deps.post(partition(id), `${origin}/join`, {code, name: typed});
     const answer = record(data);
     if (status === 200 && typeof answer.url === 'string' && HUB_PATH.test(answer.url)) {
+      const url = origin + answer.url.slice(0, -1);
       try {
-        const hub = await deps.keep({url: origin + answer.url.slice(0, -1), name}, partition(id));
+        const saved = deps.saved().find(h => h.url === url);
+        if (saved) {
+          // a saved hub's sign-in that works is never written over. Where that can't be told, Join asks again, which
+          // uses nothing up: the server knows whom it has let in
+          const old = await deps.get(deps.partitionOf(saved), `${url}/auth/session`);
+          if (old === 200) {
+            close();
+            return deps.open(saved);
+          }
+          if (old !== 401) return put(id, {busy: false, error: trouble(old)});
+        }
+        // the name the person gave a saved hub stays
+        const hub = await deps.keep({url, name: saved?.name ?? name}, partition(id));
         close();
         return deps.open(hub);
       } catch {
@@ -152,9 +174,10 @@ export function createInvitations(deps: Deps) {
     /** A link that came in. It replaces the one that was asked about. */
     async follow(link: InvitationLink) {
       while (joining) await joining;
+      const swapped = !!now && !now.view.over;
       drop();
       const id = ++count;
-      now = {link, view: {id, host: new URL(link.origin).host, busy: true, name: ''}};
+      now = {link, view: {id, host: new URL(link.origin).host, busy: true, name: '', ...(swapped && {swapped})}};
       deps.show(now.view);
       await read(id);
     },
@@ -169,6 +192,9 @@ export function createInvitations(deps: Deps) {
       joining = send(it.view.hub, it.link.origin, it.code, id, typed).finally(() => (joining = null));
       return joining;
     },
+
+    /** The Join that is on its way, if one is: Paperboat doesn't quit under it. */
+    pending: () => joining,
 
     /** Cancel, or the window went. Not while a Join is on its way. */
     cancel(id: number) {
