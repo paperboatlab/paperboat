@@ -691,7 +691,7 @@ TEST_CASE("Delete and Restore move through no link that takes a folder's place w
       id.clear();
     } catch (const trash::Refused&) {
     } catch (const trash::Failed&) {
-    } catch (const fs::filesystem_error&) {  // a stamp read as the folder changed
+    } catch (const std::system_error&) {  // a stamp read as the folder changed (lstat or file_size)
     }
   }
   done = true;
