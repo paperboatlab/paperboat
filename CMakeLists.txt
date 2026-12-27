@@ -236,6 +236,8 @@ install(DIRECTORY apps/share/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboa
 if(UNIX AND NOT APPLE)  # the service `paperboat share` switches on: a unit of each user's systemd (not lib64: systemd's own folder)
   configure_file(cmake/paperboat-share.service.in ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service @ONLY)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service DESTINATION lib/systemd/user COMPONENT cli)
+  # who sits at the computer may use an Arduino board, without a group (cli-posttrans.sh applies it)
+  install(FILES cmake/70-paperboat-boards.rules DESTINATION lib/udev/rules.d COMPONENT cli)
 endif()
 
 include(CMakePackageConfigHelpers)
@@ -277,7 +279,8 @@ set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for 
 # file (pb#445), and no repository has paperboat-devel to take it from. Nothing the CLI runs uses devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
-list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake)
+list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake
+  ${CMAKE_INSTALL_PREFIX}/lib/udev ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d)  # systemd's folders, not ours to own
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_RELEASE 1)
 if(PAPERBOAT_PRERELEASE)
