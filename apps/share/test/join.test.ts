@@ -372,7 +372,7 @@ test('a name with the letters of a script tag is only text everywhere', async t 
   await ask('/h/b/auth/people/' + adaId, {method: 'DELETE', cookie: there, headers: {'content-type': 'application/json'}});
   const out = await ask('/h/b/malachite/', {cookie: ada.replace('pb_a', 'pb_b'), headers: {accept: 'text/html'}});
   assert.equal(out.status, 401);
-  assert.match(out.text, /Rig &#60;Bench&#62;/);
+  assert.match(out.text, /Rig &lt;Bench&gt;/);
   assert.doesNotMatch(out.text, /<Bench>/);
 });
 
