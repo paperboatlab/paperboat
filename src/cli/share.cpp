@@ -718,6 +718,10 @@ void set_environment() {
   ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
 }
 
+void warn_as_root(bool terminal) {
+  if (::geteuid() == 0) (terminal ? std::cout : std::cerr) << said::words("paperboat.msg.share-as-root") << std::endl;
+}
+
 void serve(const fs::path& script) {
   set_environment();
   ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
@@ -731,10 +735,11 @@ int share(const fs::path& script, const Asked& asked) {
   // before anything is installed or switched on for it
   if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
   set_environment();
+  const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
+  warn_as_root(terminal);
   if (!asked.folder && !asked.name && !asked.open && !shared_hubs().empty()) return again(script, asked.json);
 
   // what --name and --open don't say is asked, on a terminal (`share <hub folder>` comes here with --open: main.cpp)
-  const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
   std::optional<std::string> name = asked.name, open = asked.open;
   std::vector<hub::Listed> listed_here;
   if (!asked.folder) listed_here = hub::listed_hubs();

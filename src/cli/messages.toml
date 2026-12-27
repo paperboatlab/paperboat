@@ -961,6 +961,13 @@ meaning = "A share that was stopped or failed had changed who may reach the hub 
 fix = "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
 
 [[message]]
+id = "paperboat.msg.share-as-root"
+level = "warning"
+title = "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+meaning = "What a guest runs in a shared hub runs with the rights of whoever shares it."
+fix = "Start paperboat share as an ordinary user."
+
+[[message]]
 id = "paperboat.msg.share-not-shared"
 title = "{folder} is not shared"
 params = { folder = "the folder" }

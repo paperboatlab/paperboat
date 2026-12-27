@@ -674,6 +674,11 @@
       "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
     },
     {
+      "id": "paperboat.msg.share-as-root",
+      "kind": "message",
+      "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"

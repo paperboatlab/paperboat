@@ -4,7 +4,7 @@
 // leaves the list alone.
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
@@ -71,7 +71,7 @@ function setup(t: TestContext, more: More = {}) {
     apps.remove();
   });
   /** A service of this home, once its socket answers and every hub of its list has had its first try. */
-  async function serve(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
+  async function serve(args: string[] = [], env: NodeJS.ProcessEnv = {}, under: string[] = []) {
     const clean = {...process.env};
     for (const name of [
       'PAPERBOAT_SHARE_JULIX',
@@ -81,7 +81,8 @@ function setup(t: TestContext, more: More = {}) {
       'PAPERBOAT_BIN',
     ])
       delete clean[name];
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args], {
+    const [program, ...rest] = [...under, process.execPath, fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args];
+    const child = spawn(program, rest, {
       env: {...clean, PATH: net.path, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, ...env},
     });
     running.add(child);
@@ -229,6 +230,32 @@ test('on a hub the service shares, people come in by links, and People says who 
     // and there is no developer code
     assert.equal(await s.signIn(here, 'h_test'), undefined);
   }
+});
+
+// root in a user namespace is user 0 to the service; not every system lets one be made
+// (by its path: the stand-ins have an `unshare` of their own before it)
+const asRoot = ['/usr/bin/unshare', '--user', '--map-root-user'];
+const noRoot = spawnSync(asRoot[0], [...asRoot.slice(1), 'true']).status !== 0 && 'no user namespaces here';
+
+test('a service that runs as root says so once a start, and not for each hub', {skip: noRoot}, async t => {
+  const s = setup(t);
+  const said = (err: string) => err.split('running as root').length - 1;
+  const service = await s.serve([], {}, asRoot);
+  for (const folder of [s.root, hubFolder(s.dir, 'h_other', 'Other')])
+    assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
+  assert.equal(said(service.err()), 1);
+  service.child.kill();
+  await service.ended;
+  assert.equal(said((await s.serve([], {}, asRoot)).err()), 1);
+});
+
+test('a service of a terminal, and one that is not root, say nothing of it', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  assert.doesNotMatch(service.err(), /as root/);
+  service.child.kill();
+  await service.ended;
+  if (!noRoot) assert.doesNotMatch((await s.serve(['--terminal'], {}, asRoot)).err(), /as root/);
 });
 
 test('it listens for the command on a socket that only this user can reach, and shares nothing yet', async t => {
