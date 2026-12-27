@@ -12,7 +12,7 @@ You do this in the Hubs window of the [[guides/launcher/index|Launcher]], with y
 
 Press **Invite…** (2). The window **Invitation** opens with a link that already works: for one person, who may edit, for seven days.
 
-![The Invitation window with its three choices, the link with a made-up code, and a grey square where the QR code is.](../../shots/paperboat-invite-link-light.webp)
+![The Invitation window with its three choices, the link and its QR code.](../../shots/paperboat-invite-link-light.webp)
 
 *Choose first, then copy the link.*
 

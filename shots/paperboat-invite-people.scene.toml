@@ -3,6 +3,8 @@
 version = 1
 app = "paperboat"
 name = "paperboat-invite-people"
+# a low window: little empty room under Invitations
+size = [1440, 620]
 
 [shots.crop]
 on = { css = ".hubs-ws .bay[data-main]" }
