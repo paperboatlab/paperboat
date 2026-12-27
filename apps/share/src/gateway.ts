@@ -59,6 +59,8 @@ type Session = {
   close: Set<() => void>;
   /** The right that what it has open was opened under. */
   may: May;
+  /** The apps that have not heard of `may` since it changed, by port, and whether one is being told now. */
+  untold: Map<number, boolean>;
 };
 type Who = {actor: string; name: string; color: number; role: Person['role']; may: May};
 const random = () => randomBytes(32).toString('hex');
@@ -180,6 +182,7 @@ export function gateway(
       id: random(),
       hash: '',
       may: mayOf('run'),
+      untold: new Map(),
       windows: new Map(),
       visiblePackages: new Map(),
       close: new Set(),
@@ -325,16 +328,35 @@ export function gateway(
     const intents = new Map<string, {url: string; until: number}>();
     // those who were taken out, to be told so
     const gone = new Map<string, string>();
-    /** Word of a session to an app's or a station's own server. One that doesn't know the path answers so, and that is all. */
-    function inform(port: number, path: string, proof: http.OutgoingHttpHeaders, body: object) {
+    /** Word of a session to an app's or a station's own server. `done` hears whether it answered, whatever it said. */
+    function inform(port: number, path: string, proof: http.OutgoingHttpHeaders, body: object, done?: (answered: boolean) => void) {
+      let answered = false;
       const request = http.request(
         {agent, host, port, path: '/_paperboat/' + path, method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
-        r => r.resume(),
+        r => {
+          answered = true;
+          r.resume();
+        },
       );
       request
         .on('error', () => {})
+        .on('close', () => done?.(answered))
         .setTimeout(2000, () => request.destroy())
         .end(JSON.stringify(body));
+    }
+    // The share says a changed right itself, so that an app knows it also while no window of that person's asks it
+    // anything. One that can't be reached, or doesn't answer in time, is told again at the next sweep. One request at a
+    // time for each, so that an older right never arrives after a newer one.
+    function tellRights(s: Session) {
+      for (const [port, telling] of s.untold) {
+        if (telling) continue;
+        s.untold.set(port, true);
+        const may = s.may;
+        inform(port, 'rights', {'X-Paperboat-Gateway': hub.token}, {sessionId: s.id, may}, answered => {
+          if (answered && may === s.may) s.untold.delete(port);
+          else s.untold.set(port, false);
+        });
+      }
     }
     function end(s: Session) {
       sessions.delete(s.hash);
@@ -377,14 +399,17 @@ export function gateway(
       // is closed
       for (const s of sessions.values()) {
         const person = signedIn(s.hash)?.person;
-        if (!person) end(s);
-        else if (s.may !== mayOf(person.may)) {
-          s.may = mayOf(person.may);
-          // said by the share itself, so that an app knows it also while no window of theirs asks it anything
-          for (const port of Object.values(hub.ports))
-            inform(port, 'may', {'X-Paperboat-Gateway': hub.token}, {sessionId: s.id, may: s.may});
-          for (const stop of [...s.close]) stop();
+        if (!person) {
+          end(s);
+          continue;
         }
+        const changed = s.may !== mayOf(person.may);
+        if (changed) {
+          s.may = mayOf(person.may);
+          for (const port of Object.values(hub.ports)) if (!s.untold.has(port)) s.untold.set(port, false);
+        }
+        tellRights(s);
+        if (changed) for (const stop of [...s.close]) stop();
       }
       older.settle();
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
@@ -433,6 +458,7 @@ export function gateway(
           id: random(),
           hash,
           may: mayOf(person.may),
+          untold: new Map(),
           windows: new Map(),
           visiblePackages: new Map(),
           close: new Set(),
