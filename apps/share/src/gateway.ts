@@ -13,6 +13,7 @@ import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
+import {sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -482,6 +483,12 @@ export function gateway(
       }
     }
     const by = () => hub.people.host()?.name ?? ownName;
+    /** How somebody who signs out comes in again; asked while they are still in. */
+    function wayBack(hash: string): Way {
+      const person = hub.people.session(hash)?.person;
+      if (person?.role === 'host') return 'host';
+      return person && hub.people.invitations().some(i => i.many && i.used.includes(person.id)) ? 'link' : 'ask';
+    }
     const link: LinkHub = {
       name: hub.name,
       base,
@@ -572,6 +579,7 @@ export function gateway(
       const read = req.method === 'GET' || req.method === 'HEAD';
       // whether there is a developer code to ask for
       const coded = !!hub.readCode && !hub.locked?.();
+      if (!s && read && url.pathname === base + '/auth/signed-out') return sendSignedOutPage(res, url.searchParams.get('way'));
       if (!s) {
         const out = url.pathname === login ? undefined : gone.get(hash);
         if (out !== undefined)
@@ -583,8 +591,9 @@ export function gateway(
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
         res.setHeader('Set-Cookie', signedOut);
+        const after = coded ? login : base + '/auth/signed-out?way=' + wayBack(hash);
         if (s) leave(hash);
-        return redirect(res, coded ? login : '/join');
+        return redirect(res, after);
       }
       if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, s);
       if (!s) {
