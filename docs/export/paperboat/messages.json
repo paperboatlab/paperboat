@@ -1543,6 +1543,30 @@
       "fix": "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
     },
     {
+      "id": "paperboat.msg.share-moves",
+      "level": "warning",
+      "from": "server",
+      "title": "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it",
+      "params": {
+        "name": "the hub's name",
+        "from": "the address it has",
+        "to": "the address it gets"
+      },
+      "meaning": "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another.",
+      "fix": "Send new links, and save the hub again at its new address."
+    },
+    {
+      "id": "paperboat.msg.share-not-moved",
+      "level": "error",
+      "from": "server",
+      "title": "{name} stays at its address; nothing was changed",
+      "params": {
+        "name": "the hub's name"
+      },
+      "meaning": "The question about the new address was not answered with a yes.",
+      "fix": "Run paperboat share again and answer y."
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "level": "error",
       "from": "server",

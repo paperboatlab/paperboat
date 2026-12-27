@@ -801,6 +801,47 @@ TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it 
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
 
+TEST_CASE("share says that a hub moves before it does, where other hubs are shared", "[cli]") {
+  const ShareStandIn share;
+  share.flag("own-ids");
+  const fs::path other = share.own / "Other";
+  fs::create_directories(other / ".paperboat");
+  std::ofstream(other / ".paperboat" / "hub.toml") << "id = \"h_other\"\nname = \"Other\"\n";
+  // the service answers each share with the second address of this computer
+  const auto open_to = [&](const fs::path& hub, const char* open, const json& typed = nullptr) {
+    std::ofstream(share.own / "address") << json::array({{{"state", "ready"}, {"address", "https://example.test:8443"}}}).dump();
+    fs::remove(share.own / "asked");
+    return share.run({"share", hub.string(), "--open", open}, typed);
+  };
+  const auto question = [](const char* keys) { return json::array({json::array({"[y/N] ", keys})}); };
+  const std::string moves = "Furuta Lab moves from https://example.test to https://example.test:8443: saved hubs and links sent before no longer reach it";
+  REQUIRE(open_to(share.hub, "anywhere").exit_code == 0);
+  // the only one shared keeps its address (service.ts)
+  const auto alone = open_to(share.hub, "tailscale");
+  CHECK(alone.exit_code == 0);
+  CHECK_THAT(alone.stderr_text, !ContainsSubstring("moves from"));
+  REQUIRE(open_to(other, "tailscale").exit_code == 0);
+  CHECK_THAT(open_to(share.hub, "tailscale").stderr_text, !ContainsSubstring("moves from"));
+  // without a terminal it is said and done
+  const auto said = open_to(share.hub, "anywhere");
+  CHECK(said.exit_code == 0);
+  CHECK_THAT(said.stderr_text, ContainsSubstring(moves));
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs anywhere "));
+  // at a terminal nothing changes without a yes
+  const auto no = open_to(share.hub, "tailscale", question("\r"));
+  INFO(no.stdout_text);
+  CHECK(no.exit_code == 1);
+  CHECK_THAT(no.stdout_text, ContainsSubstring(moves) && ContainsSubstring("Furuta Lab stays at its address; nothing was changed"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs "));
+  const auto stopped = open_to(share.hub, "tailscale", question("\x03"));
+  CHECK(stopped.exit_code == 128 + SIGINT);
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs "));
+  const auto yes = open_to(share.hub, "tailscale", question("y\r"));
+  INFO(yes.stdout_text);
+  CHECK(yes.exit_code == 0);
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs tailscale "));
+}
+
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
   const ShareStandIn share;
   share.flag("active");  // on, and no socket answers
