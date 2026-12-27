@@ -325,21 +325,23 @@ export function gateway(
     const intents = new Map<string, {url: string; until: number}>();
     // those who were taken out, to be told so
     const gone = new Map<string, string>();
+    /** Word of a session to an app's or a station's own server. One that doesn't know the path answers so, and that is all. */
+    function inform(port: number, path: string, proof: http.OutgoingHttpHeaders, body: object) {
+      const request = http.request(
+        {agent, host, port, path: '/_paperboat/' + path, method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
+        r => r.resume(),
+      );
+      request
+        .on('error', () => {})
+        .setTimeout(2000, () => request.destroy())
+        .end(JSON.stringify(body));
+    }
     function end(s: Session) {
       sessions.delete(s.hash);
       clearPendingSession(s.id);
       for (const close of s.close) close();
       // A closed socket may only be a lost network: the apps' servers and the stations are told this session is over.
-      const tell = (port: number, proof: http.OutgoingHttpHeaders) => {
-        const request = http.request(
-          {agent, host, port, path: '/_paperboat/revoke', method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
-          r => r.resume(),
-        );
-        request
-          .on('error', () => {})
-          .setTimeout(2000, () => request.destroy())
-          .end(JSON.stringify({sessionId: s.id}));
-      };
+      const tell = (port: number, proof: http.OutgoingHttpHeaders) => inform(port, 'revoke', proof, {sessionId: s.id});
       for (const port of Object.values(hub.ports)) tell(port, {'X-Paperboat-Gateway': hub.token});
       if (hub.station !== undefined) tell(hub.station, {'X-Paperboat-Station-Token': hub.token});
       for (const station of packageStations()) tell(station.port, {'X-Paperboat-Station-Token': station.token});
@@ -371,12 +373,16 @@ export function gateway(
       // Who came with the developer code goes with it, and after a week at the latest. A code that can't be read just now
       // has not changed by that: they are refused until it can be, and stay.
       keep(() => hub.people.prune(s => s.code !== undefined && (weekUp(s) || (current ? s.code !== current : !hub.readCode))));
-      // who isn't signed in any more is let go, and what was opened under another right is closed
+      // who isn't signed in any more is let go; a changed right is told to the apps, and what was opened under the old one
+      // is closed
       for (const s of sessions.values()) {
         const person = signedIn(s.hash)?.person;
         if (!person) end(s);
         else if (s.may !== mayOf(person.may)) {
           s.may = mayOf(person.may);
+          // an app may hold work of theirs while no window of theirs asks it anything, so it isn't left to their next request
+          for (const port of Object.values(hub.ports))
+            inform(port, 'may', {'X-Paperboat-Gateway': hub.token}, {sessionId: s.id, may: s.may});
           for (const stop of [...s.close]) stop();
         }
       }
