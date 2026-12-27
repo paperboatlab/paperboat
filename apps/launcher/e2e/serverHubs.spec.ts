@@ -184,12 +184,15 @@ test('the host sees who is there, invites, changes what a guest may do and takes
   await expect(people.getByRole('listitem')).toContainText(['Mika you']);
   await expect(people.getByRole('listitem')).toHaveCount(1);
   expect(tom()).toBeUndefined();
+  await expect(row('Rig Bench')).toContainText('1 person');
   await expect(page.locator('.toast').filter({hasText: /Couldn't/})).toHaveCount(0);
 });
 
 test('a guest sees who is there and changes nothing', async () => {
   changes.length = 0;
   await row('Furuta Lab').click();
+  // the other row keeps what its People last showed
+  await expect(row('Rig Bench')).toContainText('1 person');
   await hubs()
     .getByRole('tab', {name: /^People/})
     .click();
