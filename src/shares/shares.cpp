@@ -3,9 +3,11 @@
 #ifndef _WIN32
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <mutex>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -91,6 +93,33 @@ bool is(std::string_view name, std::string_view lower) {
   return std::ranges::equal(name, lower, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; });
 }
 
+// The events in an event stream, out of the pieces it comes in: each event's `data` lines, joined, at the blank line
+// that ends it. What else a stream says (comments, ids, event names) is nothing of the share's.
+class Lines {
+ public:
+  // False once `take` says so.
+  bool add(std::string_view piece, const std::function<bool(const std::string&)>& take) {
+    held_.append(piece);
+    std::size_t from = 0;
+    for (std::size_t end; (end = held_.find('\n', from)) != std::string::npos; from = end + 1) {
+      std::string_view line(held_.data() + from, end - from);
+      if (line.ends_with('\r')) line.remove_suffix(1);
+      if (line.empty()) {
+        if (data_ && !take(*std::exchange(data_, std::nullopt))) return false;
+      } else if (line.starts_with("data:")) {
+        line.remove_prefix(line.starts_with("data: ") ? 6 : 5);
+        data_ = data_ ? *data_ + "\n" + std::string(line) : std::string(line);
+      }
+    }
+    held_.erase(0, from);
+    return true;
+  }
+
+ private:
+  std::string held_;
+  std::optional<std::string> data_;
+};
+
 }  // namespace
 
 std::optional<Share> find(const fs::path& runtime_dir, const fs::path& root) {
@@ -121,6 +150,91 @@ Answer pass_on(const Share& share, const Request& request) {
   return answer;
 }
 
+struct Events::Impl {
+  httplib::Client http;
+  std::string to;
+  std::atomic<bool> closed{false};
+  Impl(const Share& share, std::string at) : http(over(share.socket)), to(std::move(at)) {
+    // no event for a day is a quiet share; one that went closes the connection, whatever this says
+    http.set_read_timeout(24h);
+  }
+};
+
+Events::Events(const Share& share, std::string to) : impl_(std::make_unique<Impl>(share, std::move(to))) {}
+Events::~Events() = default;
+
+int Events::read(const std::function<bool(const std::string&)>& take) {
+  int status = 503;
+  Lines lines;
+  if (impl_->closed) return status;
+  impl_->http.Get(
+      impl_->to, httplib::Headers{{"accept", "text/event-stream"}},
+      [&](const httplib::Response& res) {
+        status = res.status;
+        // close() before the request was on its way stops nothing there: it is asked for here
+        return status == 200 && !impl_->closed;
+      },
+      [&](const char* data, std::size_t size) { return !impl_->closed && lines.add({data, size}, take); });
+  return status;
+}
+
+void Events::close() {
+  impl_->closed = true;
+  impl_->http.stop();
+}
+
+struct Socket::Impl {
+  httplib::ws::WebSocketClient ws;
+  std::atomic<bool> closed{false};
+  std::mutex mutex;  // open() and close(): the connection is made and ended one at a time
+  bool opened = false;
+  // the name the client is given stands for the socket's path: its URL can't hold one
+  Impl(const Share& share, const std::string& to) : ws("ws://share" + to) {
+    ws.set_address_family(AF_UNIX);
+    ws.set_direct_hostname_addr_map({{"share", share.socket.string()}});
+    ws.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });
+    ws.set_connection_timeout(1s);
+    ws.set_write_timeout(60s);
+    // receive() looks every second whether it was closed: a close the share doesn't answer would hold it
+    ws.set_read_timeout(1s);
+  }
+};
+
+Socket::Socket(const Share& share, std::string to) : impl_(std::make_unique<Impl>(share, to)) {}
+Socket::~Socket() { close(); }
+
+bool Socket::open() {
+  const std::lock_guard lock(impl_->mutex);
+  if (impl_->closed) return false;
+  impl_->opened = static_cast<bool>(impl_->ws.connect());
+  return impl_->opened;
+}
+
+bool Socket::send(const std::string& text) {
+  const std::lock_guard lock(impl_->mutex);
+  return impl_->opened && !impl_->closed && impl_->ws.send(text);
+}
+
+std::optional<std::string> Socket::receive() {
+  {
+    const std::lock_guard lock(impl_->mutex);
+    if (!impl_->opened) return std::nullopt;
+  }
+  std::string message;
+  while (!impl_->closed) {
+    const auto read = impl_->ws.read(message);
+    if (read == httplib::ws::Text) return message;
+    if (read == httplib::ws::Fail) break;
+  }
+  return std::nullopt;
+}
+
+void Socket::close() {
+  const std::lock_guard lock(impl_->mutex);
+  if (impl_->closed.exchange(true)) return;
+  if (impl_->opened) impl_->ws.close();
+}
+
 }  // namespace paperboat::shares
 
 #else
@@ -130,6 +244,20 @@ namespace paperboat::shares {
 // `paperboat share` runs on no Windows computer.
 std::optional<Share> find(const std::filesystem::path&, const std::filesystem::path&) { return std::nullopt; }
 Answer pass_on(const Share&, const Request&) { return {503, {{"cache-control", "no-store"}}, {}}; }
+
+struct Events::Impl {};
+Events::Events(const Share&, std::string) {}
+Events::~Events() = default;
+int Events::read(const std::function<bool(const std::string&)>&) { return 503; }
+void Events::close() {}
+
+struct Socket::Impl {};
+Socket::Socket(const Share&, std::string) {}
+Socket::~Socket() = default;
+bool Socket::open() { return false; }
+bool Socket::send(const std::string&) { return false; }
+std::optional<std::string> Socket::receive() { return std::nullopt; }
+void Socket::close() {}
 
 }  // namespace paperboat::shares
 

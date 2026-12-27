@@ -1,5 +1,5 @@
-# paperboat_shares (paperboat::shares): the running `paperboat share` of a folder, found by its socket, and a request
-# passed on to it (tests/shares_test.cpp): what paperboat-collab's share.ts does for the Node apps, for a C++ server. It
+# paperboat_shares (paperboat::shares): the running `paperboat share` of a folder, found by its socket, a request passed
+# on to it, its event stream and its WebSocket (tests/shares_test.cpp): what paperboat-collab's share.ts does for the Node apps, for a C++ server. It
 # ships in paperboat-devel; it needs nothing else of paperboat, so another project builds it alone from this folder, at a
 # paperboat commit. cpp-httplib and nlohmann_json it downloads, unless the project has them.
 cmake_minimum_required(VERSION 3.25)

@@ -6,7 +6,9 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,5 +45,48 @@ struct Answer {
 // The request answered by the share. 503, `cache-control: no-store`, when the share has gone or its answer was cut off:
 // the page tries again, and by then `find` finds none.
 Answer pass_on(const Share& share, const Request& request);
+
+// The event stream of the share at `to` (an app and the route there, as in Request), for a server that passes a page's
+// events on: what an EventSource would read there.
+class Events {
+ public:
+  Events(const Share& share, std::string to);
+  ~Events();
+  Events(const Events&) = delete;
+  Events& operator=(const Events&) = delete;
+
+  // Hands the data of each event to `take`, on this thread, until the share ends the stream or goes, `take` says false
+  // or close() is called. 200 when the stream was open, however it ended; else what the share refused it with, and 503
+  // when it has gone. Once.
+  int read(const std::function<bool(const std::string&)>& take);
+  // Ends read(), also one that has not started yet. From any thread.
+  void close();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// A WebSocket of the share at `to`, for a server that passes a page's socket on. Text messages only.
+class Socket {
+ public:
+  Socket(const Share& share, std::string to);
+  ~Socket();
+  Socket(const Socket&) = delete;
+  Socket& operator=(const Socket&) = delete;
+
+  // False when the share has gone, or takes no WebSocket there. Once, before the others.
+  bool open();
+  // False once the socket is closed. From any thread.
+  bool send(const std::string& text);
+  // The next message, on this thread; none once the share ends the socket or close() is called.
+  std::optional<std::string> receive();
+  // Ends receive(). From any thread.
+  void close();
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace paperboat::shares
