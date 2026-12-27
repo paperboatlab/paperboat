@@ -29,6 +29,7 @@ target_link_libraries(paperboat_local_tests PRIVATE paperboat_local Catch2::Catc
 
 # The running share of a folder (src/shares), with a stand-in share on a socket of its own.
 add_executable(paperboat_shares_tests shares_test.cpp)
+target_include_directories(paperboat_shares_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)  # sha256.hpp, for a socket's name
 target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_httplib nlohmann_json::nlohmann_json
   Catch2::Catch2WithMain paperboat_warnings)
 
