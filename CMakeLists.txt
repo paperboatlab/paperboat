@@ -84,6 +84,7 @@ add_library(paperboat_runtime STATIC
   src/lib/network.cpp
   src/lib/index.cpp
   src/lib/sha256.cpp
+  src/pbr/sha256.cpp  # the Sha256 that sha256.cpp uses: compiled in, so there is nothing more to link
   src/lib/module_cache.cpp
   ${PAPERBOAT_PROCESS_SOURCE})
 add_library(paperboat::runtime ALIAS paperboat_runtime)

@@ -378,16 +378,7 @@ void rewrite(const std::filesystem::path& source, const std::filesystem::path& t
              const std::function<void(Value&)>& edit = {}, const std::map<std::string, std::string>& replace = {},
              Form form = Form::zip);
 
-// ---- what the tests look at ----
-
-// A zip's entries as its central directory lists them, in the order of their data.
-struct ZipInfo {
-  std::string name;
-  int method = 0;
-  std::uint16_t flags = 0, dos_time = 0, dos_date = 0;
-};
-std::vector<ZipInfo> list_zip(const std::filesystem::path& zip);
-
+// SHA-256 as lowercase hex.
 std::string sha256_hex(std::string_view data);
 
 }  // namespace paperboat::pbr

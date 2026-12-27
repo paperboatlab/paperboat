@@ -23,6 +23,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <nlohmann/json.hpp>
 
+#include "../src/pbr/internal.hpp"  // read_zip_directory
 #include "pbr_cases.hpp"
 
 namespace fs = std::filesystem;
@@ -390,7 +391,8 @@ void check_zip(const fs::path& path, const std::map<std::string, std::string>& w
     CHECK(c.read(p) == want.at(p));
     CHECK(c.check(p) == "ok");
   }
-  const auto entries = pbr::list_zip(path);
+  auto entries = pbr::read_zip_directory(pbr::Beneath::to_read(path));
+  std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });  // as their data lies
   REQUIRE(!entries.empty());
   CHECK(entries.front().name == "manifest.toml");
   CHECK(entries.front().method == 0);

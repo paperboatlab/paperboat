@@ -87,12 +87,7 @@ export interface ParsedRemoteHubUrl {
   basePath: string;
 }
 
-const HUB_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
-
-export function isValidHubId(id: string): boolean {
-  return HUB_ID_RE.test(id);
-}
 
 export function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.toLowerCase());

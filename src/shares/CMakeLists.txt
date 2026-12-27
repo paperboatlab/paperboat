@@ -28,7 +28,8 @@ configure_file("${_shares_root}/include/paperboat/shares/shares.hpp"
 if(NOT DEFINED PAPERBOAT_LIB_TYPE)
   set(PAPERBOAT_LIB_TYPE STATIC)
 endif()
-add_library(paperboat_shares ${PAPERBOAT_LIB_TYPE} shares.cpp "${_shares_root}/src/lib/sha256.cpp")
+add_library(paperboat_shares ${PAPERBOAT_LIB_TYPE} shares.cpp "${_shares_root}/src/lib/sha256.cpp"
+  "${_shares_root}/src/pbr/sha256.cpp")
 if(NOT TARGET paperboat::shares)
   add_library(paperboat::shares ALIAS paperboat_shares)
 endif()
