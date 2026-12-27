@@ -801,6 +801,19 @@ TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it 
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
 
+TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
+  const ShareStandIn share;
+  share.flag("active");  // on, and no socket answers
+  fs::create_directories(share.list().parent_path());
+  const std::string before = json{{"version", 1}, {"hubs", {{{"id", "h_0"}, {"folder", share.hub.string()}, {"open", "anywhere"}, {"address", ""}}}}}.dump();
+  std::ofstream(share.list()) << before;
+  const auto r = share.run({"share", "--stop"});
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("the share service doesn't answer on "));
+  CHECK(share.of("paperboat/shared/hubs.json") == before);
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
+}
+
 // root in a user namespace is effective user 0 to the command; not every system lets one be made
 TEST_CASE("share says once what sharing as root means, before anything is asked", "[cli]") {
   const std::vector<std::string> root = {"unshare", "--user", "--map-root-user"};
@@ -863,19 +876,6 @@ TEST_CASE("share tells root of the computer that it has no address to give, befo
   const auto local = share.run({"share", hub});
   CHECK(local.exit_code == 0);
   CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
-}
-
-TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
-  const ShareStandIn share;
-  share.flag("active");  // on, and no socket answers
-  fs::create_directories(share.list().parent_path());
-  const std::string before = json{{"version", 1}, {"hubs", {{{"id", "h_0"}, {"folder", share.hub.string()}, {"open", "anywhere"}, {"address", ""}}}}}.dump();
-  std::ofstream(share.list()) << before;
-  const auto r = share.run({"share", "--stop"});
-  CHECK(r.exit_code == 1);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("the share service doesn't answer on "));
-  CHECK(share.of("paperboat/shared/hubs.json") == before);
-  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
 
 // Linux's: a Mac has no /run/user
