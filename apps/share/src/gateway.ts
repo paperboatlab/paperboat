@@ -380,7 +380,7 @@ export function gateway(
         if (!person) end(s);
         else if (s.may !== mayOf(person.may)) {
           s.may = mayOf(person.may);
-          // an app may hold work of theirs while no window of theirs asks it anything, so it isn't left to their next request
+          // said by the share itself, so that an app knows it also while no window of theirs asks it anything
           for (const port of Object.values(hub.ports))
             inform(port, 'may', {'X-Paperboat-Gateway': hub.token}, {sessionId: s.id, may: s.may});
           for (const stop of [...s.close]) stop();
