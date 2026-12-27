@@ -674,6 +674,16 @@
       "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
     },
     {
+      "id": "paperboat.msg.share-moves",
+      "kind": "message",
+      "title": "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
+    },
+    {
+      "id": "paperboat.msg.share-not-moved",
+      "kind": "message",
+      "title": "{name} stays at its address; nothing was changed"
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"

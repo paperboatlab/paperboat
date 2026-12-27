@@ -309,12 +309,19 @@ export async function serve(terminal = false) {
       if (!running.served) {
         clearTimeout(running.retry);
         hubs.set(id, running);
+        // a hub that is the only one shared stays at its address, whoever it is now open to
+        const was = known && known.entry.open !== open && hubs.size === 1 ? known.entry.open : undefined;
         try {
+          if (was) {
+            await tailnet.trade(was, open);
+            save(); // who it is open to and on which port go together, should the service end here
+          }
           await start(running);
         } catch (error) {
           // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
           if (known) {
             running.entry.open = known.entry.open;
+            if (was) await tailnet.trade(was, open);
             save();
             // one that was served is served again before the command hears of it; any other is tried again as it was
             if (worked) await attempt(running);
