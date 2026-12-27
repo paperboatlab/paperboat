@@ -253,6 +253,8 @@ test('an argument beside a link opens nothing: no page, no file, no program', as
   await expect(page.locator('.toast')).toHaveCount(0);
   await expect(page.getByRole('region', {name: 'Console'})).toHaveCount(0);
   await asks().getByRole('button', {name: 'Cancel'}).click();
+  // Cancel is answered by the main process: until then the question stands, and takes the next test's Ctrl ,
+  await expect(asks()).toHaveCount(0);
 });
 
 test('the question lies over every dialog of the Launcher, the ones opened before it and after', async () => {
