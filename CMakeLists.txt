@@ -167,6 +167,9 @@ add_subdirectory(src/local)
 add_subdirectory(src/pbr)
 # The trash every app writes, for the apps whose server is C++ (src/trash; paperboat::trash in paperboat-devel).
 add_subdirectory(src/trash)
+# The running share of a hub, for those servers to pass a page's live requests on to (src/shares; paperboat::shares in
+# paperboat-devel).
+add_subdirectory(src/shares)
 # nlohmann_json puts its release in the name of its namespace, so a library built with one doesn't link into a program that
 # has another, though paperboat-devel takes 3.11 or newer (built with 3.11.3, linked on Fedora 45 with 3.12.0). The two
 # libraries with its json in their headers leave the release out of the name, and their targets tell who links them to.
@@ -175,23 +178,9 @@ foreach(target paperboat_runtime paperboat_trash)
 endforeach()
 
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
-# service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's
-# (MIT), header-only and pinned like toml++: the service's server and the CLI's client of it.
-paperboat_url(httplib_url HTTPLIB)
-FetchContent_Declare(paperboat_httplib
-  URL ${httplib_url}
-  URL_HASH SHA256=${PAPERBOAT_HTTPLIB_SHA256}
-  DOWNLOAD_EXTRACT_TIMESTAMP ON
-  SOURCE_SUBDIR "cmake/do-not-build")
-FetchContent_MakeAvailable(paperboat_httplib)
-find_package(Threads REQUIRED)
-add_library(paperboat_httplib INTERFACE)
-target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
-target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
-# cpp-httplib's client sends with no flags, and only its server ignores SIGPIPE: a service that goes between a command's
-# connect and its write would end the command with no word. So such a write is an error like any other. (A Mac's sockets
-# take SO_NOSIGPIPE instead: src/lib/posix.hpp.)
-target_compile_definitions(paperboat_httplib INTERFACE "$<$<PLATFORM_ID:Linux>:CPPHTTPLIB_SEND_FLAGS=MSG_NOSIGNAL>")
+# service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's:
+# the service's server and the CLI's client of it.
+include(cmake/httplib.cmake)
 add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
   src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
   src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
@@ -251,7 +240,7 @@ endif()
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
-install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_shares paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
 install(DIRECTORY docs/pbr/kinds/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/pbr/kinds COMPONENT devel FILES_MATCHING PATTERN "*.toml")
 install(DIRECTORY include/paperboat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 install(EXPORT paperboatTargets NAMESPACE paperboat:: DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
@@ -283,7 +272,7 @@ set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
 set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
-set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local and paperboat::trash")
+set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local, paperboat::shares and paperboat::trash")
 # rpm: paperboat-cli and paperboat-devel. The CLI requires no other package of ours: a server installs that one downloaded
 # file (pb#445), and no repository has paperboat-devel to take it from. Nothing the CLI runs uses devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
