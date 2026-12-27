@@ -36,9 +36,11 @@ case $sb in "$t/cache/pbs/"?*) ;; *) fail "-- made no sandbox of its own ($sb)" 
 [ "$(uname)" != Darwin ] || [ -L "$(sed -n 3p "$t/out")" ] || fail "TMPDIR goes through no link on macOS, as a Mac's does"
 
 nothing() {  # <why>: sandbox.sh ends with an error, and the command is not run
-  out=$("${bare[@]}" scripts/sandbox.sh -- echo ran 2>/dev/null) && fail "$1, and sandbox.sh ended well"
+  out=$("${bare[@]}" scripts/sandbox.sh -- echo ran 2>"$t/err") && fail "$1, and sandbox.sh ended well"
   [ -z "$out" ] || fail "$1, and the command ran"
 }
 echo 'exec "$@"' > "$copy"; nothing "the copy is another file"  # sourced, it would run the command
 rm "$copy"; nothing "there is no copy and no network"
+# it did try to fetch: the error is the one of the proxy nobody answers at, not of a command line curl can't take
+grep -q 127.0.0.1 "$t/err" || fail "the fetch never reached for the network: $(cat "$t/err")"
 echo "sandbox-test.sh: ok"
