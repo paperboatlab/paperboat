@@ -835,6 +835,36 @@ TEST_CASE("share says once what sharing as root means, before anything is asked"
   CHECK(times(share.run({"share", hub}).stderr_text) == 1);
 }
 
+// root of the computer itself is user 0 where user ids are the system's own: a namespace stands in for it, with such a
+// map over its own (by the shell's number, which the command keeps)
+TEST_CASE("share tells root of the computer that it has no address to give, before anything is started", "[cli]") {
+  ShareStandIn share;
+  std::ofstream(share.own / "uid_map") << "         0          0 4294967295\n";
+  const std::vector<std::string> root = {"unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+                                         "mount --bind \"$1\" /proc/$$/uid_map && shift && exec \"$@\"", "sh", (share.own / "uid_map").string()};
+  std::vector<std::string> probe = root;
+  probe.push_back("true");
+  if (!ProcessRunner::run_sync(probe, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  share.under = root;
+  const std::string hub = share.hub.string();
+  for (const auto& args : std::vector<std::vector<std::string>>{
+           {"share"}, {"share", hub, "--open", "anywhere"}, {"share", "--name", "Team", "--open", "tailscale", "--json"}}) {
+    const auto refused = share.run(args);
+    const std::string said = refused.stdout_text + refused.stderr_text;
+    INFO(said);
+    CHECK(refused.exit_code != 0);
+    CHECK_THAT(said, ContainsSubstring("as root, Paperboat can't give a hub an address yet: start it as an ordinary user"));
+    CHECK_THAT(said, !ContainsSubstring("Sharing as root"));
+  }
+  CHECK(share.of("systemctl").empty());
+  CHECK(share.run({"share", "--stop"}).exit_code == 0);
+  // the share of a terminal needs no address: it goes on, with the warning
+  share.stub("node", "exit 0\n");
+  const auto local = share.run({"share", hub});
+  CHECK(local.exit_code == 0);
+  CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
+}
+
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
   const ShareStandIn share;
   share.flag("active");  // on, and no socket answers

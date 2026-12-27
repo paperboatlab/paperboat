@@ -249,6 +249,19 @@ test('a service that runs as root says so once a start, and not for each hub', {
   assert.equal(said((await s.serve([], {}, asRoot)).err()), 1);
 });
 
+// the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
+test('the computer’s own root is told that no address can be given, and nothing is started for it', {skip: noRoot}, async t => {
+  const s = setup(t);
+  const map = join(s.dir, 'uid_map');
+  writeFileSync(map, '         0          0 4294967295\n');
+  const under = [...asRoot, '--mount', '/bin/sh', '-c', '/usr/bin/mount --bind "$1" /proc/$$/uid_map && shift && exec "$@"', 'sh', map];
+  const service = await s.serve([], {}, under);
+  const reply = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
+  assert.equal(reply.status, 409);
+  assert.equal(reply.body.error, 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.');
+  assert.doesNotMatch(service.err(), /guest who may run code/);
+});
+
 test('a service of a terminal, and one that is not root, say nothing of it', async t => {
   const s = setup(t);
   const service = await s.serve();

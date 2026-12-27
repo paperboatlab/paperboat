@@ -27,6 +27,18 @@ import {ask, bait} from './apart.ts';
 import {keep} from './keeper.ts';
 import {opens, type Open} from './shared.ts';
 
+/** Root of the computer itself, not of a container's user namespace: user 0 where user ids are the system's own. There
+ *  pasta changes to the user nobody, so it can't hand this service a network of its own; it goes by the same test. */
+export function rootOfTheComputer() {
+  if (process.geteuid?.() !== 0) return false;
+  try {
+    return /^\s*0\s+0\s+4294967295\s*$/.test(readFileSync('/proc/self/uid_map', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+const notAsRoot = 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.';
+
 /** Where setting the address up stands: what is waited for, with the page that the person has to open for it. */
 export type Step =
   | {state: 'starting'}
@@ -207,6 +219,7 @@ export class Tailnet {
     if (this.daemon && this.daemon.exitCode === null && this.daemon.signalCode === null) return;
     await this.end(); // nothing of one that ended may hold the state
     if (process.platform !== 'linux') throw Error('Paperboat gives a hub an address on Linux only, for now.');
+    if (rootOfTheComputer()) throw Error(notAsRoot);
     const tailscaled = this.program('tailscaled');
     if (!tailscaled || !this.program('tailscale'))
       throw Error('Tailscale isn’t installed on this computer. Install the package tailscale.');
