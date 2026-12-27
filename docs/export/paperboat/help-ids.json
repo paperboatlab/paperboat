@@ -679,6 +679,11 @@
       "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
     },
     {
+      "id": "paperboat.msg.share-root-no-address",
+      "kind": "message",
+      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"

@@ -317,6 +317,14 @@ std::vector<json> shared_hubs() {
 
 fs::path usual_folder(const std::string& name) { return fs::path(variable("HOME")) / "Hubs" / name; }
 
+// root of the computer itself, not of a container's user namespace: user 0 where user ids are the system's own. No
+// address can be made for it (address.ts goes by the same test)
+bool root_of_the_computer() {
+  std::ifstream map("/proc/self/uid_map");
+  unsigned long long inside = 1, outside = 1, count = 0;
+  return ::geteuid() == 0 && (map >> inside >> outside >> count) && inside == 0 && outside == 0 && count == 4294967295ULL;
+}
+
 bool is_hub(const fs::path& folder) {
   std::error_code ec;
   return fs::is_directory(folder, ec) && hub::hub_text(folder).has_value();
@@ -734,6 +742,8 @@ int share(const fs::path& script, const Asked& asked) {
   if (asked.name && !hub::valid_hub_name(*asked.name)) throw said::error("paperboat.msg.share-name", {{"name", *asked.name}});
   // before anything is installed or switched on for it
   if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
+  // before anything is started, asked or warned of: nothing is shared then
+  if (root_of_the_computer()) throw said::error("paperboat.msg.share-root-no-address", {});
   set_environment();
   const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
   warn_as_root(terminal);
