@@ -380,7 +380,7 @@ there), then the payload's sha256 (a flipped bit). Only then does it hand the pa
 (`wasmtime_module_deserialize`); any mismatch is treated as a refused file: compiled again and replaced. In Julia,
 for the payload `p`: `"paperboat-cwasm 1\nwasmtime $v\ncpu $cpu\nmodule $m\npayload $(bytes2hex(sha256(p)))\nbytes $(length(p))\n\n"`.
 Both hashes are checked: the module's is computed for the key anyway, and the payload's costs about 5 ms a MB
-(SHA-256 at about 200 MB/s, `src/lib/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
+(SHA-256 at about 200 MB/s, `src/pbr/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
 header fields alone would stop the wrong-name case but not a corrupt payload.
 
 **The cache trusts its writers.** The header stops a file under another module's name, a torn or flipped file, and
