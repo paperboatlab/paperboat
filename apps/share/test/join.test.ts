@@ -89,6 +89,26 @@ test('a host link makes the host and an invitation a guest, each with a cookie f
   assert.equal(app.body.cookie, undefined);
 });
 
+test('who signs out in a browser reads that they did, and how they come in again', async t => {
+  // a hub with links alone, as `paperboat share` serves it
+  const {b, ask, comeIn, hostOf, invite} = await shared(t);
+  const mika = await hostOf(b);
+  const ada = await comeIn((await invite(mika, {}, 'b')).code, 'Ada');
+  const jonas = await comeIn((await invite(mika, {many: true}, 'b')).code, 'Jonas');
+  const signOut = async (cookie: string) => {
+    const out = await ask('/h/b/auth/sign-out', {method: 'POST', cookie});
+    assert.equal(out.status, 303);
+    const page = await ask(String(out.headers.location), {headers: {accept: 'text/html'}});
+    assert.equal(page.status, 200);
+    // anybody may open it: the words of the page, past its styles and its logo, name nothing
+    assert.doesNotMatch(page.text.slice(page.text.indexOf('</header>')), /Rig|Mika|Ada|Jonas/);
+    return /<p>([^<]*)<\/p>/.exec(page.text)?.[1];
+  };
+  assert.equal(await signOut(ada), 'You signed out. To come in again, ask whoever invited you for a new link.');
+  assert.equal(await signOut(jonas), 'You signed out. To come in again, open your invitation link.');
+  assert.equal(await signOut(mika), 'You signed out. For a new link to come in with, run paperboat share on the server.');
+});
+
 test('a link for one person, taken twice at the same moment, lets one in and tells the other it is used', async t => {
   const {a, ask, hostOf, invite} = await shared(t);
   const {code: linkCode} = await invite(await hostOf(a));
