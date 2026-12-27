@@ -226,14 +226,6 @@ std::unique_ptr<Stream> open_zip_entry(const Beneath& zip, const ZipEntry& e) {
   return std::make_unique<EntryStream>(open_file(zip, data, e.compressed), e);
 }
 
-std::vector<ZipInfo> list_zip(const fs::path& zip) {
-  auto entries = read_zip_directory(Beneath::to_read(zip));
-  std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
-  std::vector<ZipInfo> out;
-  for (const auto& e : entries) out.push_back({e.name, e.method, e.flags, e.dos_time, e.dos_date});
-  return out;
-}
-
 // ---- writing ----
 
 void zip_folder(const fs::path& folder, const fs::path& target, const std::map<std::string, std::string>& types) {

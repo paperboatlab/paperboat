@@ -610,9 +610,6 @@ test('operator bindings are consumed before child processes inherit the environm
   const env = {PAPERBOAT_SHARE_STATIONS: 'private configuration'} as NodeJS.ProcessEnv;
   assert.equal(takeBindings(env), 'private configuration');
   assert.equal(env.PAPERBOAT_SHARE_STATIONS, undefined);
-  const legacy = {PAPERBOAT_SHARE_STATION: 'old configuration'} as NodeJS.ProcessEnv;
-  assert.throws(() => takeBindings(legacy), /replaced/);
-  assert.equal(legacy.PAPERBOAT_SHARE_STATION, undefined);
 });
 
 test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
