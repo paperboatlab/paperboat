@@ -13,13 +13,21 @@ import {listen, shared, until} from './shared-hub.ts';
 const host = '127.0.0.1';
 const json = {'content-type': 'application/json'};
 
-/** An app's server: it says what it was asked with, keeps event streams and sockets open, and counts sign-outs. */
+/** An app's server: it says what it was asked with, keeps event streams and sockets open, counts sign-outs and keeps what
+ * it is told of rights. */
 async function app(t: TestContext) {
   const sockets: IncomingHttpHeaders[] = [];
   const open = new Set<Duplex>();
+  const rights: {proof: unknown; body: unknown}[] = [];
   let revoked = 0;
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (req.url === '/_paperboat/revoke') return void res.end(String(++revoked));
+    if (req.url === '/_paperboat/may' && req.method === 'POST') {
+      let text = '';
+      for await (const part of req) text += part;
+      rights.push({proof: req.headers['x-paperboat-gateway'], body: JSON.parse(text)});
+      return void res.writeHead(204).end();
+    }
     if (req.url === '/events') return void res.writeHead(200).write('hello');
     res.end(JSON.stringify(req.headers));
   });
@@ -32,7 +40,7 @@ async function app(t: TestContext) {
   t.after(() => {
     for (const socket of open) socket.destroy();
   });
-  return {port: await listen(t, server), sockets, revoked: () => revoked};
+  return {port: await listen(t, server), sockets, rights, revoked: () => revoked};
 }
 
 /** A Julix in this process: the gateway gives it who is asking through `bind`. */
@@ -132,6 +140,7 @@ test('a share that gives no right to run tells nobody they have it, whatever Peo
   );
   assert.equal((await at.change(at.adaId, 'run')).body.may, 'edit');
   assert.equal((await at.heard(at.ada))['x-paperboat-person-may'], 'edit');
+  assert.deepEqual(at.malachite.rights, []); // nothing changed for them, so nothing is said
   const made = await at.invite(at.mika, {may: 'run'});
   assert.equal(made.may, 'edit');
   assert.deepEqual(
@@ -175,6 +184,23 @@ test('a changed right ends what that person has open in every app and nothing of
   assert.equal((await at.ask('/h/a/auth/people/' + at.adaId, {method: 'DELETE', cookie: at.mika, headers: json})).status, 204);
   await until(() => again.every(open => open.ended) && at.malachite.revoked() === 1);
   assert.equal(others[2].ended, false);
+});
+
+test('a changed right is told to the apps at once, with no request of that person’s', async t => {
+  const at = await three(t);
+  const session = (await at.heard(at.ada))['x-paperboat-session-id'];
+  await at.heard(at.jonas);
+  assert.equal((await at.change(at.adaId, 'edit')).status, 200); // the right they have already
+  assert.equal((await at.change(at.adaId, 'run')).status, 200);
+  await until(() => at.malachite.rights.length === 1);
+  assert.equal((await at.change(at.adaId, 'edit')).status, 200);
+  await until(() => at.malachite.rights.length === 2);
+  await delay(50);
+  assert.deepEqual(at.malachite.rights, [
+    {proof: at.a.token, body: {sessionId: session, may: 'run'}},
+    {proof: at.a.token, body: {sessionId: session, may: 'edit'}},
+  ]);
+  assert.equal(at.malachite.revoked(), 0);
 });
 
 /** Restarts that the test ends: each call is kept, and waits for `done` or `failed`. */
