@@ -100,6 +100,8 @@ else ! with PATH="$t/vm:$PATH" || fail "--check took a podman store outside the 
 [ -z "$(within "${bare[@]}" PAPERBOAT_LAUNCHER_SOCKET=/run/user/$uid/l.sock PAPERBOAT_DATA_DIR="$me/x" scripts/sandbox.sh -- sh -c 'echo $PAPERBOAT_LAUNCHER_SOCKET$PAPERBOAT_DATA_DIR')" ] ||
   fail "-- kept a PAPERBOAT_* variable of yours"
 [ "$(within "${bare[@]}" PAPERBOATD=/usr/bin/paperboatd scripts/sandbox.sh -- printenv PAPERBOATD)" = /usr/bin/paperboatd ] || fail "-- dropped PAPERBOATD"
+[ "$(within "${bare[@]}" PAPERBOAT_DOWNLOADS="$t/archives" scripts/sandbox.sh -- printenv PAPERBOAT_DOWNLOADS)" = "$t/archives" ] ||
+  fail "-- dropped PAPERBOAT_DOWNLOADS"
 # a sandbox inside the sandbox is the same one: `npm test` under scripts/sandbox.sh -- stays in it
 [ "$(within "${bare[@]}" scripts/sandbox.sh -- scripts/sandbox.sh -- printenv PAPERBOAT_SANDBOX)" = "$sb" ] || fail "-- in a sandbox made another"
 # your desktop: -- drops its display, session bus, compositor sockets and session type (an e2e's Electron opened on your
@@ -118,4 +120,14 @@ with DISPLAY=:99 XAUTHORITY="$sb/tmp/xvfb-run.x/Xauthority.y" || fail "--check r
 if command -v xvfb-run >/dev/null; then
   within "${bare[@]}" DISPLAY=:0 scripts/sandbox.sh -- xvfb-run -a scripts/sandbox.sh --check || fail "--check refused xvfb-run in the sandbox"
 fi
+# the finder and its test, as another repository carries them (scripts/finder), here pinning this sandbox.sh: with its
+# copy at hand it needs no network
+sum=$(sha256sum < scripts/sandbox.sh | cut -d' ' -f1)
+mkdir -p "$t/repo/scripts" "$t/pinned/paperboatlab"
+sed "s/^sum=/sum=$sum/" scripts/finder/sandbox.sh > "$t/repo/scripts/sandbox.sh"
+cp scripts/finder/sandbox-test.sh "$t/repo/scripts/"
+chmod +x "$t/repo/scripts/sandbox.sh"
+cp scripts/sandbox.sh "$t/pinned/paperboatlab/sandbox-$sum.sh"
+within env XDG_CACHE_HOME="$t/pinned" https_proxy=http://127.0.0.1:9 "$t/repo/scripts/sandbox-test.sh" >/dev/null ||
+  fail "the finder's test (scripts/finder) failed"
 echo "sandbox-test.sh: ok"

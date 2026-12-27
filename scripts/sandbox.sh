@@ -8,6 +8,7 @@
 # VM, never in <dir>, and the sandbox's own XDG_CONFIG_HOME has no connection to a machine. So --check asks podman for
 # no store there, and the container tests skip their podman cases ("skipped on macOS"); the rest is isolated as on Linux.
 # A podman machine of each sandbox's own is the follow-up.
+# The other repositories run this very file, at a commit they pin, through their copy of scripts/finder/sandbox.sh.
 set -euo pipefail
 vars=(PAPERBOAT_RUNTIME_DIR PAPERBOAT_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME TMPDIR HOME XDG_DOCUMENTS_DIR)
 # your home from the user database: in a sandbox HOME is the sandbox's
@@ -20,7 +21,7 @@ owned=("$me" "$me/.local" "$me/.config" "$me/Documents" "/run/user/$(id -u)" /tm
   "$me/.cache" "$me/.cache/pbs" "${XDG_CACHE_HOME:-$me/.cache}/pbs")  # pbs holds the sandboxes: one is a folder in it
 # PAPERBOAT_* it doesn't set itself: only these, programs and inputs a test runs or reads; every other one is dropped
 # (a running Launcher's socket, your own data folders) and --check refuses a path in one outside the sandbox
-keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR)
+keep=(PAPERBOATD PAPERBOAT_BIN PAPERBOAT_EXAMPLES_DIR PAPERBOAT_DOWNLOADS)  # the last: a station build's archives (cmake/pins.cmake)
 kept() { case " ${keep[*]} PAPERBOAT_SANDBOX " in *" $1 "*) return 0 ;; esac; return 1; }
 
 # your desktop: a display, session bus or compositor socket of yours lets a sandboxed app (an e2e's Electron) open

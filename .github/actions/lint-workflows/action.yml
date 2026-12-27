@@ -1,0 +1,7 @@
+name: lint-workflows
+description: Parse the repository's workflows and actions, as every paperboatlab repository does
+runs:
+  using: composite
+  steps:
+    - run: '"$GITHUB_ACTION_PATH/lint.sh"'
+      shell: bash
