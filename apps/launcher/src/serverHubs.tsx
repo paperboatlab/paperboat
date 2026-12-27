@@ -8,9 +8,18 @@ import type {RemoteFetchFn, RemoteHubConnection} from '@paperboat/client/browser
 export type ListedHub = {people?: number; goneBy?: string};
 
 /** Each of `hubs` asked once who is in it, and again when `rev` changes; with its own session, at its own address. One
- *  that doesn't answer, or asks for a sign-in, has nothing to say. By address. */
-export function useListedHubs(hubs: readonly RemoteHubConnection[], fetchFor: (id: string) => RemoteFetchFn, rev = 0) {
+ *  that doesn't answer, or asks for a sign-in, has nothing to say. By address. `now`: how many the one whose People is
+ *  being read has, which it keeps once another is chosen. */
+export function useListedHubs(
+  hubs: readonly RemoteHubConnection[],
+  fetchFor: (id: string) => RemoteFetchFn,
+  rev = 0,
+  now?: {url: string; people: number},
+) {
   const [read, setRead] = useState<Record<string, ListedHub>>({});
+  useEffect(() => {
+    if (now) setRead(r => ({...r, [now.url]: {people: now.people}}));
+  }, [now?.url, now?.people]);
   const asked = hubs.map(h => `${h.id} ${h.url}`).join('\n');
   useEffect(() => {
     let on = true;
