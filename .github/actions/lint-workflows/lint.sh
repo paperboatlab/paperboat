@@ -18,7 +18,8 @@ fi
 [ ${#flows[@]} -gt 0 ] || [ ${#actions[@]} -gt 0 ] || exit 0
 command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null ||
   { echo "lint-workflows: needs python3 with PyYAML (python3-yaml), or actionlint for workflows alone" >&2; exit 1; }
-python3 - "${#flows[@]}" "${flows[@]}" "${actions[@]}" <<'PY'
+# either list can be empty here: a Mac's bash 3.2 takes an empty "${list[@]}" for an unbound variable
+python3 - "${#flows[@]}" ${flows[@]+"${flows[@]}"} ${actions[@]+"${actions[@]}"} <<'PY'
 import sys, yaml
 n = int(sys.argv[1])
 bad = 0
