@@ -1,0 +1,45 @@
+name: app-index-entry
+
+# A job of an app's release.yml: the release's entry for the package index (scripts/index_entry.py), from its two
+# archives in the caller's artifacts release<suffix>*, <repository>-<version><suffix>.tar.gz (Linux x86_64) and
+# <repository>-<version>-darwin-arm64<suffix>.tar.gz. It is uploaded as release-index-entry, which the caller's publish
+# job attaches to the release; the index's pull request is its files. A prerelease has none: the index lists releases.
+
+on:
+  workflow_call:
+    inputs:
+      suffix:
+        description: "what the index's archives have after the version (malachite's, those with app.toml: -app)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  index-entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { repository: paperboatlab/paperboat, ref: a8367e12e1fe7a18e9ea3a9d8040c21cc5d01538, path: .paperboat, persist-credentials: false }  # v0.15.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { pattern: "release${{ inputs.suffix }}*", merge-multiple: true, path: archives }
+      - name: paperboat-cli, which checks the app.toml
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.17.0 -R paperboatlab/paperboat -p 'paperboat-cli_*_amd64.deb' -D "$RUNNER_TEMP/pb"
+          dpkg-deb -x "$RUNNER_TEMP"/pb/paperboat-cli_*_amd64.deb "$RUNNER_TEMP/pb/root"
+      - env: { SUFFIX: "${{ inputs.suffix }}" }
+        run: |
+          case $GITHUB_REF_TYPE/$GITHUB_REF_NAME in tag/*-*) exit 0 ;; esac
+          app=${GITHUB_REPOSITORY#*/}
+          v=$(node -p 'require("./package.json").version')
+          python3 .paperboat/scripts/index_entry.py index-entry \
+            "linux-x86_64=archives/$app-$v$SUFFIX.tar.gz" "darwin-arm64=archives/$app-$v-darwin-arm64$SUFFIX.tar.gz" \
+            --repo "https://github.com/$GITHUB_REPOSITORY" --license GPL-3.0-only --requires ">=0.17.0" \
+            --paperboat "$RUNNER_TEMP/pb/root/usr/bin/paperboat"
+          tar -czf "index-entry-$app-$v.tar.gz" -C index-entry "$(ls index-entry)"  # the folder the script writes: packages-2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with: { name: release-index-entry, path: "index-entry-*.tar.gz", if-no-files-found: ignore }

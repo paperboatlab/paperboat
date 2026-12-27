@@ -1,0 +1,36 @@
+name: app-nightly-publish
+
+# The last job of an app's nightly.yml: the tarball in the caller's `nightly` artifact, <repository>-<version>.tar.gz,
+# becomes the pre-release tagged `nightly`, what Paperboat's dev channel installs, in place of last night's. Only from
+# main: a run started by hand on a branch builds and publishes nothing. The caller grants contents: write.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "the nightly's version, its title (app-nightly-version.yml's)"
+        type: string
+        required: true
+      commit:
+        description: "the commit it was built from"
+        type: string
+        required: true
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: nightly }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          gh release delete nightly --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create nightly "${GITHUB_REPOSITORY#*/}"-*.tar.gz --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --target "$COMMIT" --title "$VERSION" \
+            --notes "Main at $COMMIT, built $(date -u '+%Y-%m-%d %H:%M') UTC: what the dev channel installs. Replaced each night."
