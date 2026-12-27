@@ -27,6 +27,11 @@ target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catc
 add_executable(paperboat_local_tests local_test.cpp)
 target_link_libraries(paperboat_local_tests PRIVATE paperboat_local Catch2::Catch2WithMain paperboat_warnings)
 
+# The running share of a folder (src/shares), with a stand-in share on a socket of its own.
+add_executable(paperboat_shares_tests shares_test.cpp)
+target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_httplib nlohmann_json::nlohmann_json
+  Catch2::Catch2WithMain paperboat_warnings)
+
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
 add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
@@ -65,6 +70,7 @@ include(Catch)
 catch_discover_tests(paperboat_tests)
 catch_discover_tests(paperboat_files_tests)
 catch_discover_tests(paperboat_local_tests)
+catch_discover_tests(paperboat_shares_tests)
 catch_discover_tests(paperboat_pbr_tests)
 catch_discover_tests(paperboat_trash_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
