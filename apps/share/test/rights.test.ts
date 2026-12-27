@@ -13,13 +13,26 @@ import {listen, shared, until} from './shared-hub.ts';
 const host = '127.0.0.1';
 const json = {'content-type': 'application/json'};
 
-/** An app's server: it says what it was asked with, keeps event streams and sockets open, and counts sign-outs. */
+/** An app's server: it says what it was asked with, keeps event streams and sockets open, counts sign-outs and keeps what
+ * it is told of rights. `answers` says how it takes the next of those: with a status, by dropping the connection, or not
+ * at all; 204 once none is left. */
 async function app(t: TestContext) {
   const sockets: IncomingHttpHeaders[] = [];
   const open = new Set<Duplex>();
+  const rights: {proof: unknown; body: unknown}[] = [];
+  const answers: (number | 'drop' | 'hold')[] = [];
   let revoked = 0;
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     if (req.url === '/_paperboat/revoke') return void res.end(String(++revoked));
+    if (req.url === '/_paperboat/rights' && req.method === 'POST') {
+      let text = '';
+      for await (const part of req) text += part;
+      rights.push({proof: req.headers['x-paperboat-gateway'], body: JSON.parse(text)});
+      const how = answers.shift() ?? 204;
+      if (how === 'drop') return void req.socket.destroy();
+      if (how === 'hold') return;
+      return void res.writeHead(how).end();
+    }
     if (req.url === '/events') return void res.writeHead(200).write('hello');
     res.end(JSON.stringify(req.headers));
   });
@@ -32,7 +45,7 @@ async function app(t: TestContext) {
   t.after(() => {
     for (const socket of open) socket.destroy();
   });
-  return {port: await listen(t, server), sockets, revoked: () => revoked};
+  return {port: await listen(t, server), sockets, rights, answers, revoked: () => revoked};
 }
 
 /** A Julix in this process: the gateway gives it who is asking through `bind`. */
@@ -132,6 +145,7 @@ test('a share that gives no right to run tells nobody they have it, whatever Peo
   );
   assert.equal((await at.change(at.adaId, 'run')).body.may, 'edit');
   assert.equal((await at.heard(at.ada))['x-paperboat-person-may'], 'edit');
+  assert.deepEqual(at.malachite.rights, []); // nothing changed for them, so nothing is said
   const made = await at.invite(at.mika, {may: 'run'});
   assert.equal(made.may, 'edit');
   assert.deepEqual(
@@ -175,6 +189,73 @@ test('a changed right ends what that person has open in every app and nothing of
   assert.equal((await at.ask('/h/a/auth/people/' + at.adaId, {method: 'DELETE', cookie: at.mika, headers: json})).status, 204);
   await until(() => again.every(open => open.ended) && at.malachite.revoked() === 1);
   assert.equal(others[2].ended, false);
+});
+
+/** Asks the gateway as that person until `done`: every request makes it look again. */
+async function asking(at: Awaited<ReturnType<typeof three>>, cookie: string, done: () => boolean) {
+  for (let i = 0; i < 500 && !done(); i++) {
+    await at.heard(cookie);
+    await delay(10);
+  }
+  assert.ok(done());
+}
+
+test('an app that can’t be reached, or doesn’t answer, is told again until it answers', async t => {
+  const at = await three(t);
+  await at.heard(at.ada);
+  at.malachite.answers.push('drop', 'hold', 403); // any answer will do: an app without the path gives its own
+  await at.change(at.adaId, 'run');
+  await asking(at, at.jonas, () => at.malachite.rights.length === 3);
+  for (let i = 0; i < 5; i++) await at.heard(at.jonas);
+  await delay(50);
+  assert.equal(at.malachite.rights.length, 3);
+  assert.equal(new Set(at.malachite.rights.map(told => JSON.stringify(told))).size, 1);
+});
+
+test('who has not been told a right hears the newest one, and nothing once signed out', async t => {
+  const at = await three(t);
+  const session = (await at.heard(at.ada))['x-paperboat-session-id'];
+  const last = () => (at.malachite.rights.at(-1)?.body as {may: string} | undefined)?.may;
+  at.malachite.answers.push(...Array<'drop'>(1000).fill('drop'));
+  await at.change(at.adaId, 'run');
+  await at.change(at.adaId, 'edit');
+  await asking(at, at.jonas, () => last() === 'edit');
+  at.malachite.answers.length = 0; // reached again
+  const before = at.malachite.rights.length;
+  await asking(at, at.jonas, () => at.malachite.rights.length > before);
+  await delay(50);
+  const told = at.malachite.rights.length;
+  for (let i = 0; i < 5; i++) await at.heard(at.jonas);
+  await delay(50);
+  assert.equal(at.malachite.rights.length, told);
+  assert.deepEqual(at.malachite.rights.at(-1), {proof: at.a.token, body: {sessionId: session, may: 'edit'}});
+
+  at.malachite.answers.push(...Array<'drop'>(1000).fill('drop'));
+  await at.change(at.adaId, 'run');
+  await asking(at, at.jonas, () => last() === 'run');
+  await at.ask('/h/a/auth/people/' + at.adaId, {method: 'DELETE', cookie: at.mika, headers: json});
+  await delay(50); // what was on its way has arrived
+  const atRemoval = at.malachite.rights.length;
+  for (let i = 0; i < 5; i++) await at.heard(at.jonas);
+  await delay(50);
+  assert.equal(at.malachite.rights.length, atRemoval);
+});
+
+test('a changed right is told to the apps at once, with no request of that person’s', async t => {
+  const at = await three(t);
+  const session = (await at.heard(at.ada))['x-paperboat-session-id'];
+  await at.heard(at.jonas);
+  assert.equal((await at.change(at.adaId, 'edit')).status, 200); // the right they have already
+  assert.equal((await at.change(at.adaId, 'run')).status, 200);
+  await until(() => at.malachite.rights.length === 1);
+  assert.equal((await at.change(at.adaId, 'edit')).status, 200);
+  await until(() => at.malachite.rights.length === 2);
+  await delay(50);
+  assert.deepEqual(at.malachite.rights, [
+    {proof: at.a.token, body: {sessionId: session, may: 'run'}},
+    {proof: at.a.token, body: {sessionId: session, may: 'edit'}},
+  ]);
+  assert.equal(at.malachite.revoked(), 0);
 });
 
 /** Restarts that the test ends: each call is kept, and waits for `done` or `failed`. */
