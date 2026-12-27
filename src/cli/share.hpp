@@ -18,6 +18,10 @@ void set_environment();
 /** Becomes the service: Node on the share server's `script`. Returns only when it can't run. */
 void serve(const std::filesystem::path& script);
 
+/** Said by a share that is started as root (effective user 0), before anything is shared: on standard output where it
+ *  asks on a terminal, so that it is read before the answers, else on standard error. Nothing for anybody else. */
+void warn_as_root(bool terminal);
+
 // what the command line said; the rest is asked
 struct Asked {
   std::optional<std::filesystem::path> folder;  // `share <hub folder>`

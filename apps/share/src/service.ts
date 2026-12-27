@@ -47,6 +47,11 @@ export async function serve(terminal = false) {
   // the unit says that it is the computer's service
   const runs = process.env.PAPERBOAT_SHARE_UNIT ? 'systemd' : 'terminal';
   delete process.env.PAPERBOAT_SHARE_UNIT;
+  // once a start, in its log; a service of a terminal has it from the command that started it
+  if (!terminal && process.geteuid?.() === 0)
+    console.error(
+      'paperboat share: running as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, share as an ordinary user.',
+    );
   // what `paperboat share <hub folder>` takes from the shell it runs in is no setting of a service
   takeBindings(process.env);
   delete process.env.PAPERBOAT_SHARE_JULIX;

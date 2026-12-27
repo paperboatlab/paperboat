@@ -367,10 +367,14 @@ sys.exit(os.waitstatus_to_exitcode(status))
 
   void flag(const std::string& name) const { std::ofstream(own / name) << ""; }
 
+  /** What the command is started under, such as a namespace of its own. */
+  std::vector<std::string> under;
+
   /** `typed`: run at a terminal, a person typing each once its words are shown. `more`: what its environment has beside. */
   ProcessResult run(std::vector<std::string> args, const json& typed = nullptr, const std::vector<std::pair<std::string, std::string>>& more = {}) const {
     args.insert(args.begin(), (own / "bin" / "paperboat").string());
     if (!typed.is_null()) args.insert(args.begin(), {"python3", (own / "person.py").string(), typed.dump()});
+    args.insert(args.begin(), under.begin(), under.end());
     std::vector<std::pair<std::string, std::string>> env = {{"PATH", (own / "stubs").string() + ":" + std::getenv("PATH")},
                                                             {"FAKE_OWN", own.string()},
                                                             {"HOME", (own / "home").string()},
@@ -795,6 +799,40 @@ TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it 
   CHECK_THAT(stuck.stderr_text, ContainsSubstring("Furuta Lab is now open to people you invite, from anywhere. It couldn't be put back to "
                                                   "people in your Tailscale network: Tailscale waits for you"));
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
+}
+
+// root in a user namespace is effective user 0 to the command; not every system lets one be made
+TEST_CASE("share says once what sharing as root means, before anything is asked", "[cli]") {
+  const std::vector<std::string> root = {"unshare", "--user", "--map-root-user"};
+  if (!ProcessRunner::run_sync({root[0], root[1], root[2], "true"}, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  ShareStandIn share;
+  const std::string warning = "Sharing as root: a guest who may run code works with the rights of root on this computer.";
+  const auto times = [&](const std::string& text) {
+    std::size_t n = 0;
+    for (auto at = text.find(warning); at != std::string::npos; at = text.find(warning, at + 1)) ++n;
+    return n;
+  };
+  const std::string hub = share.hub.string();
+  CHECK(times(share.run({"share", hub, "--open", "anywhere"}).stderr_text) == 0);  // not as root
+  share.under = root;
+  const auto plain = share.run({"share", hub, "--open", "anywhere"});
+  INFO(plain.stderr_text);
+  CHECK(plain.exit_code == 0);
+  CHECK(times(plain.stderr_text) == 1);
+  CHECK(times(plain.stdout_text) == 0);
+  const auto as_json = share.run({"share", hub, "--open", "anywhere", "--json"});
+  CHECK(json::parse(as_json.stdout_text, nullptr, false).is_object());
+  CHECK(times(as_json.stderr_text) == 1);
+  CHECK(times(share.run({"share"}).stderr_text) == 1);  // who is in, and a new host link
+  REQUIRE(share.run({"share", "--stop"}).exit_code == 0);
+  // at a terminal it stands above the two questions
+  const auto asked = share.run({"share"}, json::array({json::array({"Enter  next", "\x03"})}));
+  INFO(asked.stdout_text);
+  CHECK(times(asked.stdout_text) == 1);
+  CHECK(asked.stdout_text.find(warning) < asked.stdout_text.find("Enter  next"));
+  // the share of a terminal, with its developer code
+  share.stub("node", "exit 0\n");
+  CHECK(times(share.run({"share", hub}).stderr_text) == 1);
 }
 
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {

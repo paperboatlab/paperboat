@@ -11988,6 +11988,7 @@ int share_hub(Args& a) {
   }
   const char* run = a.has("--run-code") ? "--run-code" : nullptr;  // without it the list of arguments ends at the folder
   share::set_environment();
+  share::warn_as_root(::isatty(0) && ::isatty(1));
   ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), run, static_cast<char*>(nullptr));
   return no_server();
 }
