@@ -1,5 +1,5 @@
 // What every journey shares: the installed Paperboat's environment, the Launcher driven by Playwright, an app's
-// window opened the way a user opens it, a screenshot per journey, and expected failures tied to their issue.
+// window opened the way a user opens it, and a screenshot per journey.
 import {_electron as electron, test as base, expect, type ElectronApplication, type Page, type TestInfo} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -122,15 +122,6 @@ export const versionOf = (what: App | 'paperboat') =>
         .trim()
         .replace(/^paperboat /, '')
     : (installed()[what] ?? '');
-
-/** A known bug in the releases up to `upTo` (e.g. {simplicial: '0.1.0-beta.13'}): called just before the step that
- *  shows it, the journey must fail there on those builds. A newer build must pass, so a release that carries the fix
- *  is never held back by the mark. Without `upTo` (not fixed anywhere yet) it applies to every build. */
-export function knownBug(issue: string, why: string, upTo?: Partial<Record<App | 'paperboat', string>>) {
-  const [what, last] = Object.entries(upTo ?? {})[0] ?? [];
-  if (what && !atMost(versionOf(what as App), last!)) return;
-  test.fail(true, `${issue}${what ? ` (${what} ≤ ${last})` : ''}: ${why}`);
-}
 
 export async function shot(page: Page, info: TestInfo, name = 'end') {
   const slug = `${info.project.name}-${info.titlePath
@@ -452,24 +443,11 @@ export const test = base.extend<{open: (app: App) => Promise<Page>}, Fixtures>({
 });
 export {expect};
 
-// Malachite's note, as the build draws it: one mode (Blocks, malachite#141), or up to 0.1.7 Read, Live and Edit.
-// The journeys take either, so a release of either passes them, whatever order the releases and pins move in.
-/** Whether this Malachite is one-mode: its note open, is it drawn by Blocks (`.pm-doc`) rather than CodeMirror? */
-export async function oneMode(page: Page) {
-  await page.locator('.pm-doc, .note .cm-content').first().waitFor();
-  return (await page.locator('.pm-doc').count()) > 0;
-}
-/** The note's Markdown in CodeMirror: Ctrl K › Edit source in one mode (true), else Live's editor already is (false). */
+/** A Malachite note's Markdown in CodeMirror: Ctrl K › Edit source, once the note is drawn. */
 export async function noteSource(page: Page) {
-  if (!(await oneMode(page))) return false;
+  await page.locator('.pm-doc').first().waitFor();
   await page.keyboard.press('Control+K');
   await page.keyboard.type('Edit source');
   await page.keyboard.press('Enter');
   await page.locator('.note .cm-content').first().waitFor();
-  return true;
-}
-/** Read's whole-note view where the build has one (one mode draws the whole note already). */
-export async function readView(page: Page) {
-  const read = page.getByRole('radio', {name: 'Read', exact: true});
-  if (!(await oneMode(page)) && (await read.count())) await read.click();
 }
