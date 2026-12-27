@@ -243,12 +243,17 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   // a link led to a hub on a server: it is the chosen one, if this window was open meanwhile
   useEffect(() => bridge().onJoined(hub => setPick({kind: 'remote', url: hub.url})), []);
 
-  const listed = useListedHubs(savedRemoteHubs, remoteFetchFor, rev);
   // the chosen hub on a server: who is in it, kept up to date while it is shown
   const people = useHubPeople(selectedRemote && `${selectedRemote.url}/`, {
     fetch: selectedRemote && (remoteFetchFor(selectedRemote.id) as typeof fetch),
     show,
   });
+  const listed = useListedHubs(
+    savedRemoteHubs,
+    remoteFetchFor,
+    rev,
+    selectedRemote && people?.data && {url: selectedRemote.url, people: people.data.people.length},
+  );
   const goneBy = selectedRemote && (people?.gone?.by ?? listed[selectedRemote.url]?.goneBy);
   // one that doesn't answer yet, or has no People to give, keeps to its overview
   const hasPeople = Boolean(people && !goneBy && (people.data || !people.error));

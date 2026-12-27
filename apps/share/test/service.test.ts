@@ -4,7 +4,7 @@
 // leaves the list alone.
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
@@ -71,7 +71,7 @@ function setup(t: TestContext, more: More = {}) {
     apps.remove();
   });
   /** A service of this home, once its socket answers and every hub of its list has had its first try. */
-  async function serve(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
+  async function serve(args: string[] = [], env: NodeJS.ProcessEnv = {}, under: string[] = []) {
     const clean = {...process.env};
     for (const name of [
       'PAPERBOAT_SHARE_JULIX',
@@ -81,7 +81,8 @@ function setup(t: TestContext, more: More = {}) {
       'PAPERBOAT_BIN',
     ])
       delete clean[name];
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args], {
+    const [program, ...rest] = [...under, process.execPath, fileURLToPath(new URL('../src/main.ts', import.meta.url)), '--serve', ...args];
+    const child = spawn(program, rest, {
       env: {...clean, PATH: net.path, PAPERBOAT_HOME: apps.home, PAPERBOAT_RUNTIME_DIR: apps.run, ...env},
     });
     running.add(child);
@@ -231,6 +232,45 @@ test('on a hub the service shares, people come in by links, and People says who 
   }
 });
 
+// root in a user namespace is user 0 to the service; not every system lets one be made
+// (by its path: the stand-ins have an `unshare` of their own before it)
+const asRoot = ['/usr/bin/unshare', '--user', '--map-root-user'];
+const noRoot = spawnSync(asRoot[0], [...asRoot.slice(1), 'true']).status !== 0 && 'no user namespaces here';
+
+test('a service that runs as root says so once a start, and not for each hub', {skip: noRoot}, async t => {
+  const s = setup(t);
+  const said = (err: string) => err.split('running as root').length - 1;
+  const service = await s.serve([], {}, asRoot);
+  for (const folder of [s.root, hubFolder(s.dir, 'h_other', 'Other')])
+    assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
+  assert.equal(said(service.err()), 1);
+  service.child.kill();
+  await service.ended;
+  assert.equal(said((await s.serve([], {}, asRoot)).err()), 1);
+});
+
+// the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
+test('the computer’s own root is told that no address can be given, and nothing is started for it', {skip: noRoot}, async t => {
+  const s = setup(t);
+  const map = join(s.dir, 'uid_map');
+  writeFileSync(map, '         0          0 4294967295\n');
+  const under = [...asRoot, '--mount', '/bin/sh', '-c', '/usr/bin/mount --bind "$1" /proc/$$/uid_map && shift && exec "$@"', 'sh', map];
+  const service = await s.serve([], {}, under);
+  const reply = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
+  assert.equal(reply.status, 409);
+  assert.equal(reply.body.error, 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.');
+  assert.doesNotMatch(service.err(), /guest who may run code/);
+});
+
+test('a service of a terminal, and one that is not root, say nothing of it', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  assert.doesNotMatch(service.err(), /as root/);
+  service.child.kill();
+  await service.ended;
+  if (!noRoot) assert.doesNotMatch((await s.serve(['--terminal'], {}, asRoot)).err(), /as root/);
+});
+
 test('it listens for the command on a socket that only this user can reach, and shares nothing yet', async t => {
   const s = setup(t);
   const service = await s.serve();
@@ -269,18 +309,19 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const malachite = s.said('malachite.pid');
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
   assert.equal(s.said('malachite.pid'), malachite);
-  // open to others than before: served anew at their address, and no longer at the old one
+  // open to others than before: served anew, at the address it had
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'})).status, 200);
-  assert.deepEqual(listed(s.home).hubs, [{...entry, open: 'anywhere', address: also}]);
-  assert.equal(await session(also), 200);
-  assert.equal(await session(here), 0);
+  assert.notEqual(s.said('malachite.pid'), malachite);
+  assert.deepEqual(listed(s.home).hubs, [{...entry, open: 'anywhere'}]);
+  assert.equal(await session(here), 200);
+  assert.equal(await session(also), 0);
 
   first.child.kill();
   assert.equal(await first.ended, 0);
   assert.equal(alive(Number(s.said('malachite.pid'))), false);
   const second = await s.serve();
-  assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', address: also, name: 'Test', running: true}]);
-  assert.equal(await session(also), 200);
+  assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', name: 'Test', running: true}]);
+  assert.equal(await session(here), 200);
 });
 
 test('two hubs share one address, and stopping one leaves the other', async t => {
@@ -394,7 +435,7 @@ test('a hub whose folder was moved takes its place', async t => {
     (await service.status()).hubs.map(hub => [hub.folder, hub.running]),
     [[moved, true]],
   );
-  assert.ok(await s.comeIn(also, 'h_test'));
+  assert.ok(await s.comeIn(here, 'h_test'));
 });
 
 for (const [from, to] of [
@@ -675,6 +716,53 @@ test('a listed hub says what to run while Tailscale waits for a sign-in, and is 
   // at once, not at the next try in half a minute
   for (let i = 0; i < 100 && !(await service.status()).hubs[0].running; i++) await delay(100);
   assert.ok((await service.status()).hubs[0].running);
+});
+
+for (const [from, to] of [
+  ['tailscale', 'anywhere'],
+  ['anywhere', 'tailscale'],
+] as const)
+  test(`the only shared hub keeps its address when it goes from ${from} to ${to}`, async t => {
+    const s = setup(t);
+    const service = await s.serve();
+    const share = (open: string) => ask(s.socket, 'POST', '/hubs', {folder: s.root, open});
+    const funnel = (open: string) => (open === 'anywhere' ? {['furuta.' + domain + ':443']: true} : {});
+    assert.equal((await share(from)).body.address, here);
+    const cookie = (await s.comeIn(here, 'h_test'))!;
+    for (const open of [to, from, to]) {
+      // as the command does: the address is asked for first
+      await s.address(open, 'Test', 'ready');
+      assert.equal((await share(open)).body.address, here);
+      assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
+      assert.deepEqual(s.net.serve().AllowFunnel, funnel(open));
+      assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie})).status, 200);
+    }
+    service.child.kill();
+    await service.ended;
+    const next = await s.serve();
+    assert.deepEqual(
+      (await next.status()).hubs.map(hub => [hub.open, hub.address, hub.running]),
+      [[to, here, true]],
+    );
+    assert.deepEqual(s.net.serve().AllowFunnel, funnel(to));
+  });
+
+test('with other hubs shared, a hub that is open to others than before goes to the other address', async t => {
+  const s = setup(t);
+  const service = await s.serve();
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'anywhere'})).status, 200);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).body.address, also);
+  assert.deepEqual((await service.status()).hubs.map(hub => [hub.id, hub.open, hub.address]).sort(), [
+    ['h_other', 'anywhere', here],
+    ['h_test', 'tailscale', also],
+  ]);
+  assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':443']: true});
+  // and once it is alone it keeps the address it has then
+  assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_other')).status, 204);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'})).body.address, also);
+  assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':8443']);
+  assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
 });
 
 test('a hub open to the Tailscale network alone is not reached from the internet', async t => {

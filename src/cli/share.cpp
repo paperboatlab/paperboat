@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <pwd.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -317,6 +318,14 @@ std::vector<json> shared_hubs() {
 
 fs::path usual_folder(const std::string& name) { return fs::path(variable("HOME")) / "Hubs" / name; }
 
+// root of the computer itself, not of a container's user namespace: user 0 where user ids are the system's own. No
+// address can be made for it (address.ts goes by the same test)
+bool root_of_the_computer() {
+  std::ifstream map("/proc/self/uid_map");
+  unsigned long long inside = 1, outside = 1, count = 0;
+  return ::geteuid() == 0 && (map >> inside >> outside >> count) && inside == 0 && outside == 0 && count == 4294967295ULL;
+}
+
 bool is_hub(const fs::path& folder) {
   std::error_code ec;
   return fs::is_directory(folder, ec) && hub::hub_text(folder).has_value();
@@ -505,9 +514,9 @@ struct Service {
 
 // ── the address (address.ts) ──
 
-/** Waits until this computer has an address for hubs open to `open`, its Tailscale node named after the hub `name`. What
- *  Tailscale wants of the person is said once, on `out`, with its page. False: a signal came first. */
-bool await_address(const std::string& open, const std::string& name, std::ostream& out, bool turning) {
+/** Waits until this computer has an address for hubs open to `open`, its Tailscale node named after the hub `name`, and
+ *  gives it. What Tailscale wants of the person is said once, on `out`, with its page. Nothing: a signal came first. */
+std::optional<std::string> await_address(const std::string& open, const std::string& name, std::ostream& out, bool turning) {
   const std::string body = json{{"open", open}, {"name", name}}.dump(-1, ' ', false, json::error_handler_t::replace);
   std::optional<Turning> turn;
   std::string waiting, said_page;
@@ -524,7 +533,7 @@ bool await_address(const std::string& open, const std::string& name, std::ostrea
       out << "✓ Signed in" << (account.empty() ? "" : " as " + account) << std::endl;
       asked_to_sign_in = false;
     }
-    if (state == "ready") return true;
+    if (state == "ready") return step.value("address", "");
     std::string wanted, now = "Reaching Tailscale";
     if (state == "signin") {
       wanted = "Tailscale gives this computer its address. Sign in, once:";
@@ -547,7 +556,26 @@ bool await_address(const std::string& open, const std::string& name, std::ostrea
     }
     std::this_thread::sleep_for(500ms);
   }
-  return false;
+  return std::nullopt;
+}
+
+/** The address hub `id` loses when it is shared as `open`, or nothing where it keeps it: a hub that is the only one shared
+ *  keeps its address, whoever it is open to (service.ts). */
+std::string address_left(const std::string& id, const std::string& open) {
+  const auto said = status();
+  if (!said || (*said)["hubs"].size() < 2) return "";
+  for (const auto& row : (*said)["hubs"])
+    if (text_in(row, "id") == id && text_in(row, "open") != open) return text_in(row, "address");
+  return "";
+}
+
+/** A line typed at the terminal: nothing when it ends, or a signal comes first (Noted), which reading alone waits past. */
+std::optional<std::string> typed_line() {
+  pollfd in{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
+  std::string line;
+  while (!g_signal)
+    if (::poll(&in, 1, 100) > 0) return std::getline(std::cin, line) ? std::optional(line) : std::nullopt;
+  return std::nullopt;
 }
 
 json host_link(const std::string& id) {
@@ -718,6 +746,10 @@ void set_environment() {
   ::setenv("PAPERBOAT_SHARE_VERSION", PAPERBOAT_VERSION, 1);
 }
 
+void warn_as_root(bool terminal) {
+  if (::geteuid() == 0) (terminal ? std::cout : std::cerr) << said::words("paperboat.msg.share-as-root") << std::endl;
+}
+
 void serve(const fs::path& script) {
   set_environment();
   ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
@@ -730,11 +762,14 @@ int share(const fs::path& script, const Asked& asked) {
   if (asked.name && !hub::valid_hub_name(*asked.name)) throw said::error("paperboat.msg.share-name", {{"name", *asked.name}});
   // before anything is installed or switched on for it
   if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
+  // before anything is started, asked or warned of: nothing is shared then
+  if (root_of_the_computer()) throw said::error("paperboat.msg.share-root-no-address", {});
   set_environment();
+  const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
+  warn_as_root(terminal);
   if (!asked.folder && !asked.name && !asked.open && !shared_hubs().empty()) return again(script, asked.json);
 
   // what --name and --open don't say is asked, on a terminal (`share <hub folder>` comes here with --open: main.cpp)
-  const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
   std::optional<std::string> name = asked.name, open = asked.open;
   std::vector<hub::Listed> listed_here;
   if (!asked.folder) listed_here = hub::listed_hubs();
@@ -793,7 +828,18 @@ int share(const fs::path& script, const Asked& asked) {
       const Turning turn("Starting " + hub_name, terminal);
       service.start(script);
     }
-    if (service.said && !g_signal && await_address(*open, hub_name, asked.json ? std::cerr : std::cout, terminal)) {
+    std::optional<std::string> at;
+    if (service.said && !g_signal) at = await_address(*open, hub_name, asked.json ? std::cerr : std::cout, terminal);
+    // a hub that moves says so before it does: what was saved and sent leads to where it was
+    if (const std::string from = at ? address_left(hub::id_of(folder), *open) : ""; !from.empty() && from != *at) {
+      (terminal ? std::cout : std::cerr) << said::words("paperboat.msg.share-moves", {{"name", hub_name}, {"from", from}, {"to", *at}}) << std::endl;
+      if (terminal) {
+        std::cout << "Share it at the new address? [y/N] " << std::flush;
+        const auto answer = typed_line();
+        if (!g_signal && answer != "y" && answer != "Y" && answer != "yes") throw said::error("paperboat.msg.share-not-moved", {{"name", hub_name}});
+      }
+    }
+    if (at && !g_signal) {
       const Turning turn("Starting " + hub_name, terminal);
       request = {{"folder", folder.string()}, {"open", *open}};
       // where the apps that are started for it look for programs: a service that runs keeps its own otherwise

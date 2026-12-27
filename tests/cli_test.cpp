@@ -367,10 +367,14 @@ sys.exit(os.waitstatus_to_exitcode(status))
 
   void flag(const std::string& name) const { std::ofstream(own / name) << ""; }
 
+  /** What the command is started under, such as a namespace of its own. */
+  std::vector<std::string> under;
+
   /** `typed`: run at a terminal, a person typing each once its words are shown. `more`: what its environment has beside. */
   ProcessResult run(std::vector<std::string> args, const json& typed = nullptr, const std::vector<std::pair<std::string, std::string>>& more = {}) const {
     args.insert(args.begin(), (own / "bin" / "paperboat").string());
     if (!typed.is_null()) args.insert(args.begin(), {"python3", (own / "person.py").string(), typed.dump()});
+    args.insert(args.begin(), under.begin(), under.end());
     std::vector<std::pair<std::string, std::string>> env = {{"PATH", (own / "stubs").string() + ":" + std::getenv("PATH")},
                                                             {"FAKE_OWN", own.string()},
                                                             {"HOME", (own / "home").string()},
@@ -797,6 +801,47 @@ TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it 
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
 }
 
+TEST_CASE("share says that a hub moves before it does, where other hubs are shared", "[cli]") {
+  const ShareStandIn share;
+  share.flag("own-ids");
+  const fs::path other = share.own / "Other";
+  fs::create_directories(other / ".paperboat");
+  std::ofstream(other / ".paperboat" / "hub.toml") << "id = \"h_other\"\nname = \"Other\"\n";
+  // the service answers each share with the second address of this computer
+  const auto open_to = [&](const fs::path& hub, const char* open, const json& typed = nullptr) {
+    std::ofstream(share.own / "address") << json::array({{{"state", "ready"}, {"address", "https://example.test:8443"}}}).dump();
+    fs::remove(share.own / "asked");
+    return share.run({"share", hub.string(), "--open", open}, typed);
+  };
+  const auto question = [](const char* keys) { return json::array({json::array({"[y/N] ", keys})}); };
+  const std::string moves = "Furuta Lab moves from https://example.test to https://example.test:8443: saved hubs and links sent before no longer reach it";
+  REQUIRE(open_to(share.hub, "anywhere").exit_code == 0);
+  // the only one shared keeps its address (service.ts)
+  const auto alone = open_to(share.hub, "tailscale");
+  CHECK(alone.exit_code == 0);
+  CHECK_THAT(alone.stderr_text, !ContainsSubstring("moves from"));
+  REQUIRE(open_to(other, "tailscale").exit_code == 0);
+  CHECK_THAT(open_to(share.hub, "tailscale").stderr_text, !ContainsSubstring("moves from"));
+  // without a terminal it is said and done
+  const auto said = open_to(share.hub, "anywhere");
+  CHECK(said.exit_code == 0);
+  CHECK_THAT(said.stderr_text, ContainsSubstring(moves));
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs anywhere "));
+  // at a terminal nothing changes without a yes
+  const auto no = open_to(share.hub, "tailscale", question("\r"));
+  INFO(no.stdout_text);
+  CHECK(no.exit_code == 1);
+  CHECK_THAT(no.stdout_text, ContainsSubstring(moves) && ContainsSubstring("Furuta Lab stays at its address; nothing was changed"));
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs "));
+  const auto stopped = open_to(share.hub, "tailscale", question("\x03"));
+  CHECK(stopped.exit_code == 128 + SIGINT);
+  CHECK_THAT(share.of("asked"), !ContainsSubstring("POST /hubs "));
+  const auto yes = open_to(share.hub, "tailscale", question("y\r"));
+  INFO(yes.stdout_text);
+  CHECK(yes.exit_code == 0);
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs tailscale "));
+}
+
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
   const ShareStandIn share;
   share.flag("active");  // on, and no socket answers
@@ -808,6 +853,70 @@ TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]
   CHECK_THAT(r.stderr_text, ContainsSubstring("the share service doesn't answer on "));
   CHECK(share.of("paperboat/shared/hubs.json") == before);
   CHECK_THAT(share.of("systemctl"), !ContainsSubstring("disable"));
+}
+
+// root in a user namespace is effective user 0 to the command; not every system lets one be made
+TEST_CASE("share says once what sharing as root means, before anything is asked", "[cli]") {
+  const std::vector<std::string> root = {"unshare", "--user", "--map-root-user"};
+  if (!ProcessRunner::run_sync({root[0], root[1], root[2], "true"}, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  ShareStandIn share;
+  const std::string warning = "Sharing as root: a guest who may run code works with the rights of root on this computer.";
+  const auto times = [&](const std::string& text) {
+    std::size_t n = 0;
+    for (auto at = text.find(warning); at != std::string::npos; at = text.find(warning, at + 1)) ++n;
+    return n;
+  };
+  const std::string hub = share.hub.string();
+  CHECK(times(share.run({"share", hub, "--open", "anywhere"}).stderr_text) == 0);  // not as root
+  share.under = root;
+  const auto plain = share.run({"share", hub, "--open", "anywhere"});
+  INFO(plain.stderr_text);
+  CHECK(plain.exit_code == 0);
+  CHECK(times(plain.stderr_text) == 1);
+  CHECK(times(plain.stdout_text) == 0);
+  const auto as_json = share.run({"share", hub, "--open", "anywhere", "--json"});
+  CHECK(json::parse(as_json.stdout_text, nullptr, false).is_object());
+  CHECK(times(as_json.stderr_text) == 1);
+  CHECK(times(share.run({"share"}).stderr_text) == 1);  // who is in, and a new host link
+  REQUIRE(share.run({"share", "--stop"}).exit_code == 0);
+  // at a terminal it stands above the two questions
+  const auto asked = share.run({"share"}, json::array({json::array({"Enter  next", "\x03"})}));
+  INFO(asked.stdout_text);
+  CHECK(times(asked.stdout_text) == 1);
+  CHECK(asked.stdout_text.find(warning) < asked.stdout_text.find("Enter  next"));
+  // the share of a terminal, with its developer code
+  share.stub("node", "exit 0\n");
+  CHECK(times(share.run({"share", hub}).stderr_text) == 1);
+}
+
+// root of the computer itself is user 0 where user ids are the system's own: a namespace stands in for it, with such a
+// map over its own (by the shell's number, which the command keeps)
+TEST_CASE("share tells root of the computer that it has no address to give, before anything is started", "[cli]") {
+  ShareStandIn share;
+  std::ofstream(share.own / "uid_map") << "         0          0 4294967295\n";
+  const std::vector<std::string> root = {"unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+                                         "mount --bind \"$1\" /proc/$$/uid_map && shift && exec \"$@\"", "sh", (share.own / "uid_map").string()};
+  std::vector<std::string> probe = root;
+  probe.push_back("true");
+  if (!ProcessRunner::run_sync(probe, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  share.under = root;
+  const std::string hub = share.hub.string();
+  for (const auto& args : std::vector<std::vector<std::string>>{
+           {"share"}, {"share", hub, "--open", "anywhere"}, {"share", "--name", "Team", "--open", "tailscale", "--json"}}) {
+    const auto refused = share.run(args);
+    const std::string said = refused.stdout_text + refused.stderr_text;
+    INFO(said);
+    CHECK(refused.exit_code != 0);
+    CHECK_THAT(said, ContainsSubstring("as root, Paperboat can't give a hub an address yet: start it as an ordinary user"));
+    CHECK_THAT(said, !ContainsSubstring("Sharing as root"));
+  }
+  CHECK(share.of("systemctl").empty());
+  CHECK(share.run({"share", "--stop"}).exit_code == 0);
+  // the share of a terminal needs no address: it goes on, with the warning
+  share.stub("node", "exit 0\n");
+  const auto local = share.run({"share", hub});
+  CHECK(local.exit_code == 0);
+  CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
 }
 
 // Linux's: a Mac has no /run/user

@@ -27,6 +27,18 @@ import {ask, bait} from './apart.ts';
 import {keep} from './keeper.ts';
 import {opens, type Open} from './shared.ts';
 
+/** Root of the computer itself, not of a container's user namespace: user 0 where user ids are the system's own. There
+ *  pasta changes to the user nobody, so it can't hand this service a network of its own; it goes by the same test. */
+export function rootOfTheComputer() {
+  if (process.geteuid?.() !== 0) return false;
+  try {
+    return /^\s*0\s+0\s+4294967295\s*$/.test(readFileSync('/proc/self/uid_map', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+const notAsRoot = 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.';
+
 /** Where setting the address up stands: what is waited for, with the page that the person has to open for it. */
 export type Step =
   | {state: 'starting'}
@@ -160,13 +172,18 @@ export class Tailnet {
     }
   }
 
-  /** The port of the address that hubs open to `open` are on: the first kind shared gets 443, and it stays so. */
+  private keepPorts(kept: Partial<Record<Open, number>>) {
+    writeFileSync(join(this.state, 'ports.json'), JSON.stringify(kept) + '\n', {mode: 0o600});
+  }
+
+  /** The port of the address that hubs open to `open` are on: the first kind shared gets 443, and it stays so until
+   *  `trade`. */
   private port(open: Open): number {
     const kept = this.kept();
     const has = kept[open];
     if (has) return has;
     const free = ports.find(port => !opens.some(other => other !== open && kept[other] === port)) ?? ports[0];
-    writeFileSync(join(this.state, 'ports.json'), JSON.stringify({...kept, [open]: free}) + '\n', {mode: 0o600});
+    this.keepPorts({...kept, [open]: free});
     return free;
   }
 
@@ -207,6 +224,7 @@ export class Tailnet {
     if (this.daemon && this.daemon.exitCode === null && this.daemon.signalCode === null) return;
     await this.end(); // nothing of one that ended may hold the state
     if (process.platform !== 'linux') throw Error('Paperboat gives a hub an address on Linux only, for now.');
+    if (rootOfTheComputer()) throw Error(notAsRoot);
     const tailscaled = this.program('tailscaled');
     if (!tailscaled || !this.program('tailscale'))
       throw Error('Tailscale isn’t installed on this computer. Install the package tailscale.');
@@ -373,21 +391,35 @@ export class Tailnet {
 
   /** No hub is open to `open`: nothing is handed on for it, now or after a yes that comes later. */
   off(open: Open) {
+    return this.next(() => this.takeOff(open));
+  }
+
+  /** `one` and `other` trade their ports, with nothing handed on for either: what was at one's address is then the
+   *  other's to take. */
+  trade(one: Open, other: Open) {
     return this.next(async () => {
-      // the command that waits for the yes would set it up then
-      const waiting = this.setting.get(open);
-      this.setting.delete(open);
-      if (waiting && waiting.code === undefined) {
-        waiting.child.kill();
-        await once(waiting.child, 'close');
-      }
-      const port = this.kept()[open];
-      if (!this.daemon || !port) return;
-      // only where there is something: without Funnel switched on for the network, `funnel off` asks for it and waits
-      const {Web, AllowFunnel} = await this.served();
-      if (!Object.keys({...Web, ...AllowFunnel}).some(at => at.endsWith(':' + port))) return;
-      await this.tailscale([open === 'anywhere' ? 'funnel' : 'serve', '--https=' + port, 'off']);
+      await this.takeOff(one);
+      await this.takeOff(other);
+      const {[one]: first, [other]: second, ...rest} = this.kept();
+      // neither kept one: there is nothing to trade, and tailscaled may never have had a folder
+      if (first || second) this.keepPorts({...rest, ...(second && {[one]: second}), ...(first && {[other]: first})});
     });
+  }
+
+  private async takeOff(open: Open) {
+    // the command that waits for the yes would set it up then
+    const waiting = this.setting.get(open);
+    this.setting.delete(open);
+    if (waiting && waiting.code === undefined) {
+      waiting.child.kill();
+      await once(waiting.child, 'close');
+    }
+    const port = this.kept()[open];
+    if (!this.daemon || !port) return;
+    // only where there is something: without Funnel switched on for the network, `funnel off` asks for it and waits
+    const {Web, AllowFunnel} = await this.served();
+    if (!Object.keys({...Web, ...AllowFunnel}).some(at => at.endsWith(':' + port))) return;
+    await this.tailscale([open === 'anywhere' ? 'funnel' : 'serve', '--https=' + port, 'off']);
   }
 
   /** The whole group: pasta passes no signal on, and tailscaled in it can outlive it. */

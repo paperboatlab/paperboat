@@ -13,6 +13,7 @@ import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
+import {sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -59,6 +60,8 @@ type Session = {
   close: Set<() => void>;
   /** The right that what it has open was opened under. */
   may: May;
+  /** The apps that have not heard of `may` since it changed, by port, and whether one is being told now. */
+  untold: Map<number, boolean>;
 };
 type Who = {actor: string; name: string; color: number; role: Person['role']; may: May};
 const random = () => randomBytes(32).toString('hex');
@@ -180,6 +183,7 @@ export function gateway(
       id: random(),
       hash: '',
       may: mayOf('run'),
+      untold: new Map(),
       windows: new Map(),
       visiblePackages: new Map(),
       close: new Set(),
@@ -325,21 +329,42 @@ export function gateway(
     const intents = new Map<string, {url: string; until: number}>();
     // those who were taken out, to be told so
     const gone = new Map<string, string>();
+    /** Word of a session to an app's or a station's own server. `done` hears whether it answered, whatever it said. */
+    function inform(port: number, path: string, proof: http.OutgoingHttpHeaders, body: object, done?: (answered: boolean) => void) {
+      let answered = false;
+      const request = http.request(
+        {agent, host, port, path: '/_paperboat/' + path, method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
+        r => {
+          answered = true;
+          r.resume();
+        },
+      );
+      request
+        .on('error', () => {})
+        .on('close', () => done?.(answered))
+        .setTimeout(2000, () => request.destroy())
+        .end(JSON.stringify(body));
+    }
+    // The share says a changed right itself, so that an app knows it also while no window of that person's asks it
+    // anything. One that can't be reached, or doesn't answer in time, is told again at the next sweep. One request at a
+    // time for each, so that an older right never arrives after a newer one.
+    function tellRights(s: Session) {
+      for (const [port, telling] of s.untold) {
+        if (telling) continue;
+        s.untold.set(port, true);
+        const may = s.may;
+        inform(port, 'rights', {'X-Paperboat-Gateway': hub.token}, {sessionId: s.id, may}, answered => {
+          if (answered && may === s.may) s.untold.delete(port);
+          else s.untold.set(port, false);
+        });
+      }
+    }
     function end(s: Session) {
       sessions.delete(s.hash);
       clearPendingSession(s.id);
       for (const close of s.close) close();
       // A closed socket may only be a lost network: the apps' servers and the stations are told this session is over.
-      const tell = (port: number, proof: http.OutgoingHttpHeaders) => {
-        const request = http.request(
-          {agent, host, port, path: '/_paperboat/revoke', method: 'POST', headers: {...proof, 'Content-Type': 'application/json'}},
-          r => r.resume(),
-        );
-        request
-          .on('error', () => {})
-          .setTimeout(2000, () => request.destroy())
-          .end(JSON.stringify({sessionId: s.id}));
-      };
+      const tell = (port: number, proof: http.OutgoingHttpHeaders) => inform(port, 'revoke', proof, {sessionId: s.id});
       for (const port of Object.values(hub.ports)) tell(port, {'X-Paperboat-Gateway': hub.token});
       if (hub.station !== undefined) tell(hub.station, {'X-Paperboat-Station-Token': hub.token});
       for (const station of packageStations()) tell(station.port, {'X-Paperboat-Station-Token': station.token});
@@ -371,14 +396,21 @@ export function gateway(
       // Who came with the developer code goes with it, and after a week at the latest. A code that can't be read just now
       // has not changed by that: they are refused until it can be, and stay.
       keep(() => hub.people.prune(s => s.code !== undefined && (weekUp(s) || (current ? s.code !== current : !hub.readCode))));
-      // who isn't signed in any more is let go, and what was opened under another right is closed
+      // who isn't signed in any more is let go; a changed right is told to the apps, and what was opened under the old one
+      // is closed
       for (const s of sessions.values()) {
         const person = signedIn(s.hash)?.person;
-        if (!person) end(s);
-        else if (s.may !== mayOf(person.may)) {
-          s.may = mayOf(person.may);
-          for (const stop of [...s.close]) stop();
+        if (!person) {
+          end(s);
+          continue;
         }
+        const changed = s.may !== mayOf(person.may);
+        if (changed) {
+          s.may = mayOf(person.may);
+          for (const port of Object.values(hub.ports)) if (!s.untold.has(port)) s.untold.set(port, false);
+        }
+        tellRights(s);
+        if (changed) for (const stop of [...s.close]) stop();
       }
       older.settle();
       for (const [key, i] of intents) if (i.until <= now) intents.delete(key);
@@ -427,6 +459,7 @@ export function gateway(
           id: random(),
           hash,
           may: mayOf(person.may),
+          untold: new Map(),
           windows: new Map(),
           visiblePackages: new Map(),
           close: new Set(),
@@ -450,6 +483,12 @@ export function gateway(
       }
     }
     const by = () => hub.people.host()?.name ?? ownName;
+    /** How somebody who signs out comes in again; asked while they are still in. */
+    function wayBack(hash: string): Way {
+      const person = hub.people.session(hash)?.person;
+      if (person?.role === 'host') return 'host';
+      return person && hub.people.invitations().some(i => i.many && i.used.includes(person.id)) ? 'link' : 'ask';
+    }
     const link: LinkHub = {
       name: hub.name,
       base,
@@ -540,6 +579,7 @@ export function gateway(
       const read = req.method === 'GET' || req.method === 'HEAD';
       // whether there is a developer code to ask for
       const coded = !!hub.readCode && !hub.locked?.();
+      if (!s && read && url.pathname === base + '/auth/signed-out') return sendSignedOutPage(res, url.searchParams.get('way'));
       if (!s) {
         const out = url.pathname === login ? undefined : gone.get(hash);
         if (out !== undefined)
@@ -551,8 +591,9 @@ export function gateway(
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
         res.setHeader('Set-Cookie', signedOut);
+        const after = coded ? login : base + '/auth/signed-out?way=' + wayBack(hash);
         if (s) leave(hash);
-        return redirect(res, coded ? login : '/join');
+        return redirect(res, after);
       }
       if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, s);
       if (!s) {

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -1543,6 +1543,30 @@
       "fix": "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
     },
     {
+      "id": "paperboat.msg.share-moves",
+      "level": "warning",
+      "from": "server",
+      "title": "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it",
+      "params": {
+        "name": "the hub's name",
+        "from": "the address it has",
+        "to": "the address it gets"
+      },
+      "meaning": "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another.",
+      "fix": "Send new links, and save the hub again at its new address."
+    },
+    {
+      "id": "paperboat.msg.share-not-moved",
+      "level": "error",
+      "from": "server",
+      "title": "{name} stays at its address; nothing was changed",
+      "params": {
+        "name": "the hub's name"
+      },
+      "meaning": "The question about the new address was not answered with a yes.",
+      "fix": "Run paperboat share again and answer y."
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "level": "error",
       "from": "server",
@@ -1563,6 +1587,22 @@
       },
       "meaning": "The list of the hubs this computer shares couldn't be read; it is left as it is.",
       "fix": "Repair it, or delete it and share the hubs again."
+    },
+    {
+      "id": "paperboat.msg.share-as-root",
+      "level": "warning",
+      "from": "server",
+      "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user.",
+      "meaning": "What a guest runs in a shared hub runs with the rights of whoever shares it.",
+      "fix": "Start paperboat share as an ordinary user."
+    },
+    {
+      "id": "paperboat.msg.share-root-no-address",
+      "level": "error",
+      "from": "server",
+      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user",
+      "meaning": "paperboat share was started as the computer's own root, not as the root of a container. No address can be made for it, so nothing was started or shared.",
+      "fix": "Start paperboat share as an ordinary user."
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",

@@ -10,7 +10,7 @@ import type http from 'node:http';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
-import {Tailnet} from './address.ts';
+import {rootOfTheComputer, Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
@@ -47,6 +47,12 @@ export async function serve(terminal = false) {
   // the unit says that it is the computer's service
   const runs = process.env.PAPERBOAT_SHARE_UNIT ? 'systemd' : 'terminal';
   delete process.env.PAPERBOAT_SHARE_UNIT;
+  // once a start, in its log; a service of a terminal has it from the command that started it. The computer's own root
+  // gets no address, so it shares nothing here.
+  if (!terminal && process.geteuid?.() === 0 && !rootOfTheComputer())
+    console.error(
+      'paperboat share: running as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, share as an ordinary user.',
+    );
   // what `paperboat share <hub folder>` takes from the shell it runs in is no setting of a service
   takeBindings(process.env);
   delete process.env.PAPERBOAT_SHARE_JULIX;
@@ -309,12 +315,19 @@ export async function serve(terminal = false) {
       if (!running.served) {
         clearTimeout(running.retry);
         hubs.set(id, running);
+        // a hub that is the only one shared stays at its address, whoever it is now open to
+        const was = known && known.entry.open !== open && hubs.size === 1 ? known.entry.open : undefined;
         try {
+          if (was) {
+            await tailnet.trade(was, open);
+            save(); // who it is open to and on which port go together, should the service end here
+          }
           await start(running);
         } catch (error) {
           // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
           if (known) {
             running.entry.open = known.entry.open;
+            if (was) await tailnet.trade(was, open);
             save();
             // one that was served is served again before the command hears of it; any other is tried again as it was
             if (worked) await attempt(running);
