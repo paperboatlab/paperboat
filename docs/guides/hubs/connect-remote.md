@@ -18,13 +18,11 @@ This page is for a hub that somebody shares with an address and a developer code
 
 The hub is now under **Server** in the list and in use: the bar shows its name and *server*. If the other person gave you an SSH tunnel, open it first, and use the address with `127.0.0.1`.
 
-> [!note] Picture: paperboat-connect-remote-hubs
-> **Shows:** the Hubs window with one hub under **This computer** and one under **Server**, which is in use.
-> **State:** Tomas's window: Tank Lab on this computer, Furuta Lab on a server with three people, tab **Overview**.
-> **Labels:** 1 the hubs on this computer, 2 the hubs on a server, 3 Overview and People.
-> **Crop:** the window.
-> **Alt:** The Hubs window with a hub on this computer and a hub on a server, and the overview of the second.
-> **Caption:** A hub on a server has two tabs: what it holds, and who is in it.
+![The Hubs window with a hub on this computer and a hub on a server, and the overview of the second.](../../shots/paperboat-connect-remote-hubs-light.webp)
+
+*A hub on a server has two tabs: what it holds, and who is in it.*
+
+Your own hubs are under **This computer** (1), and the hubs on other computers under **Server** (2). A hub that you joined with a link has the tabs **Overview** and **People** (3).
 
 ## Work in it
 

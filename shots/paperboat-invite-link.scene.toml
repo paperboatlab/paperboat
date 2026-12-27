@@ -1,0 +1,66 @@
+# paperboat-invite-link: take it with shots/take.sh paperboat-invite-link
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-invite-link"
+
+[shots.crop]
+on = { css = ".pb-invite-dialog" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/server-people/Furuta Lab"
+wait = { css = ".join-dialog" }
+
+[[step]]
+click = { text = "Join", in = { css = ".join-dialog" } }
+
+[[step]]
+wait = { text = "Active sessions" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { css = "header.bar .pb-hub-pill" }
+
+[[step]]
+sleep = 6
+
+[[step]]
+click = { text = "Invite…" }
+
+[[step]]
+wait = { css = ".pb-invite-qr svg" }
+
+[[step]]
+sleep = 3
+
+# nothing in the picture may let anybody in: the code is made up and looks it, and the QR code is painted over
+[[step]]
+eval = "const c = document.querySelector('.pb-invite-link code'); c.textContent = c.textContent.replace(/#.*/, '#ABCDE-…'); const q = document.querySelector('.pb-invite-qr svg'); const [x, y, w, h] = q.getAttribute('viewBox').split(' '); q.innerHTML = `<rect x='${x}' y='${y}' width='${w}' height='${h}' fill='#8a8a8a'/>`; document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { css = ".pb-invite-form > span:nth-child(2) > *" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { css = ".pb-invite-form > span:nth-child(4) > *" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { css = ".pb-invite-form > span:nth-child(6) > *" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { css = ".pb-invite-qr svg" }
+place = "left"

@@ -8,23 +8,17 @@ A link ends in `/join#` and three groups of characters. Some links work once and
 
 Open the link. The page shows the name of the hub and who invites you. Type **Your name**, which the others see, and press **Join**. Malachite opens on the hub. A click on a flow opens it in Simplicial, and {kbd}`Alt A` lists all the apps.
 
-> [!note] Picture: paperboat-join-page
-> **Shows:** the page of an invitation, with the name filled in.
-> **State:** the link of an invitation to Furuta Lab opened in a browser over https; **Your name** `Tomas`.
-> **Crop:** the card.
-> **Alt:** A page that invites to Furuta Lab, with a field for the name and the keys Join and Open in Paperboat.
-> **Caption:** Join works here in the browser. Open in Paperboat goes to the Launcher.
+![A page that invites to Furuta Lab, with a field for the name and the keys Join and Open in Paperboat.](../../shots/paperboat-join-page-light.webp)
+
+*Join works here in the browser. Open in Paperboat goes to the Launcher.*
 
 ## Join with the Launcher
 
 On a computer that has the Launcher, press **Open in Paperboat** on that page. You can also copy the link, press **Connect to remote hub…** in the Hubs window and paste it as the address. Either way the Launcher asks before it joins:
 
-> [!note] Picture: paperboat-join-window
-> **Shows:** the Launcher's question before it joins a hub.
-> **State:** an invitation to Furuta Lab opened in the Launcher; **Your name** `Tomas`.
-> **Crop:** the dialog.
-> **Alt:** A dialog with the hub's name, who invites, the address, a field for the name and the keys Join and Cancel.
-> **Caption:** Nothing is joined until you press Join.
+![A dialog with the hub's name, who invites, the address, a field for the name and the keys Join and Cancel.](../../shots/paperboat-join-window-light.webp)
+
+*Nothing is joined until you press Join.*
 
 Look at the **Address**: it is the server that you are about to join, while the two names above it are what that server says. Press **Join**, and the hub appears under **Server** in your Hubs window. [[guides/hubs/connect-remote|Connect to a remote hub]] says how you work in it.
 

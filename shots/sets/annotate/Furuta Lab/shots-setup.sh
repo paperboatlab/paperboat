@@ -2,7 +2,7 @@
 # the tool's browser has no screen to capture
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
+pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
 furuta
 # photographed from a copy of the folder, where this script doesn't show
 w="$HOME/work/annotate/Furuta Lab"

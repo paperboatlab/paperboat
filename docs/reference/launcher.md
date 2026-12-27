@@ -182,13 +182,9 @@ Tasks: [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-p
 
 The hubs you know (2), under **This computer** and **Server**, and at the right the one you chose, with its tabs (3). The window opens from the middle of the bar, and in an app from the mark beside the name of its folder. The bar shows the hub in use as its name and *local* or *server*.
 
-> [!note] Picture: paperboat-launcher-hubs
-> **Shows:** the Hubs window with hubs under **This computer** and under **Server**, and the overview of the hub in use.
-> **State:** two hubs on this computer, Furuta Lab in use and Tank Lab, and one hub on a server with its number of people.
-> **Labels:** 1 the three keys above the list, 2 the hubs, 3 the tabs, 4 Close hub, 5 Commands.
-> **Crop:** the window.
-> **Alt:** The Hubs window with local hubs, a hub on a server, and the overview of Furuta Lab.
-> **Caption:** Furuta Lab is the hub in use. The hubs on a server are listed below those on this computer.
+![The Hubs window with local hubs, a hub on a server, and the overview of Furuta Lab.](../shots/paperboat-launcher-hubs-light.webp)
+
+*Furuta Lab is the hub in use. The hubs on a server are listed below those on this computer.*
 
 For a hub on this computer:
 
@@ -215,7 +211,7 @@ For a hub on a server:
 | **Use this hub**, **Close hub** | As above |
 | **Forget…** | Takes the hub off your list. Nothing changes on the server |
 
-**Invitation** makes a link as it opens. **For** chooses **One person** or **Several people**, **May** chooses **Edit** or **Edit and run code**, and **Until** the last day. Below are the link and the same link as a QR code, with **Copy link** and **Done**.
+**Invitation** makes a link as it opens. **For** chooses **One person** or **Several people**, **May** chooses **Edit** or **Edit and run code**, and **Until** the last day. The window also has the link and the same link as a QR code, with **Copy link** and **Done**.
 
 Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/settings|Change a hub's settings]], [[guides/hubs/invite|Invite people and say what they may do]].
 

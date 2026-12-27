@@ -44,7 +44,7 @@ What a runtime may see and do is in the specification of [paperboat-control/0](h
 
 ## App sessions
 
-The server of an app is an ordinary program on the computer. Only runtimes run in containers. It listens on `127.0.0.1`, and the servers of the four apps, like any app that uses Paperboat's library, answer only the programs of the user they run as and of `root`; another user's connection gets one sentence with the status 403. Not on Windows.
+The server of an app is an ordinary program on the computer. Only runtimes run in containers. It listens on `127.0.0.1`, and the servers of the four apps, like any app that uses Paperboat's library, answer only the programs of the user they run as, and on Linux those of `root`; another user's connection gets one sentence with the status 403. Not on Windows.
 
 - `paperboat app open` starts it as `<launch> <folder> --port <port>`. The port is the app's own, or the first free one between 30500 and 30599 if that is taken.
 - The session is recorded in `sessions/<app>-<port>.json`, with its log beside it.
