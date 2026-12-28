@@ -784,6 +784,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await page.getByRole('region', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
   await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
   await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
+  // a station that has no address there keeps its key, greyed with why
+  const inSimplicial = page.locator('.bay').getByRole('button', {name: 'Open in Simplicial'});
+  await expect(inSimplicial).toBeDisabled();
+  await expect(inSimplicial).toHaveAttribute('title', /on the computer that has the hub/);
 
   // The server couldn't read what it has: the Packages page says that, not that there are none. The next look asks again.
   await page.keyboard.press('Alt+3');
@@ -798,6 +802,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
   await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
+  // nothing is added from here, and the page says where it is
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await expect(page.locator('.packages-page')).toContainText('Install them on the computer that has this hub');
+  await page.getByRole('tab', {name: /^Installed/}).click();
 
   // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
   await page.keyboard.press('ControlOrMeta+k');

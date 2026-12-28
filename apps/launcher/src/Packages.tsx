@@ -354,7 +354,11 @@ export function Packages({
                   </Key>
                 )
               }
-              empty={isRemote ? 'Index browsing is available for local hubs and this machine.' : availableEmpty(indexes, query, reading)}
+              empty={
+                isRemote
+                  ? 'Packages can’t be added from here. Install them on the computer that has this hub, in Paperboat or with paperboat package install.'
+                  : availableEmpty(indexes, query, reading)
+              }
             />
           )}
           {tab === 'waiting' && <Waiting waiting={waiting} />}
