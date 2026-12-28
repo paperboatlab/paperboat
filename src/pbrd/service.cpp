@@ -14,10 +14,12 @@
 #include <paperboat/pbr/results.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <fstream>
 #include <future>
+#include <list>
 #include <thread>
 #include <variant>
 #include <cmath>
@@ -25,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 
@@ -350,10 +353,77 @@ void map_library_error(const std::exception& e) {
   if (dynamic_cast<const fs::filesystem_error*>(&e)) throw ApiError(500, "io", e.what());
 }
 
+// A file's identity and what changes when it is written (as find's cache has it): of a zip, or a folder's manifest.toml.
+using FileStamp = std::array<std::int64_t, 5>;
+std::optional<FileStamp> manifest_stamp(const fs::path& at) {
+  struct stat st{};
+  if (::lstat(at.c_str(), &st) != 0) return std::nullopt;
+  if (S_ISDIR(st.st_mode) && ::lstat((at / std::string(pbr::kManifest)).c_str(), &st) != 0) return std::nullopt;
+  if (!S_ISREG(st.st_mode)) return std::nullopt;
+#ifdef __APPLE__
+  const timespec changed = st.st_mtimespec, moved = st.st_ctimespec;
+#else
+  const timespec changed = st.st_mtim, moved = st.st_ctim;
+#endif
+  constexpr std::int64_t second = 1'000'000'000;
+  return FileStamp{static_cast<std::int64_t>(st.st_dev), static_cast<std::int64_t>(st.st_ino),
+                   static_cast<std::int64_t>(st.st_size), changed.tv_sec * second + changed.tv_nsec,
+                   moved.tv_sec * second + moved.tv_nsec};
+}
+
+// The large manifests of files opened lately, parsed, each kept while its file's size and times stay (#1157): parsing
+// one of 100 000 signals takes a few tenths of a second, and a page asks for a file's head, signals and frames one
+// after another. Everything else about the file is read and checked at each open.
+class Manifests {
+ public:
+  pbr::Container open(const fs::path& at) {
+    const auto stamp = manifest_stamp(at);
+    const auto parsed = stamp ? find(at, *stamp) : nullptr;
+    pbr::Container c = pbr::Container::open(at, parsed.get());
+    if (stamp != manifest_stamp(at)) return parsed ? pbr::Container::open(at) : std::move(c);  // written meanwhile
+    if (stamp && !parsed && !c.stopped)
+      if (const std::uint64_t bytes = c.size(std::string(pbr::kManifest)); bytes >= kFrom)
+        keep({at, *stamp, bytes, std::make_shared<const Value>(c.manifest)});
+    return c;
+  }
+
+ private:
+  static constexpr std::uint64_t kFrom = std::uint64_t{256} << 10, kMost = std::uint64_t{32} << 20;  // of manifest.toml
+  struct Kept {
+    fs::path at;
+    FileStamp stamp;
+    std::uint64_t bytes;
+    std::shared_ptr<const Value> manifest;
+  };
+
+  std::shared_ptr<const Value> find(const fs::path& at, const FileStamp& stamp) {
+    const std::lock_guard lock(mutex_);
+    for (auto it = kept_.begin(); it != kept_.end(); ++it)
+      if (it->at == at && it->stamp == stamp) {
+        kept_.splice(kept_.begin(), kept_, it);  // the latest used stays longest
+        return kept_.front().manifest;
+      }
+    return nullptr;
+  }
+
+  void keep(Kept latest) {
+    const std::lock_guard lock(mutex_);
+    kept_.remove_if([&](const Kept& k) { return k.at == latest.at; });
+    kept_.push_front(std::move(latest));
+    std::uint64_t bytes = 0;
+    for (const auto& k : kept_) bytes += k.bytes;
+    for (; bytes > kMost && kept_.size() > 1; kept_.pop_back()) bytes -= kept_.back().bytes;
+  }
+
+  std::mutex mutex_;
+  std::list<Kept> kept_;
+};
+
 }  // namespace
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
-  File f{path, resolve(root, path, limits.path_bytes), nullptr};
+  static Manifests manifests;
+  File f{path, resolve(root, path, limits.path_bytes), nullptr, nullptr};
   {
     // a folder or a regular file only: opening a pipe or a device would wait for ever, holding its thread
     struct stat st{};
@@ -361,7 +431,14 @@ File open_file(const Root& root, const std::string& path, const Limits& limits) 
       throw ApiError(400, "path", path + ": not a file or a folder");
   }
   try {
-    f.c = std::make_shared<pbr::Container>(pbr::Container::open(f.at));
+    pbr::Container c = manifests.open(f.at);
+    if (c.opens == pbr::Opens::kind && c.kind == "results") {
+      const auto results = std::make_shared<pbr::Results>(pbr::Results::of(std::move(c)));
+      f.c = std::shared_ptr<pbr::Container>(results, &results->container);
+      f.results = results;
+    } else {
+      f.c = std::make_shared<pbr::Container>(std::move(c));
+    }
   } catch (const ApiError&) {
     throw;
   } catch (const std::exception& e) {
@@ -711,14 +788,9 @@ std::vector<std::string> asked_columns(const Request& r, const pbr::Container& c
   return ids;
 }
 
-pbr::Results open_results(const File& f) {
-  if (!is_results(*f.c)) not_kind(*f.c);
-  try {
-    return pbr::Results::open(f.at);
-  } catch (const std::exception& e) {
-    map_library_error(e);
-    throw ApiError(500, "io", e.what());
-  }
+const pbr::Results& open_results(const File& f) {
+  if (!f.results) not_kind(*f.c);
+  return *f.results;
 }
 
 // The answer's stream, errors and all: a stream that fails half-way ends the body short (the reader sees it cut).
@@ -947,7 +1019,7 @@ RowSource rows_of(const std::shared_ptr<const Columns>& kept, const std::string&
 
 // compare: b beside a, read from their CSV.
 Response compare_files(const File& a, const File& b, const Limits& limits) {
-  const pbr::Results x = open_results(a), y = open_results(b);
+  const pbr::Results &x = open_results(a), &y = open_results(b);
   auto reads = [&limits](const File& f, const pbr::Results& r) -> RowsOf {
     return [&limits, &f, &r](const std::string& table, const std::vector<std::string>& ids) {
       const TableInfo info = table_info(r, table);
@@ -969,7 +1041,7 @@ struct Subtracted {
 };
 
 Subtracted subtracted(const File& f, const std::string& signal, const Limits& limits) {
-  const pbr::Results res = open_results(f);
+  const pbr::Results& res = open_results(f);
   for (const auto* s : res.signals) {
     const auto ids = pbr::element_ids(*s);
     if (std::find(ids.begin(), ids.end(), signal) == ids.end()) continue;
@@ -1486,7 +1558,7 @@ Response Service::route(const Request& r, const Door* door) {
       }
       if (is_results(c)) {
         try {
-          const pbr::Results res = pbr::Results::open(f->at);
+          const pbr::Results& res = open_results(*f);
           for (const auto* t : res.tables) {
             const std::string id = t->string_or("id"), part = t->string_or("part");
             if (!c.has(part)) continue;  // said above
@@ -1686,7 +1758,7 @@ Response Service::route(const Request& r, const Door* door) {
   }
 
   // ---- the results kind's routes (2.2) ----
-  const pbr::Results res = open_results(f);
+  const pbr::Results& res = open_results(f);
 
   if (route == "results/signals") {
     ojson tables = ojson::array();

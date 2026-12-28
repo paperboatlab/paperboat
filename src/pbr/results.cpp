@@ -127,10 +127,11 @@ Results::Results(Container c) : container(std::move(c)) {
     if (kTypes.contains(signal_type(*s))) signals.push_back(s);
 }
 
-Results Results::open(const std::filesystem::path& source) {
-  Container c = Container::open(source);
+Results Results::open(const std::filesystem::path& source) { return of(Container::open(source)); }
+
+Results Results::of(Container c) {
   if (c.opens != Opens::kind || c.kind != "results")
-    throw Error(source.string() + ": a " + c.kind + " " + c.kind_version + " file, not results " +
+    throw Error(c.source.string() + ": a " + c.kind + " " + c.kind_version + " file, not results " +
                 std::string(kResultsVersion) + ": it opens as a container only");
   return Results(std::move(c));
 }

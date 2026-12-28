@@ -78,14 +78,14 @@ Container::Container(Container&&) noexcept = default;
 Container& Container::operator=(Container&&) noexcept = default;
 Container::~Container() = default;
 
-Container Container::open(const fs::path& source) {
+Container Container::open(const fs::path& source, const Value* parsed) {
   Container c;
   c.source = source;
   c.at_ = std::make_unique<const Beneath>(Beneath::to_read(source));
   c.form = c.at_->what() == Beneath::What::folder ? "folder" : "zip";
   if (c.form == "folder") c.open_folder();
   else c.open_zip();
-  c.read_manifest();
+  c.read_manifest(parsed);
   return c;
 }
 
@@ -134,19 +134,23 @@ bool Container::has(std::string_view path) const {
   return form == "folder" ? files_.contains(p) : entries_.contains(p);
 }
 
-void Container::read_manifest() {
-  auto in = raw(std::string(kManifest));
-  std::string data;
-  char buf[1 << 16];
-  while (const std::size_t n = in->read(buf, sizeof buf)) {
-    data.append(buf, n);
-    if (data.size() > kManifestLimit) throw Refused("not-container", "manifest.toml is over 16 MiB");
-  }
-  if (!is_utf8(data)) throw Refused("not-container", "manifest.toml is not UTF-8");
-  try {
-    manifest = parse_manifest(data);
-  } catch (const Error& e) {
-    throw Refused("not-container", std::string("manifest.toml is not TOML: ") + e.what());
+void Container::read_manifest(const Value* parsed) {
+  if (parsed) {
+    manifest = *parsed;
+  } else {
+    auto in = raw(std::string(kManifest));
+    std::string data;
+    char buf[1 << 16];
+    while (const std::size_t n = in->read(buf, sizeof buf)) {
+      data.append(buf, n);
+      if (data.size() > kManifestLimit) throw Refused("not-container", "manifest.toml is over 16 MiB");
+    }
+    if (!is_utf8(data)) throw Refused("not-container", "manifest.toml is not UTF-8");
+    try {
+      manifest = parse_manifest(data);
+    } catch (const Error& e) {
+      throw Refused("not-container", std::string("manifest.toml is not TOML: ") + e.what());
+    }
   }
   if (manifest.string_or("format") != "paperboat")
     throw Refused("not-container", "manifest.toml does not say format = \"paperboat\"");

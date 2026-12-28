@@ -3,6 +3,7 @@
 #include "service.hpp"
 
 #include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/results.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -45,6 +46,7 @@ struct File {
   std::string path;          // as asked
   std::filesystem::path at;  // on disk
   std::shared_ptr<paperboat::pbr::Container> c;
+  std::shared_ptr<const paperboat::pbr::Results> results;  // of c, when it is a results file
 };
 File open_file(const Root& root, const std::string& path, const Limits& limits);
 ojson head_json(const File& f, bool live = false);  // `live`: the service is writing it

@@ -2127,6 +2127,44 @@ TEST_CASE("pbr service: a table of 20 000 signals whose JSON is over 8 MiB is ta
   CHECK(pbr::Results::open(w.root.path / "a.pbr").signals.size() == 19'999);
 }
 
+TEST_CASE("pbr service: a file of many signals is read anew when it changes (#1157)", "[pbr-service]") {
+  Writing w;
+  // 3000 signals with a description each: a manifest of the size the service keeps parsed
+  const auto write = [&](const std::string& name, const std::string& title, pbr::Form form) {
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (int i = 0; i < 3000; ++i) {
+      pbr::Value signal;
+      ids.push_back("x" + std::to_string(i));
+      signal.set("id", ids.back());
+      signal.set("table", "main");
+      signal.set("description", std::string(100, 'a'));
+      signals.push_back(std::move(signal));
+    }
+    pbr::Value manifest, results;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    manifest.set("title", title);
+    results.set("signal", pbr::Value::array(std::move(signals)));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    out.open_table("main", ids).append(std::vector<pbr::Datum>(ids.size(), 1.0));
+    out.close(form);
+  };
+  const auto title = [&](const std::string& name) {
+    return w.ok("GET", "head", {}, {{"path", name}})["title"].get<std::string>();
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, "first", form);
+    CHECK(title(name) == "first");
+    CHECK(title(name) == "first");
+    write(name, "other", form);  // the same size: only its times and number say it is another
+    CHECK(title(name) == "other");
+    CHECK(w.ok("GET", "results/signals", {}, {{"path", name}})["signals"].size() == 3000);
+  }
+}
+
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
           "[pbr-service]") {
   Writing w;

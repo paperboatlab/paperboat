@@ -241,7 +241,9 @@ enum class Opens { kind,
 // A container opened for reading, from a zip or a folder. Between reads only the folder it is in stays open.
 class Container {
  public:
-  static Container open(const std::filesystem::path& source);  // Refused when a reader must refuse it
+  // Refused when a reader must refuse it. `parsed` is its manifest, parsed before from the same file: it isn't read
+  // again (the pbr service, for a manifest of many signals).
+  static Container open(const std::filesystem::path& source, const Value* parsed = nullptr);
   Container(Container&&) noexcept;
   Container& operator=(Container&&) noexcept;
   ~Container();
@@ -269,7 +271,7 @@ class Container {
   std::unique_ptr<Stream> raw(const std::string& path) const;
   void open_folder();
   void open_zip();
-  void read_manifest();
+  void read_manifest(const Value* parsed);
   std::vector<std::string> find_unknown() const;
   std::unique_ptr<const Beneath> at_;
   std::set<std::string> files_;                                // the folder form's
