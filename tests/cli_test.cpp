@@ -293,11 +293,14 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(204)
         if not hubs: self.server.done = True
 os.makedirs(run, exist_ok=True)
-if has('slow-start'): time.sleep(2)
+with open(os.path.join(own, 'pid'), 'w') as f: f.write(str(os.getpid()))  # before the wait: `disable --now` ends one that is starting
+if has('slow-start'):
+    time.sleep(2)
+    # one whose test is over, or with another started since, never comes up: it would take that one's socket
+    if not has('pid') or said('pid') != str(os.getpid()): sys.exit()
 if os.path.exists(sock): os.unlink(sock)
 server = socketserver.UnixStreamServer(sock, H)
 server.done = False
-with open(os.path.join(own, 'pid'), 'w') as f: f.write(str(os.getpid()))
 with open(os.path.join(own, 'socket'), 'w') as f: f.write(sock)
 asked('serve ' + sys.argv[-1])
 while not server.done: server.handle_request()
