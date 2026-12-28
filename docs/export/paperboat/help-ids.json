@@ -631,7 +631,7 @@
     {
       "id": "paperboat.msg.share-open",
       "kind": "message",
-      "title": "--open takes anywhere or tailscale, not {open}"
+      "title": "--open takes anywhere, tailscale or network, not {open}"
     },
     {
       "id": "paperboat.msg.share-name",
@@ -646,7 +646,7 @@
     {
       "id": "paperboat.msg.share-say-open",
       "kind": "message",
-      "title": "say who may reach the hub: --open anywhere|tailscale"
+      "title": "say who may reach the hub: --open anywhere|tailscale|network"
     },
     {
       "id": "paperboat.msg.share-not-a-hub",
@@ -692,6 +692,11 @@
       "id": "paperboat.msg.share-list-unreadable",
       "kind": "message",
       "title": "{file} isn't a list of shared hubs, so nothing was changed"
+    },
+    {
+      "id": "paperboat.msg.share-unencrypted",
+      "kind": "message",
+      "title": "Not encrypted: others on this network can read what you send."
     },
     {
       "id": "paperboat.msg.share-as-root",

@@ -431,22 +431,23 @@ TEST_CASE("share runs in the terminal where the computer has no systemd for the 
 TEST_CASE("share refuses what it can't share", "[cli]") {
   const ShareStandIn share;
   const std::string hub = share.hub.string();
-  const auto network = share.run({"share", hub, "--open", "network"});
-  CHECK(network.exit_code == 1);
-  CHECK_THAT(network.stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not network"));
-  CHECK_THAT(share.run({"share", hub, "--open", "public"}).stderr_text, ContainsSubstring("--open takes anywhere or tailscale, not public"));
+  const auto unknown = share.run({"share", hub, "--open", "public"});
+  CHECK(unknown.exit_code == 1);
+  CHECK_THAT(unknown.stderr_text, ContainsSubstring("--open takes anywhere, tailscale or network, not public"));
   CHECK(share.run({"share", (share.own / "nowhere").string(), "--open", "anywhere"}).exit_code == 1);
   CHECK_THAT(share.run({"share", (share.own / "home").string(), "--open", "anywhere"}).stderr_text, ContainsSubstring("is not a hub"));
   // without a terminal nothing is asked
   CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share"));
   CHECK_THAT(share.run({"share", "--open", "anywhere"}).stderr_text, ContainsSubstring("say which hub to share"));
   CHECK_THAT(share.run({"share", "--name", "Pendulum"}).stderr_text, ContainsSubstring("say who may reach the hub"));
+  CHECK_THAT(share.run({"share", hub}).stderr_text, ContainsSubstring("say who may reach the hub"));
+  CHECK_THAT(share.run({"share", hub, "--json"}).stdout_text, ContainsSubstring("say who may reach the hub"));
   CHECK_THAT(share.run({"share", "--name", "../x", "--open", "anywhere"}).stderr_text, ContainsSubstring("can't be a hub's name"));
   for (const auto& args : std::vector<std::vector<std::string>>{{"share", hub, "--open"},
                                                                 {"share", "--name"},
                                                                 {"share", hub, "--name", "Pendulum"},
                                                                 {"share", hub, "--open", "anywhere", "--run-code"},
-                                                                {"share", hub, "--json"},
+                                                                {"share", hub, "--run-code", "--json"},
                                                                 {"share", "--stop", "--serve"},
                                                                 {"share", "--stop", hub, hub},
                                                                 {"share", hub, "--serve"}})
@@ -845,6 +846,56 @@ TEST_CASE("share says that a hub moves before it does, where other hubs are shar
   CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs tailscale "));
 }
 
+TEST_CASE("share to this network only says once that it isn't encrypted", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  share.flag("once");
+  const std::string line = "Not encrypted: others on this network can read what you send.";
+  const auto times = [&](const std::string& text) {
+    std::size_t n = 0;
+    for (auto at = text.find(line); at != std::string::npos; at = text.find(line, at + 1)) ++n;
+    return n;
+  };
+  const auto given = share.run({"share", share.hub.string(), "--open", "network"});
+  INFO(given.stderr_text);
+  REQUIRE(given.exit_code == 0);
+  CHECK(times(given.stdout_text) == 1);
+  CHECK(times(given.stderr_text) == 0);
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /address network Furuta Lab\nPOST /hubs network " + fs::canonical(share.hub).string() + "\n"));
+  const auto as_json = share.run({"share", share.hub.string(), "--open", "network", "--json"});
+  CHECK(json::parse(as_json.stdout_text, nullptr, false).is_object());
+  CHECK(times(as_json.stderr_text) == 1);
+  // to the others it says nothing of the kind
+  CHECK(times(share.run({"share", share.hub.string(), "--open", "tailscale"}).stdout_text) == 0);
+
+  // a folder alone: only who may reach it is asked, and the line stands under the choice that it is about
+  fs::remove(share.own / "asked");
+  const auto asked = share.run({"share", share.hub.string()},
+                               json::array({json::array({"Enter  share", "\x1b[B\x1b[B"}), json::array({"● people you invite, on this", "\r"})}));
+  INFO(asked.stdout_text);
+  REQUIRE(asked.exit_code == 0);
+  CHECK_THAT(asked.stdout_text, ContainsSubstring("Hub      Furuta Lab\n") && ContainsSubstring("○ people you invite, on this network only\n           " + line + "\n"));
+  const std::string kept = "Open to  people you invite, on this network only\n         " + line + "\n";
+  REQUIRE_THAT(asked.stdout_text, ContainsSubstring(kept));
+  CHECK(times(asked.stdout_text.substr(asked.stdout_text.find(kept) + kept.size())) == 0);
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs network "));
+}
+
+TEST_CASE("share says that a hub moves to or from this network, the only one shared too", "[cli]") {
+  const ShareStandIn share;
+  share.flag("own-ids");
+  const auto open_to = [&](const char* open, const char* address) {
+    std::ofstream(share.own / "address") << json::array({{{"state", "ready"}, {"address", address}}}).dump();
+    return share.run({"share", share.hub.string(), "--open", open});
+  };
+  REQUIRE(open_to("tailscale", "https://example.test").exit_code == 0);
+  CHECK_THAT(open_to("network", "http://furuta.local:30470").stderr_text,
+             ContainsSubstring("Furuta Lab moves from https://example.test to http://furuta.local:30470: "));
+  CHECK_THAT(open_to("tailscale", "https://example.test:8443").stderr_text,
+             ContainsSubstring("Furuta Lab moves from https://example.test to https://example.test:8443: "));
+  CHECK(share.run({"share", "--stop"}).exit_code == 0);
+}
+
 TEST_CASE("share --stop changes nothing behind a unit that says nothing", "[cli]") {
   const ShareStandIn share;
   share.flag("active");  // on, and no socket answers
@@ -889,7 +940,7 @@ TEST_CASE("share says once what sharing as root means, before anything is asked"
   CHECK(asked.stdout_text.find(warning) < asked.stdout_text.find("Enter  next"));
   // the share of a terminal, with its developer code
   share.stub("node", "exit 0\n");
-  CHECK(times(share.run({"share", hub}).stderr_text) == 1);
+  CHECK(times(share.run({"share", hub, "--run-code"}).stderr_text) == 1);
 }
 
 // root of the computer itself is user 0 where user ids are the system's own: a namespace stands in for it, with such a
@@ -917,7 +968,7 @@ TEST_CASE("share tells root of the computer that it has no address to give, befo
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
   // the share of a terminal needs no address: it goes on, with the warning
   share.stub("node", "exit 0\n");
-  const auto local = share.run({"share", hub});
+  const auto local = share.run({"share", hub, "--run-code"});
   CHECK(local.exit_code == 0);
   CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
 }
@@ -937,12 +988,12 @@ TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
 }
 
 // the apps' windows look for the hub folder's socket there, whatever shell the share was started from
-TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the user's folder under /run/user", "[cli]") {
+TEST_CASE("share --run-code without XDG_RUNTIME_DIR starts the server with the user's folder under /run/user", "[cli]") {
   const ShareStandIn share;
   share.stub("node", "printf '%s' \"$XDG_RUNTIME_DIR\" > \"$FAKE_OWN/runtime\"\n");
   const fs::path users = share.own / "run-user", mine = users / std::to_string(::getuid());
   fs::create_directories(mine);
-  const auto r = share.run({"share", share.hub.string()}, nullptr, {{"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
+  const auto r = share.run({"share", share.hub.string(), "--run-code"}, nullptr, {{"XDG_RUNTIME_DIR", ""}, {"PAPERBOAT_USER_RUNTIME_DIRS", users.string()}});
   INFO(r.stderr_text);
   REQUIRE(r.exit_code == 0);
   CHECK(share.of("runtime") == mine.string());

@@ -1450,12 +1450,12 @@
       "id": "paperboat.msg.share-open",
       "level": "error",
       "from": "server",
-      "title": "--open takes anywhere or tailscale, not {open}",
+      "title": "--open takes anywhere, tailscale or network, not {open}",
       "params": {
         "open": "what was typed after --open"
       },
-      "meaning": "Who may reach a shared hub is one of the two: people you invite, from anywhere, or people in your Tailscale network.",
-      "fix": "Give anywhere or tailscale."
+      "meaning": "Who may reach a shared hub is one of the three: people you invite, from anywhere; people in your Tailscale network; or people you invite, on this network only.",
+      "fix": "Give anywhere, tailscale or network."
     },
     {
       "id": "paperboat.msg.share-name",
@@ -1480,9 +1480,9 @@
       "id": "paperboat.msg.share-say-open",
       "level": "error",
       "from": "server",
-      "title": "say who may reach the hub: --open anywhere|tailscale",
+      "title": "say who may reach the hub: --open anywhere|tailscale|network",
       "meaning": "paperboat share asks who may reach the hub, which it can only do on a terminal.",
-      "fix": "Give --open anywhere or --open tailscale."
+      "fix": "Give --open anywhere, --open tailscale or --open network."
     },
     {
       "id": "paperboat.msg.share-not-a-hub",
@@ -1552,7 +1552,7 @@
         "from": "the address it has",
         "to": "the address it gets"
       },
-      "meaning": "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another.",
+      "meaning": "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another, and so does moving it to or from this network only.",
       "fix": "Send new links, and save the hub again at its new address."
     },
     {
@@ -1587,6 +1587,14 @@
       },
       "meaning": "The list of the hubs this computer shares couldn't be read; it is left as it is.",
       "fix": "Repair it, or delete it and share the hubs again."
+    },
+    {
+      "id": "paperboat.msg.share-unencrypted",
+      "level": "warning",
+      "from": "server",
+      "title": "Not encrypted: others on this network can read what you send.",
+      "meaning": "A hub for this network only is served over plain http, so anybody on the network can read what goes between a browser and this computer.",
+      "fix": "Share it in your Tailscale network, or with people you invite from anywhere, to have it encrypted."
     },
     {
       "id": "paperboat.msg.share-as-root",

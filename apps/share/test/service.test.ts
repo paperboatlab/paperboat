@@ -607,7 +607,7 @@ test('the socket takes its own requests and nothing else', async t => {
     assert.equal((await ask(s.socket, 'POST', '/hubs', body, headers ?? {'content-type': 'application/json'})).status, 400);
   for (const body of [
     {open: 'tailscale'},
-    {open: 'network', name: 'Test'},
+    {open: 'public', name: 'Test'},
     {open: 'tailscale', name: ''},
     {open: 'tailscale', name: 'Test', more: 1},
   ])
@@ -624,8 +624,10 @@ test('a hub for this network alone is served by the computer itself, over http, 
   const {port} = free.address() as AddressInfo;
   free.close();
   const service = await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
-  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
   const address = `http://${hostname().split('.')[0].toLowerCase()}.local:${port}`;
+  // the command asks for the address first, as for the others: this one is there at once
+  assert.deepEqual((await ask(s.socket, 'POST', '/address', {open: 'network', name: 'Test'})).body, {state: 'ready', address});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
   assert.deepEqual([share.status, share.body.address], [200, address]);
   assert.equal(s.net.said('tailscaled.pid'), undefined);
 

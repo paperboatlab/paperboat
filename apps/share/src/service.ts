@@ -114,10 +114,13 @@ export async function serve(terminal = false) {
   const gatewayAt = (open: Open, address: string) =>
     gateway([], address, {away: away(open), coming: comingTo(open), make: (name, maker) => make(open, name, maker)});
 
+  const nearbyPort = () => Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
+  const nearbyAddress = () => 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + nearbyPort();
+
   /** For this network only: served by this computer itself, under its name on the network, over plain http. */
   async function nearby(): Promise<Front> {
-    const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-    const address = 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + port;
+    const port = nearbyPort(),
+      address = nearbyAddress();
     await renamed('network', address);
     const made = fronts.get('network');
     if (made) return made;
@@ -420,6 +423,8 @@ export async function serve(terminal = false) {
     },
     share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
     address: async (open: Open, name: string) => {
+      // this computer's own name is the network's address: nothing is set up for it, or waited for
+      if (open === 'network') return {state: 'ready', address: nearbyAddress()};
       clearTimeout(asking.get(open));
       try {
         // someone is at the terminal, on the way to a share

@@ -54,7 +54,7 @@ async function answer(control: Control, req: IncomingMessage, res: ServerRespons
   if (req.method === 'GET' && req.url === '/') return send(res, 200, control.status());
   if (req.method === 'POST' && req.url === '/address') {
     const {open, name, ...more} = (await body(req)) ?? {};
-    if (!opens.includes(open as Open) || open === 'network' || typeof name !== 'string' || !name || Object.keys(more).length)
+    if (!opens.includes(open as Open) || typeof name !== 'string' || !name || Object.keys(more).length)
       return send(res, 400, {error: 'Expected who may reach the hub, and its name.'});
     return send(res, 200, await control.address(open as Open, name));
   }
