@@ -127,13 +127,15 @@ export function gateway(
   hubs: Hub[],
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
-  // for a hub that is shared and not among these yet. `page`: the folder of the hub's page as it was built
+  // for a hub that is shared and not among these yet, `coming`: whether there is such a hub at all. `page`: the folder of
+  // the hub's page as it was built
   {
     lifetime = week,
     starting = 20_000,
     away = () => false,
+    coming = () => false,
     page = fileURLToPath(new URL('page/', import.meta.url)),
-  }: {lifetime?: number; starting?: number; away?: (code: string) => boolean; page?: string} = {},
+  }: {lifetime?: number; starting?: number; away?: (code: string) => boolean; coming?: () => boolean; page?: string} = {},
 ) {
   const files = pageFiles(page);
   const expected = new URL(origin);
@@ -1004,8 +1006,14 @@ export function gateway(
       const url = route(req);
       if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
       const hub = hubAt(url);
-      // a hub's address that is none answers as one that is, to somebody who isn't signed in
-      if (!hub) return url?.pathname.startsWith('/h/') ? turnAway(req, res) : deny(res);
+      if (!hub) {
+        if (!url?.pathname.startsWith('/h/')) return deny(res);
+        // it may be a hub that is still to be taken on, as after a restart: to be asked again. A refusal there would tell
+        // an open page that its sign-in is gone
+        if (coming()) return void res.writeHead(503, {'retry-after': '5'}).end();
+        // an address that is none answers as a hub does to somebody who isn't signed in
+        return turnAway(req, res);
+      }
       hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
     } catch {
       deny(res, 400);
