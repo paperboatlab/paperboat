@@ -7,8 +7,10 @@
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
+import {hostname} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {rootOfTheComputer, Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
@@ -108,11 +110,36 @@ export async function serve(terminal = false) {
   // and no other.
   type Front = {gate: ReturnType<typeof gateway>; listener: http.Server; address: string};
   const fronts = new Map<Open, Front>();
+  const comingTo = (open: Open) => () => [...hubs.values()].some(running => running.entry.open === open && !running.served);
+  const gatewayAt = (open: Open, address: string) =>
+    gateway([], address, {away: away(open), coming: comingTo(open), make: (name, maker) => make(open, name, maker)});
+
+  /** For this network only: served by this computer itself, under its name on the network, over plain http. */
+  async function nearby(): Promise<Front> {
+    const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
+    const address = 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + port;
+    await renamed('network', address);
+    const made = fronts.get('network');
+    if (made) return made;
+    const gate = gatewayAt('network', address);
+    // from this network alone: a port that a router forwards brings nobody in from outside
+    gate.on('connection', socket => {
+      if (!isLocalNetworkHost(socket.remoteAddress ?? '')) socket.destroy();
+    });
+    gate.listen(port, '0.0.0.0');
+    await once(gate, 'listening').catch((error: NodeJS.ErrnoException) => {
+      gate.emit('close');
+      throw error.code === 'EADDRINUSE' ? Error('Port ' + port + ' is in use on this computer.') : error;
+    });
+    const next = {gate, listener: gate, address};
+    fronts.set('network', next);
+    return next;
+  }
 
   /** Where hubs open to `open` are served. It fails, saying why, while the address isn't there. */
   async function front(open: Open, name: string): Promise<Front> {
-    // never through Tailscale instead: that is more people than were asked for
-    if (open === 'network') throw Error('Sharing on this network only isn’t there yet.');
+    // never through Tailscale: that is more people than were asked for
+    if (open === 'network') return nearby();
     let step = await tailnet.step(open, name, socketOf(open));
     for (const late = Date.now() + 30_000; step.state === 'starting' && !ending && Date.now() < late; ) {
       await delay(200);
@@ -127,8 +154,7 @@ export async function serve(terminal = false) {
     await renamed(open, step.address);
     const made = fronts.get(open);
     if (made) return made;
-    const coming = () => [...hubs.values()].some(running => running.entry.open === open && !running.served);
-    const gate = gateway([], step.address, {away: away(open), coming, make: (name, maker) => make(open, name, maker)});
+    const gate = gatewayAt(open, step.address);
     const listener = gate.proxied();
     // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
     for (const event of ['request', 'upgrade'])
@@ -178,9 +204,14 @@ export async function serve(terminal = false) {
     shut(open, old);
   }
 
-  /** With no hub open to `open`, nothing is handed on for it. */
+  /** With no hub open to `open`, nothing is handed on for it, and no port of this computer stays open. */
   async function unwanted(open: Open) {
-    if (![...hubs.values()].some(running => running.entry.open === open)) await tailnet.off(open);
+    if ([...hubs.values()].some(running => running.entry.open === open)) return;
+    if (open !== 'network') return tailnet.off(open);
+    const made = fronts.get(open);
+    if (!made) return;
+    fronts.delete(open);
+    shut(open, made);
   }
 
   /** Starts the wait again: a request, or a share that is over. */
@@ -318,7 +349,11 @@ export async function serve(terminal = false) {
       clearTimeout(running.retry);
       hubs.set(id, running);
       // a hub that is the only one shared stays at its address, whoever it is now open to
-      const was = known && known.entry.open !== open && hubs.size === 1 ? known.entry.open : undefined;
+      // the network's address is this computer's own, and takes no part in that
+      const was =
+        known && ![known.entry.open, open].includes('network') && known.entry.open !== open && hubs.size === 1
+          ? known.entry.open
+          : undefined;
       try {
         if (was) {
           await tailnet.trade(was, open);

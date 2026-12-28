@@ -31,7 +31,7 @@ function makeTempHub(t: import('node:test').TestContext, id = 'lab-1', extraToml
   return dir;
 }
 
-test('parseRemoteHubUrl allows https off-loopback and http on loopback only', () => {
+test('parseRemoteHubUrl allows https anywhere and http on the local network only', () => {
   assert.deepEqual(parseRemoteHubUrl('http://127.0.0.1:30470/h/lab_1/'), {
     origin: 'http://127.0.0.1:30470',
     hubId: 'lab_1',
@@ -44,7 +44,30 @@ test('parseRemoteHubUrl allows https off-loopback and http on loopback only', ()
     url: 'https://lab.example.org/h/abc-123',
     basePath: '/h/abc-123',
   });
-  assert.equal(parseRemoteHubUrl('http://lab.example.org/h/abc'), null);
+  for (const host of [
+    'server.local',
+    'Server.LOCAL:30470',
+    '192.168.1.20',
+    '10.0.0.7',
+    '172.31.255.1',
+    '169.254.3.4',
+    '[fd12:3456::1]',
+    '[fe80::1]',
+  ])
+    assert.ok(parseRemoteHubUrl(`http://${host}/h/abc`), host);
+  // a name that only looks like one of the network, and addresses that a router passes on
+  for (const host of [
+    'lab.example.org',
+    'local.example.org',
+    '10.example.org',
+    'mylocal',
+    '8.8.8.8',
+    '172.32.0.1',
+    '192.169.0.1',
+    '[2001:db8::1]',
+    '[fd::1]',
+  ])
+    assert.equal(parseRemoteHubUrl(`http://${host}/h/abc`), null, host);
   assert.equal(parseRemoteHubUrl('https://user:pass@lab.example.org/h/abc'), null);
   assert.equal(parseRemoteHubUrl('https://lab.example.org/not-a-hub'), null);
   assert.equal(parseRemoteHubUrl('https://lab.example.org/h/bad..id'), null);

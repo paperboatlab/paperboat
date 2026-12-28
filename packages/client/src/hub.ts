@@ -94,10 +94,23 @@ export function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
+ * A host that only the computer's own network reaches: this computer, a name of the network (`server.local`), or a private
+ * or link-local address. A hub shared on such a network alone is had over plain http.
+ */
+export function isLocalNetworkHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (isLoopbackHost(host) || /\.local\.?$/.test(host) || /^\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host)) return true;
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ip) return false;
+  const [a, b] = [Number(ip[1]), Number(ip[2])];
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/**
  * Parse and validate a pasted remote hub URL such as:
  * - `http://127.0.0.1:30470/h/<hubId>`
  * - `https://lab.example.org/h/<hubId>/`
- * Rejects non-https URLs off loopback, credentials in URLs, and invalid hub IDs.
+ * Rejects http off the local network, credentials in URLs, and invalid hub IDs.
  */
 export function parseRemoteHubUrl(raw: string): ParsedRemoteHubUrl | null {
   let u: URL;
@@ -107,7 +120,7 @@ export function parseRemoteHubUrl(raw: string): ParsedRemoteHubUrl | null {
     return null;
   }
   if (u.username || u.password) return null;
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLoopbackHost(u.hostname))) return null;
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocalNetworkHost(u.hostname))) return null;
   const m = /^\/h\/([a-zA-Z0-9_-]{1,64})(?:\/.*)?$/.exec(u.pathname);
   if (!m) return null;
   const hubId = m[1];
@@ -138,7 +151,7 @@ export function matchSavedRemoteHub(targetUrl: string, saved: readonly RemoteHub
     return null;
   }
   if (target.username || target.password) return null;
-  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && isLoopbackHost(target.hostname))) return null;
+  if (target.protocol !== 'https:' && !(target.protocol === 'http:' && isLocalNetworkHost(target.hostname))) return null;
   for (const hub of saved) {
     const parsed = parseRemoteHubUrl(hub.url);
     if (!parsed) continue;
