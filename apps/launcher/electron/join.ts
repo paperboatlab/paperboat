@@ -2,7 +2,7 @@
 // window is told what the server says about it, which it shows as text, and only its Join joins. Each invitation has a
 // session of its own, in memory, until somebody has joined: then its cookies move into the hub's own store. No
 // Electron here, so the test can read it: main.ts hands in the sessions.
-import {parseRemoteHubUrl, type RemoteHubConnection} from '@paperboat/client';
+import {isLoopbackHost, parseRemoteHubUrl, type RemoteHubConnection} from '@paperboat/client';
 import type {InvitationLink} from './joinLink.ts';
 
 /** What a server answered; `status` 0: it was not reached. */
@@ -13,6 +13,8 @@ export type Invitation = {
   id: number;
   /** The server's address, as the link has it. */
   host: string;
+  /** It is asked over plain http, and isn't this computer: others on the network can read what is sent. */
+  plain?: boolean;
   /** Asking the server. */
   busy: boolean;
   /** What the server says, once it did. */
@@ -177,7 +179,9 @@ export function createInvitations(deps: Deps) {
       const swapped = !!now && !now.view.over;
       drop();
       const id = ++count;
-      now = {link, view: {id, host: new URL(link.origin).host, busy: true, name: '', ...(swapped && {swapped})}};
+      const at = new URL(link.origin);
+      const plain = at.protocol === 'http:' && !isLoopbackHost(at.hostname);
+      now = {link, view: {id, host: at.host, busy: true, name: '', ...(plain && {plain}), ...(swapped && {swapped})}};
       deps.show(now.view);
       await read(id);
     },

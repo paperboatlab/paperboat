@@ -1,5 +1,6 @@
 // A link of an invitation, followed by the Launcher: handed over as the system hands a link, asked about, joined only
-// on Join. A real gateway over https, with a certificate of the test's own that the Launcher is told to take.
+// on Join. A real gateway over https, with a certificate of the test's own that the Launcher is told to take, and one
+// over plain http under a name of the network, as a hub for one network alone is served.
 import {execFile, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
@@ -28,7 +29,12 @@ const env = {
   PAPERBOAT_BACKENDS: 'native',
   XDG_DATA_HOME: join(home, 'xdg'),
 };
-const switches = [join(here, '..'), '--ignore-certificate-errors', ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])];
+const switches = [
+  join(here, '..'),
+  '--ignore-certificate-errors',
+  '--host-resolver-rules=MAP furuta.local 127.0.0.1', // the name of the network, which is this computer here
+  ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : []),
+];
 
 test.describe.configure({mode: 'serial'});
 let app: ElectronApplication;
@@ -36,6 +42,8 @@ let page: Page;
 let origin = '';
 let front: https.Server;
 const backends: http.Server[] = [];
+/** The hubs of the gateway over plain http, at `near.origin`. */
+let near: {server: http.Server; origin: string; host: () => Promise<string>};
 const stores: Record<string, PeopleStore> = {};
 /** What the Launcher printed, and every code and ticket made: none of these may show up there. */
 let printed = '';
@@ -132,6 +140,39 @@ test.beforeAll(async () => {
   const answers = server.listeners('request')[0] as http.RequestListener;
   front.on('request', (req, res) => (held && req.url === '/join' ? held.push(() => answers(req, res)) : answers(req, res)));
 
+  const plain = http.createServer();
+  plain.listen(0, '127.0.0.1');
+  await once(plain, 'listening');
+  const {port} = plain.address() as AddressInfo,
+    at = `http://furuta.local:${port}`;
+  plain.on('request', gateway([await hub('cart', 'Furuta Lab')], at).listeners('request')[0] as http.RequestListener);
+  /** A request of a browser of the network, which asks under the name the link carries. */
+  const asked = (path: string, body: object, cookie = '') =>
+    new Promise<{cookie: string; body: any}>((resolve, reject) => {
+      const headers = {host: `furuta.local:${port}`, origin: at, 'content-type': 'application/json', ...(cookie && {cookie})};
+      const req = http.request({host: '127.0.0.1', port, path, method: 'POST', headers});
+      req.on('error', reject).on('response', res => {
+        let got = '';
+        res.on('data', d => (got += d));
+        res.on('end', () => resolve({cookie: res.headers['set-cookie']?.[0]?.split(';')[0] ?? '', body: JSON.parse(got)}));
+      });
+      req.end(JSON.stringify(body));
+    });
+  const first = stores.cart!.hostLink().code;
+  const mine = (await asked('/join', {code: first, name: 'Mika'})).cookie;
+  secrets.push(first);
+  near = {
+    server: plain,
+    origin: at,
+    // the host's next invitation, as its code
+    host: async () => {
+      const {body} = await asked('/h/cart/auth/invitations', {many: false, may: 'edit', days: 7}, mine);
+      const code = (body.link as string).split('#')[1]!;
+      secrets.push(code);
+      return code;
+    },
+  };
+
   for (const [id, host] of [
     ['rig', 'Ada'],
     ['lab', 'Mika'],
@@ -151,7 +192,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await closeLauncher(app);
-  for (const s of [front, ...backends]) {
+  for (const s of [front, near?.server, ...backends]) {
     s?.close();
     s?.closeAllConnections();
   }
@@ -391,4 +432,34 @@ test('while a Join is on its way nothing cancels it, and Paperboat quits only on
   await expect(page.locator('header.bar .pb-hub-pill')).toContainText(/Furuta Lab\s*·\s*server/);
   await page.locator('header.bar .pb-hub-pill').click();
   await expect(hubs().getByRole('list', {name: 'People'}).getByRole('listitem').filter({hasText: 'you'})).toContainText('Tom');
+});
+
+test('a hub for this network alone is joined over http, and the question says once that others can read it', async () => {
+  const code = await near.host();
+  // the test before leaves Hubs open
+  await hubs().getByRole('button', {name: 'Close', exact: true}).click();
+  await expect(hubs()).toHaveCount(0);
+  await start(`paperboat://join/${new URL(near.origin).host}#AAAAAAAAAAAAAAAAAAAAAA`);
+  await expect(asks()).toContainText('This link no longer works.'); // asked over http: the server answered
+  await asks().getByRole('button', {name: 'Cancel'}).click();
+
+  await page.locator('header.bar .pb-hub-pill').click();
+  await hubs().getByRole('button', {name: 'Connect to remote hub…'}).click();
+  const connect = page.getByRole('dialog', {name: 'Connect to remote hub'});
+  const field = connect.getByRole('textbox', {name: 'Remote hub URL'});
+  await field.fill(`http://hub.example.org/join#${code}`);
+  await expect(connect.getByRole('alert')).toHaveText('An address outside your network needs https.');
+  await expect(connect.getByRole('button', {name: 'Connect'})).toBeDisabled();
+  await field.fill(`${near.origin}/join#${code}`);
+  await connect.getByRole('button', {name: 'Connect'}).click();
+  await expect(asks()).toContainText('Mika invites you to this hub.');
+  await expect(asks()).toContainText('Not encrypted: others on this network can read what you send.');
+  await asks().getByRole('textbox', {name: 'Your name'}).fill('Nia');
+  await asks().getByRole('button', {name: 'Join'}).click();
+  await expect(asks()).toHaveCount(0);
+  // in the hub of the network: its address says which of the two Furuta Labs this is
+  await expect(page.locator('header.bar .pb-hub-pill')).toHaveAttribute('title', `Furuta Lab · server (${new URL(near.origin).host})`);
+  // Hubs, where Connect… was opened, shows it
+  await hubs().getByRole('tab', {name: 'People'}).click();
+  await expect(hubs().getByRole('list', {name: 'People'}).getByRole('listitem')).toContainText(['Mika', 'Nia you']);
 });

@@ -1,6 +1,7 @@
 // The window that asks before a link of an invitation joins (electron/join.ts asks the server; this draws what it said,
 // as text). Nothing joins without a press on Join.
 import {Dialog, Icon, Key, PersonDisc, Spinner} from '@paperboatlab/ui';
+import {inviteWords} from '@paperboatlab/ui/hub';
 import {useEffect, useRef, useState} from 'react';
 import type {Invitation} from '../electron/join.ts';
 import {HELP} from './docs.ts';
@@ -147,6 +148,7 @@ export function JoinWindow({
               </>
             )}
           </div>
+          {asks && invitation.plain && <p className="join-says">{inviteWords().unencrypted}</p>}
           {busy && !asks && (
             <p className="join-says">
               <Spinner /> reading the invitation

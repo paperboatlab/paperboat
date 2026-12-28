@@ -11,6 +11,7 @@ import {
   fakeTransport,
   isPathWithinRoot,
   mergeScopedStations,
+  needsHttps,
   parseRemoteHubUrl,
   readHubMeta,
   remoteHubPartition,
@@ -68,6 +69,10 @@ test('parseRemoteHubUrl allows https anywhere and http on the local network only
     '[fd::1]',
   ])
     assert.equal(parseRemoteHubUrl(`http://${host}/h/abc`), null, host);
+  // what is said to an address that only https would do for
+  assert.equal(needsHttps(' http://lab.example.org/h/abc '), true);
+  for (const other of ['http://server.local/h/abc', 'https://lab.example.org/h/abc', 'lab.example.org', 'ftp://lab.example.org'])
+    assert.equal(needsHttps(other), false, other);
   assert.equal(parseRemoteHubUrl('https://user:pass@lab.example.org/h/abc'), null);
   assert.equal(parseRemoteHubUrl('https://lab.example.org/not-a-hub'), null);
   assert.equal(parseRemoteHubUrl('https://lab.example.org/h/bad..id'), null);
