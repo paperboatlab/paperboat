@@ -4,12 +4,15 @@
 // leaves the list alone. It ends when it is told to stop the last hub it shares, after a minute with nothing to serve, and
 // with a fault when an app's server or Tailscale ends: the system starts it again. What it writes to its log never has a
 // code in it.
+import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
-import {hostname} from 'node:os';
+import {BlockList} from 'node:net';
+import {hostname, networkInterfaces} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {promisify} from 'node:util';
 import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {rootOfTheComputer, Tailnet} from './address.ts';
@@ -44,6 +47,31 @@ const holds = (folder: string, id: string) =>
     hub => hub.id === id,
     () => false,
   );
+
+/** From a network of this computer's: an address that only such a network has, or one in the subnet of one of its
+ *  interfaces, as where a university or a company gives its computers public addresses. */
+export function fromNearby(address: string, interfaces = networkInterfaces()) {
+  if (isLocalNetworkHost(address)) return true;
+  const subnets = new BlockList();
+  for (const {family, cidr} of Object.values(interfaces).flatMap(list => list ?? [])) {
+    const [own, bits] = cidr?.split('/') ?? [];
+    // a prefix of 0 would be the whole internet
+    if (family === 'IPv4' && Number(bits) > 0) subnets.addSubnet(own, Number(bits));
+  }
+  return subnets.check(address);
+}
+
+/** The name this computer answers to on its network. avahi says which one it publishes, which is not the host name's
+ *  where none is set (`linux.local`) or another computer has it already (`name-2.local`). With no avahi to ask, the host
+ *  name's. */
+async function localName() {
+  const call = ['--system', '--timeout=5', 'call', 'org.freedesktop.Avahi', '/', 'org.freedesktop.Avahi.Server', 'GetHostNameFqdn'];
+  const published = await promisify(execFile)('busctl', call).then(
+    ({stdout}) => /^s "([^"]+\.local)"/.exec(stdout)?.[1],
+    () => undefined,
+  );
+  return (published ?? hostname().split('.')[0] + '.local').toLowerCase();
+}
 
 export async function serve(terminal = false) {
   const home = process.env.PAPERBOAT_HOME!;
@@ -115,19 +143,19 @@ export async function serve(terminal = false) {
     gateway([], address, {away: away(open), coming: comingTo(open), make: (name, maker) => make(open, name, maker)});
 
   const nearbyPort = () => Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-  const nearbyAddress = () => 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + nearbyPort();
+  const nearbyAddress = async () => 'http://' + (await localName()) + ':' + nearbyPort();
 
   /** For this network only: served by this computer itself, under its name on the network, over plain http. */
   async function nearby(): Promise<Front> {
     const port = nearbyPort(),
-      address = nearbyAddress();
+      address = await nearbyAddress();
     await renamed('network', address);
     const made = fronts.get('network');
     if (made) return made;
     const gate = gatewayAt('network', address);
     // from this network alone: a port that a router forwards brings nobody in from outside
     gate.on('connection', socket => {
-      if (!isLocalNetworkHost(socket.remoteAddress ?? '')) socket.destroy();
+      if (!fromNearby(socket.remoteAddress ?? '')) socket.destroy();
     });
     gate.listen(port, '0.0.0.0');
     await once(gate, 'listening').catch((error: NodeJS.ErrnoException) => {
@@ -424,7 +452,7 @@ export async function serve(terminal = false) {
     share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
     address: async (open: Open, name: string) => {
       // this computer's own name is the network's address: nothing is set up for it, or waited for
-      if (open === 'network') return {state: 'ready', address: nearbyAddress()};
+      if (open === 'network') return {state: 'ready', address: await nearbyAddress()};
       clearTimeout(asking.get(open));
       try {
         // someone is at the terminal, on the way to a share
