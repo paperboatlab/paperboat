@@ -50,8 +50,9 @@ export interface ScopedClient {
   listApps(signal?: AbortSignal): Promise<App[]>;
   /** Scoped sessions list (filtered canonically to local hub root when local). */
   listSessions(signal?: AbortSignal): Promise<Session[]>;
-  /** Scoped stations (built-in + example/package + hub `.pst` when hub is active). */
-  listStations(signal?: AbortSignal): Promise<ScopedStation[]>;
+  /** Scoped stations (built-in + example/package + hub `.pst` when hub is active). A remote hub whose server didn't
+   *  answer in time gives what it has and says what is missing to `unanswered`. */
+  listStations(signal?: AbortSignal, unanswered?: (words: string) => void): Promise<ScopedStation[]>;
   /** Scoped packages status (with `--hub` for local, `/packages` for remote). */
   getPackages(signal?: AbortSignal): Promise<PackageStatus>;
   /** Scoped runtimes catalog (server catalog for remote, daemon catalog for local/none). */
@@ -241,9 +242,10 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
     async listSessions(signal) {
       return (await transport.call(['session', 'list'], undefined, true, signal)) as Session[];
     },
-    async listStations(signal) {
+    async listStations(signal, unanswered) {
       if (scope.kind === 'remote') {
-        const body = await remoteJson<{stations: ScopedStation[]}>('/stations', {}, signal);
+        const body = await remoteJson<{stations: ScopedStation[]; unanswered?: string}>('/stations', {}, signal);
+        if (body.unanswered) unanswered?.(body.unanswered);
         return body.stations ?? [];
       }
       const base = (await opts.local.call(['station', 'list'], undefined, true, signal).catch(() => [])) as RawStation[];

@@ -1101,8 +1101,11 @@ AwakeClock::time_point AwakeClock::now() noexcept {
   return time_point(std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec));
 }
 
+void Service::drop_left_caches() { drop_left_columns(columns_); }
+
 void Service::tidy() {
   clear_unfinished_columns(columns_);
+  drop_left_caches();
   std::error_code ec;
   fs::remove_all(exports_scratch_, ec);  // a subset on its way out when the last one stopped
 }
@@ -1379,7 +1382,11 @@ Response Service::route(const Request& r, const Door* door) {
       if (under(target, rt.readonly_paths)) throw ApiError(403, "refused", target + " is in a read-only path");
     }
     if (m == "POST" && route == "write") return writes_->start(rt, body, limits_);
-    if (route == "runs") return writes_->remove(rt, r, limits_);
+    if (route == "runs") {
+      Response removed = writes_->remove(rt, r, limits_);
+      drop_left_caches();
+      return removed;
+    }
     if (route.starts_with("write/")) return writes_->feed(rt, r, limits_);
     const Stamp as = stamp_for(r, door);
     const Changes::Spools spools = [&](const std::string& app) {

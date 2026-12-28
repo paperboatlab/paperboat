@@ -59,17 +59,20 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     const myEpoch = scopeEpoch;
     const myReq = ++reqIdRef.current;
     const ac = new AbortController();
-    void scopedClient.listStations(ac.signal).then(
-      rows => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setList(rows);
-        setError('');
-      },
-      err => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setError(err instanceof Error ? err.message : 'failed');
-      },
-    );
+    let missing = ''; // what a remote hub's server didn't answer with: said above what it did
+    void scopedClient
+      .listStations(ac.signal, words => (missing = words))
+      .then(
+        rows => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setList(rows);
+          setError(missing);
+        },
+        err => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setError(err instanceof Error ? err.message : 'failed');
+        },
+      );
     return () => ac.abort();
   }, [scopedClient, scopeKey, scopeEpoch, isRemote, connectivity]);
 

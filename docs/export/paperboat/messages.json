@@ -1589,6 +1589,63 @@
       "fix": "Repair it, or delete it and share the hubs again."
     },
     {
+      "id": "paperboat.msg.share-old",
+      "level": "warning",
+      "from": "server",
+      "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share",
+      "params": {
+        "now": "the version installed now",
+        "was": "the version the share runs"
+      },
+      "meaning": "An upgrade replaced Paperboat while your hubs were shared, and the service couldn't be started again for it: the share goes on with the version before.",
+      "fix": "Run the command it names. The hubs keep their address, and the people in them stay signed in."
+    },
+    {
+      "id": "paperboat.msg.share-old-terminal",
+      "level": "warning",
+      "from": "server",
+      "title": "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again",
+      "params": {
+        "now": "the version installed now",
+        "was": "the version the share runs"
+      },
+      "meaning": "A share that runs in a terminal was started by the version before an upgrade, and goes on with it.",
+      "fix": "End that share with Ctrl C in its terminal, then run paperboat share again."
+    },
+    {
+      "id": "paperboat.msg.share-apps-restarting",
+      "level": "warning",
+      "from": "server",
+      "title": "Your shared hubs are starting again, to run {apps} as updated",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started, so the service starts again after one of them is updated. The hubs keep their address, and the people in them stay signed in.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.share-apps-not-restarted",
+      "level": "warning",
+      "from": "server",
+      "title": "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started, and the service couldn't be started again.",
+      "fix": "Run the command it names."
+    },
+    {
+      "id": "paperboat.msg.share-apps-terminal",
+      "level": "warning",
+      "from": "server",
+      "title": "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started.",
+      "fix": "End that share with Ctrl C in its terminal, then run paperboat share again."
+    },
+    {
       "id": "paperboat.msg.share-as-root",
       "level": "warning",
       "from": "server",
@@ -2716,6 +2773,17 @@
       },
       "meaning": "The hub's hub.toml isn't one Paperboat can read.",
       "fix": "Fix it where the error says."
+    },
+    {
+      "id": "paperboat.msg.hub-link",
+      "level": "error",
+      "from": "server",
+      "title": "{path} is a link: nothing was written through it",
+      "params": {
+        "path": "the hub's folder or file that is a link"
+      },
+      "meaning": "A hub's .paperboat folder, its hub.toml and its packages folder have to be in the hub itself, not links.",
+      "fix": "Put the folder or file itself where the link is."
     },
     {
       "id": "paperboat.msg.hub-has-package",

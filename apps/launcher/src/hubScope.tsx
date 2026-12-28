@@ -39,6 +39,7 @@ export interface HubScopeBridge {
   hubStateGet(): Promise<unknown>;
   hubStateSetActive(scope: unknown): Promise<unknown>;
   hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  hubRemoteMake: Bridge['hubRemoteMake'];
   hubRemoteRemove(idOrUrl: string): Promise<unknown>;
   hubRemoteFetch: Bridge['hubRemoteFetch'];
   hubRemoteSignIn(hubUrl: string, title?: string): Promise<boolean>;
@@ -68,6 +69,8 @@ export interface HubScopeValue {
   connectRemote: (input: {url: string; name?: string} | RemoteHubConnection) => Promise<RemoteHubConnection>;
   disconnect: () => Promise<void>;
   forgetRemoteHub: (idOrUrl: string) => Promise<void>;
+  /** Makes the hub `name` on the server of the saved hub `through`, and saves it. */
+  makeRemoteHub: (through: string, name: string) => ReturnType<Bridge['hubRemoteMake']>;
   connectRecent: (entry: RecentHubEntry) => Promise<void>;
   remoteFetchFor: (hubId: string) => RemoteFetchFn;
 }
@@ -277,6 +280,16 @@ export function HubScopeProvider({
     [b, applyHubState],
   );
 
+  const makeRemoteHub = useCallback(
+    async (through: string, name: string) => {
+      const made = await b.hubRemoteMake(through, name);
+      // on the list now; the hub in use stays
+      if ('hub' in made) applyHubState(await b.hubStateGet());
+      return made;
+    },
+    [b, applyHubState],
+  );
+
   const disconnect = useCallback(async () => {
     const next = await b.hubStateSetActive({kind: 'none'});
     applyHubState(next, true);
@@ -340,6 +353,7 @@ export function HubScopeProvider({
       connectRemote,
       disconnect,
       forgetRemoteHub,
+      makeRemoteHub,
       connectRecent,
       remoteFetchFor,
     }),
@@ -362,6 +376,7 @@ export function HubScopeProvider({
       connectRemote,
       disconnect,
       forgetRemoteHub,
+      makeRemoteHub,
       connectRecent,
       remoteFetchFor,
     ],

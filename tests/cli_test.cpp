@@ -1580,6 +1580,99 @@ fs::path app_folder(const std::string& name, int port, const std::string& extra 
   return dir;
 }
 
+namespace {
+
+// A stand-in /proc (PAPERBOAT_PROC) with share servers of ShareStandIn's installation: what each was started by, and with
+struct SharesThatRun {
+  const fs::path proc;
+  const std::string script;
+
+  explicit SharesThatRun(const ShareStandIn& share) : proc(share.own / "proc"), script((fs::canonical(share.own) / "share/paperboat/share/main.mjs").string()) {
+    fs::create_directories(proc);
+  }
+  void add(const std::string& pid, const std::vector<std::string>& args, const std::vector<std::string>& env) const {
+    fs::create_directories(proc / pid);
+    std::ofstream cmdline(proc / pid / "cmdline"), environment(proc / pid / "environ");
+    for (const auto& a : args) cmdline << a << '\0';
+    for (const auto& e : env) environment << e << '\0';
+  }
+  std::vector<std::pair<std::string, std::string>> here() const { return {{"PAPERBOAT_PROC", proc.string()}}; }
+};
+
+}  // namespace
+
+// pb#1132: what an upgrade can't start again (a share in a terminal, or where the package's script reached no systemd)
+// says nothing of itself
+TEST_CASE("the next command says that a share still runs the version before", "[cli]") {
+  const ShareStandIn share;
+  const SharesThatRun runs(share);
+  std::string now = share.run({"--version"}).stdout_text.substr(std::string("paperboat ").size());
+  now.pop_back();
+  const std::string current = "PAPERBOAT_SHARE_VERSION=" + now;
+  runs.add("100", {"node", runs.script, "--serve"}, {current, "PAPERBOAT_SHARE_UNIT=1"});
+  runs.add("101", {"node", "/elsewhere/share/paperboat/share/main.mjs", "--serve"}, {"PAPERBOAT_SHARE_VERSION=0.0.9"});  // another installation's
+  runs.add("102", {"node", "/somewhere/server.js", runs.script}, {"PAPERBOAT_SHARE_VERSION=0.0.9"});  // not the share server
+  const auto next = [&](const std::vector<std::pair<std::string, std::string>>& more = {}) {
+    auto env = runs.here();
+    env.insert(env.end(), more.begin(), more.end());
+    const auto r = share.run({"hub", "list", "--json"}, nullptr, env);
+    CHECK(r.exit_code == 0);
+    CHECK(json::accept(r.stdout_text));  // said beside what the command says
+    return r.stderr_text;
+  };
+  CHECK(next() == "");
+
+  runs.add("100", {"node", runs.script, "--serve"}, {"PAPERBOAT_SHARE_VERSION=0.0.1", "PAPERBOAT_SHARE_UNIT=1"});
+  const std::string service = "paperboat: Paperboat " + now + " is installed, but your shared hubs still run 0.0.1: systemctl --user restart paperboat-share\n";
+  CHECK(next() == service);
+  CHECK(next({{"PAPERBOAT_SHARE_VERSION", "0.0.1"}}) == "");  // what the share runs itself: nobody reads it there
+
+  // `paperboat share <hub folder>`, and the share of a terminal where there is no systemd
+  for (const auto& args : {std::vector<std::string>{"node", runs.script, "/home/x/Furuta Lab"}, {"node", runs.script, "--serve", "--terminal"}}) {
+    runs.add("103", args, {"PAPERBOAT_SHARE_VERSION=0.0.2"});
+    CHECK(next() == service + "paperboat: Paperboat " + now + " is installed, but the share in a terminal still runs 0.0.2: end it there with Ctrl C and share again\n");
+  }
+}
+
+TEST_CASE("after an app is updated the user's share starts again, and a terminal's is said", "[cli]") {
+  const ShareStandIn share;
+  const SharesThatRun runs(share);
+  for (const char* file : {"apps.toml", "kinds.toml"})  // what an installation ships, for an app to be installed into it
+    fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / file, share.own / "share/paperboat" / file, fs::copy_options::overwrite_existing);
+  std::string now = share.run({"--version"}).stdout_text.substr(std::string("paperboat ").size());
+  now.pop_back();
+  const std::vector<std::string> mine = {"PAPERBOAT_SHARE_VERSION=" + now, "PAPERBOAT_HOME=" + (share.own / "paperboat").string()};
+  auto unit = mine;
+  unit.emplace_back("PAPERBOAT_SHARE_UNIT=1");
+  const std::string restarting = "paperboat: Your shared hubs are starting again, to run julix app as updated\n";  // app_folder's name for it
+  const std::string terminal = "paperboat: The share in a terminal still runs julix app as before the update: end it there with Ctrl C and share again\n";
+  const auto julix = [&](const std::string& version) {  // another version of it, installed
+    std::ofstream(share.own / "paperboat/apps/julix.toml") << "version = \"" << version << "\"\n";
+    const auto r = share.run({"app", "install", "julix", "--from", app_folder("julix", 27261).string()}, nullptr, runs.here());
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    return r.stderr_text;
+  };
+  // no share: nothing is asked of systemd
+  CHECK_THAT(julix("1.0.0"), !ContainsSubstring("share"));
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("try-restart"));
+  // another home's share has apps of its own
+  runs.add("100", {"node", runs.script, "--serve"}, {"PAPERBOAT_SHARE_VERSION=" + now, "PAPERBOAT_HOME=/elsewhere", "PAPERBOAT_SHARE_UNIT=1"});
+  CHECK_THAT(julix("1.0.0"), !ContainsSubstring("share"));
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("try-restart"));
+
+  runs.add("100", {"node", runs.script, "--serve"}, unit);
+  runs.add("101", {"node", runs.script, "/home/x/Furuta Lab"}, mine);
+  const std::string said = julix("1.0.0");
+  CHECK_THAT(said, ContainsSubstring(restarting));
+  CHECK_THAT(said, ContainsSubstring(terminal));
+  CHECK_THAT(share.of("systemctl"), ContainsSubstring("--user --no-block try-restart paperboat-share.service\n"));
+  // a command that changes no app: nothing
+  fs::remove(share.own / "systemctl");
+  CHECK(share.run({"app", "list"}, nullptr, runs.here()).stderr_text == "");
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("try-restart"));
+}
+
 json app_named(const json& list, const std::string& name) {
   for (const auto& x : list)
     if (x["name"] == name) return x;
@@ -3203,7 +3296,7 @@ TEST_CASE("paperboatd listens before it probes the container engines", "[cli]") 
 // The package's %posttrans (rpm) and postinst (deb) after an upgrade: each user's paperboatd that runs the replaced
 // /usr/bin/paperboatd is asked, as that user and on its own socket, to stop if nothing runs in it; nothing else is
 // touched. A stand-in /proc (PAPERBOAT_PROC), getent and runuser, runuser saying its words.
-TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", "[cli]") {
+TEST_CASE("an upgrade stops each user's idle paperboatd of the version before, and has each user's share start again", "[cli]") {
   const fs::path bin = kHome / "stubs", proc = kHome / "proc", said = kHome / "said", home = kHome / "user";
   fs::create_directories(bin);
   std::ofstream(bin / "getent") << "#!/bin/sh\n[ \"$2\" = 1234 ] && echo 'someone:x:1234:1234::" << home.string() << ":/bin/sh'\n"
@@ -3230,21 +3323,27 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   std::ofstream(udevs / "udevadm") << "#!/bin/sh\necho \"$*\" >> '" << udev.string() << "'\n";
   fs::permissions(udevs / "udevadm", fs::perms::owner_all);
   const std::string with_udevadm = udevs.string() + ":" + bin.string() + ":/usr/bin:/bin";
+  // /run/user: 1234 has a systemd of their own, 1235 has none, and 1236 is nobody's any more
+  const fs::path run = kHome / "run-user";
+  for (const char* dir : {"1234/systemd", "1235", "1236/systemd"}) fs::create_directories(run / dir);
+  const std::string as = "-u someone -- env -i HOME=" + home.string() + " PATH=/usr/bin:/bin XDG_RUNTIME_DIR=" + (run / "1234").string() + " systemctl --user ";
   for (const char* arg : {"", "configure", "1"}) {
     fs::remove(said);
     fs::remove(udev);
     std::vector<std::string> argv = {"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh"};
     if (*arg) argv.emplace_back(arg);
-    const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}});
+    const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}, {"PAPERBOAT_USER_RUNTIME_DIRS", run.string()}});
     CHECK(r.ok());
     CHECK(r.stderr_text.empty());
     CHECK(slurp(udev) == "control --reload\ntrigger --subsystem-match=tty\n");
     std::ifstream in(said);
     std::vector<std::string> lines;
     for (std::string line; std::getline(in, line);) lines.push_back(line);
-    REQUIRE(lines.size() == 2);
+    REQUIRE(lines.size() == 4);
     CHECK(lines[0] == "-u someone -- env -i HOME=" + home.string() + " PATH=/usr/bin:/bin /usr/bin/paperboat daemon stop --if-idle --socket /run/user/1234/paperboat/control.sock");
     CHECK(lines[1] == "-u other -- env -i HOME=/home/other PATH=/usr/bin:/bin /usr/bin/paperboat daemon stop --if-idle --socket /tmp/a b/control.sock");
+    CHECK(lines[2] == as + "daemon-reload");
+    CHECK(lines[3] == as + "--no-block try-restart paperboat-share.service");  // try: one that is off stays off
   }
   {  // CPack copies it into the rpm spec, whose macros change a percent sign (${x%%:*} ran as ${x%:*})
     std::ifstream in(std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh");
@@ -3254,7 +3353,7 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   fs::remove(said);
   fs::remove(udev);
   CHECK(ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "abort-upgrade"}, {},
-                                {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}})
+                                {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}, {"PAPERBOAT_USER_RUNTIME_DIRS", run.string()}})
             .ok());
   CHECK_FALSE(fs::exists(said));
   CHECK_FALSE(fs::exists(udev));
@@ -3265,7 +3364,7 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
     for (const fs::path dir : {"/usr/bin", "/bin"})
       if (fs::exists(dir / tool) && !fs::exists(bare / tool)) fs::create_symlink(dir / tool, bare / tool);
   const auto r = ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "configure"}, {},
-                                         {{"PATH", bin.string() + ":" + bare.string()}, {"PAPERBOAT_PROC", proc.string()}});
+                                         {{"PATH", bin.string() + ":" + bare.string()}, {"PAPERBOAT_PROC", proc.string()}, {"PAPERBOAT_USER_RUNTIME_DIRS", run.string()}});
   CHECK(r.ok());
   CHECK(r.stderr_text.empty());
   CHECK_THAT(slurp(said), ContainsSubstring("daemon stop --if-idle"));
@@ -9602,6 +9701,84 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
     CHECK(json::parse(cli({"package", "check", odd.string(), "--json"}).stdout_text).size() == 1);  // still readable: its other
     fs::remove_all(odd);
   }
+  remove_app("demo");
+}
+
+// A hub's packages/, .paperboat or hub.toml that is a link: a command that writes into a hub refuses it, and says which.
+TEST_CASE("a hub whose packages, .paperboat or hub.toml is a link is refused, and it is said", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-link", elsewhere = kHome / "elsewhere";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  const auto refused = [](const std::vector<std::string>& args, const fs::path& link) {
+    INFO(args[0] << " " << args[1] << " " << link.string());
+    auto asked = args;
+    asked.emplace_back("--json");
+    const auto r = cli(asked);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    const json said = json::parse(r.stdout_text, nullptr, false);
+    REQUIRE(said.is_object());
+    CHECK(said.value("msg", "") == "paperboat.msg.hub-link");
+    CHECK_THAT(said.value("error", ""), ContainsSubstring((fs::weakly_canonical(link.parent_path()) / link.filename()).string() + " is a link"));
+  };
+  // every name under a folder, with the bytes of each file
+  const auto contents = [](const fs::path& dir) {
+    std::map<std::string, std::string> all;
+    for (const auto& e : fs::recursive_directory_iterator(dir)) all[e.path().lexically_relative(dir).string()] = e.is_regular_file() ? slurp(e.path()) : "";
+    return all;
+  };
+
+  for (const std::string linked : {"packages", ".paperboat", "hub.toml"}) {
+    INFO(linked);
+    const fs::path hub = a_hub("hub-linked");
+    fs::remove_all(elsewhere);
+    fs::create_directories(elsewhere);
+    const fs::path link = linked == "hub.toml" ? hub / ".paperboat" / "hub.toml" : hub / linked;
+    const fs::path target = elsewhere / linked;
+    if (linked == "packages") fs::create_directories(target);
+    else fs::rename(link, target);
+    if (linked == "hub.toml") fs::create_symlink(target, link);
+    else fs::create_directory_symlink(target, link);
+    const auto there = contents(elsewhere);
+    const std::string ours = slurp(hub / ".paperboat" / "hub.toml");
+    const auto untouched = [&] {
+      CHECK(contents(elsewhere) == there);
+      CHECK(slurp(hub / ".paperboat" / "hub.toml") == ours);
+      CHECK(fs::is_symlink(link));
+    };
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string()}, link);
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string(), "--dry-run"}, link);
+    untouched();
+    CHECK_FALSE(fs::exists(hub / "packages" / "mytools"));
+    // install --hub records the hub it reads there: refused too, before the package is looked for
+    refused({"package", "install", "--from", (hub / "packages" / "mytools").string(), "--hub", hub.string()}, link);
+    if (linked != "packages") {
+      refused({"hub", "rename", hub.string(), "Orchard"}, link);
+      refused({"hub", "config", hub.string(), "author", "Iva"}, link);
+      untouched();
+    }
+  }
+
+  // hub new on a folder whose .paperboat already is a link: to an empty folder, to one with a hub.toml, to nothing
+  for (const std::string to : {"empty", "hub.toml", "nothing"}) {
+    INFO(to);
+    const fs::path dir = kHome / "hub-to-be", target = elsewhere / "target";
+    fs::remove_all(dir);
+    fs::remove_all(elsewhere);
+    fs::create_directories(dir);
+    fs::create_directories(elsewhere);
+    if (to != "nothing") fs::create_directories(target);
+    if (to == "hub.toml") std::ofstream(target / "hub.toml") << "id = \"h9\"\nname = \"Furuta Lab\"\n";
+    fs::create_directory_symlink(target, dir / ".paperboat");
+    const auto there = contents(elsewhere);
+    refused({"hub", "new", "Furuta Lab", "--in", dir.string()}, dir / ".paperboat");
+    CHECK(contents(elsewhere) == there);
+    CHECK(fs::is_symlink(dir / ".paperboat"));
+  }
+  fs::remove_all(elsewhere);
   remove_app("demo");
 }
 

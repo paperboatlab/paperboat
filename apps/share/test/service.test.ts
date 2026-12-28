@@ -6,7 +6,7 @@ import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {hostname, type NetworkInterfaceInfo} from 'node:os';
@@ -190,9 +190,11 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   for (let i = 0; i < 10; i++) assert.deepEqual(await tried('/join/look', 'AAAA-AAAA-AAAA'), [200, {state: 'off'}, null]);
   assert.equal((await tried('/join/look', 'AAAA-AAAA-AAAA'))[0], 429);
   await delay(1100);
-  // the address of a hub not served yet is to be asked again: a refusal would tell an open page its sign-in is gone
+  // the address of a hub not served yet is to be asked again: a refusal would tell an open page its sign-in is gone. An
+  // address of no hub here is refused
   const at = async (hub: string) => (await s.send(here, '/h/' + hub + '/auth/session')).status;
   assert.equal(await at('h_gone'), 503);
+  assert.equal(await at('h_nobody'), 403);
   // no longer shared: off
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
   assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
@@ -329,6 +331,44 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const second = await s.serve();
   assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', name: 'Test', running: true}]);
   assert.equal(await session(here), 200);
+});
+
+test('what is asked of a hub while the service starts again waits for it, and is not refused', async t => {
+  const s = setup(t);
+  const first = await s.serve();
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  const cookie = (await s.comeIn(here, 'h_test'))!;
+  first.child.kill();
+  assert.equal(await first.ended, 0);
+
+  // the next one is held while it starts an app: the address is there, the hub not yet
+  const before = s.said('malachite.pid');
+  writeFileSync(join(s.dir, 'seen', 'hold'), '');
+  const second = s.serve();
+  for (let i = 0; s.said('malachite.pid') === before; i++) {
+    assert.ok(i < 200, 'the app is not started again');
+    await delay(50);
+  }
+  let status: number | undefined, closed: boolean | undefined;
+  const session = s.send(here, '/h/h_test/auth/session', {cookie}).then(reply => (status = reply.status));
+  const socket = s.net.serve().Web![new URL(here).hostname + ':443'].Handlers['/'].Proxy.slice('unix:'.length);
+  const upgrade = http.request({
+    socketPath: socket,
+    path: '/h/h_test/julix/live',
+    headers: {connection: 'Upgrade', upgrade: 'websocket', origin: here, 'x-forwarded-host': new URL(here).host},
+  });
+  const ended = new Promise<void>(done => {
+    upgrade.on('error', () => done()).on('close', () => done());
+  }).then(() => (closed = true));
+  upgrade.end();
+  await delay(500);
+  assert.deepEqual([status, closed], [undefined, undefined]);
+  rmSync(join(s.dir, 'seen', 'hold'));
+  await session;
+  assert.equal(status, 200);
+  // handed to the hub, which knows no such person
+  await ended;
+  await second;
 });
 
 test('two hubs share one address, and stopping one leaves the other', async t => {
@@ -965,7 +1005,8 @@ test('Funnel that was switched on for a share that never came goes off', async t
   const s = await withAHub(t);
   await s.address('anywhere', 'Test', 'ready');
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
-  for (let i = 0; i < 100 && s.net.ran().at(-1) !== 'funnel --https=8443 off'; i++) await delay(100);
+  // what is looked at, not the command that is noted before it has taken anything away
+  for (let i = 0; i < 100 && Object.keys(s.net.serve().AllowFunnel ?? {}).length; i++) await delay(100);
   assert.deepEqual(s.net.serve().AllowFunnel, {});
   assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
 });
@@ -1000,8 +1041,9 @@ test('tailscaled’s log is this user’s alone and keeps its last part', async 
   await s.serve();
   await s.address('tailscale', 'Test', 'ready');
   const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
-  // it is cut while tailscaled runs, a moment after it has grown
-  for (let i = 0; i < 100 && statSync(log).size > 1024 * 1024; i++) await delay(100);
+  // it is cut while tailscaled runs, a moment after it has grown: emptied, then given its last part
+  const cut = () => statSync(log).size <= 1024 * 1024 && readFileSync(log, 'utf8').endsWith('the last line\n');
+  for (let i = 0; i < 100 && !cut(); i++) await delay(100);
   assert.ok(statSync(log).size <= 1024 * 1024);
   assert.ok(readFileSync(log, 'utf8').endsWith('the last line\n'));
   assert.equal(statSync(log).mode & 0o777, 0o600);
@@ -1040,7 +1082,8 @@ test('a Tailscale too old to serve a socket says which one is needed, and the ne
 // `paperboat hub new` and `hub remove`, which the service runs for New hub…: what they were asked is written down.
 function paperboat(s: ReturnType<typeof setup>) {
   const file = join(s.dir, 'paperboat'),
-    log = join(s.dir, 'seen', 'paperboat');
+    log = join(s.dir, 'seen', 'paperboat'),
+    hold = join(s.dir, 'seen', 'hold-new');
   writeFileSync(
     file,
     `#!/usr/bin/env node
@@ -1048,6 +1091,9 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n');
 if (args[1] === 'new') {
+  // held while the test says so, and not for ever
+  for (const end = Date.now() + 20_000; fs.existsSync(${JSON.stringify(hold)}) && Date.now() < end; )
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   const folder = args[args.indexOf('--in') + 1];
   fs.mkdirSync(folder + '/.paperboat');
   fs.writeFileSync(folder + '/.paperboat/hub.json', JSON.stringify({id: 'h_' + Buffer.from(args[2]).toString('hex'), name: args[2]}));
@@ -1137,3 +1183,42 @@ test('a hub that can’t be shared leaves no folder and no place in the lists, a
   assert.equal(listed(s.home).hubs.length, 1);
   assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie: s.cookie})).status, 200);
 });
+
+// an update restarts the service: the system asks it to end, whatever it is doing
+for (const breaks of [false, true])
+  test(`a share that ends while a hub is being made ${breaks ? 'takes back one that can’t be shared' : 'makes it first'}`, async t => {
+    const s = await hostOfOne(t);
+    const hold = join(s.dir, 'seen', 'hold-new'),
+      folder = join(s.dir, 'Hubs', 'Pump Study');
+    writeFileSync(hold, '');
+    if (breaks) writeFileSync(join(s.dir, 'seen', 'break-engine'), '');
+    const making = s.make('Pump Study');
+    for (let i = 0; i < 100 && !s.stand.ran().length; i++) await delay(50);
+    assert.equal(s.stand.ran().length, 1);
+    s.service.child.kill('SIGTERM');
+    await delay(500);
+    assert.equal(s.service.child.exitCode, null);
+    // one asked for now is not begun
+    const late = s.make('Second');
+    await delay(300);
+    rmSync(hold);
+    assert.equal((await making).status, breaks ? 500 : 200);
+    assert.deepEqual((await late).said, {error: 'The share on the server is ending just now. Try again in a moment.'});
+    assert.equal(await s.service.ended, 0);
+    assert.equal(existsSync(folder), !breaks);
+    assert.deepEqual(
+      listed(s.home).hubs.map((hub: {folder: string}) => hub.folder),
+      breaks ? [s.root] : [s.root, folder],
+    );
+    rmSync(join(s.dir, 'seen', 'break-engine'), {force: true});
+    const next = await s.serve([], s.stand.env);
+    assert.deepEqual(
+      (await next.status()).hubs.map(hub => [hub.name, hub.running]),
+      breaks
+        ? [['Test', true]]
+        : [
+            ['Test', true],
+            ['Pump Study', true],
+          ],
+    );
+  });
