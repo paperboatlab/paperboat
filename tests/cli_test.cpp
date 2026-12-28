@@ -293,11 +293,14 @@ class H(http.server.BaseHTTPRequestHandler):
         self.answer(204)
         if not hubs: self.server.done = True
 os.makedirs(run, exist_ok=True)
-if has('slow-start'): time.sleep(2)
+with open(os.path.join(own, 'pid'), 'w') as f: f.write(str(os.getpid()))  # before the wait: `disable --now` ends one that is starting
+if has('slow-start'):
+    time.sleep(2)
+    # one whose test is over, or with another started since, never comes up: it would take that one's socket
+    if not has('pid') or said('pid') != str(os.getpid()): sys.exit()
 if os.path.exists(sock): os.unlink(sock)
 server = socketserver.UnixStreamServer(sock, H)
 server.done = False
-with open(os.path.join(own, 'pid'), 'w') as f: f.write(str(os.getpid()))
 with open(os.path.join(own, 'socket'), 'w') as f: f.write(sock)
 asked('serve ' + sys.argv[-1])
 while not server.done: server.handle_request()
@@ -5511,6 +5514,144 @@ TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --f
   fs::remove_all(kHome);
 }
 
+// the stand-in app, which refuses to take `needed` out while `needer` is in, as Simplicial does a toolkit another requires
+fs::path refusing_app(const std::string& needed, const std::string& needer) {
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nat='" << kHome.string() << "'\nneeded='" << needed << "'\nneeder='" << needer << "'\n"
+                                                          << R"(have="$at/demo-have"; touch "$have"
+case "$2" in
+install) grep -qx "$3" "$at/refuse-once" 2>/dev/null && { rm "$at/refuse-once"; exit 1; }
+  grep -qx "$3" "$at/refuse-install" 2>/dev/null && exit 1; echo "$3" >> "$have" ;;
+uninstall)
+  grep -qx "$3" "$at/refuse-uninstall" 2>/dev/null && exit 1
+  [ "$3" = "$needed" ] && grep -qx "$needer" "$have" && { echo "$needed is required by $needer" >&2; exit 1; }
+  grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
+esac
+)";
+  return log;
+}
+
+// Two packages, `base` and `top` which needs it, each with a kit of a demo app that keeps them as Simplicial keeps its
+// toolkits: base-kit isn't taken out while top-kit, which needs it, is there. Installed for demo 0.1.6, the app at 0.2.0
+// now. A kit named in refuse-install or refuse-uninstall fails that. Returns the handler's log.
+fs::path needing_packages() {
+  empty_home();
+  const fs::path log = refusing_app("base-kit", "top-kit");
+  const auto kit = [](const std::string& name) { return "[[addon]]\nkind = \"demo-kit\"\nname = \"" + name + "\"\nsource = { path = \"kits/kit-a\" }\n"; };
+  REQUIRE(cli({"package", "install", "--from", package_folder("base", kit("base-kit")).string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("top", kit("top-kit"), "[dependencies]\nbase = \"*\"\n").string()}).ok());
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";
+  return log;
+}
+
+// pb#1133: two packages where one needs the other (control needs optimization), both to be installed again: doctor took
+// the needed one out first, which its app refuses while the other is there
+TEST_CASE("add-ons of two packages where one needs the other: --fix takes out the one that needs first, and puts both back", "[cli][package-install]") {
+  // which is listed first in the record, and which of the two went in for the old version
+  struct Case {
+    bool needer_first, stale_needed, stale_needer;
+  };
+  for (const Case c : {Case{false, true, true}, Case{true, true, true}, Case{false, true, false}, Case{true, true, false}, Case{false, false, true}}) {
+    INFO("needer first " << c.needer_first << ", needed stale " << c.stale_needed << ", needer stale " << c.stale_needer);
+    const fs::path log = needing_packages(), have = kHome / "demo-have";
+    const fs::path state = kHome / "packages" / "installed.toml";
+    auto t = toml::parse_file(state.string());
+    auto* rows = t["addon"].as_array();
+    REQUIRE(rows);
+    REQUIRE(rows->size() == 2);
+    if (c.needer_first) {
+      toml::array swapped;
+      swapped.push_back(*rows->at(1).as_table());
+      swapped.push_back(*rows->at(0).as_table());
+      t.insert_or_assign("addon", std::move(swapped));
+      rows = t["addon"].as_array();
+    }
+    for (auto& r : *rows) {  // the app is at 0.2.0 now: the one that isn't stale went in for that already
+      const std::string name = (*r.as_table())["name"].value_or(std::string());
+      if (!(name == "base-kit" ? c.stale_needed : c.stale_needer)) r.as_table()->insert_or_assign("host_version", "0.2.0");
+    }
+    std::ofstream(state) << t << "\n";
+
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    CHECK(j["problems"] == json::array());
+    CHECK(r.ok());
+    const std::string fixed = j["fixed"].dump(), ran = slurp(log);
+    CHECK((fixed.find("installed demo-kit base-kit again for demo 0.2.0") != std::string::npos) == c.stale_needed);
+    CHECK((fixed.find("installed demo-kit top-kit again for demo 0.2.0") != std::string::npos) == c.stale_needer);
+    const auto at = [&](const std::string& words) {
+      INFO(words << "\nin\n"
+                 << ran);
+      const auto found = ran.find(words);
+      REQUIRE(found != std::string::npos);
+      CHECK(ran.find(words, found + 1) == std::string::npos);  // once
+      return found;
+    };
+    if (c.stale_needed) {  // the one that needs steps aside, stale or not
+      CHECK(at("kit uninstall top-kit") < at("kit uninstall base-kit"));
+      CHECK(at("kit install base-kit") < at("kit install top-kit"));
+    } else {  // nothing needs the stale one: the other stays where it is
+      CHECK(ran.find("kit uninstall base-kit") == std::string::npos);
+      at("kit uninstall top-kit");
+      at("kit install top-kit");
+    }
+    CHECK(packages_installed().size() == 2);
+    CHECK(record("base-kit")["owner"] == "base");
+    CHECK(record("top-kit")["owner"] == "top");
+    CHECK_THAT(slurp(have), ContainsSubstring("base-kit"));
+    CHECK_THAT(slurp(have), ContainsSubstring("top-kit"));
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("add-ons of two packages where one needs the other: what can't be taken out or put back is said, and nothing goes over a missing one",
+          "[cli][package-install]") {
+  SECTION("the one that needs can't be taken out: the other is left in") {
+    const fs::path log = needing_packages();
+    std::ofstream(kHome / "refuse-uninstall") << "top-kit\n";
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    REQUIRE(j["problems"].size() == 2);
+    for (const auto& p : j["problems"]) CHECK_THAT(p["what"].get<std::string>(), ContainsSubstring("could not remove demo-kit top-kit"));
+    CHECK(slurp(log).find("kit uninstall base-kit") == std::string::npos);
+    CHECK(packages_installed().size() == 2);
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
+  }
+
+  SECTION("the needed one can't be put back: the one that needs it waits, and the commands said put both in") {
+    const fs::path log = needing_packages();
+    std::ofstream(kHome / "refuse-install") << "base-kit\n";
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    REQUIRE(j["problems"].size() == 2);
+    CHECK(slurp(log).find("kit install top-kit") == std::string::npos);
+    CHECK(packages_installed().empty());
+    CHECK_THAT(j.dump(), ContainsSubstring("it needs base, which isn't back"));
+    // as said: base first, then top
+    fs::remove(kHome / "refuse-install");
+    std::vector<std::string> said;
+    for (const auto& p : j["problems"]) {
+      const std::string what = p["what"].get<std::string>(), words = "paperboat package install --from ";
+      const auto at = what.find(words);
+      REQUIRE(at != std::string::npos);
+      said.push_back(what.substr(at + words.size()));
+    }
+    std::ranges::sort(said);  // .../base/... before .../top/...
+    for (const auto& from : said) CHECK(cli({"package", "install", "--from", from}).ok());
+    CHECK(packages_installed().size() == 2);
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+  fs::remove_all(kHome);
+}
+
 // QA of P8, B10: the plan lost its columns on a long example id ("optimization/opt-01-beam-sizinginstall"); a name has
 // no "/" in a manifest, so a dotted one as long
 TEST_CASE("package install --dry-run and package info keep their columns apart, whatever a name's length", "[cli][package]") {
@@ -9464,6 +9605,84 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   remove_app("demo");
 }
 
+// A hub's packages/, .paperboat or hub.toml that is a link: a command that writes into a hub refuses it, and says which.
+TEST_CASE("a hub whose packages, .paperboat or hub.toml is a link is refused, and it is said", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-link", elsewhere = kHome / "elsewhere";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  const auto refused = [](const std::vector<std::string>& args, const fs::path& link) {
+    INFO(args[0] << " " << args[1] << " " << link.string());
+    auto asked = args;
+    asked.emplace_back("--json");
+    const auto r = cli(asked);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    const json said = json::parse(r.stdout_text, nullptr, false);
+    REQUIRE(said.is_object());
+    CHECK(said.value("msg", "") == "paperboat.msg.hub-link");
+    CHECK_THAT(said.value("error", ""), ContainsSubstring((fs::weakly_canonical(link.parent_path()) / link.filename()).string() + " is a link"));
+  };
+  // every name under a folder, with the bytes of each file
+  const auto contents = [](const fs::path& dir) {
+    std::map<std::string, std::string> all;
+    for (const auto& e : fs::recursive_directory_iterator(dir)) all[e.path().lexically_relative(dir).string()] = e.is_regular_file() ? slurp(e.path()) : "";
+    return all;
+  };
+
+  for (const std::string linked : {"packages", ".paperboat", "hub.toml"}) {
+    INFO(linked);
+    const fs::path hub = a_hub("hub-linked");
+    fs::remove_all(elsewhere);
+    fs::create_directories(elsewhere);
+    const fs::path link = linked == "hub.toml" ? hub / ".paperboat" / "hub.toml" : hub / linked;
+    const fs::path target = elsewhere / linked;
+    if (linked == "packages") fs::create_directories(target);
+    else fs::rename(link, target);
+    if (linked == "hub.toml") fs::create_symlink(target, link);
+    else fs::create_directory_symlink(target, link);
+    const auto there = contents(elsewhere);
+    const std::string ours = slurp(hub / ".paperboat" / "hub.toml");
+    const auto untouched = [&] {
+      CHECK(contents(elsewhere) == there);
+      CHECK(slurp(hub / ".paperboat" / "hub.toml") == ours);
+      CHECK(fs::is_symlink(link));
+    };
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string()}, link);
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string(), "--dry-run"}, link);
+    untouched();
+    CHECK_FALSE(fs::exists(hub / "packages" / "mytools"));
+    // install --hub records the hub it reads there: refused too, before the package is looked for
+    refused({"package", "install", "--from", (hub / "packages" / "mytools").string(), "--hub", hub.string()}, link);
+    if (linked != "packages") {
+      refused({"hub", "rename", hub.string(), "Orchard"}, link);
+      refused({"hub", "config", hub.string(), "author", "Iva"}, link);
+      untouched();
+    }
+  }
+
+  // hub new on a folder whose .paperboat already is a link: to an empty folder, to one with a hub.toml, to nothing
+  for (const std::string to : {"empty", "hub.toml", "nothing"}) {
+    INFO(to);
+    const fs::path dir = kHome / "hub-to-be", target = elsewhere / "target";
+    fs::remove_all(dir);
+    fs::remove_all(elsewhere);
+    fs::create_directories(dir);
+    fs::create_directories(elsewhere);
+    if (to != "nothing") fs::create_directories(target);
+    if (to == "hub.toml") std::ofstream(target / "hub.toml") << "id = \"h9\"\nname = \"Furuta Lab\"\n";
+    fs::create_directory_symlink(target, dir / ".paperboat");
+    const auto there = contents(elsewhere);
+    refused({"hub", "new", "Furuta Lab", "--in", dir.string()}, dir / ".paperboat");
+    CHECK(contents(elsewhere) == there);
+    CHECK(fs::is_symlink(dir / ".paperboat"));
+  }
+  fs::remove_all(elsewhere);
+  remove_app("demo");
+}
+
 namespace {
 // a second hub on the list, and packages made in a hub and installed from it
 fs::path orchard_hub(const std::string& dir, const std::string& asks) {
@@ -13107,6 +13326,66 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
   remove_app("demo");
 }
 
+// pb#1136: a package another one needs couldn't be updated: its app refuses to take its add-on out while the other is in
+TEST_CASE("package update of a package another one needs: that one goes out first and comes back, as it was", "[cli][package-install]") {
+  const fs::path log = needing_packages(), have = kHome / "demo-have";
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.1.6\"\nfrom = \"\"\n";  // as they went in: nothing is stale here
+  const std::string kit = "[[addon]]\nkind = \"demo-kit\"\nname = \"base-kit\"\nsource = { path = \"kits/kit-a\" }\n";
+  set_version(kHome / "pkgs" / "base", "base", "1.1.0", kit);
+  const auto versions = [] {
+    std::map<std::string, std::string> out;
+    for (const auto& p : packages_installed()) out[p["name"].get<std::string>()] = p["version"].get<std::string>();
+    return out;
+  };
+  const auto whole = [&](const std::string& base) {
+    CHECK(versions() == std::map<std::string, std::string>{{"base", base}, {"top", "1.0.0"}});
+    CHECK_THAT(slurp(have), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
+    CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "base.toml"));
+    CHECK(record("top-kit")["owner"] == "top");
+    CHECK(json::parse(cli({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  };
+  fs::remove(log);
+  SECTION("both are whole afterwards") {
+    const auto r = cli({"package", "update", "base"});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    whole("1.1.0");
+    const std::string ran = slurp(log);
+    CHECK(ran.find("kit uninstall top-kit") < ran.find("kit uninstall base-kit"));
+    CHECK(ran.find("kit install") != std::string::npos);
+    CHECK(ran.rfind("base-kit") < ran.rfind("top-kit"));  // the needed one is back first
+  }
+  SECTION("the one that needs can't go in with the new version: both are as before") {
+    std::ofstream(kHome / "refuse-once") << "top-kit\n";
+    const auto r = cli({"package", "update", "base"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(r.stderr_text, ContainsSubstring("top, which needs it, couldn't be installed again"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("base 1.0.0 is back"));
+    whole("1.0.0");
+  }
+  SECTION("the one that needs can't be taken out: nothing changes") {
+    std::ofstream(kHome / "refuse-uninstall") << "top-kit\n";
+    const auto r = cli({"package", "update", "base"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_FALSE(r.ok());
+    CHECK(slurp(log).find("kit uninstall base-kit") == std::string::npos);
+    fs::remove(kHome / "refuse-uninstall");
+    whole("1.0.0");
+  }
+  // killed with the one that needs out, with both out, and with the new version in but what needs it not yet: the next
+  // package command puts the old version and it back
+  for (const char* at : {"update-remove-one", "update-remove", "update-installed"}) SECTION(std::string("cut short at ") + at) {
+      const auto killed = cli({"package", "update", "base"}, {}, {{"PAPERBOAT_TEST_DIE_AFTER", at}});
+      CHECK(killed.exit_code == 137);
+      const auto r = cli({"package", "list", "--json"});
+      INFO(r.stdout_text << r.stderr_text);
+      CHECK_THAT(r.stderr_text, ContainsSubstring("base 1.0.0 is back"));
+      whole("1.0.0");
+    }
+  remove_app("demo");
+}
+
 // pb#444: the dry run of a toolkit that was built here said nothing of it, and the install failed partway for want of CMake
 TEST_CASE("package install --dry-run: an app that builds an add-on here says what that takes, and what of it isn't here (pb#444)", "[cli][package-install]") {
   fs::remove_all(kHome);
@@ -15445,6 +15724,55 @@ TEST_CASE("an app's pin never loses the package you had: back from its kept sour
   CHECK(packages_installed()[0]["source"] == mine.string());
   REQUIRE(run({"package", "remove", "plots"}).ok());
   remove_app("demo");
+  fs::remove_all(kHome);
+}
+
+// pb#1136: the same when an app's pin moves a package that one of yours needs
+TEST_CASE("an app's pin moves a package another one needs: that one goes out first and comes back", "[cli][app-pins]") {
+  empty_home();
+  const fs::path log = refusing_app("plots", "mine-kit");
+  const fs::path lab = index_folder("pins");
+  kit_entry(lab, "plots", "0.4.1");
+  kit_entry(lab, "plots", "0.5.0");
+  keep_kit("plots", "0.4.1");
+  keep_kit("plots", "0.5.0");
+  const fs::path data = kHome / "pins-data", checkout = kHome / "pinapp-src";
+  fs::create_directories(data);
+  fs::create_directories(checkout / "bin");
+  std::ofstream(data / "indexes.toml") << "";
+  std::ofstream(checkout / "bin" / "serve") << "#!/bin/sh\nexit 0\n";
+  fs::permissions(checkout / "bin" / "serve", fs::perms::owner_all);
+  const auto registry = [&](const std::string& pin) {
+    std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"pinapp\"\nlabel = \"Pin App\"\nrepo = \"x/pinapp\"\nlaunch = \"bin/serve\"\nport = 27220\n"
+                                         "uses = [\"demo-kit\"]\npackages = { plots = \""
+                                      << pin << "\" }\n";
+  };
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data); };
+  const auto versions = [&] {
+    std::map<std::string, std::string> out;
+    for (const auto& p : json::parse(run({"package", "list", "--json"}).stdout_text)) out[p["name"].get<std::string>()] = p["version"].get<std::string>();
+    return out;
+  };
+  REQUIRE(run({"index", "add", "pins", lab.string()}).ok());
+  registry("0.4.1");
+  REQUIRE(run({"app", "install", "pinapp", "--from", checkout.string()}).ok());
+  const fs::path mine = package_folder("mine", "[[addon]]\nkind = \"demo-kit\"\nname = \"mine-kit\"\nsource = { path = \"kits/kit-a\" }\n", "[dependencies]\nplots = \"*\"\n");
+  REQUIRE(run({"package", "install", "--from", mine.string()}).ok());
+  registry("0.5.0");
+  SECTION("both are whole afterwards") {
+    const auto r = run({"package", "doctor", "--fix"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(versions() == std::map<std::string, std::string>{{"mine", "1.0.0"}, {"plots", "0.5.0"}});
+  }
+  SECTION("yours can't go in with the pinned version: both are as before") {
+    std::ofstream(kHome / "refuse-once") << "mine-kit\n";
+    const auto r = run({"package", "doctor", "--fix"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("mine, which needs it, couldn't be installed again"));
+    CHECK(versions() == std::map<std::string, std::string>{{"mine", "1.0.0"}, {"plots", "0.4.1"}});
+  }
+  CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("plots") && ContainsSubstring("mine-kit"));
+  CHECK_FALSE(fs::exists(kHome / "packages" / "updating" / "plots.toml"));
   fs::remove_all(kHome);
 }
 

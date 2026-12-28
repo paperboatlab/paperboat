@@ -3,31 +3,33 @@
 import {session} from 'electron';
 import {remoteHubPartition} from '@paperboat/client';
 import type {createHubStateStore} from './hubHost.ts';
-import {createInvitations, type Deps} from './join.ts';
+import {createInvitations, makeHub, type Deps, type Made} from './join.ts';
 
-export function invitationHost(store: () => ReturnType<typeof createHubStateStore>, window: Pick<Deps, 'show' | 'open'>) {
-  /** A request from the session `partition`; status 0: not reached (the error could name what was asked). */
-  async function ask(partition: string, url: string, init: RequestInit) {
-    try {
-      const res = await session.fromPartition(partition).fetch(url, {
-        ...init,
-        credentials: 'include',
-        // what answers is the server the link names, never one it sends on to
-        redirect: 'error',
-        signal: AbortSignal.timeout(15_000),
-      });
-      return {status: res.status, data: (await res.json().catch(() => undefined)) as unknown};
-    } catch {
-      return {status: 0, data: undefined};
-    }
+/** A request from the session `partition`; status 0: not reached (the error could name what was asked). */
+async function ask(partition: string, url: string, init: RequestInit, ms = 15_000) {
+  try {
+    const res = await session.fromPartition(partition).fetch(url, {
+      ...init,
+      credentials: 'include',
+      // what answers is the server the link names, never one it sends on to
+      redirect: 'error',
+      signal: AbortSignal.timeout(ms),
+    });
+    return {status: res.status, data: (await res.json().catch(() => undefined)) as unknown};
+  } catch {
+    return {status: 0, data: undefined};
   }
-  return createInvitations({
-    post: (partition, url, body) =>
-      ask(partition, url, {
-        method: 'POST',
-        headers: {'content-type': 'application/json', origin: new URL(url).origin},
-        body: JSON.stringify(body),
-      }),
+}
+
+function sessions(store: () => ReturnType<typeof createHubStateStore>): Omit<Deps, 'show' | 'open'> {
+  return {
+    post: (partition, url, body, ms) =>
+      ask(
+        partition,
+        url,
+        {method: 'POST', headers: {'content-type': 'application/json', origin: new URL(url).origin}, body: JSON.stringify(body)},
+        ms,
+      ),
     get: async (partition, url) => (await ask(partition, url, {headers: {accept: 'application/json'}})).status,
     saved: () => store().read().remoteHubs,
     partitionOf: hub => remoteHubPartition(hub.id),
@@ -42,6 +44,18 @@ export function invitationHost(store: () => ReturnType<typeof createHubStateStor
       return saved;
     },
     forget: partition => void session.fromPartition(partition).clearStorageData(),
-    ...window,
-  });
+  };
+}
+
+export function invitationHost(store: () => ReturnType<typeof createHubStateStore>, window: Pick<Deps, 'show' | 'open'>) {
+  return createInvitations({...sessions(store), ...window});
+}
+
+/** New hub… on a server: asked of the saved hub `id`, which this computer is the host of. */
+export function hubMaker(store: () => ReturnType<typeof createHubStateStore>) {
+  const deps = sessions(store);
+  return async (id: string, name: string): Promise<Made> => {
+    const through = deps.saved().find(hub => hub.id === id);
+    return through ? makeHub(deps, through, name) : {error: 'That hub isn’t on your list any more.'};
+  };
 }

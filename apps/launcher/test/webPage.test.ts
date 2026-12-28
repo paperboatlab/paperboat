@@ -72,8 +72,8 @@ test('the browser keeps how the page looks and nothing else', async () => {
   await b.settingsSet({theme: 'dark', 'launcher.updates': 'auto', otherFiles: 'straight'});
   b.settingsFlush({scale: 1.25, hub: 'Lab notes'});
   await new Promise(r => setImmediate(r));
-  assert.deepEqual([...stored.keys()], ['paperboat.hub-page.settings']);
-  const {rev, ...kept} = JSON.parse(stored.get('paperboat.hub-page.settings')!);
+  assert.deepEqual([...stored.keys()], ['paperboat.settings']);
+  const {rev, ...kept} = JSON.parse(stored.get('paperboat.settings')!);
   assert.deepEqual(kept, {theme: 'dark', scale: 1.25});
   assert.equal(typeof rev, 'number');
 });

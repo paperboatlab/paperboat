@@ -6,8 +6,8 @@ import {browserSettingsIO} from '@paperboatlab/ui/workspace';
 import type {Bridge} from '../electron/bridge.ts';
 
 const MANUAL = 'https://paperboatlab.org/paperboat/';
-/** All this browser keeps of the page: how it looks. Nothing of the hub, no name, no sign-in. */
-const KEPT = 'paperboat.hub-page.settings';
+/** All this page writes into the browser's settings, which the hub's apps share: how it looks. Nothing of the hub, no
+ *  name, no sign-in. */
 const LOOKS = ['theme', 'scale', '$fill'];
 const looks = (patch: Record<string, unknown>) => Object.fromEntries(Object.entries(patch).filter(([key]) => LOOKS.includes(key)));
 const ELSEWHERE = 'Only on the computer that shares this hub.';
@@ -27,7 +27,7 @@ async function signedIn(url: string) {
 }
 
 export function webBridge(): Bridge {
-  const settings = browserSettingsIO(KEPT);
+  const settings = browserSettingsIO();
   const never = () => () => {};
   const no = async () => ({ok: false, reason: 'os_error' as const, message: ELSEWHERE});
   const state = async () => ({active: {kind: 'none'}, remoteHubs: [], recent: []});
@@ -56,6 +56,7 @@ export function webBridge(): Bridge {
     hubStateGet: state,
     hubStateSetActive: state,
     hubRemoteSave: state,
+    hubRemoteMake: refuse,
     hubRemoteRemove: state,
     hubRemoteFetch: async (_hub, url, init) => {
       const res = await hubFetch(url, init);

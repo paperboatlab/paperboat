@@ -1179,6 +1179,11 @@
       "title": "{file} can't be read: {error}"
     },
     {
+      "id": "paperboat.msg.hub-link",
+      "kind": "message",
+      "title": "{path} is a link: nothing was written through it"
+    },
+    {
       "id": "paperboat.msg.hub-has-package",
       "kind": "message",
       "title": "{hub} already has {package} in its [packages]"

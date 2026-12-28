@@ -52,7 +52,8 @@ import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
-import {RemoveFromList, TakenOut, useListedHubs} from './serverHubs.tsx';
+import {NewHub} from './NewHub.tsx';
+import {RemoveFromList, TakenOut, useListedHubs, useServers, type Server} from './serverHubs.tsx';
 import {pageLink} from '../electron/joinLink.ts';
 import {localDay, localMinute} from './when.ts';
 
@@ -141,6 +142,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     connectRemote,
     disconnect,
     forgetRemoteHub,
+    makeRemoteHub,
     checkRemoteHealth,
     signInRemote,
     remoteFetchFor,
@@ -168,6 +170,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [only, setOnly] = useState('');
   const [cli, setCli] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [making, setMaking] = useState(false);
   const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [revealing, reveal] = useReveal();
@@ -254,6 +257,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     rev,
     selectedRemote && people?.data && {url: selectedRemote.url, people: people.data.people.length},
   );
+  const servers = useServers(savedRemoteHubs, remoteFetchFor, rev);
   const goneBy = selectedRemote && (people?.gone?.by ?? listed[selectedRemote.url]?.goneBy);
   // one that doesn't answer yet, or has no People to give, keeps to its overview
   const hasPeople = Boolean(people && !goneBy && (people.data || !people.error));
@@ -372,21 +376,26 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     return j;
   };
 
-  async function newHub() {
-    setAsk({
-      help: HELP['new-hub'],
-      title: 'New hub',
-      label: 'Name',
-      ok: 'Create',
-      note: 'It goes in ~/Documents/paperboat.',
-      run: async n => {
-        const j = await run(`hub new ${q(n)}`, `Making ${n}`);
-        if (j.state === 'done' && j.result && typeof j.result === 'object') {
-          const created = j.result as {id?: string};
-          if (created.id) setPick({kind: 'local', id: created.id});
-        }
-      },
-    });
+  async function newHub(n: string, on?: Server) {
+    if (!on) {
+      const j = await run(`hub new ${q(n)}`, `Making ${n}`);
+      if (j.state === 'done' && j.result && typeof j.result === 'object') {
+        const created = j.result as {id?: string};
+        if (created.id) setPick({kind: 'local', id: created.id});
+      }
+      return;
+    }
+    const id = show({...toast('launcher.msg.hub-making', {name: n}), state: 'working'});
+    const made = await makeRemoteHub(on.through.id, n).catch((e: Error) => ({error: e.message}));
+    if ('error' in made) {
+      show({...toast('launcher.msg.hub-not-made', {name: n, why: made.error}), id});
+      return;
+    }
+    // chosen in the list, under Server; the hub in use stays
+    show({...toast('launcher.msg.command-done', {title: `Making ${n}`, said: 'done'}), id});
+    setPick({kind: 'remote', url: made.hub.url});
+    setTab('overview');
+    setRev(r => r + 1);
   }
 
   async function addHub() {
@@ -562,7 +571,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         count={list ? `${totalCount} hub${totalCount === 1 ? '' : 's'}` : ''}
         tools={
           <>
-            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
+            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={() => setMaking(true)} />
             <Key size="sm" kind="quiet" round icon="folder-opened" label="Add a hub folder…" onClick={addHub} />
             <Key size="sm" kind="quiet" round icon="hub" label="Connect to remote hub…" onClick={() => setConnectOpen(true)} />
           </>
@@ -1016,6 +1025,9 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       </div>
 
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+      {making && (
+        <NewHub servers={servers} help={HELP['new-hub']} onMake={(n, on) => void newHub(n, on)} onClose={() => setMaking(false)} />
+      )}
       {removing && (
         <RemoveHubDialog
           name={removing.hub.name}

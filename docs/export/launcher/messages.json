@@ -30,6 +30,31 @@
       "fix": "Nothing to do: the package that holds it updates and removes it."
     },
     {
+      "id": "launcher.msg.hub-making",
+      "level": "info",
+      "from": "page",
+      "title": "Making {name}",
+      "detail": "on the server",
+      "params": {
+        "name": "the new hub’s name"
+      },
+      "meaning": "New hub… on a server: the server makes the hub in ~/Hubs, shares it and starts its apps.",
+      "fix": "Nothing to do; the toast says how it ended."
+    },
+    {
+      "id": "launcher.msg.hub-not-made",
+      "level": "error",
+      "from": "page",
+      "title": "{name} wasn’t made",
+      "detail": "{why}",
+      "params": {
+        "name": "the new hub’s name",
+        "why": "why, as the server said it"
+      },
+      "meaning": "The server made no hub, or made one this computer couldn’t sign in to.",
+      "fix": "Read the reason: another name where something is there already; else the server’s log, or paperboat share there for a link."
+    },
+    {
       "id": "launcher.msg.command-done",
       "level": "done",
       "from": "page",
@@ -504,7 +529,7 @@
       "title": "{what} copied",
       "detail": "{text}",
       "params": {
-        "what": "what was copied (Path)",
+        "what": "the text",
         "text": "the text, cut at 80 characters"
       },
       "meaning": "The text is on the clipboard.",
@@ -563,7 +588,7 @@
       "title": "Moved {what} to the trash",
       "detail": "from {where}",
       "params": {
-        "what": "the file or folder, or how many",
+        "what": "the file or folder",
         "where": "the folder it was in (none for several)"
       },
       "meaning": "The file or folder is in the trash, not deleted: it can come back.",
@@ -576,7 +601,7 @@
       "title": "Moved {what} to the trash",
       "detail": "changed since {since} · in the trash",
       "params": {
-        "what": "the file or folder, or how many",
+        "what": "the file or folder",
         "since": "the undo, the copy, or it was made"
       },
       "meaning": "Undoing a new file or a duplicate, or redoing a move to the trash, met a file changed since: it went to the trash with the change, so nothing is lost.",
@@ -589,7 +614,7 @@
       "title": "Moved {what} to the trash",
       "detail": "in the trash",
       "params": {
-        "what": "the new file or duplicate, or how many"
+        "what": "the file or folder"
       },
       "meaning": "Undoing a new file or a duplicate moved it to the trash, not away for good.",
       "fix": "Redo on the toast or Ctrl Shift Z in Files brings it back."
@@ -613,8 +638,8 @@
       "title": "Moved {what} to {where}",
       "detail": "was {from}",
       "params": {
-        "what": "the file or folder, or how many",
-        "where": "the folder it is in now",
+        "what": "the file or folder",
+        "where": "another folder",
         "from": "where it was (none for several)"
       },
       "meaning": "The file or folder is in its new folder.",
@@ -627,7 +652,7 @@
       "title": "Duplicated {what}",
       "detail": "as {name}",
       "params": {
-        "what": "what was copied",
+        "what": "the file or folder",
         "name": "the copy's name (none for several)"
       },
       "meaning": "A copy is beside the original.",
@@ -640,7 +665,7 @@
       "title": "Created {what}",
       "detail": "in {where}",
       "params": {
-        "what": "the new file or folder",
+        "what": "a new file",
         "where": "the folder it is in (none for several)"
       },
       "meaning": "The new file or folder is there.",
@@ -653,7 +678,7 @@
       "title": "Restored {what}",
       "detail": "to {where}",
       "params": {
-        "what": "the file or folder, or how many",
+        "what": "the file or folder",
         "where": "its folder (none for several)"
       },
       "meaning": "Undoing a move to the trash put it back where it was.",
@@ -665,8 +690,8 @@
       "from": "kit",
       "title": "Renamed {to} back to {from}",
       "params": {
-        "to": "the name it had",
-        "from": "its first name"
+        "to": "the new name",
+        "from": "the old name"
       },
       "meaning": "Undoing a rename gave it its first name back.",
       "fix": "Nothing to do; Redo renames it again."
@@ -677,8 +702,8 @@
       "from": "kit",
       "title": "Moved {what} back to {where}",
       "params": {
-        "what": "the file or folder, or how many",
-        "where": "the folder it came from (\"their folders\" when they came from more than one)"
+        "what": "the file or folder",
+        "where": "its folder"
       },
       "meaning": "Undoing a move put it back in its folder.",
       "fix": "Nothing to do; Redo moves it again."
@@ -729,7 +754,7 @@
       "title": "{name} can't be made",
       "detail": "{error} · nothing was written",
       "params": {
-        "name": "the package's name",
+        "name": "the package",
         "error": "why, as paperboat package make said"
       },
       "meaning": "paperboat package make refused; nothing was written.",
@@ -756,7 +781,7 @@
       "title": "Making {name}",
       "detail": "made in {place} · installing it for you…",
       "params": {
-        "name": "the package's name",
+        "name": "the package",
         "place": "its folder"
       },
       "meaning": "The package is made and is being installed.",
@@ -769,7 +794,7 @@
       "title": "Making {name}",
       "detail": "made in {place} · installing: {line}",
       "params": {
-        "name": "the package's name",
+        "name": "the package",
         "place": "its folder",
         "line": "the install's latest line"
       },
@@ -874,7 +899,7 @@
       "title": "The browser shared {surface}, not this tab",
       "detail": "Nothing was captured. Try again, and choose this tab when the browser asks.",
       "params": {
-        "surface": "what was shared instead: another tab, a window or the whole screen"
+        "surface": "something else"
       },
       "meaning": "Screenshot and annotate captures only the tab it runs in, since its marks name this window's parts. In the browser's prompt another tab, a window or the whole screen was chosen, so the kit stopped sharing it at once and kept nothing.",
       "fix": "Try again, and in the browser's prompt choose this tab (the one named after the app)."
@@ -963,8 +988,8 @@
       "from": "kit",
       "title": "{card} added to {board}",
       "params": {
-        "card": "what was dragged (a figure, a variable, a run)",
-        "board": "the Board's name"
+        "card": "a card",
+        "board": "the Board"
       },
       "meaning": "What was dragged out of the panel was let go on a Board, and the Board's file was written with its card. A live card follows each run; a pinned one keeps the run it came from.",
       "fix": "Show goes to the Board, where the card settles in its place; Undo takes it off again."
@@ -975,8 +1000,8 @@
       "from": "kit",
       "title": "{card} is on {board} already",
       "params": {
-        "card": "what was dragged",
-        "board": "the Board's name"
+        "card": "the card",
+        "board": "the Board"
       },
       "meaning": "What was dragged to the Board has a card there already that shows the same, so no second one is added. Show goes to the card there.",
       "fix": "Nothing to do. To have it twice, pin the card there and drop it again."
@@ -987,8 +1012,8 @@
       "from": "kit",
       "title": "{card} are on {board} already",
       "params": {
-        "card": "what was dragged, several things",
-        "board": "the Board's name"
+        "card": "the cards",
+        "board": "the Board"
       },
       "meaning": "The several things dragged to the Board have a card there already that shows the same, so no second one is added. Show goes to the card there.",
       "fix": "Nothing to do. To have it twice, pin the card there and drop it again."
@@ -999,8 +1024,8 @@
       "from": "kit",
       "title": "{card} removed from {board}",
       "params": {
-        "card": "the card's name",
-        "board": "the Board's name"
+        "card": "a card",
+        "board": "the Board"
       },
       "meaning": "A card was taken off the Board (its ×, or Delete on it), and the Board's file was written without it. What it showed is not touched.",
       "fix": "Undo puts the card back where it was, at its size."
@@ -1011,7 +1036,7 @@
       "from": "kit",
       "title": "{board} removed",
       "params": {
-        "board": "the Board's name"
+        "board": "the Board"
       },
       "meaning": "The Board was removed (its ⋮ › Remove board), and its file with it.",
       "fix": "Undo brings the Board back, with every card on it."
@@ -1022,7 +1047,7 @@
       "from": "kit",
       "title": "{board} was removed, so this change isn't kept",
       "params": {
-        "board": "the Board's name"
+        "board": "the Board"
       },
       "meaning": "Another page on the same folder removed the Board (or renamed it, or its file was deleted) before this page's change reached it. The Board isn't written again, so the removal holds; the page takes it off too.",
       "fix": "Undo the removal where it was made, if it shouldn't have gone, then make the change again."
@@ -1034,7 +1059,7 @@
       "title": "{board} isn't saved: {why}",
       "detail": "{app} keeps the change and tries again until it is written",
       "params": {
-        "board": "the Board's name",
+        "board": "the Board",
         "why": "why its file couldn't be written",
         "app": "the app's name"
       },
@@ -1047,7 +1072,7 @@
       "from": "kit",
       "title": "{board} is saved",
       "params": {
-        "board": "the Board's name"
+        "board": "the Board"
       },
       "meaning": "A Board that couldn't be written before is written now, with every change made meanwhile.",
       "fix": "Nothing to do."
@@ -1060,7 +1085,7 @@
       "params": {
         "file": "the Board's file name, without .toml",
         "why": "what is wrong with the file, with its line",
-        "app": "the app's name"
+        "app": "the app"
       },
       "meaning": "A file where the folder's Boards are kept doesn't read as a Board (it was edited by hand, or by another version). It isn't changed or replaced, so nothing in it is lost.",
       "fix": "Correct the file, or remove it; the Board's file is a plain TOML file."
@@ -1071,7 +1096,7 @@
       "from": "kit",
       "title": "{name} has joined",
       "params": {
-        "name": "the name they gave"
+        "name": "a person"
       },
       "meaning": "Somebody new is in this hub: they opened the link of an invitation and joined.",
       "fix": "Nothing to do. People, in the hub's window, lists who is here, and the host can remove somebody there."
@@ -1119,7 +1144,7 @@
       "title": "Couldn't change what {name} may do",
       "detail": "{error}",
       "params": {
-        "name": "who",
+        "name": "a person",
         "error": "why"
       },
       "meaning": "That person may do what they could before.",
@@ -1132,7 +1157,7 @@
       "title": "Couldn't remove {name}",
       "detail": "{error}",
       "params": {
-        "name": "who",
+        "name": "a person",
         "error": "why"
       },
       "meaning": "That person is still in the hub.",
@@ -1211,7 +1236,7 @@
       "title": "Making {engine}'s virtual machine",
       "detail": "{line}",
       "params": {
-        "engine": "the container engine (Podman)",
+        "engine": "the container engine",
         "line": "the engine's latest line of progress"
       },
       "meaning": "The machine is being downloaded and made: the line under the title follows the engine's own progress.",
@@ -1224,7 +1249,7 @@
       "title": "{engine}'s virtual machine is made",
       "detail": "It starts when something needs it.",
       "params": {
-        "engine": "the container engine (Podman)"
+        "engine": "the container engine"
       },
       "meaning": "The machine exists. Nothing is running yet.",
       "fix": "Nothing to do: start the cell or the station again."
@@ -1236,7 +1261,7 @@
       "title": "Couldn't make {engine}'s virtual machine",
       "detail": "{error}",
       "params": {
-        "engine": "the container engine (Podman)",
+        "engine": "the container engine",
         "error": "why, in the engine's own words"
       },
       "meaning": "The machine was not made; nothing was left half done that Paperboat knows of.",

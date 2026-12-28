@@ -61,8 +61,10 @@ export function installed(julix: Julix, more: More) {
   put(
     'malachite/server/hub.ts',
     "import {existsSync, readFileSync} from 'node:fs';\n" +
-      'export const peek = (root: string) =>\n' +
-      "  existsSync(root + '/hub.json') ? JSON.parse(readFileSync(root + '/hub.json', 'utf8')) : existsSync(root) ? {id: 'h_test', name: 'Test'} : null;\n" +
+      'export const peek = (root: string) => {\n' +
+      "  const own = [root + '/hub.json', root + '/.paperboat/hub.json'].find(file => existsSync(file));\n" +
+      "  return own ? JSON.parse(readFileSync(own, 'utf8')) : existsSync(root) ? {id: 'h_test', name: 'Test'} : null;\n" +
+      '};\n' +
       `export const exampleAbove = () => ${more.example ? "'An example'" : 'undefined'};\n`,
   );
   if (more.articula) put('articula/share/gateway.mjs', articulaModule(seen, more.articula));

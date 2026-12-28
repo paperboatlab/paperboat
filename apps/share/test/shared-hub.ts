@@ -10,6 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {gateway, type Hub} from '../src/gateway.ts';
+import type {Make} from '../src/join.ts';
 import {PeopleStore, type Invitation} from '../src/people.ts';
 
 const host = '127.0.0.1';
@@ -49,6 +50,8 @@ export async function shared(
     b?: Partial<Hub>;
     /** The folder of the hub's page, as built. */
     page?: string;
+    /** How the service makes a hub for a host. */
+    make?: Make;
   } = {},
 ) {
   const home = more.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'join-')));
@@ -90,7 +93,7 @@ export async function shared(
   const {port} = held.address() as AddressInfo;
   const origin = more.origin ?? `http://${host}:${port}`;
   // how long a request waits for an app that is being started
-  const server = gateway([a, b], origin, {starting: more.starting, page: more.page});
+  const server = gateway([a, b], origin, {starting: more.starting, page: more.page, make: more.make});
   server.listen(held);
   await once(server, 'listening');
   t.after(() => {

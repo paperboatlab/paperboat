@@ -14,6 +14,7 @@ import {rootOfTheComputer, Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
+import {hubName, newHub} from './make.ts';
 import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
@@ -127,7 +128,7 @@ export async function serve(terminal = false) {
     const made = fronts.get(open);
     if (made) return made;
     const coming = () => [...hubs.values()].some(running => running.entry.open === open && !running.served);
-    const gate = gateway([], step.address, {away: away(open), coming});
+    const gate = gateway([], step.address, {away: away(open), coming, make: (name, maker) => make(open, name, maker)});
     const listener = gate.proxied();
     // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
     for (const event of ['request', 'upgrade'])
@@ -282,65 +283,90 @@ export async function serve(terminal = false) {
     await unwanted(open);
   }
 
-  const share = (folder: string, open: Open, path?: string) =>
-    serial(async () => {
-      // the apps started from now on look where the caller does; the ones that run are left alone
-      if (path) process.env.PATH = path;
-      const root = realpathSync(folder);
-      const {id, name} = await peekHub(root);
-      if (!hubId.test(id))
-        throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
-      const known = hubs.get(id);
-      const worked = !!known?.served;
-      const elsewhere = known && known.entry.folder !== root ? known : undefined;
-      if (elsewhere) {
-        const {folder} = elsewhere.entry;
-        if (await holds(folder, id))
-          throw Error(
-            elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
-          );
-        await drop(elsewhere); // its folder was moved: this one takes its place
+  /** Run one at a time (`serial`). */
+  async function shareNow(folder: string, open: Open, path?: string) {
+    // the apps started from now on look where the caller does; the ones that run are left alone
+    if (path) process.env.PATH = path;
+    const root = realpathSync(folder);
+    const {id, name} = await peekHub(root);
+    if (!hubId.test(id))
+      throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
+    const known = hubs.get(id);
+    const worked = !!known?.served;
+    const elsewhere = known && known.entry.folder !== root ? known : undefined;
+    if (elsewhere) {
+      const {folder} = elsewhere.entry;
+      if (await holds(folder, id))
+        throw Error(
+          elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
+        );
+      await drop(elsewhere); // its folder was moved: this one takes its place
+    }
+    let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
+    // the address for the others is had first: a hub that is served is not taken down for one that can't be
+    if (running.served && running.entry.open !== open)
+      await front(open, name).catch(async error => {
+        await unwanted(open);
+        throw error;
+      });
+    // open to others than before: taken out where it is served, and served anew
+    if (running.entry.open !== open) {
+      await drop(running);
+      running = {entry: {...running.entry, open, address: ''}, name};
+    }
+    if (!running.served) {
+      clearTimeout(running.retry);
+      hubs.set(id, running);
+      // a hub that is the only one shared stays at its address, whoever it is now open to
+      const was = known && known.entry.open !== open && hubs.size === 1 ? known.entry.open : undefined;
+      try {
+        if (was) {
+          await tailnet.trade(was, open);
+          save(); // who it is open to and on which port go together, should the service end here
+        }
+        await start(running);
+      } catch (error) {
+        // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
+        if (known) {
+          running.entry.open = known.entry.open;
+          if (was) await tailnet.trade(was, open);
+          save();
+          // one that was served is served again before the command hears of it; any other is tried again as it was
+          if (worked) await attempt(running);
+          else later(running);
+        } else hubs.delete(id);
+        await unwanted(open); // nothing came of it, so what was switched on for it goes off
+        throw error;
       }
-      let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
-      // the address for the others is had first: a hub that is served is not taken down for one that can't be
-      if (running.served && running.entry.open !== open)
-        await front(open, name).catch(async error => {
-          await unwanted(open);
-          throw error;
-        });
-      // open to others than before: taken out where it is served, and served anew
-      if (running.entry.open !== open) {
-        await drop(running);
-        running = {entry: {...running.entry, open, address: ''}, name};
-      }
-      if (!running.served) {
-        clearTimeout(running.retry);
-        hubs.set(id, running);
-        // a hub that is the only one shared stays at its address, whoever it is now open to
-        const was = known && known.entry.open !== open && hubs.size === 1 ? known.entry.open : undefined;
+    }
+    save();
+    return {id, name, address: running.entry.address};
+  }
+
+  /**
+   * A new hub for the host of one that is open to `open`, shared the same way, with `maker` its host. What fails leaves no
+   * hub behind: not in the list of shared hubs, not in the list of hubs, and no folder that nothing else was written into.
+   */
+  const make = (open: Open, typed: string, maker: string) =>
+    held(() =>
+      serial(async () => {
+        const {folder, takeBack} = await newHub(hubName(typed));
         try {
-          if (was) {
-            await tailnet.trade(was, open);
-            save(); // who it is open to and on which port go together, should the service end here
-          }
-          await start(running);
+          const {id, name, address} = await shareNow(folder, open);
+          const people = hubs.get(id)!.people!;
+          people.makeHost(maker);
+          return {id, name, url: address + '/h/' + id + '/', code: people.hostLink(60_000).code};
         } catch (error) {
-          // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
-          if (known) {
-            running.entry.open = known.entry.open;
-            if (was) await tailnet.trade(was, open);
+          const running = [...hubs.values()].find(one => one.entry.folder === folder);
+          if (running) {
+            await drop(running);
             save();
-            // one that was served is served again before the command hears of it; any other is tried again as it was
-            if (worked) await attempt(running);
-            else later(running);
-          } else hubs.delete(id);
-          await unwanted(open); // nothing came of it, so what was switched on for it goes off
+          }
+          await takeBack();
           throw error;
         }
-      }
-      save();
-      return {id, name, address: running.entry.address};
-    });
+      }),
+    );
 
   const control = await listenControl(runtime, {
     status: () => {
@@ -357,7 +383,7 @@ export async function serve(terminal = false) {
         })),
       };
     },
-    share: (folder: string, open: Open, path?: string) => held(() => share(folder, open, path)),
+    share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
     address: async (open: Open, name: string) => {
       clearTimeout(asking.get(open));
       try {
