@@ -7,7 +7,8 @@
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
-import {hostname} from 'node:os';
+import {BlockList} from 'node:net';
+import {hostname, networkInterfaces} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {isLocalNetworkHost} from '@paperboat/client';
@@ -44,6 +45,19 @@ const holds = (folder: string, id: string) =>
     hub => hub.id === id,
     () => false,
   );
+
+/** From a network of this computer's: an address that only such a network has, or one in the subnet of one of its
+ *  interfaces, as where a university or a company gives its computers public addresses. */
+export function fromNearby(address: string, interfaces = networkInterfaces()) {
+  if (isLocalNetworkHost(address)) return true;
+  const subnets = new BlockList();
+  for (const {family, cidr} of Object.values(interfaces).flatMap(list => list ?? [])) {
+    const [own, bits] = cidr?.split('/') ?? [];
+    // a prefix of 0 would be the whole internet
+    if (family === 'IPv4' && Number(bits) > 0) subnets.addSubnet(own, Number(bits));
+  }
+  return subnets.check(address);
+}
 
 export async function serve(terminal = false) {
   const home = process.env.PAPERBOAT_HOME!;
@@ -124,7 +138,7 @@ export async function serve(terminal = false) {
     const gate = gatewayAt('network', address);
     // from this network alone: a port that a router forwards brings nobody in from outside
     gate.on('connection', socket => {
-      if (!isLocalNetworkHost(socket.remoteAddress ?? '')) socket.destroy();
+      if (!fromNearby(socket.remoteAddress ?? '')) socket.destroy();
     });
     gate.listen(port, '0.0.0.0');
     await once(gate, 'listening').catch((error: NodeJS.ErrnoException) => {

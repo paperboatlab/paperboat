@@ -9,13 +9,14 @@ import {once} from 'node:events';
 import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {hostname} from 'node:os';
+import {hostname, type NetworkInterfaceInfo} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {HubShare} from '../src/hub-share.ts';
 import {PeopleStore} from '../src/people.ts';
+import {fromNearby} from '../src/service.ts';
 import {installed, pidTo, type More} from './installed.ts';
 import {domain, tailnet} from './tailnet.ts';
 
@@ -661,6 +662,14 @@ test('a hub for this network alone is served by the computer itself, over http, 
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/' + share.body.id)).status, 204);
   await assert.rejects(browse('/join'), {code: 'ECONNREFUSED'});
   assert.equal(service.child.exitCode, null);
+});
+
+test('a hub for this network takes private addresses and those of a subnet this computer is in, and no others', () => {
+  const at = (cidr: string, family = 'IPv4') => ({cidr, family}) as NetworkInterfaceInfo;
+  // a university's public addresses on one interface, a VPN's single one on another, and a mask of nothing
+  const here = {lo: [at('::1/128', 'IPv6')], eth0: [at('198.51.100.5/24')], tun0: [at('203.0.113.9/32'), at('192.0.2.1/0')]};
+  for (const address of ['127.0.0.1', '10.1.2.3', '192.168.1.20', '198.51.100.200']) assert.equal(fromNearby(address, here), true, address);
+  for (const address of ['198.51.101.1', '203.0.113.10', '8.8.8.8', '']) assert.equal(fromNearby(address, here), false, address || 'none');
 });
 
 test('a port for the network that another program has is said', async t => {
