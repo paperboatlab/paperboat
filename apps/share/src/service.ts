@@ -126,7 +126,8 @@ export async function serve(terminal = false) {
     await renamed(open, step.address);
     const made = fronts.get(open);
     if (made) return made;
-    const gate = gateway([], step.address, {away: away(open)});
+    const coming = () => [...hubs.values()].some(running => running.entry.open === open && !running.served);
+    const gate = gateway([], step.address, {away: away(open), coming});
     const listener = gate.proxied();
     // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
     for (const event of ['request', 'upgrade'])

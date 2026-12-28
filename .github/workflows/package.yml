@@ -47,7 +47,7 @@ jobs:
       # a release stops here when its paperboat-station would be built from an older Simplicial than the released one
       - if: github.ref_type == 'tag'
         run: scripts/check_station_pin.sh
-      - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - run: npm ci && npm run build -w @paperboat/cli
       - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -68,6 +68,7 @@ jobs:
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/share  # in the cli package: the hub's page, its version as the CLI's
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre" \
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
@@ -207,7 +208,7 @@ jobs:
       - run: scripts/apt-install.sh ninja-build g++-14 dpkg-dev nlohmann-json3-dev  # the system json (pb#218); dpkg-shlibdeps: the libraries it Depends on
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with: { node-version: 22, cache: npm }
-      - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - run: npm ci && npm run build -w @paperboat/cli
       - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -228,6 +229,7 @@ jobs:
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/share  # in the cli package: the hub's page, its version as the CLI's
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14 -DPAPERBOAT_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr -DPAPERBOAT_PRERELEASE="$pre" \
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
@@ -362,7 +364,7 @@ jobs:
           path: ${{ runner.temp }}/ccache
           key: ccache-macos-arm-${{ github.sha }}
           restore-keys: ccache-macos-arm-
-      - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
+      - run: npm ci && npm run build -w @paperboat/cli
       - uses: ./.github/actions/cmake-downloads
       - id: sdk
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
@@ -383,6 +385,7 @@ jobs:
           pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
             [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
             case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/share  # in the cli package: the hub's page, its version as the CLI's
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" -DPAPERBOAT_WERROR=ON \
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build  # a warning of Apple clang's in paperboat's code is an error (PAPERBOAT_WERROR, pb#553)
