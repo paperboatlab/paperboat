@@ -56,6 +56,7 @@ export function webBridge(): Bridge {
     hubStateGet: state,
     hubStateSetActive: state,
     hubRemoteSave: state,
+    hubRemoteMake: refuse,
     hubRemoteRemove: state,
     hubRemoteFetch: async (_hub, url, init) => {
       const res = await hubFetch(url, init);

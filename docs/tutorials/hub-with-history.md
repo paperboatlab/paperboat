@@ -14,7 +14,7 @@ You need the Launcher and [[guides/install/add-an-app|Malachite]]. A *hub* is a 
 
 1. In the Launcher, press **connect** in the middle of the bar at the top. The window **Hubs** opens.
 2. Press the first of the three keys above the list, **New hub…**.
-3. Type `Tank study` and press **Create**.
+3. Type `Tank study` and press **Make**.
 4. Press **Use this hub**, and close the window with {kbd}`Esc`.
 
 The bar now says `Tank study · local`, and every app that you open from here works in this hub. It is an ordinary folder, `~/Documents/paperboat/Tank study`.

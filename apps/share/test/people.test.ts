@@ -357,3 +357,20 @@ test('a code is looked up without holding the people: nothing is made, and anoth
   assert.equal(PeopleStore.linkIn(dir, 'h_furuta', code, () => Date.parse('2030-01-01T13:00:00Z'))?.kind, 'host');
   assert.equal(readFileSync(beside, 'utf8'), 'half');
 });
+
+test('the host of a hub made for them has one place in it, whatever name comes with their link, which lasts a minute', t => {
+  const {people, later} = store(t);
+  people.makeHost('Mara');
+  people.makeHost('Somebody');
+  assert.deepEqual(
+    people.people().map(p => [p.name, p.role, p.may, p.sessions.length]),
+    [['Mara', 'host', 'run', 0]],
+  );
+  const {code} = people.hostLink(60_000);
+  later(59_000);
+  assert.equal(joined(people.take(code, 'Somebody Else', 'app')).person.name, 'Mara');
+  const late = people.hostLink(60_000).code;
+  later(61_000);
+  assert.equal(people.take(late, 'Mara', 'app'), 'off');
+  assert.equal(people.people().length, 1);
+});

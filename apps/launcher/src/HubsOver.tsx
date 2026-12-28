@@ -23,6 +23,7 @@ function windowBridge(initial: HubState): HubScopeBridge {
     hubStateGet: async () => initial,
     hubStateSetActive: async scope => ({...((await b.hubStateGet()) as HubState), active: scope}),
     hubRemoteSave: input => b.hubRemoteSave(input),
+    hubRemoteMake: (through, name) => b.hubRemoteMake(through, name),
     hubRemoteRemove: async idOrUrl => ({...((await b.hubRemoteRemove(idOrUrl)) as HubState), active: initial.active}),
     hubRemoteFetch: (...args) => b.hubRemoteFetch(...args),
     hubRemoteSignIn: (url, title) => b.hubRemoteSignIn(url, title),

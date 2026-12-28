@@ -998,3 +998,104 @@ test('a Tailscale too old to serve a socket says which one is needed, and the ne
   await s.address('tailscale', 'Test', 'ready');
   assert.notEqual(Number(s.net.said('tailscaled.pid')), before);
 });
+
+// `paperboat hub new` and `hub remove`, which the service runs for New hub…: what they were asked is written down.
+function paperboat(s: ReturnType<typeof setup>) {
+  const file = join(s.dir, 'paperboat'),
+    log = join(s.dir, 'seen', 'paperboat');
+  writeFileSync(
+    file,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n');
+if (args[1] === 'new') {
+  const folder = args[args.indexOf('--in') + 1];
+  fs.mkdirSync(folder + '/.paperboat');
+  fs.writeFileSync(folder + '/.paperboat/hub.json', JSON.stringify({id: 'h_' + Buffer.from(args[2]).toString('hex'), name: args[2]}));
+} else if (args[1] !== 'remove') process.exit(1);
+`,
+    {mode: 0o755},
+  );
+  return {env: {PAPERBOAT_BIN: file, HOME: s.dir}, ran: () => (s.said('paperboat') ?? '').split('\n').filter(Boolean)};
+}
+
+/** The service with `hub` shared, and its host signed in as Ada. */
+async function hostOfOne(t: TestContext) {
+  const s = setup(t);
+  const stand = paperboat(s);
+  const service = await s.serve([], stand.env);
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  const cookie = await s.comeIn(here, 'h_test');
+  const make = (name: string) => s.send(here, '/h/h_test/auth/hubs', {json: {name}, cookie});
+  return {...s, stand, service, cookie, make};
+}
+
+test('the host makes a hub: in ~/Hubs, shared as the one it was asked through, and theirs by a code that works once', async t => {
+  const s = await hostOfOne(t);
+  const folder = join(s.dir, 'Hubs', 'Pump Study');
+  const made = await s.make('Pump Study');
+  assert.equal(made.status, 200, JSON.stringify(made.said));
+  const {id, name, url, code: joins} = made.said;
+  assert.deepEqual([name, url], ['Pump Study', `${here}/h/${id}/`]);
+  assert.deepEqual(s.stand.ran(), [`hub new Pump Study --in ${folder} --json`]);
+  assert.deepEqual(
+    (await s.service.status()).hubs.map(hub => [hub.name, hub.folder, hub.open, hub.running]),
+    [
+      ['Test', s.root, 'tailscale', true],
+      ['Pump Study', folder, 'tailscale', true],
+    ],
+  );
+  assert.deepEqual(
+    listed(s.home).hubs.map((hub: {folder: string}) => hub.folder),
+    [s.root, folder],
+  );
+  // whatever name their computer gives with it, they are the host that was made: one person
+  const join_ = () => s.send(here, '/join', {json: {code: joins, name: 'Somebody Else'}});
+  const first = await join_();
+  assert.equal(first.status, 200);
+  const {said} = await s.send(here, `/h/${id}/auth/people`, {cookie: first.cookie});
+  assert.deepEqual(
+    said.people.map((p: {name: string; role: string}) => [p.name, p.role]),
+    [['Ada', 'host']],
+  );
+  assert.equal((await join_()).status, 409);
+  // and the code is in no log
+  assert.ok(!(s.service.err() + s.service.out()).includes(joins));
+});
+
+test('what is there already is refused, hub or not, and two made at once with one name give one hub', async t => {
+  const s = await hostOfOne(t);
+  mkdirSync(join(s.dir, 'Hubs', 'Mine'), {recursive: true});
+  writeFileSync(join(s.dir, 'Hubs', 'Mine', 'notes.md'), 'kept');
+  const there = await s.make('Mine');
+  assert.deepEqual(
+    [there.status, there.said],
+    [409, {error: 'There is already something at ~/Hubs/Mine on the server. Pick another name.'}],
+  );
+  assert.equal(readFileSync(join(s.dir, 'Hubs', 'Mine', 'notes.md'), 'utf8'), 'kept');
+  assert.deepEqual(s.stand.ran(), []);
+  const both = await Promise.all([s.make('Twice'), s.make('Twice')]);
+  assert.deepEqual(both.map(one => one.status).sort(), [200, 409]);
+  assert.deepEqual(
+    (await s.service.status()).hubs.map(hub => hub.name),
+    ['Test', 'Twice'],
+  );
+});
+
+test('a hub that can’t be shared leaves no folder and no place in the lists, and the hubs there go on', async t => {
+  const s = await hostOfOne(t);
+  writeFileSync(join(s.dir, 'seen', 'break-engine'), '');
+  const made = await s.make('Pump Study');
+  assert.deepEqual([made.status, made.said], [500, {error: 'The server couldn’t make the hub. Its log says why.'}]);
+  const folder = join(s.dir, 'Hubs', 'Pump Study');
+  assert.deepEqual(s.stand.ran(), [`hub new Pump Study --in ${folder} --json`, `hub remove ${folder} --json`]);
+  // ~/Hubs was made for it, and goes with it
+  assert.ok(!existsSync(join(s.dir, 'Hubs')));
+  assert.deepEqual(
+    (await s.service.status()).hubs.map(hub => [hub.name, hub.running]),
+    [['Test', true]],
+  );
+  assert.equal(listed(s.home).hubs.length, 1);
+  assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie: s.cookie})).status, 200);
+});
