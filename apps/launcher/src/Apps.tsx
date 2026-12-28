@@ -20,7 +20,7 @@ import {
 import {useStore} from '@paperboat/client/react';
 import type {Act, Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
-import {bridge} from './bridge.ts';
+import {bridge, isBrowser} from './bridge.ts';
 import {HELP, jobFailed, toast} from './docs.ts';
 import {jobStep, type Step} from './jobStep.ts';
 import {appIcon} from './Packages.tsx';
@@ -119,6 +119,7 @@ export function Apps({
 }) {
   const {scope, scopeKey, scopeEpoch, connectivity, localHubMissing} = useHubScope();
   const isRemote = scope.kind === 'remote';
+  const web = isBrowser();
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
   const {apps, sessions, jobs, packages, runtimes, errors} = useStore(client, s => s);
@@ -220,83 +221,86 @@ export function Apps({
                 />
               ))}
             </div>
-            <div className="detail-card">
-              <div className="detail-card-head">
-                <b>Active sessions</b>
-                <span className="detail-end">
-                  {!isRemote && sessions.length > 0 && (
-                    <Key size="sm" kind="quiet" onClick={() => void stop({}, 'session stop --all', 'Stopping every session')}>
-                      Stop all
-                    </Key>
-                  )}
-                </span>
-              </div>
-              {sessions.length === 0 ? (
-                <div className="empty-note">Nothing is running. Open an app to start it.</div>
-              ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Session</th>
-                      {/* with a hub open every session is in it; a row is a running one, so no State */}
-                      {scope.kind === 'none' && <th>Folder</th>}
-                      <th>Address</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sessions.map(s => (
-                      <tr key={s.id}>
-                        <td>
-                          <div className="owner">
-                            <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
-                            <span>
-                              <b>{nameOf(apps, s.app)}</b>
-                              <small>{s.run ? `run ${s.run} · ${since(s.started)}` : since(s.started)}</small>
-                            </span>
-                          </div>
-                        </td>
-                        {scope.kind === 'none' && <td className="mono folder">{home(s.project)}</td>}
-                        <td className="mono">{s.url}</td>
-                        <td>
-                          <div className="acts">
-                            {/* a run has no page to open, and nothing to restart */}
-                            {!s.run && (
-                              <Key size="sm" onClick={() => void again(s)}>
-                                Open
-                              </Key>
-                            )}
-                            {!isRemote && (
-                              <>
-                                {!s.run && (
+            {/* a session is a window of this computer: a browser has none */}
+            {!web && (
+              <div className="detail-card">
+                <div className="detail-card-head">
+                  <b>Active sessions</b>
+                  <span className="detail-end">
+                    {!isRemote && sessions.length > 0 && (
+                      <Key size="sm" kind="quiet" onClick={() => void stop({}, 'session stop --all', 'Stopping every session')}>
+                        Stop all
+                      </Key>
+                    )}
+                  </span>
+                </div>
+                {sessions.length === 0 ? (
+                  <div className="empty-note">Nothing is running. Open an app to start it.</div>
+                ) : (
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Session</th>
+                        {/* with a hub open every session is in it; a row is a running one, so no State */}
+                        {scope.kind === 'none' && <th>Folder</th>}
+                        <th>Address</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sessions.map(s => (
+                        <tr key={s.id}>
+                          <td>
+                            <div className="owner">
+                              <AppMark app={s.app} icon={appIcon(apps.find(a => a.name === s.app))} size={20} idle />
+                              <span>
+                                <b>{nameOf(apps, s.app)}</b>
+                                <small>{s.run ? `run ${s.run} · ${since(s.started)}` : since(s.started)}</small>
+                              </span>
+                            </div>
+                          </td>
+                          {scope.kind === 'none' && <td className="mono folder">{home(s.project)}</td>}
+                          <td className="mono">{s.url}</td>
+                          <td>
+                            <div className="acts">
+                              {/* a run has no page to open, and nothing to restart */}
+                              {!s.run && (
+                                <Key size="sm" onClick={() => void again(s)}>
+                                  Open
+                                </Key>
+                              )}
+                              {!isRemote && (
+                                <>
+                                  {!s.run && (
+                                    <Key
+                                      size="sm"
+                                      kind="quiet"
+                                      round
+                                      icon="debug-restart"
+                                      label="Restart"
+                                      onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
+                                    />
+                                  )}
+                                  <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
                                   <Key
                                     size="sm"
                                     kind="quiet"
                                     round
-                                    icon="debug-restart"
-                                    label="Restart"
-                                    onClick={() => void act(`session restart ${s.id}`, `Restarting ${nameOf(apps, s.app)}`)}
+                                    icon="debug-stop"
+                                    label="Stop"
+                                    onClick={() => void stop({id: s.id}, `session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
                                   />
-                                )}
-                                <Key size="sm" kind="quiet" round icon="output" label="Logs" onClick={() => void showLogs(s.id)} />
-                                <Key
-                                  size="sm"
-                                  kind="quiet"
-                                  round
-                                  icon="debug-stop"
-                                  label="Stop"
-                                  onClick={() => void stop({id: s.id}, `session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
-                                />
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
           </div>
         </div>
         {logs && (
