@@ -17,7 +17,7 @@ For other systems, see [[guides/install/linux|Install on Linux]].
 
 ## Share the hub
 
-Type `paperboat share` on the server, and answer two questions: the name of the hub, and who may reach it. Paperboat installs the apps it lacks, then asks you to open one or two pages of Tailscale in a browser, on any computer. You do that once for each server.
+Sign in to the server as an ordinary user, not as `root`, type `paperboat share` there, and answer two questions: the name of the hub, and who may reach it. Paperboat installs the apps it lacks, then asks you to open one or two pages of Tailscale in a browser, on any computer. You do that once for each server.
 
 ```text
 $ paperboat share
@@ -64,7 +64,9 @@ A link for another computer of yours. It works once and makes you the host there
 | **people you invite, from anywhere** | `anywhere` | Every computer with internet. Who has no link gets no further than the page that asks for one |
 | **people in your Tailscale network** | `tailscale` | Only computers that are in your Tailscale network |
 
-With either answer, the address leads to the shared hubs and to nothing else on the server. Each answer has its own address: the one you use second ends in `:8443`. A hub that you change from one answer to the other may therefore move, and its people then need a new link.
+With either answer, the address leads to the shared hubs and to nothing else on the server.
+
+To change the answer later, type the command with the hub's name or folder and the other `--open`, as below. A hub that is the only one shared on the server keeps its address. When the server shares several, each answer has an address of its own, and the second one ends in `:8443`. The hub then moves: the command says from where to where, and asks before it does anything. After a move, what you and the others saved no longer reaches the hub: open the link that the command prints, and send the others new ones.
 
 ## Without questions
 
@@ -75,7 +77,7 @@ paperboat share --name "Furuta Lab" --open anywhere
 paperboat share ~/Documents/paperboat/"Furuta Lab" --open tailscale
 ```
 
-`--json` prints the hub, its address and the host link as JSON. The pages of Tailscale go to the error output.
+`--json` prints the hub, its address and the host link as JSON. The pages of Tailscale go to the error output. In a script nothing is asked: a hub that moves to another address does so at once, and the error output says it.
 
 ## Restarts, upgrades and stopping
 
@@ -90,6 +92,7 @@ A server without systemd for your user shares the hub only while the terminal st
 | Problem | Cause and fix |
 | --- | --- |
 | *Paperboat gives a hub an address on Linux only, for now.* | Use a computer with Linux as the server |
+| *as root, Paperboat can't give a hub an address yet: start it as an ordinary user* | You are signed in to the server as `root`, as on many rented computers at first. Make an ordinary user there, sign in as that user and type the command again |
 | *Tailscale isn’t installed on this computer. Install the package tailscale.* | Install it. Tailscale has [packages for many systems](https://tailscale.com/download/linux) |
 | *Tailscale on this computer is too old: Paperboat needs 1.94 or newer. Update the package tailscale.* | Update Tailscale with your package manager |
 | *pasta, which keeps Paperboat’s Tailscale apart from the rest of this computer, isn’t installed or can’t do that here. Install the package passt, or update it.* | Install or update `passt` |

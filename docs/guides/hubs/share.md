@@ -80,6 +80,7 @@ One Julia runs for the whole hub, so everybody sees the same variables and who s
 | Problem | Cause and fix |
 | --- | --- |
 | *Julix is not shared. Update Julix to share it.* | The installed version can't be shared. [[guides/install/update\|Update the app]] |
+| *Sharing as root: a guest who may run code works with the rights of root on this computer.* | You typed the command as `root`. Stop it with {kbd}`Ctrl C`, and share the hub as an ordinary user |
 | *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
 | *This hub is shared already. Stop that share first.* | It is shared from another terminal: press {kbd}`Ctrl C` there, or use the address and the code that share has printed. Or it is a [[guides/hubs/share-from-a-server\|hub that stays]]: `paperboat share --stop` with its folder ends that |
 | *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |

@@ -36,7 +36,7 @@ A link that still works is listed under **Invitations**, where you copy it once 
 > [!warning] Only for people you trust with the server
 > Code that a guest runs can read, change and delete every file of your user on the server, not only those of the hub.
 
-Under **People**, the list beside a name (3) says which of the two the person has. Choose the other one at any time. The change counts at once. An app that the person has open follows by itself within a few seconds, and what they typed stays.
+Under **People**, the list beside a name (3) says which of the two the person has. Choose the other one at any time. The change counts at once. An app that the person has open follows by itself within a few seconds, and what they typed stays. When you take the right to run code away, a cell or a script of theirs that runs goes on to its end, and one that still waits for its turn doesn't start.
 
 ## Take somebody out
 

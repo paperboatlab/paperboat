@@ -30,7 +30,7 @@ A second computer joins as a second person, so ask for another link for it.
 
 ## Leave
 
-In a browser, click the hub's name in the bar and press **Sign out**. That takes you out of the hub, and you need a new link to come back. The page that follows says that the link no longer works.
+In a browser, click the hub's name in the bar and press **Sign out**. That takes you out of the hub. The page that follows says how you come in again: with the same link, if it was made for several people and still works, and otherwise with a new one.
 
 In the Launcher, **Close hub** goes back to your own computer, and **Forget…** takes the hub off your list. The host still sees you among the people until they remove you.
 
