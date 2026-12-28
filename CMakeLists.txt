@@ -287,8 +287,11 @@ set(CPACK_RPM_PACKAGE_RELEASE 1)
 if(PAPERBOAT_PRERELEASE)
   set(CPACK_RPM_PACKAGE_RELEASE "0.${PAPERBOAT_PRERELEASE}")
 endif()
-# git: the indexes and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be reached")
-set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core")
+# What paperboat itself runs, which a system needn't have (a new Ubuntu or Debian desktop has no curl): git, the indexes
+# and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be
+# reached"); curl, every download; ssh-keygen, which checks an index's signature; tar, which unpacks. curl by its path,
+# which curl-minimal has too. package.yml installs the packages on bare images (scripts/install-bare.sh).
+set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core, /usr/bin/curl, openssh-clients, tar")
 # what a server needs to share a hub (pb#445): Node.js 22.18 or newer, which the share, the terminal UI, Julix and Malachite
 # run on (app open names it when missing), Podman for the runtimes, Tailscale for the address, and passt, whose pasta keeps
 # Paperboat's Tailscale apart from the rest of the server (Fedora's Podman requires it; not every Podman brings it). Wanted,
@@ -306,7 +309,7 @@ set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_RELEASE ${CPACK_RPM_PACKAGE_RELEASE})
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git")
+set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git, curl, openssh-client, ca-certificates")  # as the rpm's; tar is Essential
 # as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
 # added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript. Not "podman | docker.io": where Podman needs
 # a library upgraded, which apt won't do for a recommendation, apt 3 takes Docker's daemon instead (Ubuntu 26.04)

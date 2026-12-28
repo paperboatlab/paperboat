@@ -128,7 +128,8 @@ jobs:
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/plugins:/work/plugins:ro" -v "$PWD/plugin-$arch:/work/out" \
               "wasm-build:$arch" sh -euc '
-                mkdir /tmp/src && printf "%s\n" "cmake_minimum_required(VERSION 3.25)" "project(abitest_plugin CXX)" \
+                mkdir /tmp/src
+                printf "%s\n" "cmake_minimum_required(VERSION 3.25)" "project(abitest_plugin CXX)" \
                   "set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)" \
                   "find_package(Paperboat CONFIG REQUIRED PATHS \"\${PAPERBOAT_SDK}\" NO_DEFAULT_PATH)" \
                   "paperboat_add_toolkit_plugin(abitest_plugin NAME abitest SOURCES /work/plugins/abi.cpp)" > /tmp/src/CMakeLists.txt

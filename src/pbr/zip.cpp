@@ -17,6 +17,7 @@ namespace {
 constexpr std::uint32_t kLocal = 0x04034b50, kCentral = 0x02014b50, kEnd = 0x06054b50, kEnd64 = 0x06064b50,
                         kLocator64 = 0x07064b50;
 constexpr std::uint32_t kMax32 = 0xFFFFFFFF;
+constexpr std::uint64_t kQuickTable = std::uint64_t{4} << 20;  // from this size on a table is compressed for speed
 
 std::uint16_t u16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | p[1] << 8); }
 std::uint32_t u32(const unsigned char* p) {
@@ -287,7 +288,9 @@ void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std
       }
     } else {
       mz_stream z{};
-      if (mz_deflateInit2(&z, MZ_DEFAULT_LEVEL, MZ_DEFLATED, -MZ_DEFAULT_WINDOW_BITS, 9, MZ_DEFAULT_STRATEGY) != MZ_OK)
+      // a large table at level 1: 5 to 6 times as fast as the default, for a file 8 to 10 % larger (#1154)
+      const int level = size >= kQuickTable && name.ends_with(".csv") ? MZ_BEST_SPEED : MZ_DEFAULT_LEVEL;
+      if (mz_deflateInit2(&z, level, MZ_DEFLATED, -MZ_DEFAULT_WINDOW_BITS, 9, MZ_DEFAULT_STRATEGY) != MZ_OK)
         throw Error("cannot deflate " + name);
       bool done = false;
       while (!done) {

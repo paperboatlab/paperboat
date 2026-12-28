@@ -830,6 +830,7 @@ def _sha256_file(path):
 
 
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)
+QUICK_TABLE = 4 << 20  # from this size on a table is compressed for speed
 
 
 class _Entry(zipfile.ZipInfo):
@@ -885,6 +886,8 @@ def zip_folder(folder, target, types=None):
             info.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
             info.file_size = os.path.getsize(src)
+            if info.file_size >= QUICK_TABLE and name.endswith('.csv'):
+                info._compresslevel = 1  # several times as fast as the default, for a file 8 to 10 % larger (#1154)
             with builtins.open(src, 'rb') as f, z.open(info, 'w') as out:
                 shutil.copyfileobj(f, out, 1 << 20)
 

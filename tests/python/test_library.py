@@ -4,11 +4,14 @@ cut short, save() and load() for a script, the canonical manifest's corners."""
 import datetime
 import math
 import os
+import random
 import shutil
 import socket
 import sys
 import tempfile
 import unittest
+import zipfile
+import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'runtimes', 'python', 'lib'))
 
@@ -276,6 +279,36 @@ class Library(unittest.TestCase):
         self.assertEqual([p['value'] for p in r.parameters], ['[removed]', 'use [removed]', '2'])
         self.assertEqual(r.solver['options'], 'password=[removed] verbose')
         self.assertEqual([s.get('copied') for s in r.sources], [None, 'sources/models/clean.py'])
+
+    def test_a_large_table_is_zipped_for_speed(self):
+        value = random.Random(7)
+        values = [f',{value.randrange(10**6)},{value.randrange(10**6)}\n' for _ in range(600)]
+
+        def table(size):  # values that come again far apart: the default level finds them, level 1 few
+            text = 't,x,y\n'
+            while len(text) < size:
+                text += ''.join(f'{i}{value.choice(values)}' for i in range(10_000))
+            return text.encode()
+
+        def packed(data, level):  # what a level makes of some bytes, as an entry holds them
+            z = zlib.compressobj(level, zlib.DEFLATED, -15)
+            return len(z.compress(data) + z.flush())
+
+        large, small = table(5 << 20), table(1 << 20)
+        parts = {'manifest.toml': b'format = "paperboat"\n', 'tables/large.csv': large, 'tables/small.csv': small,
+                 'sources/large.txt': large}
+        for name, data in parts.items():
+            os.makedirs(os.path.dirname(self.path('folder/' + name)), exist_ok=True)
+            with open(self.path('folder/' + name), 'wb') as f:
+                f.write(data)
+        pbr.zip_folder(self.path('folder'), self.path('a.pbr'))
+        with zipfile.ZipFile(self.path('a.pbr')) as z:
+            sizes = {e.filename: e.compress_size for e in z.infolist()}
+            self.assertEqual(z.read('tables/large.csv'), large)
+        self.assertGreater(packed(large, 1), packed(large, -1) * 1.05)  # the data tells the two levels apart
+        self.assertEqual(sizes['tables/large.csv'], packed(large, 1))
+        self.assertEqual(sizes['tables/small.csv'], packed(small, -1))
+        self.assertEqual(sizes['sources/large.txt'], packed(large, -1))
 
     def test_a_value_removed_for_its_name_is_followed(self):
         key, path = 'k3y-' + '7f2a9c1e4b', self.path('a.pbr')

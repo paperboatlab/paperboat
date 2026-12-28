@@ -427,10 +427,15 @@ export class PeopleStore {
     });
   }
 
-  /** A link that makes its opener the host, once, for 24 hours. */
-  hostLink() {
+  /** The host of a hub that was made for them, before they have come in: their links then add their sessions. */
+  makeHost(name: string) {
+    if (!this.host()) this.#change(data => void this.#person(data, name, 'host', 'run'));
+  }
+
+  /** A link that makes its opener the host, once, for `ms`. */
+  hostLink(ms = DAY) {
     const code = newCode();
-    const until = this.#iso(this.#now() + DAY);
+    const until = this.#iso(this.#now() + ms);
     this.#change(data => {
       data.hostLinks.push({hash: digest(code), until, made: this.#iso()});
       data.hostLinks.splice(0, data.hostLinks.length - MOST.hostLinks);

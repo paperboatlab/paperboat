@@ -2718,6 +2718,17 @@
       "fix": "Fix it where the error says."
     },
     {
+      "id": "paperboat.msg.hub-link",
+      "level": "error",
+      "from": "server",
+      "title": "{path} is a link: nothing was written through it",
+      "params": {
+        "path": "the hub's folder or file that is a link"
+      },
+      "meaning": "A hub's .paperboat folder, its hub.toml and its packages folder have to be in the hub itself, not links.",
+      "fix": "Put the folder or file itself where the link is."
+    },
+    {
       "id": "paperboat.msg.hub-has-package",
       "level": "error",
       "from": "server",
