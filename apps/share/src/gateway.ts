@@ -1,6 +1,7 @@
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
@@ -15,6 +16,7 @@ import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
 import {sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
+import {pageFiles, sendPageFile} from './page.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
@@ -120,9 +122,15 @@ export function gateway(
   hubs: Hub[],
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
-  // for a hub that is shared and not among these yet
-  {lifetime = week, starting = 20_000, away = () => false}: {lifetime?: number; starting?: number; away?: (code: string) => boolean} = {},
+  // for a hub that is shared and not among these yet. `page`: the folder of the hub's page as it was built
+  {
+    lifetime = week,
+    starting = 20_000,
+    away = () => false,
+    page = fileURLToPath(new URL('page/', import.meta.url)),
+  }: {lifetime?: number; starting?: number; away?: (code: string) => boolean; page?: string} = {},
 ) {
+  const files = pageFiles(page);
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
   const contexts = new Map<string, ReturnType<typeof context>>();
@@ -637,7 +645,8 @@ export function gateway(
           sendJson(res, 200, {
             ok: true,
             connectivity: 'available',
-            hub: {id: hub.id, name: hub.name},
+            // a hub on a server, else one shared from a folder with the developer code
+            hub: {id: hub.id, name: hub.name, server: !hub.readCode},
             actor,
             name,
           });
@@ -686,7 +695,11 @@ export function gateway(
         }
         return deny(res, 404);
       }
-      if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
+      if (url.pathname === base || url.pathname === login) return redirect(res, base + '/');
+      // the hub's page and its files; the apps are at their own names below the hub's address
+      const file = read && url.pathname.startsWith(base + '/') && files.get(url.pathname.slice(base.length + 1) || 'index.html');
+      if (file) return sendPageFile(res, file);
+      if (url.pathname === base + '/') return deny(res, 404);
       await forward(req, res, url, s);
     }
     async function forward(req: IncomingMessage, res: ServerResponse, url: URL, s: Session) {

@@ -34,9 +34,13 @@ interface Page {
   policy: string;
 }
 
-export async function buildPage({entry, out, title, policy}: Page, {watch = false, sourcemap = true} = {}) {
+export async function buildPage({entry, out, title, policy}: Page, {watch = false, sourcemap = true, desktop = true} = {}) {
   fs.mkdirSync(out, {recursive: true});
-  fs.cpSync(path.join(kit, 'marks'), path.join(out, 'marks'), {recursive: true});
+  // the marks a desktop's menus and windows take are of no use to a page in a browser
+  fs.cpSync(path.join(kit, 'marks'), path.join(out, 'marks'), {
+    recursive: true,
+    filter: from => desktop || !/\.icns$|[/\\]desktop$/.test(from),
+  });
   fs.writeFileSync(
     path.join(out, 'index.html'),
     `<!doctype html>
@@ -82,5 +86,5 @@ export const buildWebPage = (out: string) =>
       policy:
         "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:",
     },
-    {sourcemap: false},
+    {sourcemap: false, desktop: false},
   );
