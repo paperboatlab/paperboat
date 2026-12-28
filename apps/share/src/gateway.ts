@@ -1,6 +1,7 @@
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
@@ -13,8 +14,9 @@ import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
-import {sendSignedOutPage, type Way} from './signed-out.ts';
+import {sendNotInPage, sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
+import {pageFiles, sendPageFile} from './page.ts';
 
 type App = 'malachite' | 'simplicial';
 export type Hub = {
@@ -94,6 +96,11 @@ function deny(res: ServerResponse, status = 403) {
   if (res.headersSent) res.destroy();
   else res.writeHead(status).end();
 }
+/** No sign-in, and no code to ask for: a browser that asks for a page reads how to come in; anything else gets 403 alone. */
+function turnAway(req: IncomingMessage, res: ServerResponse) {
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.headers.accept?.includes('text/html')) sendNotInPage(res);
+  else deny(res);
+}
 async function jsonBody(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return undefined;
   let body = '';
@@ -120,9 +127,17 @@ export function gateway(
   hubs: Hub[],
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
-  // for a hub that is shared and not among these yet
-  {lifetime = week, starting = 20_000, away = () => false}: {lifetime?: number; starting?: number; away?: (code: string) => boolean} = {},
+  // for a hub that is shared and not among these yet, `coming`: whether there is such a hub at all. `page`: the folder of
+  // the hub's page as it was built
+  {
+    lifetime = week,
+    starting = 20_000,
+    away = () => false,
+    coming = () => false,
+    page = fileURLToPath(new URL('page/', import.meta.url)),
+  }: {lifetime?: number; starting?: number; away?: (code: string) => boolean; coming?: () => boolean; page?: string} = {},
 ) {
+  const files = pageFiles(page);
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
   const contexts = new Map<string, ReturnType<typeof context>>();
@@ -276,6 +291,8 @@ export function gateway(
       return pending.size > 0;
     }
     const alive = 12000;
+    // what the hub's own page reports itself as: the kit says "in the hub" of it, as it is no app somebody is in
+    const PAGE = 'launcher';
     /** What may be said of where somebody is: no hidden file, and of Julix's only its scripts. */
     function visible(p: string) {
       if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
@@ -296,7 +313,7 @@ export function gateway(
     function workspace(s: Session, data: URLSearchParams) {
       const id = data.get('window') ?? '';
       const app = data.get('app') ?? '';
-      if (!apps.some(a => a.name === app) || !/^[a-f0-9-]{36}$/.test(id)) return;
+      if ((app !== PAGE && !apps.some(a => a.name === app)) || !/^[a-f0-9-]{36}$/.test(id)) return;
       const path = data.get('path') || null;
       const now = Date.now();
       const retain = alive + 120000;
@@ -318,7 +335,9 @@ export function gateway(
           participants.push({actor: them.actor, name: them.name, documents: [w.path], online: !!live.length, lostAt: w.seen + alive});
       }
       const others = people({actor: who(s)!.actor, document: path}, participants, visible);
-      return {id: hub.id, name: hub.name, apps, scripts, people: others.map(p => ({...p, color: colors.get(p.actor)}))};
+      // on the hub's page whoever is connected is here, whichever file they have open
+      const shown = others.map(p => ({...p, state: app === PAGE && p.state === 'away' ? 'here' : p.state, color: colors.get(p.actor)}));
+      return {id: hub.id, name: hub.name, apps, scripts, people: shown};
     }
     async function tellWorkspace(req: IncomingMessage, res: ServerResponse, s: Session, signedIn: () => boolean) {
       if (req.method !== 'POST') return deny(res, 405);
@@ -588,7 +607,7 @@ export function gateway(
           return read && req.headers.accept?.includes('text/html')
             ? sendTakenOutPage(res, hub.name, out)
             : sendJson(res, 401, {gone: {by: out}});
-        if (!coded) return deny(res);
+        if (!coded) return turnAway(req, res);
       } else keep(() => hub.people.touch(hash) && res.setHeader('Set-Cookie', cookies(token)));
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
@@ -637,14 +656,15 @@ export function gateway(
           sendJson(res, 200, {
             ok: true,
             connectivity: 'available',
-            hub: {id: hub.id, name: hub.name},
+            // a hub on a server, else one shared from a folder with the developer code
+            hub: {id: hub.id, name: hub.name, server: !hub.readCode},
             actor,
             name,
           });
           return;
         }
         if (sub === '/overview' && read) {
-          sendJson(res, 200, await launcher.overview());
+          sendJson(res, 200, await launcher.overview(role === 'host'));
           return;
         }
         if (sub === '/apps' && read) {
@@ -676,7 +696,7 @@ export function gateway(
           const body = await jsonBody(req);
           if (lookup(req).s !== s) return deny(res, 401);
           if (body === undefined) return deny(res, 400);
-          const out = await launcher.consoleExec(body);
+          const out = await launcher.consoleExec(body, role === 'host');
           if (!out.ok) {
             sendJson(res, out.status, {error: out.error});
             return;
@@ -686,7 +706,11 @@ export function gateway(
         }
         return deny(res, 404);
       }
-      if ([base, base + '/', login].includes(url.pathname)) return redirect(res, base + '/malachite/');
+      if (url.pathname === base || url.pathname === login) return redirect(res, base + '/');
+      // the hub's page and its files; the apps are at their own names below the hub's address
+      const file = read && url.pathname.startsWith(base + '/') && files.get(url.pathname.slice(base.length + 1) || 'index.html');
+      if (file) return sendPageFile(req, res, file);
+      if (url.pathname === base + '/') return deny(res, 404);
       await forward(req, res, url, s);
     }
     async function forward(req: IncomingMessage, res: ServerResponse, url: URL, s: Session) {
@@ -986,7 +1010,14 @@ export function gateway(
       const url = route(req);
       if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
       const hub = hubAt(url);
-      if (!hub) return deny(res);
+      if (!hub) {
+        if (!url?.pathname.startsWith('/h/')) return deny(res);
+        // it may be a hub that is still to be taken on, as after a restart: to be asked again. A refusal there would tell
+        // an open page that its sign-in is gone
+        if (coming()) return void res.writeHead(503, {'retry-after': '5'}).end();
+        // an address that is none answers as a hub does to somebody who isn't signed in
+        return turnAway(req, res);
+      }
       hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
     } catch {
       deny(res, 400);

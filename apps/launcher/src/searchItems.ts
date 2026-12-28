@@ -25,6 +25,8 @@ export const searchItems = (
   commands: Command[],
   shots: KitCommand[],
   does: SearchDoes,
+  /** A shared hub's page in a browser: its hub and no other. */
+  browser = false,
 ): SearchItem[] => [
   ...pages.map((p): SearchItem => {
     const own = OWN_WORDS[`go:${p.id}` as keyof typeof OWN_WORDS];
@@ -39,7 +41,13 @@ export const searchItems = (
       run: () => does.page(p.id),
     };
   }),
-  {id: 'go:hubs', label: 'Hubs (connect or manage)', ...OWN_WORDS['go:hubs'], group: 'Pages', icon: 'hub', run: does.hubs},
+  {
+    id: 'go:hubs',
+    ...(browser ? {label: 'Hub', ...OWN_WORDS['go:hub']} : {label: 'Hubs (connect or manage)', ...OWN_WORDS['go:hubs']}),
+    group: 'Pages',
+    icon: 'hub',
+    run: does.hubs,
+  },
   {
     id: 'file.settings', // the kit's id for it; of two rows of one name the lesser id is first: not the command `settings`
     label: 'Settings',

@@ -39,7 +39,17 @@ export async function listen(t: TestContext, server: http.Server) {
 /** `a`: shared with a developer code and with links; `b`: with links alone. */
 export async function shared(
   t: TestContext,
-  more: {home?: string; runCode?: boolean; code?: () => string; origin?: string; starting?: number; a?: (hub: Hub) => Partial<Hub>} = {},
+  more: {
+    home?: string;
+    runCode?: boolean;
+    code?: () => string;
+    origin?: string;
+    starting?: number;
+    a?: (hub: Hub) => Partial<Hub>;
+    b?: Partial<Hub>;
+    /** The folder of the hub's page, as built. */
+    page?: string;
+  } = {},
 ) {
   const home = more.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'join-')));
   if (!more.home) t.after(() => rmSync(home, {recursive: true, force: true}));
@@ -73,14 +83,14 @@ export async function shared(
     codeRuns: more.runCode,
   };
   const a: Hub = {...plain, ...more.a?.(plain)};
-  const b = await hub('b', 'Rig <Bench>');
+  const b: Hub = {...(await hub('b', 'Rig <Bench>')), ...more.b};
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
   await once(held, 'listening');
   const {port} = held.address() as AddressInfo;
   const origin = more.origin ?? `http://${host}:${port}`;
   // how long a request waits for an app that is being started
-  const server = gateway([a, b], origin, {starting: more.starting});
+  const server = gateway([a, b], origin, {starting: more.starting, page: more.page});
   server.listen(held);
   await once(server, 'listening');
   t.after(() => {

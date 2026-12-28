@@ -22,6 +22,15 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
    that room instead, so both ends have the same half and the pill stands in the window's middle, not in what is left */
 html[data-window="darwin"] .win > .bar.launcher-bar { padding-left: var(--space-3); }
 html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space-3)); }
+/* a phone's width (a shared hub's page in a browser): the bar at the bottom has nine keys here, more than an app's, and
+   they share the room there is */
+@media (max-width: 480px) {
+  .win > .rail .rail-group, .win > .rail .rail-foot { min-width: 0; gap: 0; }
+  .win > .rail .rail-item { flex: 0 1 auto; min-width: 0; }
+  /* the hub's name stays whole beside the people: the wordmark gives way first */
+  .win > .bar.launcher-bar .launcher-logo img { display: none; }
+  .win > .bar.launcher-bar .launcher-logo .launcher-logo-small { display: block; }
+}
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
 .launcher-bar > .pb-hub-pill-wrap { justify-self: center; }
@@ -240,3 +249,9 @@ body:has(.over-keys) { background: transparent; }
 .join-form .join-address { color: var(--text); font-family: var(--font-mono); font-size: var(--size-xs); overflow-wrap: anywhere; }
 .join-says { margin: 4px 0 0; font-size: var(--size-sm); }
 .join-says + .join-says { color: var(--text-muted); }
+/* a phone's width (a shared hub's page in a browser; the Launcher's window is never this narrow): what is picked stands
+   under its list, not beside it */
+@media (max-width: 640px) {
+  .pages > .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(55%) minmax(0, 1fr); }
+  .pages > .main > * { min-height: 0; }
+}

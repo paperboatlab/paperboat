@@ -25,6 +25,8 @@ export const OWN_WORDS = {
     'server',
     'join',
   ),
+  // a shared hub's page in a browser
+  'go:hub': says('Who is in this hub, what it holds, and Sign out.', 'people', 'invite', 'sign out', 'overview', 'shared hub'),
   'file.settings': says(
     'Theme, text size, updates and keys.',
     'preferences',

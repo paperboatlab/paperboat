@@ -17,9 +17,11 @@ import {
   RuntimesKey,
   Segmented,
   SettingRow,
+  ScaleSetting,
   Settings,
   SettingsSection,
   ShortcutList,
+  ThemeSetting,
   Toasts,
   WindowKeys,
   chordMatches,
@@ -37,18 +39,19 @@ import {
   type SearchItem,
   KIT_CREDITS,
 } from '@paperboatlab/ui';
-import {HubButton} from '@paperboatlab/ui/hub';
+import {HubButton, useHubPeople} from '@paperboatlab/ui/hub';
 import {useStore} from '@paperboat/client/react';
 import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
-import {bridge} from './bridge.ts';
+import {bridge, isBrowser} from './bridge.ts';
+import {PageHub} from './PageHub.tsx';
 import {Apps} from './Apps.tsx';
 import {useUpdates} from './Updates.tsx';
 import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 import {lateWords, type AutoUpdate} from './update.ts';
-import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
+import {HubPeople, useSettings, useSharedHub, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
@@ -93,7 +96,7 @@ const LAUNCHER = {id: 'launcher', label: 'Launcher', icon: 'mark-paperboat'} as 
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const UNSEEN = {visibility: 'hidden'} as const;
 
-export function App({settings: loaded}: {settings: LoadedSettings}) {
+export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings; hubWhere?: string}) {
   const {
     scope,
     scopeKey,
@@ -106,7 +109,10 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     localHubNotHub,
     connectRecent,
     connectRemote,
+    remoteFetchFor,
   } = useHubScope();
+  // a shared hub's page in a browser (webBridge.ts): this hub only, and nothing of this computer
+  const web = isBrowser();
   const state = useStore(client, s => s);
   // every app's settings ($PAPERBOAT_HOME/settings.json through the kit's schema), live: a change anywhere shows here
   const [shared, set] = useSettings(settingsIO, loaded);
@@ -140,7 +146,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   // with a hub in use: this computer's lists, which the updates watch for what a restart would end. Sessions end on their
   // own, so they are read again now and then, as below
   useEffect(() => {
-    if (scope.kind === 'none') return;
+    if (web || scope.kind === 'none') return;
     void localClient.refresh({runtimes: true});
     const stop = localClient.watch();
     const t = setInterval(() => void localClient.refresh({instances: true}), 30_000);
@@ -194,14 +200,15 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   const abouts = useRef({asked: 0, taken: 0});
   const loadAbout = useCallback(() => {
     const n = ++abouts.current.asked;
-    void localClient.run('about', {
+    // in a browser, the server's
+    void (web ? client : localClient).run('about', {
       onDone: j => {
         if (j.state !== 'done' || n < abouts.current.taken) return;
         abouts.current.taken = n;
         setAbout(j.result as typeof about);
       },
     });
-  }, [localClient]);
+  }, [localClient, client, web]);
   useEffect(loadAbout, [loadAbout]);
   const shownNow = useRef(toasts);
   shownNow.current = toasts;
@@ -212,10 +219,19 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
     launcher: PAPERBOAT_VERSION,
     auto,
     channel: about?.channel,
-    cli: about?.paperboat,
+    cli: web ? undefined : about?.paperboat,
     shown,
     onAbout: loadAbout,
+    off: web,
   });
+  // in a browser, the hub's people, read while the page is open: somebody who joins is said, as in the Launcher
+  const people = useHubPeople(web && scope.kind === 'remote' ? `${scope.hub.url}/` : undefined, {
+    fetch: web && scope.kind === 'remote' ? (remoteFetchFor(scope.hub.id) as typeof fetch) : undefined,
+    show,
+  });
+
+  // in a browser, the page says that somebody is in the hub, and is told who else is
+  const present = useSharedHub(web ? 'launcher' : undefined, null);
 
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
@@ -304,16 +320,25 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
   // single settings and the manuals' pages. What Paperboat's list adds: LauncherSearch.
   const items: SearchItem[] = useMemo(
     () => [
-      ...searchItems(pages, state.commands, shot.commands, {
-        page: id => setPage(id as Page),
-        hubs: () => setHubManagerOpen(true),
-        settings: () => setSettings('general'),
-        docs: openDocs,
-        about: openAbout,
-        run: c => void act(c.name, c.desc),
-        fill: c => (setLine(c.name + ' '), setPage('console')),
-      }),
-      ...settingItems([GENERAL, LAUNCHER], setSettings, [CHANNEL_SETTING]),
+      ...searchItems(
+        pages,
+        state.commands,
+        shot.commands,
+        {
+          page: id => setPage(id as Page),
+          hubs: () => setHubManagerOpen(true),
+          settings: () => setSettings('general'),
+          docs: openDocs,
+          about: openAbout,
+          run: c => void act(c.name, c.desc),
+          fill: c => (setLine(c.name + ' '), setPage('console')),
+        },
+        web,
+      ),
+      // a browser has the look of the page to set, and no more
+      ...(web
+        ? settingItems([GENERAL], setSettings).filter(i => i.id === 'setting:theme' || i.id === 'setting:scale')
+        : settingItems([GENERAL, LAUNCHER], setSettings, [CHANNEL_SETTING])),
       ...GUIDE_ITEMS,
     ],
     [state.commands, pages.length, act, about, shot.commands],
@@ -358,6 +383,7 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           </span>
           <HubButton
             barFold={2}
+            nameOnly={web}
             hub={toKitHub(scope, connectivity, localHubMissing, localHubNotHub, authRequired)}
             recentHubs={toRecentHubItems(recentHubs)}
             managerOpen={hubManagerOpen}
@@ -371,7 +397,18 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
             }}
           />
           <span className="bend">
-            {page === 'apps' && <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />}
+            {!web && page === 'apps' && (
+              <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />
+            )}
+            {present && (
+              <HubPeople
+                hub={present}
+                open={path => {
+                  const url = present.destination(path);
+                  if (url) window.location.assign(url);
+                }}
+              />
+            )}
             <RuntimesKey
               name="Running runtimes" // the rail has the page called Runtimes
               runtimes={state.runtimes ? rows : undefined}
@@ -430,7 +467,10 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           {page === 'console' && <Console client={client} line={line} onLine={setLine} onOpenHubs={() => setHubManagerOpen(true)} />}
         </main>
 
-        {hubManagerOpen && (
+        {hubManagerOpen && web && scope.kind === 'remote' && (
+          <PageHub hub={scope.hub} where={hubWhere} people={people} onClose={() => setHubManagerOpen(false)} />
+        )}
+        {hubManagerOpen && !web && (
           <HelpScope id={HELP.hubs}>
             <Dialog
               help={HELP.hubs}
@@ -456,17 +496,19 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
           <HelpScope id={HELP.about}>
             <About
               app="paperboat"
-              role="Apps, runtimes and every command, on your computer"
+              role={`Apps, runtimes and every command, on ${web ? 'this hub' : 'your computer'}`}
               version={about?.paperboat ?? '…'}
               info={
-                about
-                  ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}`
-                  : `Launcher ${PAPERBOAT_VERSION}`
+                web
+                  ? `Paperboat ${about?.paperboat ?? '…'} on the server`
+                  : about
+                    ? `Launcher ${PAPERBOAT_VERSION} · CLI ${about.paperboat} · paperboatd ${about.daemon?.version ?? 'not running'}`
+                    : `Launcher ${PAPERBOAT_VERSION}`
               }
               repo="paperboatlab/paperboat"
-              credits={OWN}
+              credits={web ? [] : OWN}
               kit={KIT}
-              onCheckUpdates={checkUpdates}
+              onCheckUpdates={web ? undefined : checkUpdates}
               onClose={() => setAboutOpen(false)}
             />
           </HelpScope>
@@ -478,56 +520,70 @@ export function App({settings: loaded}: {settings: LoadedSettings}) {
               page={settings}
               onClose={() => setSettings(null)}
               pages={[
-                {...GENERAL, body: <GeneralSettings settings={shared} set={set} />},
                 {
-                  ...LAUNCHER,
-                  body: (
+                  ...GENERAL,
+                  body: web ? (
                     <>
-                      <AppSettings app="launcher" settings={shared} set={set} />
-                      <SettingsSection title="Updates">
-                        <SettingRow
-                          setting={CHANNEL_SETTING.key}
-                          label={CHANNEL_SETTING.label}
-                          hint="Release: tested versions. Beta: the next version early. Dev: every change on main"
-                        >
-                          <Segmented
-                            label="Update channel"
-                            value={(about?.channel ?? 'release') as 'release' | 'beta' | 'dev'}
-                            options={[
-                              {value: 'release', label: 'Release'},
-                              {value: 'beta', label: 'Beta'},
-                              {value: 'dev', label: 'Dev'},
-                            ]}
-                            onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true, onDone: loadAbout})}
-                          />
-                        </SettingRow>
-                        {/* what no answer has said yet holds its room, unseen: nothing moves when it comes (pb#788) */}
-                        <SettingRow
-                          label="Version"
-                          hint={
-                            <span style={about ? undefined : UNSEEN}>
-                              paperboat {about?.paperboat ?? PAPERBOAT_VERSION} · paperboatd{' '}
-                              {about ? (about.daemon?.version ?? 'not running') : PAPERBOAT_VERSION}
-                            </span>
-                          }
-                        >
-                          <Key
-                            size="sm"
-                            kind="quiet"
-                            icon="link-external"
-                            style={releaseNotes ? undefined : UNSEEN}
-                            onClick={() => releaseNotes && void window.open(releaseNotes, '_blank', 'noreferrer')}
-                          >
-                            Release notes
-                          </Key>
-                          <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
-                            Check for updates
-                          </Key>
-                        </SettingRow>
-                      </SettingsSection>
+                      <ThemeSetting theme={shared.theme} onTheme={t => set('theme', t)} />
+                      <ScaleSetting scale={shared.scale} onScale={s => set('scale', s)} />
                     </>
+                  ) : (
+                    <GeneralSettings settings={shared} set={set} />
                   ),
                 },
+                ...(web
+                  ? []
+                  : [
+                      {
+                        ...LAUNCHER,
+                        body: (
+                          <>
+                            <AppSettings app="launcher" settings={shared} set={set} />
+                            <SettingsSection title="Updates">
+                              <SettingRow
+                                setting={CHANNEL_SETTING.key}
+                                label={CHANNEL_SETTING.label}
+                                hint="Release: tested versions. Beta: the next version early. Dev: every change on main"
+                              >
+                                <Segmented
+                                  label="Update channel"
+                                  value={(about?.channel ?? 'release') as 'release' | 'beta' | 'dev'}
+                                  options={[
+                                    {value: 'release', label: 'Release'},
+                                    {value: 'beta', label: 'Beta'},
+                                    {value: 'dev', label: 'Dev'},
+                                  ]}
+                                  onChange={ch => void localAct(`channel ${ch}`, `Channel ${ch}`, {quiet: true, onDone: loadAbout})}
+                                />
+                              </SettingRow>
+                              {/* what no answer has said yet holds its room, unseen: nothing moves when it comes (pb#788) */}
+                              <SettingRow
+                                label="Version"
+                                hint={
+                                  <span style={about ? undefined : UNSEEN}>
+                                    paperboat {about?.paperboat ?? PAPERBOAT_VERSION} · paperboatd{' '}
+                                    {about ? (about.daemon?.version ?? 'not running') : PAPERBOAT_VERSION}
+                                  </span>
+                                }
+                              >
+                                <Key
+                                  size="sm"
+                                  kind="quiet"
+                                  icon="link-external"
+                                  style={releaseNotes ? undefined : UNSEEN}
+                                  onClick={() => releaseNotes && void window.open(releaseNotes, '_blank', 'noreferrer')}
+                                >
+                                  Release notes
+                                </Key>
+                                <Key size="sm" icon="cloud-download" onClick={checkUpdates}>
+                                  Check for updates
+                                </Key>
+                              </SettingRow>
+                            </SettingsSection>
+                          </>
+                        ),
+                      },
+                    ]),
                 {
                   id: 'shortcuts',
                   label: 'Shortcuts',
