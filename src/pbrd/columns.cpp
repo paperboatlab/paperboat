@@ -449,16 +449,21 @@ std::string hash_of(const pbr::Part& part) {
   return sha256;
 }
 
-// Whether the file a record names still has the table of the cache `sha256`.
-bool still_has(const From& from, const std::string& sha256) {
+// Whether the file a record of `cache` names still has its table. One that changed and does is noted as it is now, so
+// it is not opened again; a folder's table is hashed for that, as its listing does not say what the file holds.
+bool still_has(const fs::path& cache, const From& from) {
   const fs::path file = from.file;
-  if (had(holding(file, from.part)) == from.then) return true;  // as it was: not opened again
+  const std::optional<Had> now = had(holding(file, from.part));  // before it is read
+  if (now == from.then) return true;                             // as it was: not opened
   struct stat st{};
-  if (::lstat(file.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return false;
+  if (!now || ::lstat(file.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return false;
   try {
     const pbr::Container c = pbr::Container::open(file);
     const auto part = c.parts.find(from.part);
-    return !c.stopped && part != c.parts.end() && part->second.listed && hash_of(part->second) == sha256;
+    if (c.stopped || part == c.parts.end() || !part->second.listed || hash_of(part->second) != cache.filename().string()) return false;
+    if (c.form == "folder" && c.check(from.part) != "ok") return false;
+    note_from(cache, file, from.part, *now);
+    return true;
   } catch (const std::exception&) {
     return false;
   }
@@ -491,7 +496,7 @@ void drop_left_columns(const fs::path& dir) {
     for (fs::directory_iterator it(cache, no), end; !no && it != end; it.increment(no)) {
       if (!it->path().filename().string().starts_with(kFrom)) continue;
       const auto from = read_from(it->path());
-      if (from && still_has(*from, cache.filename().string())) kept = true;
+      if (from && still_has(cache, *from)) kept = true;
       else gone.push_back(it->path());
     }
     // one that names no file (made by a version before) goes by its age alone, as trim_columns has it

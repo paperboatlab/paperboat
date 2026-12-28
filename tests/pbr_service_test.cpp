@@ -3897,11 +3897,24 @@ TEST_CASE("pbr service: a folder that is changed, replaced or deleted is not rea
   const auto first = thin();
   CHECK(caches_in(cache) == std::set<std::string>{pbr::sha256_hex(csv)});
 
+  // touched, or copied back as it was: the service's look hashes it once and notes it, and the cache serves as before
+  const fs::path table = root.path / "big.pbr/tables/main.csv", made = cache / pbr::sha256_hex(csv);
+  const auto built = fs::last_write_time(made / "t");
+  fs::last_write_time(table, fs::file_time_type::clock::now() + std::chrono::seconds(1));
+  const std::string stamped = std::to_string(static_cast<std::int64_t>(fs::last_write_time(table).time_since_epoch().count()));
+  CHECK(soon([&] {
+    for (const auto& e : fs::directory_iterator(made))
+      if (e.path().filename().string().starts_with("from.") && slurp(e.path()).find(stamped) != std::string::npos) return true;
+    return false;
+  }));
+  CHECK(thin() == first);
+  CHECK(fs::last_write_time(made / "t") == built);  // not made again
+
   // the table changed by hand, as long as before and the listing left: what the file says now, not the cache
   std::string by_hand = csv;
   by_hand.replace(by_hand.find("-50000.25"), 9, "-90000.25");
-  spit(root.path / "big.pbr/tables/main.csv", by_hand);
-  fs::last_write_time(root.path / "big.pbr/tables/main.csv", fs::file_time_type::clock::now() + std::chrono::seconds(2));
+  spit(table, by_hand);
+  fs::last_write_time(table, fs::file_time_type::clock::now() + std::chrono::seconds(2));
   const auto changed = thin();
   CHECK(changed != first);
   CHECK(thin() == changed);
