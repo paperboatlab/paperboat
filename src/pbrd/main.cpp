@@ -472,6 +472,7 @@ int main(int argc, char** argv) {
     for (;;) {
       std::this_thread::sleep_for(std::chrono::seconds(5));
       service.expire();
+      service.drop_left_caches();
       if (const std::size_t n = service.unfinished(); n != told) {
         told = n;
         report();

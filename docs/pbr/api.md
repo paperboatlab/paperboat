@@ -381,11 +381,16 @@ spec's later kinds are added as they are specified, and every other kind goes th
   when the lease ends; nothing of the system's, and nothing another lease or an app downloads. A lease that is a
   container, or read-only, has no socket on a kernel without it, and none has one whose folder's name is not UTF-8.
 - **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
-  4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
-  the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
-  checked as it is made, so an edit or a new file never reads a stale one; anything there can be removed at any time.
-  Calls that come for one table while its cache is made wait for it. What a service that stopped half-way left there
-  is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go.
+  4 MiB in a saved zip, or in a finished file in the folder form (a kept run is one), makes its column cache,
+  `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in the hub: each numeric column's raw values and
+  the lowest and highest of each block of them. Keyed by the part's hash, checked as it is made, so an edit or a new
+  file never reads a stale one, and a folder's table changed since is read itself. A file still being written has none.
+  It takes about 8 bytes a row for `t` and for each `f64` or `i64` column, 1 for a `bool` one, and a bit where a column
+  has missing cells. It goes within seconds of the deletion or replacement of the last file it was made from or read
+  for, or when the service next starts; anything there can be removed at any time. Calls that come for one table while
+  its cache is made wait for it. What a service that stopped half-way left there is removed when the next one starts.
+  Past `cache_bytes` (4 GiB) the least lately used go; one table's cache that is larger than that by itself stays until
+  another is made.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
 
 ## 7. Conformance
