@@ -37,6 +37,10 @@ target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
 add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
+# miniz's header, to compare what the zip writer packs with what a level gives (its code is in paperboat_pbr)
+FetchContent_GetProperties(paperboat_miniz SOURCE_DIR paperboat_miniz_dir)
+target_include_directories(paperboat_pbr_tests SYSTEM PRIVATE "${paperboat_miniz_dir}")
+target_compile_definitions(paperboat_pbr_tests PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
   PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")

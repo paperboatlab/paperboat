@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <miniz.h>
 #include <nlohmann/json.hpp>
 
 #include "../src/pbr/internal.hpp"  // read_zip_directory
@@ -1292,6 +1293,52 @@ TEST_CASE("pbr: a zip whose Zip64 extra field runs past its end is refused, neve
   REQUIRE(fs::file_size(f) == 104);
   CHECK_THROWS_MATCHES(pbr::Container::open(f), pbr::Error,
                        Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring("a broken central directory")));
+}
+
+TEST_CASE("pbr: a large table is zipped for speed, a smaller one and other parts at the default level (#1154)", "[pbr]") {
+  TempDir tmp;
+  const auto table = [](std::size_t bytes) {  // values that come again far apart: the default level finds them, level 1 few
+    std::mt19937_64 random(7);
+    std::vector<std::string> values(600);
+    for (auto& v : values) v = "," + std::to_string(random() % 1'000'000) + "," + std::to_string(random() % 1'000'000) + "\n";
+    std::string csv = "t,x,y\n";
+    for (std::size_t i = 0; csv.size() < bytes; ++i) csv += std::to_string(i) + values[random() % values.size()];
+    return csv;
+  };
+  const std::string large = table(std::size_t{5} << 20), small = table(std::size_t{1} << 20);
+  const fs::path folder = tmp.path / "folder";
+  fs::create_directories(folder / "tables");
+  fs::create_directories(folder / "sources");
+  for (const auto& [name, bytes] : {std::pair<std::string, std::string>{"manifest.toml", "format = \"paperboat\"\n"},
+                                    {"tables/large.csv", large},
+                                    {"tables/small.csv", small},
+                                    {"sources/large.txt", large}})
+    std::ofstream(folder / name, std::ios::binary) << bytes;
+  pbr::zip_folder(folder, tmp.path / "a.pbr");
+  std::map<std::string, std::uint64_t> packed;
+  for (const auto& e : pbr::read_zip_directory(pbr::Beneath::to_read(tmp.path / "a.pbr"))) packed[e.name] = e.compressed;
+
+  // what a level makes of some bytes, as an entry holds them
+  const auto at = [](const std::string& data, int level) {
+    mz_stream z{};
+    REQUIRE(mz_deflateInit2(&z, level, MZ_DEFLATED, -MZ_DEFAULT_WINDOW_BITS, 9, MZ_DEFAULT_STRATEGY) == MZ_OK);
+    std::vector<unsigned char> out(data.size() + data.size() / 8 + 1024);
+    z.next_in = reinterpret_cast<const unsigned char*>(data.data());
+    z.avail_in = static_cast<unsigned>(data.size());
+    z.next_out = out.data();
+    z.avail_out = static_cast<unsigned>(out.size());
+    REQUIRE(mz_deflate(&z, MZ_FINISH) == MZ_STREAM_END);
+    const std::uint64_t made = z.total_out;
+    mz_deflateEnd(&z);
+    return made;
+  };
+  const auto about = [](std::uint64_t got, std::uint64_t want) { return got > want * 98 / 100 && got < want * 102 / 100; };
+  // the data tells the two levels apart
+  REQUIRE(at(large, MZ_BEST_SPEED) > at(large, MZ_DEFAULT_LEVEL) * 105 / 100);
+  REQUIRE(at(small, MZ_BEST_SPEED) > at(small, MZ_DEFAULT_LEVEL) * 105 / 100);
+  CHECK(about(packed.at("tables/large.csv"), at(large, MZ_BEST_SPEED)));
+  CHECK(about(packed.at("tables/small.csv"), at(small, MZ_DEFAULT_LEVEL)));
+  CHECK(about(packed.at("sources/large.txt"), at(large, MZ_DEFAULT_LEVEL)));
 }
 
 TEST_CASE("pbr: undo puts back what each edit replaced, and undoing the undo makes it again", "[pbr][edit]") {
