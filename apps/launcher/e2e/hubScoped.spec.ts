@@ -625,8 +625,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   // 1. Apps page: Open launches Demo on `hubA`, and sessions filter to `hubA`.
   await page.keyboard.press('Alt+1');
   await expect(page.locator('.phead')).toHaveCount(0); // the hub's name stands in the top bar
+  // waited for before the click: on a slow computer the window is there before the click has returned
+  const opening = app.waitForEvent('window');
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
-  const appWin = await app.waitForEvent('window');
+  const appWin = await opening;
   // its row has no folder while a hub is open: every session listed is in that hub
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody b')).toHaveText('Demo');
@@ -772,8 +774,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
   // Opening Malachite opens isolated remote partition window!
+  const remoteOpening = app.waitForEvent('window');
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
-  const remoteWin = await app.waitForEvent('window');
+  const remoteWin = await remoteOpening;
   await expect(remoteWin).toHaveTitle('Malachite remote');
   await remoteWin.close();
 
