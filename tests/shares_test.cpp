@@ -62,6 +62,7 @@ struct StandIn {
   std::mutex mutex;
   httplib::Request heard;
   std::function<void(httplib::Response&)> answer = [](httplib::Response& res) { res.set_content("{}", "application/json"); };
+  std::function<void(httplib::ws::WebSocket&)> websocket;  // what a WebSocket is answered with
   json hello;
   std::chrono::milliseconds slow{0};
 
@@ -78,6 +79,13 @@ struct StandIn {
     };
     server.Get(".*", take);
     server.Post(".*", take);
+    server.WebSocket(".*", [this](const httplib::Request& req, httplib::ws::WebSocket& ws) {
+      {
+        const std::lock_guard lock(mutex);
+        heard = req;
+      }
+      if (websocket) websocket(ws);
+    });
     REQUIRE(server.bind_to_port(socket.string(), 80));
     REQUIRE(::chmod(socket.c_str(), 0600) == 0);
     serving = std::thread([this] { server.listen_after_bind(); });
@@ -256,4 +264,141 @@ TEST_CASE("a share that has gone, or cuts its answer off, is answered 503") {
   share.reset();
   CHECK(gone(shares::pass_on(*found, {"POST", "/simplicial/__paperboat/hub/live", {}, "{}"})));
   CHECK_FALSE(shares::find(folder.runtime(), folder.hub()));
+}
+
+// A stream that writes `pieces` one by one; with `stays`, it is then kept open till the stand-in stops.
+void streams(StandIn& share, std::vector<std::string> pieces, std::atomic<bool>* stays = nullptr) {
+  share.answer = [pieces = std::move(pieces), stays](httplib::Response& res) {
+    res.set_chunked_content_provider("text/event-stream", [pieces, stays](std::size_t, httplib::DataSink& sink) {
+      for (const std::string& piece : pieces) {
+        sink.write(piece.data(), piece.size());
+        std::this_thread::sleep_for(5ms);  // each a chunk of its own
+      }
+      while (stays && *stays && sink.is_writable()) std::this_thread::sleep_for(5ms);
+      sink.done();
+      return true;
+    });
+  };
+}
+
+TEST_CASE("each event of a stream is handed over as it comes, however it is cut") {
+  const Folder folder;
+  StandIn share(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  streams(share, {": connected\n\n", "data: {\"a\"", ":1}\n", "\nevent: x\nid: 3\ndata:two\r\ndata:  lines\r\n\r\n",
+                  "data: left unfinished\n"});
+  shares::Events events(*found, "/articula/live/events?window=w&actor=host");
+  std::vector<std::string> heard;
+  CHECK(events.read(
+            [&](const std::string& data) {
+              heard.push_back(data);
+              return true;
+            },
+            [&] { heard.push_back("opened"); }) == 200);
+  CHECK(heard == std::vector<std::string>{"opened", R"({"a":1})", "two\n lines"});
+  CHECK(share.last().target == "/articula/live/events?window=w&actor=host");
+  CHECK(share.last().get_header_value("accept") == "text/event-stream");
+}
+
+TEST_CASE("a stream is left when the reader has enough, or closed from another thread, also before it was read") {
+  const Folder folder;
+  StandIn share(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  std::atomic<bool> stays{true};
+  streams(share, {"data: one\n\ndata: two\n\n"}, &stays);
+  int heard = 0;
+  CHECK(shares::Events(*found, "/articula/live/events").read([&](const std::string&) { return ++heard < 1; }) == 200);
+  CHECK(heard == 1);
+
+  // nothing more comes: only close() ends the read
+  streams(share, {": connected\n\n"}, &stays);
+  shares::Events silent(*found, "/articula/live/events");
+  std::atomic<bool> opened{false}, ended{false};
+  std::thread reading([&] {
+    silent.read([](const std::string&) { return true; }, [&] { opened = true; });
+    ended = true;
+  });
+  std::this_thread::sleep_for(200ms);
+  CHECK(opened);  // said before any event
+  CHECK_FALSE(ended);
+  silent.close();
+  reading.join();
+
+  shares::Events closed(*found, "/articula/live/events");
+  closed.close();
+  CHECK(closed.read([](const std::string&) { return true; }) == 503);
+  stays = false;
+}
+
+TEST_CASE("a stream the share refuses says so; one of a share that went is 503") {
+  const Folder folder;
+  auto share = std::make_unique<StandIn>(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  share->answer = [](httplib::Response& res) { res.status = 403; };
+  const auto none = [](const std::string&) { return false; };
+  bool opened = false;
+  CHECK(shares::Events(*found, "/articula/live/events").read(none, [&] { opened = true; }) == 403);
+  CHECK_FALSE(opened);
+  share.reset();
+  CHECK(shares::Events(*found, "/articula/live/events").read(none) == 503);
+}
+
+TEST_CASE("a socket of the share takes messages both ways, until either end closes it") {
+  const Folder folder;
+  StandIn share(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  share.websocket = [](httplib::ws::WebSocket& ws) {
+    std::string said;
+    while (ws.read(said)) {
+      if (said == "go") break;
+      ws.send("heard " + said);
+    }
+    ws.close();
+  };
+  shares::Socket socket(*found, "/articula/live/socket?window=w");
+  CHECK_FALSE(socket.send("too soon"));
+  REQUIRE(socket.open());
+  CHECK(share.last().target == "/articula/live/socket?window=w");
+  const std::string large(200'000, 'x');
+  REQUIRE(socket.send(large));
+  CHECK(socket.receive() == "heard " + large);
+  REQUIRE(socket.send("go"));
+  CHECK_FALSE(socket.receive());
+  CHECK_FALSE(socket.receive());
+
+  shares::Socket quiet(*found, "/articula/live/socket?window=w");
+  REQUIRE(quiet.open());
+  std::atomic<bool> ended{false};
+  std::thread reading([&] {
+    CHECK_FALSE(quiet.receive());
+    ended = true;
+  });
+  std::this_thread::sleep_for(200ms);
+  CHECK_FALSE(ended);
+  const auto before = std::chrono::steady_clock::now();
+  quiet.close();
+  reading.join();
+  CHECK(std::chrono::steady_clock::now() - before < 3s);
+  CHECK_FALSE(quiet.send("after"));
+}
+
+TEST_CASE("no socket where the share takes none, or has gone") {
+  const Folder folder;
+  auto share = std::make_unique<StandIn>(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  shares::Socket refused(*found, "/articula/elsewhere");
+  share->server.set_pre_routing_handler([](const httplib::Request& req, httplib::Response& res) {
+    if (req.path != "/articula/elsewhere") return httplib::Server::HandlerResponse::Unhandled;
+    res.status = 403;
+    return httplib::Server::HandlerResponse::Handled;
+  });
+  CHECK_FALSE(refused.open());
+  CHECK_FALSE(refused.receive());
+  share.reset();
+  CHECK_FALSE(shares::Socket(*found, "/articula/live/socket").open());
 }
