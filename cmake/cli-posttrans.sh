@@ -12,6 +12,12 @@ case "${1:-}" in abort-* | triggered | remove | purge) exit 0 ;; esac
 proc=${PAPERBOAT_PROC:-/proc}  # the tests' stand-in for /proc
 # at most $1 s (coreutils' timeout; the tests also run where there is none)
 limit() { if command -v timeout >/dev/null 2>&1; then timeout -k 5 "$@"; else shift; "$@"; fi; }
+# the rule for Arduino boards (lib/udev/rules.d) counts at once, for a board that is plugged in already. Where there is
+# no udevadm (a container) there is nothing to tell, and a udev that can't be asked reads it at its next start
+if command -v udevadm >/dev/null 2>&1; then
+  limit 30 udevadm control --reload >/dev/null 2>&1 </dev/null || :
+  limit 30 udevadm trigger --subsystem-match=tty >/dev/null 2>&1 </dev/null || :
+fi
 for d in "$proc"/[0-9]*; do
   # in braces: redirections apply left to right, so a < that fails (a process that ended since the glob) is said
   # before a 2> after it applies (QA of 0.5.0, P1)
