@@ -55,6 +55,7 @@ export function useUpdates({
   cli,
   shown,
   onAbout,
+  off,
 }: {
   client: Client;
   show: Show;
@@ -67,6 +68,8 @@ export function useUpdates({
   /** whether the toast with this id is still on screen */
   shown: (id: number) => boolean;
   onAbout: () => void;
+  /** nothing of Paperboat's own to update: a shared hub's page in a browser. Nothing is checked. */
+  off?: boolean;
 }) {
   const {instances, sessions} = useStore(client, s => s);
   const note = useRef<number | undefined>(undefined);
@@ -307,18 +310,20 @@ export function useUpdates({
 
   // shortly after start, then every six hours: for the button, and with "Check and ask" the offer too, in one check
   useEffect(() => {
+    if (off) return;
     const tick = () => void check(auto === 'ask' ? 'ask' : 'quiet');
     const first = setTimeout(tick, 10_000),
       every = setInterval(tick, CHECK_EVERY_MS);
     return () => (clearTimeout(first), clearInterval(every));
-  }, [auto, check]);
+  }, [auto, check, off]);
   // back to the window: was Paperboat installed meanwhile? (at most once a minute)
   useEffect(() => {
+    if (off) return;
     let at = 0;
     const onFocus = () => Date.now() - at > 60_000 && ((at = Date.now()), void noticeInstalled());
     addEventListener('focus', onFocus);
     return () => removeEventListener('focus', onFocus);
-  }, [noticeInstalled]);
+  }, [noticeInstalled, off]);
   // "When none run": the restart waits for the last of what it would end
   useEffect(() => {
     if (waiting && !ends(waiting.needs).length) void restartNow(waiting);

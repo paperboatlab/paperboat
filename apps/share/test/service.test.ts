@@ -187,12 +187,15 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   for (let i = 0; i < 10; i++) assert.deepEqual(await tried('/join/look', 'AAAA-AAAA-AAAA'), [200, {state: 'off'}, null]);
   assert.equal((await tried('/join/look', 'AAAA-AAAA-AAAA'))[0], 429);
   await delay(1100);
-  // a page of it is told that it is not there now, not that it may not come in; one of no hub here is refused
-  assert.equal((await s.send(here, '/h/h_gone/auth/session')).status, 503);
-  assert.equal((await s.send(here, '/h/h_nobody/auth/session')).status, 403);
+  // the address of a hub not served yet is to be asked again: a refusal would tell an open page its sign-in is gone. An
+  // address of no hub here is refused
+  const at = async (hub: string) => (await s.send(here, '/h/' + hub + '/auth/session')).status;
+  assert.equal(await at('h_gone'), 503);
+  assert.equal(await at('h_nobody'), 403);
   // no longer shared: off
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
   assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
+  assert.equal(await at('h_gone'), 403);
 });
 
 test('an app that can’t be started is said once, and once when it starts again', async t => {

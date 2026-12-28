@@ -8305,9 +8305,13 @@ TEST_CASE("a tool added from a folder is a copy, stands for a package's until re
   REQUIRE(r.ok());
   CHECK(tool_says() == "one\n");
 
-  // yours over the package's, then gone again
+  // yours over the package's, then gone again. The package's file is the cache's too (a hard link), so another name
+  // of it shows that it stays read-only
+  const fs::path cached = kHome / "the-caches-cc";
+  fs::create_hard_link(at / "bin" / "cc", cached);
   REQUIRE(cli({"addon", "add", "tool", mine.string()}).ok());
   CHECK(tool_says() == "mine\n");
+  CHECK_FALSE(writable(cached));
   CHECK(record("cc")["owners"] == json{"maker"});
   REQUIRE(cli({"addon", "remove", "tool", "cc"}, {}, web()).ok());
   CHECK(tool_says() == "one\n");

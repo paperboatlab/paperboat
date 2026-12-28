@@ -1163,7 +1163,7 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
     shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
   });
   const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened!);
-  // a checkout's build opens the next docs; a release's, its own version's (scripts/build.ts)
+  // a checkout's build opens the next docs; a release's, its own version's (scripts/page.ts)
   const at = (id: string) =>
     new RegExp(`^https://paperboatlab\\.org/docs/launcher/(next|\\d[\\w.-]*)/help/${id.replace(/\./g, '\\.')}\\.html$`);
   const f1 = async (id: string) => {

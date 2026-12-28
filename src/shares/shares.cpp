@@ -188,17 +188,30 @@ void Events::close() {
 struct Socket::Impl {
   httplib::ws::WebSocketClient ws;
   std::atomic<bool> closed{false};
-  std::mutex mutex;  // open() and close(): the connection is made and ended one at a time
-  bool opened = false;
+  std::atomic<bool> opened{false};
+  std::mutex mutex;  // one message is written at a time, and none before open() has ended
+  // The connection, held a second time: close() ends it through this without waiting for who writes to it. The client
+  // closes its own when it likes, and that number would then be another's.
+  std::atomic<int> held{-1};
   // the name the client is given stands for the socket's path: its URL can't hold one
   Impl(const Share& share, const std::string& to) : ws("ws://share" + to) {
     ws.set_address_family(AF_UNIX);
     ws.set_direct_hostname_addr_map({{"share", share.socket.string()}});
-    ws.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });
+    ws.set_socket_options([this](socket_t s) {
+      posix::cloexec_nosigpipe(s);
+      held = ::fcntl(s, F_DUPFD_CLOEXEC, 0);
+    });
     ws.set_connection_timeout(1s);
-    ws.set_write_timeout(60s);
-    // receive() looks every second whether it was closed: a close the share doesn't answer would hold it
+    ws.set_write_timeout(5s);  // a share that reads nothing for this long is taken for gone
+    // only a timeout asked for leaves a quiet connection open: without one, a share that says nothing is taken for gone
     ws.set_read_timeout(1s);
+  }
+  ~Impl() {
+    if (held >= 0) ::close(held);
+  }
+  // both ways at once: what waits to write or to read there ends now
+  void end() const {
+    if (held >= 0) ::shutdown(held, SHUT_RDWR);
   }
 };
 
@@ -209,19 +222,21 @@ bool Socket::open() {
   const std::lock_guard lock(impl_->mutex);
   if (impl_->closed) return false;
   impl_->opened = static_cast<bool>(impl_->ws.connect());
-  return impl_->opened;
+  // close() may have come before there was a connection to end
+  if (impl_->closed) impl_->end();
+  return impl_->opened && !impl_->closed;
 }
 
 bool Socket::send(const std::string& text) {
   const std::lock_guard lock(impl_->mutex);
-  return impl_->opened && !impl_->closed && impl_->ws.send(text);
+  if (!impl_->opened || impl_->closed) return false;
+  if (impl_->ws.send(text)) return true;
+  close();  // part of the message may be out: what is written after it would be read as its rest
+  return false;
 }
 
 std::optional<std::string> Socket::receive() {
-  {
-    const std::lock_guard lock(impl_->mutex);
-    if (!impl_->opened) return std::nullopt;
-  }
+  if (!impl_->opened) return std::nullopt;
   std::string message;
   while (!impl_->closed) {
     const auto read = impl_->ws.read(message);
@@ -232,9 +247,8 @@ std::optional<std::string> Socket::receive() {
 }
 
 void Socket::close() {
-  const std::lock_guard lock(impl_->mutex);
-  if (impl_->closed.exchange(true)) return;
-  if (impl_->opened) impl_->ws.close();
+  // no close frame: written behind a message the share doesn't read, it would wait as long
+  if (!impl_->closed.exchange(true)) impl_->end();
 }
 
 }  // namespace paperboat::shares

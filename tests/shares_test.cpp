@@ -386,6 +386,63 @@ TEST_CASE("a socket of the share takes messages both ways, until either end clos
   CHECK_FALSE(quiet.send("after"));
 }
 
+TEST_CASE("a socket stays open while the share says nothing for longer than one read waits") {
+  const Folder folder;
+  StandIn share(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  share.websocket = [](httplib::ws::WebSocket& ws) {
+    std::this_thread::sleep_for(2500ms);
+    ws.send("still here");
+    std::string said;
+    while (ws.read(said)) ws.send("heard " + said);
+  };
+  shares::Socket socket(*found, "/articula/live/socket?window=w");
+  REQUIRE(socket.open());
+  CHECK(socket.receive() == "still here");
+  REQUIRE(socket.send("and now"));
+  CHECK(socket.receive() == "heard and now");
+}
+
+TEST_CASE("a share that has stopped reading holds up neither close() nor, for long, send()") {
+  const Folder folder;
+  std::atomic<bool> done{false};
+  StandIn share(folder.socket(), running(folder.hub()));
+  const auto found = shares::find(folder.runtime(), folder.hub());
+  REQUIRE(found);
+  share.websocket = [&done](httplib::ws::WebSocket&) {
+    while (!done) std::this_thread::sleep_for(10ms);
+  };
+  // however the case ends, the stand-in's threads are let go before it waits for them
+  const std::unique_ptr<std::atomic<bool>, void (*)(std::atomic<bool>*)> let(&done, [](std::atomic<bool>* at) { *at = true; });
+  const std::string large(200'000, 'x');
+  const auto since = [](std::chrono::steady_clock::time_point then) { return std::chrono::steady_clock::now() - then; };
+
+  shares::Socket closed(*found, "/articula/live/socket?window=w");
+  REQUIRE(closed.open());
+  std::atomic<int> taken{0};
+  std::thread sending([&] {
+    while (closed.send(large)) ++taken;
+  });
+  // until it stands: what the socket holds is full, and a send() waits
+  for (int before = -1; before != taken;) {
+    before = taken;
+    std::this_thread::sleep_for(200ms);
+  }
+  auto from = std::chrono::steady_clock::now();
+  closed.close();
+  CHECK(since(from) < 1s);
+  sending.join();
+  CHECK(since(from) < 1s);
+
+  shares::Socket stuck(*found, "/articula/live/socket?window=w");
+  REQUIRE(stuck.open());
+  from = std::chrono::steady_clock::now();
+  while (stuck.send(large)) REQUIRE(since(from) < 20s);
+  CHECK(since(from) < 20s);
+  CHECK_FALSE(stuck.receive());  // closed by the message it couldn't finish
+}
+
 TEST_CASE("no socket where the share takes none, or has gone") {
   const Folder folder;
   auto share = std::make_unique<StandIn>(folder.socket(), running(folder.hub()));

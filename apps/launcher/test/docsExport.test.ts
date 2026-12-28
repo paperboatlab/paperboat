@@ -277,7 +277,7 @@ test('--check fails on a stale file, a missing one or one left over, and writes 
 });
 
 test("the build opens the next docs in a checkout, a release its own version's", () => {
-  const build = fs.readFileSync(path.join(root, 'scripts/build.ts'), 'utf8');
+  const build = fs.readFileSync(path.join(root, 'scripts/page.ts'), 'utf8');
   assert.match(build, /__DOCS__/);
   assert.match(build, /const docs = pre \? 'next' : /);
   assert.match(text('src/docs.ts'), /appDocs\(\{app: APP, version: typeof __DOCS__/);
