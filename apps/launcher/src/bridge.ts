@@ -10,6 +10,8 @@ declare global {
 }
 
 export const bridge = () => window.paperboat;
+/** A shared hub's page in a browser (src/webBridge.ts), not the Launcher's own window. */
+export const isBrowser = () => window.paperboat.browser === true;
 
 /** Remote fetch routed through the saved hub's isolated Electron session partition. */
 export function partitionRemoteFetch(hubId: string, b: Bridge = window.paperboat): RemoteFetchFn {

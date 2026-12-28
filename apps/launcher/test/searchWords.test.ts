@@ -73,6 +73,13 @@ test('what somebody new types finds its row among the first three, 85 times of 1
   assert.ok(missed.length <= all * 0.15, `${missed.length} of ${all} not found: ${missed.join('; ')}`);
 });
 
+test("a shared hub's page in a browser has its hub and no other", () => {
+  const hub = searchItems(pages, commands, [], does, true).find(r => r.id === 'go:hubs')!;
+  assert.equal(hub.label, 'Hub');
+  assert.equal(hub.description, OWN_WORDS['go:hub'].description);
+  assert.ok(!rows.some(r => r.label === 'Hub'));
+});
+
 test("a name typed whole is the first row, and a page's name its page", () => {
   // Settings, the window, comes before `settings`, the command that prints them
   for (const r of rows) assert.equal(found(r.label)[0].toLowerCase(), r.label.toLowerCase());
