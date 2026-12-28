@@ -467,6 +467,7 @@ jobs:
           npm run docs:export -w @paperboat/launcher -- --check  # docs/export/launcher is as the code makes it
       - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
         run: |
+          npm run build -w @paperboat/share  # what `paperboat share` runs, for shareServe.spec.ts
           npm run build -w @paperboat/launcher
           npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2  # its own Xvfb, in the sandbox
   # the container tests in two halves of about the same time (20 minutes together)
