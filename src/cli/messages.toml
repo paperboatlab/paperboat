@@ -961,6 +961,21 @@ meaning = "A share that was stopped or failed had changed who may reach the hub 
 fix = "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
 
 [[message]]
+id = "paperboat.msg.share-moves"
+level = "warning"
+title = "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
+params = { name = "the hub's name", from = "the address it has", to = "the address it gets" }
+meaning = "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another."
+fix = "Send new links, and save the hub again at its new address."
+
+[[message]]
+id = "paperboat.msg.share-not-moved"
+title = "{name} stays at its address; nothing was changed"
+params = { name = "the hub's name" }
+meaning = "The question about the new address was not answered with a yes."
+fix = "Run paperboat share again and answer y."
+
+[[message]]
 id = "paperboat.msg.share-not-shared"
 title = "{folder} is not shared"
 params = { folder = "the folder" }
