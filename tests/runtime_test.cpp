@@ -1965,3 +1965,25 @@ TEST_CASE("runtime.cancel stops what a run started in its work folder, never the
   CHECK(text(after) == "(-15, None, 7)");  // the run's process ended on SIGTERM; the other and the session stay
   rig.rt->request("eval", {{"code", "other.kill(); other.wait()"}});
 }
+
+// paperboat#1120: the system says where a process works with links resolved, and the lease's work folder may be named
+// through one: paperboatd's data folder, or a folder the client gives
+TEST_CASE("runtime.cancel stops a run whose work folder is reached through a link", "[runtime]") {
+  if (const auto why = unusable("python", "native"); !why.empty()) SKIP(why);
+  const bool given = GENERATE(false, true);
+  INFO((given ? "the client's work folder" : "the lease's own, under the data folder"));
+  Daemon d;
+  const fs::path link = d.root / "link";
+  fs::create_directories(d.root / "there");
+  fs::create_directory_symlink(d.root / "there", link);
+  if (!given) d.state = link / "state";
+  d.start();
+  auto control = d.client();
+  json asked = {{"runtime", "python"}, {"mode", "session"}, {"backend", "native"}};
+  if (given) asked["work"] = (link / "work").string();
+  const json lease = control->call("acquire", asked);
+  RuntimeClient rt(lease["ipc"].get<std::string>(), std::chrono::seconds(180));
+  rt.request("eval", {{"code", "import subprocess\nrun = subprocess.Popen(['sleep', '60'], cwd='" + lease["work"].get<std::string>() + "')"}});
+  CHECK(control->call("runtime.cancel", {{"lease", lease["id"]}})["stopped"] == 1);
+  CHECK(text(rt.request("eval", {{"code", "run.wait(timeout=10)"}})) == "-15");
+}
