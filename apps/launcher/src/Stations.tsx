@@ -13,6 +13,7 @@ import {useHubScope} from './hubScope.tsx';
 import {stationLanguage} from './languages.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {useReveal} from './reveal.ts';
+import {stationQuery} from './stationLink.ts';
 import {localMinute} from './when.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -139,8 +140,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
         return;
       }
       const base = new URL(simplicialApp.launchUrl, new URL(scope.hub.url).origin).href;
-      const openUrl = `${base}?open=${encodeURIComponent(target.relPath ?? target.path)}`;
-      bridge().openWindow(openUrl, `Simplicial · ${target.name}`);
+      bridge().openWindow(base + (stationQuery(target) ?? ''), `Simplicial · ${target.name}`);
       return;
     }
     const existing = session(target);
@@ -258,7 +258,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                     </Key>
                   </>
                 )}
-                {(simplicialApp || session(st)) && (
+                {(simplicialApp || session(st)) && (!isRemote || stationQuery(st) !== undefined) && (
                   <Key kind="primary" icon="link-external" onClick={() => void openInSimplicial(st)}>
                     Open in Simplicial
                   </Key>
