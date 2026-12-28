@@ -5,16 +5,21 @@ import '@paperboatlab/ui/ui.css';
 import './launcher.css';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {setMarkBase} from '@paperboatlab/ui';
 import {loadSettings} from '@paperboatlab/ui/workspace';
 import {App} from './App.tsx';
 import {settingsIO} from './bridge.ts';
 import {HubScopeProvider} from './hubScope.tsx';
 import {hubFetch, webBridge} from './webBridge.ts';
 
+// scripts/page.ts: the folder the app marks were built into, named by what they hold
+declare const __MARKS__: string;
+
 document.documentElement.dataset.app = 'paperboat';
 window.paperboat = webBridge();
 // the hub's address, "/h/<id>": the page's own
 const url = location.origin + (/^\/h\/[a-zA-Z0-9_-]+/.exec(location.pathname)?.[0] ?? '');
+setMarkBase(`${url}/${__MARKS__}`);
 
 void Promise.all([
   loadSettings(settingsIO),

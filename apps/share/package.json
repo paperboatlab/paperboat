@@ -9,7 +9,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node scripts/bundle.ts",
+    "build": "node scripts/bundle.ts && node ../launcher/scripts/web-page.ts dist/page",
     "start": "node dist/main.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts"
