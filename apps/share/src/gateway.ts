@@ -77,13 +77,15 @@ function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
   for (const key of keys) if (headers[key] !== undefined) clean[key] = headers[key];
   return clean;
 }
-// What the app servers of the user who shares pass on from their pages: the live editing, and nothing else.
+// What the app servers of the user who shares pass on from their pages: the live editing, and nothing else. `moved`:
+// Articula's server says that it renamed, moved or trashed a file, so that the live copy goes with it; Articula checks
+// that the paths are the hub's, and takes it from the host alone.
 const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
 const passed = {
   malachite: RegExp(`^(${post('/api/live/')}|GET /events|GET /api/live/socket)$`),
   simplicial: /^POST \/__paperboat\/hub\/(live|presence)$/,
   julix: RegExp(`^(${post('/')}|GET /events|GET /socket)$`),
-  articula: RegExp(`^(${post('/live/')}|GET /live/(events|socket))$`),
+  articula: RegExp(`^(${post('/live/')}|POST /live/moved|GET /live/(events|socket))$`),
 };
 function redirect(res: ServerResponse, location: string) {
   res.writeHead(303, {location}).end();
