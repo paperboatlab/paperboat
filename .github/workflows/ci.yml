@@ -225,7 +225,8 @@ jobs:
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
-            mkdir -p "out-$arch" && chmod 777 "out-$arch"
+            mkdir -p "out-$arch"
+            chmod 777 "out-$arch"
             docker pull -q --platform "linux/$arch" "$IMAGE"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
@@ -249,7 +250,8 @@ jobs:
           set -euo pipefail
           git -C simplicial-main log -1 --format='simplicial main: %H %s'
           ls simplicial-main/engine/tests/module-station/domain
-          mkdir -p out-main && chmod 777 out-main
+          mkdir -p out-main
+          chmod 777 out-main
           docker pull -q --platform linux/amd64 "$IMAGE"
           docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp:rw,size=512m \
             -v "$PWD/simplicial-main/engine/tests/module-station:/work/project:ro" -v "$PWD/out-main:/work/out" \
