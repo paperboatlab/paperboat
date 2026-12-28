@@ -2770,8 +2770,9 @@ struct TakeOver {
 };
 inline TakeOver g_take_over;
 struct TakingOver {
-  explicit TakingOver(TakeOver t) { g_take_over = std::move(t); }
-  ~TakingOver() { g_take_over = {}; }
+  TakeOver around;  // what it is set within: a package that goes out and back inside another's update has its own
+  explicit TakingOver(TakeOver t) : around(std::exchange(g_take_over, std::move(t))) {}
+  ~TakingOver() { g_take_over = std::move(around); }
   TakingOver(const TakingOver&) = delete;
   TakingOver& operator=(const TakingOver&) = delete;
 };
@@ -6670,46 +6671,112 @@ std::string reinstall_loose(Args& a, const StaleHosted& s) {
   return "";
 }
 
+std::string name_of_package(const toml::table& r) { return r["name"].value_or(std::string()); }
+bool needs_package(const toml::table& r, const std::string& other) {
+  const auto* d = r["dependencies"].as_table();
+  return d && d->contains(other);
+}
+
+// The installed packages of `names` and those that need one of them, directly or through another: one that needs another
+// comes before it, the order they can be taken out in. An app won't take an add-on out from under another one (a
+// Simplicial toolkit that another requires).
+std::vector<toml::table> with_needers(const std::vector<toml::table>& installed, const std::vector<std::string>& names) {
+  std::vector<toml::table> order;
+  std::set<std::string> seen;
+  const std::function<void(const std::string&)> visit = [&](const std::string& name) {
+    const auto rec = std::ranges::find_if(installed, [&](const toml::table& r) { return name_of_package(r) == name; });
+    if (rec == installed.end() || !seen.insert(name).second) return;
+    for (const auto& r : installed)
+      if (needs_package(r, name)) visit(name_of_package(r));
+    order.push_back(*rec);
+  };
+  for (const auto& name : names) visit(name);
+  return order;
+}
+
+// A package that was taken out, as it was: from its kept source, with its record. `taken`: what it had taken over from you.
+void put_back(Args& a, const toml::table& r, TakeOver taken) {
+  const std::string name = name_of_package(r);
+  const TakingOver taking(std::move(taken));
+  restore_package(a, name, r["version"].value_or(std::string()), r["source"].value_or(std::string()), r["commit"].value_or(std::string()));
+  State now = load_all();
+  for (auto& x : now.packages)
+    if (name_of_package(x) == name) x = r;
+  save_all(now);
+}
+
+// What needs a package that is updated goes out before it and comes back after it, as it was (pb#1136). The update's note
+// keeps their records, for one that is cut short.
+struct Needers {
+  std::vector<toml::table> records;  // in the order they go out
+  std::map<std::string, TakeOver> taken;
+  std::deque<PackageLock> locks;  // all of them before anything goes: refused while another command has one
+
+  explicit Needers(std::vector<toml::table> r) : records(std::move(r)) {
+    for (const auto& x : records) locks.emplace_back(name_of_package(x));
+  }
+  static std::vector<toml::table> of(const std::string& name) {
+    auto rows = with_needers(load_all().packages, {name});
+    std::erase_if(rows, [&](const toml::table& r) { return name_of_package(r) == name; });
+    return rows;
+  }
+  toml::array note() const {
+    toml::array rows;
+    for (const auto& r : records) rows.push_back(r);
+    return rows;
+  }
+  bool all_in() const {
+    return std::ranges::all_of(records, [](const toml::table& r) { return package_record(name_of_package(r)).has_value(); });
+  }
+  // takes out those that are in
+  void out(Args& a) {
+    for (const auto& r : records) {
+      const std::string name = name_of_package(r);
+      if (!package_record(name)) continue;
+      if (!taken.contains(name)) taken[name] = taken_over(name);
+      const TakingOver taking(taken[name]);
+      StdoutToStderr quiet;
+      remove_package(a, name, false);
+    }
+  }
+  // puts back those that are out, the needed first
+  void back(Args& a) {
+    for (auto r = records.rbegin(); r != records.rend(); ++r) {
+      const std::string name = name_of_package(*r);
+      if (package_record(name)) continue;
+      try {
+        put_back(a, *r, taken[name]);
+      } catch (const std::exception& e) {
+        throw std::runtime_error(name + ", which needs it, couldn't be installed again: " + e.what());
+      }
+    }
+  }
+};
+
 // Installs packages again, each from its kept source as an update puts one back (its record kept as it was: its pins,
 // its hub). A package another needs can't be taken out while that one is in (an app refuses to remove a toolkit another
 // requires), so each that needs one of them goes out first, and comes back after what it needs. Gives, by package, why
 // one isn't done; the others are.
 std::map<std::string, std::string> reinstall_packages(Args& a, const std::vector<std::string>& wanted) {
-  const auto installed = load_all().packages;
-  const auto name_of = [](const toml::table& r) { return r["name"].value_or(std::string()); };
-  const auto needs = [](const toml::table& r, const std::string& other) {
-    const auto* d = r["dependencies"].as_table();
-    return d && d->contains(other);
-  };
-  std::vector<toml::table> order;  // one that needs another comes before it
-  std::set<std::string> seen;
-  const std::function<void(const std::string&)> visit = [&](const std::string& name) {
-    const auto rec = std::ranges::find_if(installed, [&](const toml::table& r) { return name_of(r) == name; });
-    if (rec == installed.end() || !seen.insert(name).second) return;
-    for (const auto& r : installed)
-      if (needs(r, name)) visit(name_of(r));
-    order.push_back(*rec);
-  };
+  const std::vector<toml::table> order = with_needers(load_all().packages, wanted);
   std::map<std::string, std::string> why;
-  for (const auto& name : wanted) {
-    visit(name);
-    if (!seen.contains(name)) why[name] = "its package " + name + " isn't installed";
-  }
+  for (const auto& name : wanted)
+    if (std::ranges::none_of(order, [&](const toml::table& r) { return name_of_package(r) == name; })) why[name] = "its package " + name + " isn't installed";
   std::deque<PackageLock> live;  // all of them before anything goes
   try {
-    for (const auto& r : order) live.emplace_back(name_of(r));
+    for (const auto& r : order) live.emplace_back(name_of_package(r));
   } catch (const std::exception& e) {
-    for (const auto& r : order) why[name_of(r)] = e.what();
+    for (const auto& r : order) why[name_of_package(r)] = e.what();
     return why;
   }
 
   std::vector<toml::table> out;  // taken out, in that order
   std::map<std::string, TakeOver> taken;
   for (const auto& r : order) {
-    const std::string name = name_of(r);
+    const std::string name = name_of_package(r);
     // one that needs it is still in: it can't go either
-    if (const auto in = std::ranges::find_if(order, [&](const toml::table& x) { return needs(x, name) && why.contains(name_of(x)); }); in != order.end()) {
-      why[name] = why[name_of(*in)];
+    if (const auto in = std::ranges::find_if(order, [&](const toml::table& x) { return needs_package(x, name) && why.contains(name_of_package(x)); }); in != order.end()) {
+      why[name] = why[name_of_package(*in)];
       continue;
     }
     try {
@@ -6725,21 +6792,16 @@ std::map<std::string, std::string> reinstall_packages(Args& a, const std::vector
 
   std::set<std::string> gone;  // taken out and not back
   for (auto r = out.rbegin(); r != out.rend(); ++r) {
-    const std::string name = name_of(*r), version = (*r)["version"].value_or(std::string());
+    const std::string name = name_of_package(*r), version = (*r)["version"].value_or(std::string());
     const std::string removed = name + " " + version + " is removed: paperboat package install --from " + kept_source(name, version).string();
     // never installed over a missing one: that would fetch whatever an index has in its place
-    if (const auto missing = std::ranges::find_if(gone, [&](const std::string& g) { return needs(*r, g); }); missing != gone.end()) {
+    if (const auto missing = std::ranges::find_if(gone, [&](const std::string& g) { return needs_package(*r, g); }); missing != gone.end()) {
       why[name] = "it needs " + *missing + ", which isn't back; " + removed;
       gone.insert(name);
       continue;
     }
     try {
-      const TakingOver taking(taken[name]);
-      restore_package(a, name, version, (*r)["source"].value_or(std::string()), (*r)["commit"].value_or(std::string()));
-      State now = load_all();
-      for (auto& x : now.packages)
-        if (name_of(x) == name) x = *r;
-      save_all(now);
+      put_back(a, *r, taken[name]);
     } catch (const std::exception& e) {
       why[name] = std::string(e.what()) + "; " + removed;
       gone.insert(name);
@@ -9703,24 +9765,36 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
   std::error_code ec;
   fs::create_directories(update_journal(name).parent_path());
   const PackageLock live(name);  // held while the move runs: refused while another command has it (pb#351)
+  Needers needers(Needers::of(name));
   const auto journal = [&](const char* step) {
     std::ostringstream out;
-    out << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+    out << toml::table{{"name", name}, {"from", was}, {"to", version}, {"source", source}, {"commit", commit}, {"step", step}, {"needers", needers.note()}} << "\n";
     write_whole(update_journal(name), out.str());
   };
   journal("removing");
   in_update = true;
   const TakingOver taking(taken_over(name));
+  try {
+    needers.out(a);
+  } catch (...) {
+    needers.back(a);  // where it can't, the note stays and the next package command tries again
+    in_update = false;
+    fs::remove(update_journal(name), ec);
+    throw;
+  }
   remove_package(a, name, false);
   journal("installing");
   try {
     std::vector<std::string> chain;
     install_from_index(a, name + "@" + version, chain, indexes);
+    needers.back(a);
   } catch (const std::exception& e) {
     std::string why = e.what();
     while (!why.empty() && std::isspace(static_cast<unsigned char>(why.back()))) why.pop_back();
     g_take_over = {};
     try {
+      needers.out(a);  // those back already, for the new version
+      if (package_record(name)) remove_package(a, name, false);
       restore_package(a, name, was, source, commit);
       State now = load_all();  // back as it was: the app's, or yours, as before
       for (auto& t : now.packages)
@@ -9733,6 +9807,9 @@ void move_pin(Args& a, const toml::table& r, const std::string& version) {
             }
           }
       save_all(now);
+      needers.back(a);
+      fs::remove_all(kept_source(name, version), ec);
+      fs::remove_all(kept_source(name, version).string() + "-addons", ec);
     } catch (const std::exception& b) {
       in_update = false;
       throw say("paperboat.msg.update-not-restored", {{"package", name}, {"version", version}, {"error", why}, {"was", was}, {"why", b.what()}, {"kept", kept_source(name, was).string()}});
@@ -10066,9 +10143,14 @@ json heal_updates(Args& a, bool fix) {
     const State s = load_all();
     const auto rec = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
     const std::string have = rec == s.packages.end() ? "" : (*rec)["version"].value_or(std::string());
+    std::vector<toml::table> needing;  // what needed it, taken out for the update
+    if (const auto* rows = j["needers"].as_array())
+      for (const auto& x : *rows)
+        if (const auto* t = x.as_table()) needing.push_back(*t);
     try {
+      Needers needers(needing);
       in_update = true;
-      if (have == to) {  // the new version is in: the update had finished all but its tidying
+      if (have == to && needers.all_in()) {  // the new version is in: the update had finished all but its tidying
         fs::remove_all(kept_source(name, from), ec);
         fs::remove_all(kept_source(name, from).string() + "-addons", ec);
       } else {
@@ -10076,12 +10158,15 @@ json heal_updates(Args& a, bool fix) {
         const PackageManifest old = package_from(kept_source(name, from).string());
         {
           StdoutToStderr quiet;
+          needers.out(a);  // finish theirs too, and take out those back already
           if (!have.empty()) remove_package(a, name, false);  // finish the removal it was in the middle of
+          std::set<std::string> ours{name};
+          for (const auto& r : needing) ours.insert(name_of_package(r));
           // what a transaction cut short left loose and nobody owns is taken out again, whatever it is: a new version's
           // add-on half in, or the old one's half removed (its handler killed part-way). The restore then installs the
           // old version's afresh, never taking one back as it was left (review of pb#278).
           for (const auto& r : load_all().addons)
-            if (r["pending_owner"].value_or(std::string()) == name && owners_of(r).empty()) {
+            if (ours.contains(r["pending_owner"].value_or(std::string())) && owners_of(r).empty()) {
               const std::string kind = r["kind"].value_or(std::string()), addon = r["name"].value_or(std::string());
               Args sub = a;
               sub.pos = {kind, addon};
@@ -10110,6 +10195,7 @@ json heal_updates(Args& a, bool fix) {
               }))
             throw say("paperboat.msg.addon-not-package", {{"kind", x.kind}, {"name", x.name}, {"package", name}});
         }
+        needers.back(a);
         std::cerr << "paperboat: " << what << " (while " << step << "): " << name << " " << from << " is back\n";
       }
       in_update = false;
@@ -10260,6 +10346,7 @@ int package_update(Args& a) {
       throw say("paperboat.msg.update-cant-install", {{"package", name}, {"next", next->version}, {"version", version}, {"why", why}});
     }
     require_dependencies(*next, s.packages);
+    Needers needers(Needers::of(name));
     try {
       StdoutToStderr quiet;
       fetch_ahead(*next, plan, name);
@@ -10270,7 +10357,7 @@ int package_update(Args& a) {
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
       std::ostringstream out;
-      out << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}} << "\n";
+      out << toml::table{{"name", name}, {"from", version}, {"to", next->version}, {"source", source}, {"commit", commit}, {"step", step}, {"needers", needers.note()}} << "\n";
       write_whole(update_journal(name), out.str());
     };
     toml::table from_hub;  // a hub's package stays recorded from its hub (paperboat#259)
@@ -10287,6 +10374,14 @@ int package_update(Args& a) {
     journal("removing");
     test_hold("update-removing");
     in_update = true;
+    try {
+      needers.out(a);
+    } catch (...) {
+      needers.back(a);  // where it can't, the note stays and the next package command tries again
+      in_update = false;
+      fs::remove(update_journal(name), ec);
+      throw;
+    }
     {
       StdoutToStderr quiet;
       remove_package(a, name, false);
@@ -10302,10 +10397,18 @@ int package_update(Args& a) {
     try {
       StdoutToStderr quiet;
       package_install(sub);
+      test_die("update-installed");
+      needers.back(a);
     } catch (const std::exception& e) {
       g_take_over = {};  // the version you had comes back with yours as it was
       try {
+        needers.out(a);  // those back already, for the new version
+        StdoutToStderr quiet;
+        if (package_record(name)) remove_package(a, name, false);
         restore_package(a, name, version, source, commit);
+        needers.back(a);
+        fs::remove_all(kept_source(name, next->version), ec);
+        fs::remove_all(kept_source(name, next->version).string() + "-addons", ec);
       } catch (const std::exception& b) {
         in_update = false;
         throw say("paperboat.msg.update-not-restored", {{"package", name}, {"version", next->version}, {"error", e.what()}, {"was", version}, {"why", b.what()}, {"kept", kept_source(name, version).string()}});
