@@ -4,6 +4,7 @@
 // leaves the list alone. It ends when it is told to stop the last hub it shares, after a minute with nothing to serve, and
 // with a fault when an app's server or Tailscale ends: the system starts it again. What it writes to its log never has a
 // code in it.
+import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
@@ -11,6 +12,7 @@ import {BlockList} from 'node:net';
 import {hostname, networkInterfaces} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {promisify} from 'node:util';
 import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {rootOfTheComputer, Tailnet} from './address.ts';
@@ -57,6 +59,18 @@ export function fromNearby(address: string, interfaces = networkInterfaces()) {
     if (family === 'IPv4' && Number(bits) > 0) subnets.addSubnet(own, Number(bits));
   }
   return subnets.check(address);
+}
+
+/** The name this computer answers to on its network. avahi says which one it publishes, which is not the host name's
+ *  where none is set (`linux.local`) or another computer has it already (`name-2.local`). With no avahi to ask, the host
+ *  name's. */
+async function localName() {
+  const call = ['--system', '--timeout=5', 'call', 'org.freedesktop.Avahi', '/', 'org.freedesktop.Avahi.Server', 'GetHostNameFqdn'];
+  const published = await promisify(execFile)('busctl', call).then(
+    ({stdout}) => /^s "([^"]+\.local)"/.exec(stdout)?.[1],
+    () => undefined,
+  );
+  return (published ?? hostname().split('.')[0] + '.local').toLowerCase();
 }
 
 export async function serve(terminal = false) {
@@ -131,7 +145,7 @@ export async function serve(terminal = false) {
   /** For this network only: served by this computer itself, under its name on the network, over plain http. */
   async function nearby(): Promise<Front> {
     const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-    const address = 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + port;
+    const address = 'http://' + (await localName()) + ':' + port;
     await renamed('network', address);
     const made = fronts.get('network');
     if (made) return made;

@@ -672,6 +672,19 @@ test('a hub for this network takes private addresses and those of a subnet this 
   for (const address of ['198.51.101.1', '203.0.113.10', '8.8.8.8', '']) assert.equal(fromNearby(address, here), false, address || 'none');
 });
 
+test('the address for this network carries the name avahi publishes, not the host name', async t => {
+  const s = setup(t);
+  const free = http.createServer().listen(0, '0.0.0.0');
+  await once(free, 'listening');
+  const {port} = free.address() as AddressInfo;
+  free.close();
+  // as where another computer has the name already
+  s.net.publishes('Furuta-2.local');
+  await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
+  assert.deepEqual([share.status, share.body.address], [200, `http://furuta-2.local:${port}`]);
+});
+
 test('a port for the network that another program has is said', async t => {
   const s = setup(t);
   const taken = http.createServer().listen(0, '0.0.0.0');
