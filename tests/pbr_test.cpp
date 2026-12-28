@@ -14,7 +14,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <random>
+#include <sstream>
 
 #include <sys/stat.h>
 
@@ -2013,6 +2015,42 @@ TEST_CASE("pbr: Export › MAT writes a MATLAB v7 file, each variable compressed
   CHECK(variables == 7);  // motor.w, ctrl.u, 1st, motor_w, n, on and the parameters: the text signal is left out
   CHECK_THROWS_WITH(mat_of(file, {.signals = {"s"}}), "s is text: a MAT file's signals are numbers");
   CHECK_THROWS_WITH(mat_of(file, {.signals = {"none"}}), "no signal none");
+}
+
+TEST_CASE("pbr: Export › MAT of a table that doesn't say its rows is the same file", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path run = tmp.path / "run.pbr";
+  std::vector<pbr::Value> signals;
+  std::vector<std::string> ids = {"t"};
+  for (int i = 0; i < 30; ++i) {  // more than are read at once while the rows are not known
+    pbr::Value signal;
+    ids.push_back("x" + std::to_string(i));
+    signal.set("id", ids.back());
+    signal.set("table", "main");
+    signals.push_back(std::move(signal));
+  }
+  pbr::Value results, manifest;
+  results.set("signal", pbr::Value::array(std::move(signals)));
+  manifest.set("results", results);
+  pbr::ResultsWriter w(run, manifest);
+  auto& table = w.open_table("main", ids);
+  for (int row = 0; row < 5; ++row) {
+    std::vector<pbr::Datum> values = {static_cast<double>(row)};
+    for (int i = 0; i < 30; ++i) values.emplace_back(static_cast<double>(100 * row + i));
+    table.append(values);
+  }
+  w.close(pbr::Form::folder);
+  const std::string said = mat_of(run);
+
+  // as a run that is being written, or was stopped, has it
+  std::stringstream text;
+  text << std::ifstream(run / "manifest.toml").rdbuf();
+  std::string without = text.str();
+  const auto at = without.find("\nrows = 5\n");
+  REQUIRE(at != std::string::npos);
+  without.erase(at, std::string("\nrows = 5").size());
+  std::ofstream(run / "manifest.toml") << without;
+  CHECK(mat_of(run) == said);
 }
 
 TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert][scipy]") {

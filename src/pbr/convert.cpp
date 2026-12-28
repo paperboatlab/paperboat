@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 #include <tuple>
 
@@ -564,11 +565,15 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
   if (!out(head)) return;
 
   std::set<std::string> taken = {"parameters"};
+  // Each table's rows once it was read: one being written, or left so, doesn't say them, and 8 columns at a time would
+  // read a table of 100 000 columns 12 500 times (#1157).
+  std::map<std::string, std::uint64_t> counted;
   for (std::size_t i = 0; i < wanted.size();) {
     // the columns of one table that follow one another, as many as are held at once
     const Value& table = table_of(r, wanted[i]);
     const Value* rows = table.find("rows");
-    const std::uint64_t each = rows && rows->is_integer() ? static_cast<std::uint64_t>(std::max<std::int64_t>(rows->as_int(), 0)) : 0;
+    std::uint64_t each = rows && rows->is_integer() ? static_cast<std::uint64_t>(std::max<std::int64_t>(rows->as_int(), 0)) : 0;
+    if (const auto it = counted.find(wanted[i].table); it != counted.end()) each = it->second;
     const std::size_t most = each ? static_cast<std::size_t>(std::max<std::uint64_t>(kBatchBytes / (8 * each), 2) - 1) : 8;
     std::vector<std::string> columns;
     for (std::size_t k = i; k < wanted.size() && columns.size() < most && wanted[k].table == wanted[i].table; ++k)
@@ -583,6 +588,7 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
       if (16 * std::uint64_t{time.size()} > kMatBytes - 1024)
         throw Error("table " + wanted[i].table + " is too long for a MAT v7 file: ask for a shorter range");
     }
+    counted[wanted[i].table] = std::max<std::uint64_t>(time.size(), 1);
     for (std::size_t k = 0; k < columns.size(); ++k) {
       const Wanted& w = wanted[i + k];
       const std::string unit = char_matrix({}, w.signal->string_or("unit"));
