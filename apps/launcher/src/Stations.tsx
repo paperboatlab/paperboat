@@ -258,8 +258,18 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                     </Key>
                   </>
                 )}
-                {(simplicialApp || session(st)) && (!isRemote || stationQuery(st) !== undefined) && (
-                  <Key kind="primary" icon="link-external" onClick={() => void openInSimplicial(st)}>
+                {(simplicialApp || session(st)) && (
+                  <Key
+                    kind="primary"
+                    icon="link-external"
+                    disabled={isRemote && stationQuery(st) === undefined}
+                    title={
+                      isRemote && stationQuery(st) === undefined
+                        ? 'From here only the hub’s own stations open. Open this one on the computer that has the hub.'
+                        : undefined
+                    }
+                    onClick={() => void openInSimplicial(st)}
+                  >
                     Open in Simplicial
                   </Key>
                 )}

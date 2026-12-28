@@ -6651,48 +6651,131 @@ fs::path kept_source(const std::string& name, const std::string& version);
 void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit);
 int addon_add(Args& a);
 
-// Installs it again, for the app as it is now: a package's add-on with its package, from the package's kept source as
-// an update puts one back (its record kept as it was: its pins, its hub), a loose one from where it came. "" once
-// done, else why not.
-std::string reinstall_hosted(Args& a, const StaleHosted& s) {
+// Installs a loose stale add-on again, for the app as it is now, from where it came. "" once done, else why not.
+std::string reinstall_loose(Args& a, const StaleHosted& s) {
   try {
-    if (s.owner == "loose") {
-      const auto rows = load_state();
-      const auto r = std::ranges::find_if(rows, [&](const toml::table& x) { return same_addon(x, s.kind, s.name); });
-      const std::string source = r == rows.end() ? "" : (*r)["source"].value_or(std::string());
-      if (source.empty()) return "where it came from isn't recorded";
-      Args sub = a;
-      sub.pos = {s.kind, source};
-      sub.opt = {{"--name", s.name}};
-      sub.json_out = false;
-      StdoutToStderr quiet;
-      if (const int code = addon_add(sub); code != 0) return "it failed (exit " + std::to_string(code) + ")";
-      return "";
-    }
-    const PackageLock live(s.owner);
-    const auto pkgs = load_all().packages;
-    const auto rec = std::ranges::find_if(pkgs, [&](const toml::table& r) { return r["name"].value_or(std::string()) == s.owner; });
-    if (rec == pkgs.end()) return "its package " + s.owner + " isn't installed";
-    const toml::table was = *rec;
-    const std::string version = was["version"].value_or(std::string());
-    const TakingOver taking(taken_over(s.owner));
-    {
-      StdoutToStderr quiet;
-      remove_package(a, s.owner, false);
-    }
-    try {
-      restore_package(a, s.owner, version, was["source"].value_or(std::string()), was["commit"].value_or(std::string()));
-    } catch (const std::exception& e) {
-      return std::string(e.what()) + "; " + s.owner + " " + version + " is removed: paperboat package install --from " + kept_source(s.owner, version).string();
-    }
-    State now = load_all();
-    for (auto& r : now.packages)
-      if (r["name"].value_or(std::string()) == s.owner) r = was;
-    save_all(now);
+    const auto rows = load_state();
+    const auto r = std::ranges::find_if(rows, [&](const toml::table& x) { return same_addon(x, s.kind, s.name); });
+    const std::string source = r == rows.end() ? "" : (*r)["source"].value_or(std::string());
+    if (source.empty()) return "where it came from isn't recorded";
+    Args sub = a;
+    sub.pos = {s.kind, source};
+    sub.opt = {{"--name", s.name}};
+    sub.json_out = false;
+    StdoutToStderr quiet;
+    if (const int code = addon_add(sub); code != 0) return "it failed (exit " + std::to_string(code) + ")";
   } catch (const std::exception& e) {
     return e.what();
   }
   return "";
+}
+
+// Installs packages again, each from its kept source as an update puts one back (its record kept as it was: its pins,
+// its hub). A package another needs can't be taken out while that one is in (an app refuses to remove a toolkit another
+// requires), so each that needs one of them goes out first, and comes back after what it needs. Gives, by package, why
+// one isn't done; the others are.
+std::map<std::string, std::string> reinstall_packages(Args& a, const std::vector<std::string>& wanted) {
+  const auto installed = load_all().packages;
+  const auto name_of = [](const toml::table& r) { return r["name"].value_or(std::string()); };
+  const auto needs = [](const toml::table& r, const std::string& other) {
+    const auto* d = r["dependencies"].as_table();
+    return d && d->contains(other);
+  };
+  std::vector<toml::table> order;  // one that needs another comes before it
+  std::set<std::string> seen;
+  const std::function<void(const std::string&)> visit = [&](const std::string& name) {
+    const auto rec = std::ranges::find_if(installed, [&](const toml::table& r) { return name_of(r) == name; });
+    if (rec == installed.end() || !seen.insert(name).second) return;
+    for (const auto& r : installed)
+      if (needs(r, name)) visit(name_of(r));
+    order.push_back(*rec);
+  };
+  std::map<std::string, std::string> why;
+  for (const auto& name : wanted) {
+    visit(name);
+    if (!seen.contains(name)) why[name] = "its package " + name + " isn't installed";
+  }
+  std::deque<PackageLock> live;  // all of them before anything goes
+  try {
+    for (const auto& r : order) live.emplace_back(name_of(r));
+  } catch (const std::exception& e) {
+    for (const auto& r : order) why[name_of(r)] = e.what();
+    return why;
+  }
+
+  std::vector<toml::table> out;  // taken out, in that order
+  std::map<std::string, TakeOver> taken;
+  for (const auto& r : order) {
+    const std::string name = name_of(r);
+    // one that needs it is still in: it can't go either
+    if (const auto in = std::ranges::find_if(order, [&](const toml::table& x) { return needs(x, name) && why.contains(name_of(x)); }); in != order.end()) {
+      why[name] = why[name_of(*in)];
+      continue;
+    }
+    try {
+      taken[name] = taken_over(name);
+      const TakingOver taking(taken[name]);
+      StdoutToStderr quiet;
+      remove_package(a, name, false);
+      out.push_back(r);
+    } catch (const std::exception& e) {
+      why[name] = e.what();
+    }
+  }
+
+  std::set<std::string> gone;  // taken out and not back
+  for (auto r = out.rbegin(); r != out.rend(); ++r) {
+    const std::string name = name_of(*r), version = (*r)["version"].value_or(std::string());
+    const std::string removed = name + " " + version + " is removed: paperboat package install --from " + kept_source(name, version).string();
+    // never installed over a missing one: that would fetch whatever an index has in its place
+    if (const auto missing = std::ranges::find_if(gone, [&](const std::string& g) { return needs(*r, g); }); missing != gone.end()) {
+      why[name] = "it needs " + *missing + ", which isn't back; " + removed;
+      gone.insert(name);
+      continue;
+    }
+    try {
+      const TakingOver taking(taken[name]);
+      restore_package(a, name, version, (*r)["source"].value_or(std::string()), (*r)["commit"].value_or(std::string()));
+      State now = load_all();
+      for (auto& x : now.packages)
+        if (name_of(x) == name) x = *r;
+      save_all(now);
+    } catch (const std::exception& e) {
+      why[name] = std::string(e.what()) + "; " + removed;
+      gone.insert(name);
+    }
+  }
+  return why;
+}
+
+// What came of installing stale add-ons again: each one said (a package's once) with why not, "" once done; and, of the
+// other packages taken out only because they need one of those, what is said of each that isn't done.
+struct Reinstalled {
+  std::vector<std::pair<StaleHosted, std::string>> said;
+  std::vector<std::string> others;
+};
+
+// Installs them again, for their apps as they are now: a package's add-ons with their package, a loose one from where it
+// came.
+Reinstalled reinstall_hosted(Args& a, const std::vector<StaleHosted>& stale) {
+  std::vector<std::string> packages;
+  for (const auto& s : stale)
+    if (s.owner != "loose") packages.push_back(s.owner);
+  std::map<std::string, std::string> why;
+  try {
+    if (!packages.empty()) why = reinstall_packages(a, packages);
+  } catch (const std::exception& e) {
+    for (const auto& name : packages) why[name] = e.what();
+  }
+  Reinstalled done;
+  std::set<std::string> said_of;
+  for (const auto& s : stale) {
+    if (s.owner == "loose") done.said.emplace_back(s, reinstall_loose(a, s));
+    else if (said_of.insert(s.owner).second) done.said.emplace_back(s, why[s.owner]);
+  }
+  for (const auto& [name, w] : why)
+    if (!said_of.contains(name)) done.others.push_back(name + ": " + w);
+  return done;
 }
 
 // What is said of one installed again, or not; a form of its own when the version it went in for wasn't noted
@@ -6708,12 +6791,9 @@ std::string hosted_not_reinstalled(const StaleHosted& s, const std::string& why)
 // After an app's update: each add-on of its kinds that went in for its old version, installed again for this one, and
 // said (each package once).
 void reinstall_hosted_by(Args& a, const std::string& app) {
-  std::set<std::string> done;
-  for (const auto& s : stale_hosted(app)) {
-    if (s.owner != "loose" && !done.insert(s.owner).second) continue;
-    const std::string why = reinstall_hosted(a, s);
-    std::cerr << "paperboat: " << (why.empty() ? hosted_reinstalled(s) : hosted_not_reinstalled(s, why)) << "\n";
-  }
+  const auto done = reinstall_hosted(a, stale_hosted(app));
+  for (const auto& [s, why] : done.said) std::cerr << "paperboat: " << (why.empty() ? hosted_reinstalled(s) : hosted_not_reinstalled(s, why)) << "\n";
+  for (const auto& what : done.others) std::cerr << "paperboat: " << what << "\n";
 }
 
 // A package's add-on (`row`) that is your own instead, added from an address or a folder of yours, where the package has
@@ -6946,16 +7026,20 @@ int package_doctor(Args& a) {
   }
 
   // An add-on installed for another version of its app than the one here (QA of 0.6.0, NB4): --fix installs it again
-  {
+  if (fix) {
+    const auto done = reinstall_hosted(a, stale_hosted());
+    for (const auto& [st, why] : done.said) {
+      if (why.empty()) fixed.push_back(hosted_reinstalled(st));
+      else problem(hosted_not_reinstalled(st, why), "fix what it says, then paperboat package doctor --fix installs it again");
+    }
+    for (const auto& what : done.others) problem(what, "fix what it says, then run the command it names");
+  } else {
     std::set<std::string> done;
     for (const auto& st : stale_hosted()) {
       if (st.owner != "loose" && !done.insert(st.owner).second) continue;
-      std::string why;
-      if (fix && (why = reinstall_hosted(a, st)).empty()) fixed.push_back(hosted_reinstalled(st));
-      else if (fix) problem(hosted_not_reinstalled(st, why), "fix what it says, then paperboat package doctor --fix installs it again");
-      else problem(said::words(st.was.empty() ? "paperboat.msg.hosted-unnoted" : "paperboat.msg.hosted-stale",
-                               {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}),
-                   "paperboat package doctor --fix installs it again");
+      problem(said::words(st.was.empty() ? "paperboat.msg.hosted-unnoted" : "paperboat.msg.hosted-stale",
+                          {{"kind", st.kind}, {"name", st.name}, {"app", app_label(st.app)}, {"was", st.was}, {"now", st.now}}),
+              "paperboat package doctor --fix installs it again");
     }
   }
 
