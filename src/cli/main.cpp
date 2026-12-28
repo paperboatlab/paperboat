@@ -12235,6 +12235,33 @@ fs::path share_script() {
   return {};
 }
 
+// The apps a shared hub is served with keep running, or stay loaded, as the share started them: after a command that
+// leaves one of them at another version, the share starts again, or it is said (share.hpp)
+constexpr std::array<const char*, 4> kSharedApps{"malachite", "julix", "simplicial", "articula"};
+std::map<std::string, std::string> shared_app_versions() {
+  std::map<std::string, std::string> out;
+  for (const char* app : kSharedApps)
+    try {
+      if (const json i = installed(app); !i.is_null()) out[app] = i.value("version", std::string()) + " " + i.value("from", std::string());
+    } catch (const std::exception&) {  // one whose record can't be read: the command says that
+    }
+  return out;
+}
+
+struct SharedAppsWatch {
+  const std::map<std::string, std::string> before = shared_app_versions();
+  ~SharedAppsWatch() {
+    std::string changed;
+    try {
+      for (const auto& [app, version] : shared_app_versions())
+        if (const auto was = before.find(app); was != before.end() && was->second != version) changed += (changed.empty() ? "" : ", ") + app_label(app);
+      if (!changed.empty()) share::apps_updated(share_script(), changed);
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat: " << e.what() << "\n";
+    }
+  }
+};
+
 int share_hub(Args& a) {
   const bool serve = a.has("--serve"), stop = a.has("--stop"), open = a.has("--open"), name = a.has("--name");
   const auto usage = [] {
@@ -13004,6 +13031,9 @@ int main(int argc, char** argv) {
   paperboat::paths::add_tool_dirs(true);
   Args a = parse(argc, argv);
   try {
+    // a share that still runs the version before says nothing of itself: the next command does. Not to what a share runs,
+    // which nobody reads (it has PAPERBOAT_SHARE_VERSION), and not by `share`, which sees to its own
+    if (!std::getenv("PAPERBOAT_SHARE_VERSION") && !(a.cmd && a.cmd->id == "paperboat.share")) share::say_old(share_script());
     if (a.has("--version") && (!a.cmd || a.cmd->exec.empty())) {  // an app's own command may take one (`hub site … --version 1.2`)
       std::cout << "paperboat " << PAPERBOAT_VERSION << "\n";
       return 0;
@@ -13034,6 +13064,10 @@ int main(int argc, char** argv) {
     }
     const auto it = handlers().find(a.cmd->id);
     if (it == handlers().end()) throw say("paperboat.msg.not-in-build", {{"command", a.cmd->name}}, 2);
+    // `share` runs on for as long as a terminal's share does, and `app open` as long as its app: what others update
+    // meanwhile is theirs to see to
+    std::optional<SharedAppsWatch> watch;
+    if (a.cmd->id != "paperboat.share" && a.cmd->id != "app.open") watch.emplace();
     return with_report(a, it->second);
   } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one
     std::signal(i.signal, SIG_DFL);
