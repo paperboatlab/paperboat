@@ -5511,6 +5511,137 @@ TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --f
   fs::remove_all(kHome);
 }
 
+// Two packages, `base` and `top` which needs it, each with a kit of a demo app that keeps them as Simplicial keeps its
+// toolkits: base-kit isn't taken out while top-kit, which needs it, is there. Installed for demo 0.1.6, the app at 0.2.0
+// now. A kit named in refuse-install or refuse-uninstall fails that. Returns the handler's log.
+fs::path needing_packages() {
+  empty_home();
+  const fs::path log = handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nat='" << kHome.string() << "'\n"
+                                                          << R"(have="$at/demo-have"; touch "$have"
+case "$2" in
+install) grep -qx "$3" "$at/refuse-install" 2>/dev/null && exit 1; echo "$3" >> "$have" ;;
+uninstall)
+  grep -qx "$3" "$at/refuse-uninstall" 2>/dev/null && exit 1
+  [ "$3" = base-kit ] && grep -qx top-kit "$have" && { echo 'base-kit is required by top-kit' >&2; exit 1; }
+  grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
+esac
+)";
+  const auto kit = [](const std::string& name) { return "[[addon]]\nkind = \"demo-kit\"\nname = \"" + name + "\"\nsource = { path = \"kits/kit-a\" }\n"; };
+  REQUIRE(cli({"package", "install", "--from", package_folder("base", kit("base-kit")).string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("top", kit("top-kit"), "[dependencies]\nbase = \"*\"\n").string()}).ok());
+  std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";
+  return log;
+}
+
+// pb#1133: two packages where one needs the other (control needs optimization), both to be installed again: doctor took
+// the needed one out first, which its app refuses while the other is there
+TEST_CASE("add-ons of two packages where one needs the other: --fix takes out the one that needs first, and puts both back", "[cli][package-install]") {
+  // which is listed first in the record, and which of the two went in for the old version
+  struct Case {
+    bool needer_first, stale_needed, stale_needer;
+  };
+  for (const Case c : {Case{false, true, true}, Case{true, true, true}, Case{false, true, false}, Case{true, true, false}, Case{false, false, true}}) {
+    INFO("needer first " << c.needer_first << ", needed stale " << c.stale_needed << ", needer stale " << c.stale_needer);
+    const fs::path log = needing_packages(), have = kHome / "demo-have";
+    const fs::path state = kHome / "packages" / "installed.toml";
+    auto t = toml::parse_file(state.string());
+    auto* rows = t["addon"].as_array();
+    REQUIRE(rows);
+    REQUIRE(rows->size() == 2);
+    if (c.needer_first) {
+      toml::array swapped;
+      swapped.push_back(*rows->at(1).as_table());
+      swapped.push_back(*rows->at(0).as_table());
+      t.insert_or_assign("addon", std::move(swapped));
+      rows = t["addon"].as_array();
+    }
+    for (auto& r : *rows) {  // the app is at 0.2.0 now: the one that isn't stale went in for that already
+      const std::string name = (*r.as_table())["name"].value_or(std::string());
+      if (!(name == "base-kit" ? c.stale_needed : c.stale_needer)) r.as_table()->insert_or_assign("host_version", "0.2.0");
+    }
+    std::ofstream(state) << t << "\n";
+
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    CHECK(j["problems"] == json::array());
+    CHECK(r.ok());
+    const std::string fixed = j["fixed"].dump(), ran = slurp(log);
+    CHECK((fixed.find("installed demo-kit base-kit again for demo 0.2.0") != std::string::npos) == c.stale_needed);
+    CHECK((fixed.find("installed demo-kit top-kit again for demo 0.2.0") != std::string::npos) == c.stale_needer);
+    const auto at = [&](const std::string& words) {
+      INFO(words << "\nin\n"
+                 << ran);
+      const auto found = ran.find(words);
+      REQUIRE(found != std::string::npos);
+      CHECK(ran.find(words, found + 1) == std::string::npos);  // once
+      return found;
+    };
+    if (c.stale_needed) {  // the one that needs steps aside, stale or not
+      CHECK(at("kit uninstall top-kit") < at("kit uninstall base-kit"));
+      CHECK(at("kit install base-kit") < at("kit install top-kit"));
+    } else {  // nothing needs the stale one: the other stays where it is
+      CHECK(ran.find("kit uninstall base-kit") == std::string::npos);
+      at("kit uninstall top-kit");
+      at("kit install top-kit");
+    }
+    CHECK(packages_installed().size() == 2);
+    CHECK(record("base-kit")["owner"] == "base");
+    CHECK(record("top-kit")["owner"] == "top");
+    CHECK_THAT(slurp(have), ContainsSubstring("base-kit"));
+    CHECK_THAT(slurp(have), ContainsSubstring("top-kit"));
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("add-ons of two packages where one needs the other: what can't be taken out or put back is said, and nothing goes over a missing one",
+          "[cli][package-install]") {
+  SECTION("the one that needs can't be taken out: the other is left in") {
+    const fs::path log = needing_packages();
+    std::ofstream(kHome / "refuse-uninstall") << "top-kit\n";
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    REQUIRE(j["problems"].size() == 2);
+    for (const auto& p : j["problems"]) CHECK_THAT(p["what"].get<std::string>(), ContainsSubstring("could not remove demo-kit top-kit"));
+    CHECK(slurp(log).find("kit uninstall base-kit") == std::string::npos);
+    CHECK(packages_installed().size() == 2);
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
+  }
+
+  SECTION("the needed one can't be put back: the one that needs it waits, and the commands said put both in") {
+    const fs::path log = needing_packages();
+    std::ofstream(kHome / "refuse-install") << "base-kit\n";
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    const auto j = json::parse(r.stdout_text);
+    REQUIRE(j["problems"].size() == 2);
+    CHECK(slurp(log).find("kit install top-kit") == std::string::npos);
+    CHECK(packages_installed().empty());
+    CHECK_THAT(j.dump(), ContainsSubstring("it needs base, which isn't back"));
+    // as said: base first, then top
+    fs::remove(kHome / "refuse-install");
+    std::vector<std::string> said;
+    for (const auto& p : j["problems"]) {
+      const std::string what = p["what"].get<std::string>(), words = "paperboat package install --from ";
+      const auto at = what.find(words);
+      REQUIRE(at != std::string::npos);
+      said.push_back(what.substr(at + words.size()));
+    }
+    std::ranges::sort(said);  // .../base/... before .../top/...
+    for (const auto& from : said) CHECK(cli({"package", "install", "--from", from}).ok());
+    CHECK(packages_installed().size() == 2);
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+  fs::remove_all(kHome);
+}
+
 // QA of P8, B10: the plan lost its columns on a long example id ("optimization/opt-01-beam-sizinginstall"); a name has
 // no "/" in a manifest, so a dotted one as long
 TEST_CASE("package install --dry-run and package info keep their columns apart, whatever a name's length", "[cli][package]") {
