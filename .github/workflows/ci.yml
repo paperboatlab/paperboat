@@ -400,7 +400,9 @@ jobs:
           restore-keys: ccache-linux-
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
-      - run: scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}
+      # with TMPDIR behind a link, as a Mac's sandbox has it: a test that compares a path as it gave it with the resolved
+      # one fails here too
+      - run: scripts/sandbox.sh -- bash -c 'mkdir -p "$TMPDIR/r" && ln -sfn r "$TMPDIR/l" && TMPDIR="$TMPDIR/l" exec scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}'
       # scipy reads the MAT export back (pb#589): installed in one shard alone, which runs that case whether or not its
       # share of the cases had it, and fails there without scipy
       - if: matrix.shard == 1

@@ -771,7 +771,8 @@ TEST_CASE("a share that is stopped or fails leaves a shared hub open to whom it 
   share.flag("own-ids");
   fs::path hub = share.hub;
   const auto open_to = [&](const char* open) { return share.run({"share", hub.string(), "--open", open}); };
-  const auto asked_for = [&](const std::string& open) { return "POST /hubs " + open + " " + hub.string() + "\n"; };
+  // the command hands on the folder it resolved, so it is compared with that
+  const auto asked_for = [&](const std::string& open) { return "POST /hubs " + open + " " + fs::canonical(hub).string() + "\n"; };
   REQUIRE(open_to("tailscale").exit_code == 0);
   // stopped while the service changes it, or once it has; or it fails after the change
   for (const std::string moment : {"signal", "signal-link", "no-link"}) {
