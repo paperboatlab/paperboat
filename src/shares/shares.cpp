@@ -163,7 +163,7 @@ struct Events::Impl {
 Events::Events(const Share& share, std::string to) : impl_(std::make_unique<Impl>(share, std::move(to))) {}
 Events::~Events() = default;
 
-int Events::read(const std::function<bool(const std::string&)>& take) {
+int Events::read(const std::function<bool(const std::string&)>& take, const std::function<void()>& opened) {
   int status = 503;
   Lines lines;
   if (impl_->closed) return status;
@@ -172,7 +172,9 @@ int Events::read(const std::function<bool(const std::string&)>& take) {
       [&](const httplib::Response& res) {
         status = res.status;
         // close() before the request was on its way stops nothing there: it is asked for here
-        return status == 200 && !impl_->closed;
+        if (status != 200 || impl_->closed) return false;
+        if (opened) opened();
+        return true;
       },
       [&](const char* data, std::size_t size) { return !impl_->closed && lines.add({data, size}, take); });
   return status;
@@ -248,7 +250,7 @@ Answer pass_on(const Share&, const Request&) { return {503, {{"cache-control", "
 struct Events::Impl {};
 Events::Events(const Share&, std::string) {}
 Events::~Events() = default;
-int Events::read(const std::function<bool(const std::string&)>&) { return 503; }
+int Events::read(const std::function<bool(const std::string&)>&, const std::function<void()>&) { return 503; }
 void Events::close() {}
 
 struct Socket::Impl {};

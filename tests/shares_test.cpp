@@ -290,11 +290,13 @@ TEST_CASE("each event of a stream is handed over as it comes, however it is cut"
                   "data: left unfinished\n"});
   shares::Events events(*found, "/articula/live/events?window=w&actor=host");
   std::vector<std::string> heard;
-  CHECK(events.read([&](const std::string& data) {
-    heard.push_back(data);
-    return true;
-  }) == 200);
-  CHECK(heard == std::vector<std::string>{R"({"a":1})", "two\n lines"});
+  CHECK(events.read(
+            [&](const std::string& data) {
+              heard.push_back(data);
+              return true;
+            },
+            [&] { heard.push_back("opened"); }) == 200);
+  CHECK(heard == std::vector<std::string>{"opened", R"({"a":1})", "two\n lines"});
   CHECK(share.last().target == "/articula/live/events?window=w&actor=host");
   CHECK(share.last().get_header_value("accept") == "text/event-stream");
 }
@@ -311,13 +313,15 @@ TEST_CASE("a stream is left when the reader has enough, or closed from another t
   CHECK(heard == 1);
 
   // nothing more comes: only close() ends the read
+  streams(share, {": connected\n\n"}, &stays);
   shares::Events silent(*found, "/articula/live/events");
-  std::atomic<bool> ended{false};
+  std::atomic<bool> opened{false}, ended{false};
   std::thread reading([&] {
-    silent.read([](const std::string&) { return true; });
+    silent.read([](const std::string&) { return true; }, [&] { opened = true; });
     ended = true;
   });
   std::this_thread::sleep_for(200ms);
+  CHECK(opened);  // said before any event
   CHECK_FALSE(ended);
   silent.close();
   reading.join();
@@ -335,7 +339,9 @@ TEST_CASE("a stream the share refuses says so; one of a share that went is 503")
   REQUIRE(found);
   share->answer = [](httplib::Response& res) { res.status = 403; };
   const auto none = [](const std::string&) { return false; };
-  CHECK(shares::Events(*found, "/articula/live/events").read(none) == 403);
+  bool opened = false;
+  CHECK(shares::Events(*found, "/articula/live/events").read(none, [&] { opened = true; }) == 403);
+  CHECK_FALSE(opened);
   share.reset();
   CHECK(shares::Events(*found, "/articula/live/events").read(none) == 503);
 }

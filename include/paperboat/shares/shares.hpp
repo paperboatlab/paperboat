@@ -56,9 +56,10 @@ class Events {
   Events& operator=(const Events&) = delete;
 
   // Hands the data of each event to `take`, on this thread, until the share ends the stream or goes, `take` says false
-  // or close() is called. 200 when the stream was open, however it ended; else what the share refused it with, and 503
-  // when it has gone. Once.
-  int read(const std::function<bool(const std::string&)>& take);
+  // or close() is called. `opened` is called first, once the share has the stream: what the page asks from then on, the
+  // share answers as its window's. 200 when the stream was open, however it ended; else what the share refused it with,
+  // and 503 when it has gone. Once.
+  int read(const std::function<bool(const std::string&)>& take, const std::function<void()>& opened = {});
   // Ends read(), also one that has not started yet. From any thread.
   void close();
 
