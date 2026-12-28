@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: scripts/install-test-container.sh <image> [<tag>] : scripts/install-test.sh in a fresh <image> (fedora:40,
-# ubuntu:24.04, debian:13, …) with docker in CI, else podman under scripts/sandbox.sh. The image gets what a
-# desktop already has (curl, the package lists) and says yes to its package manager; the rest is the guide's. Runtimes run natively: rootless podman needs user
+# ubuntu:24.04, debian:13, …) with docker in CI, else podman under scripts/sandbox.sh. The image gets what the test
+# itself needs (curl for its downloads, the package lists) and says yes to its package manager; the rest is the guide's. Runtimes run natively: rootless podman needs user
 # namespaces a container has only with --privileged, so podman is not covered here.
 set -euo pipefail
 [ $# -ge 1 ] || { sed -n 2p "$0" >&2; exit 2; }
