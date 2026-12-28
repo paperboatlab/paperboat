@@ -3862,7 +3862,7 @@ TEST_CASE("pbr service: a finished kept run is thinned from a column cache, whic
   // the second look is answered from the cache, and says it was used
   fs::last_write_time(made / "index.json", fs::file_time_type::clock::now() - std::chrono::hours(1));
   CHECK(thin("one.pbr") == while_written);
-  CHECK(fs::file_time_type::clock::now() - fs::last_write_time(made / "index.json") < std::chrono::minutes(1));
+  CHECK((fs::file_time_type::clock::now() - fs::last_write_time(made / "index.json") < std::chrono::minutes(1)));  // in two: a Mac cannot print a file time
 
   // a second run of the same numbers has the same table, so the same cache
   call("POST", "write/" + written("two.pbr") + "/finish", spool);
@@ -3908,7 +3908,7 @@ TEST_CASE("pbr service: a folder that is changed, replaced or deleted is not rea
     return false;
   }));
   CHECK(thin() == first);
-  CHECK(fs::last_write_time(made / "t") == built);  // not made again
+  CHECK((fs::last_write_time(made / "t") == built));  // not made again
 
   // the table changed by hand, as long as before and the listing left: what the file says now, not the cache
   std::string by_hand = csv;
