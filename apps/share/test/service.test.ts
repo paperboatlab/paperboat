@@ -887,7 +887,8 @@ test('Funnel that was switched on for a share that never came goes off', async t
   const s = await withAHub(t);
   await s.address('anywhere', 'Test', 'ready');
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
-  for (let i = 0; i < 100 && s.net.ran().at(-1) !== 'funnel --https=8443 off'; i++) await delay(100);
+  // what is looked at, not the command that is noted before it has taken anything away
+  for (let i = 0; i < 100 && Object.keys(s.net.serve().AllowFunnel ?? {}).length; i++) await delay(100);
   assert.deepEqual(s.net.serve().AllowFunnel, {});
   assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
 });
@@ -922,8 +923,9 @@ test('tailscaled’s log is this user’s alone and keeps its last part', async 
   await s.serve();
   await s.address('tailscale', 'Test', 'ready');
   const log = join(s.home, 'shared', 'tailscale', 'tailscaled.log');
-  // it is cut while tailscaled runs, a moment after it has grown
-  for (let i = 0; i < 100 && statSync(log).size > 1024 * 1024; i++) await delay(100);
+  // it is cut while tailscaled runs, a moment after it has grown: emptied, then given its last part
+  const cut = () => statSync(log).size <= 1024 * 1024 && readFileSync(log, 'utf8').endsWith('the last line\n');
+  for (let i = 0; i < 100 && !cut(); i++) await delay(100);
   assert.ok(statSync(log).size <= 1024 * 1024);
   assert.ok(readFileSync(log, 'utf8').endsWith('the last line\n'));
   assert.equal(statSync(log).mode & 0o777, 0o600);
