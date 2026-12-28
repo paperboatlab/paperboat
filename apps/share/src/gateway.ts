@@ -13,7 +13,18 @@ import {ListUnread} from './guest.ts';
 import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
-import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
+import {
+  linkRequests,
+  LINKS,
+  memberRequest,
+  sendJson,
+  via,
+  wrongCodes,
+  type LinkHub,
+  type MemberHub,
+  type Place,
+  type Make,
+} from './join.ts';
 import {sendNotInPage, sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
 import {pageFiles, sendPageFile} from './page.ts';
@@ -128,14 +139,22 @@ export function gateway(
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
   // for a hub that is shared and not among these yet, `coming`: whether there is such a hub at all. `page`: the folder of
-  // the hub's page as it was built
+  // the hub's page as it was built. `make`: makes a hub for the host of one of them (make.ts)
   {
     lifetime = week,
     starting = 20_000,
     away = () => false,
     coming = () => false,
     page = fileURLToPath(new URL('page/', import.meta.url)),
-  }: {lifetime?: number; starting?: number; away?: (code: string) => boolean; coming?: () => boolean; page?: string} = {},
+    make,
+  }: {
+    lifetime?: number;
+    starting?: number;
+    away?: (code: string) => boolean;
+    coming?: () => boolean;
+    page?: string;
+    make?: Make;
+  } = {},
 ) {
   const files = pageFiles(page);
   const expected = new URL(origin);
@@ -533,6 +552,8 @@ export function gateway(
       origin,
       here,
       may: mayOf,
+      // not of a hub shared from a folder with the developer code: it serves that folder, not this computer
+      make: hub.readCode ? undefined : make,
       ownWindow: () => ({name: ownName, color: 1}),
       settle: sweep,
       takeOut(id) {
@@ -660,6 +681,8 @@ export function gateway(
             hub: {id: hub.id, name: hub.name, server: !hub.readCode},
             actor,
             name,
+            // New hub… on this computer is the host's to ask for
+            ...(member.make && hub.people.session(s.hash)?.person.role === 'host' ? {makesHubs: true} : {}),
           });
           return;
         }

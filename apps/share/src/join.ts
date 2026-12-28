@@ -5,6 +5,7 @@ import {randomBytes} from 'node:crypto';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {isIPv6} from 'node:net';
 import {sendJoinPage} from '@paperboatlab/ui/join-server';
+import {NotMade} from './make.ts';
 import {linkCode, personName, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
 
 export function sendJson(res: ServerResponse, status: number, payload: unknown) {
@@ -48,6 +49,7 @@ const oneOf =
   (v: unknown) =>
     all.includes(v);
 const string = (v: unknown) => typeof v === 'string';
+const NEW_HUB: Fields = {name: string};
 const INVITATION: Fields = {many: oneOf(true, false), may: oneOf('edit', 'run'), days: oneOf(1, 7, 30, null)};
 
 /**
@@ -239,7 +241,11 @@ export type MemberHub = {
   settle: () => void;
   /** Takes somebody out. */
   takeOut: (id: string) => Person | 'host' | undefined;
+  /** Makes a hub beside this one, where this computer's service can: `maker` is its host by name (make.ts). */
+  make?: Make;
 };
+/** A new hub as its maker is told of it; `code` makes them its host there, once and within a minute. */
+export type Make = (name: string, maker: string) => Promise<{id: string; name: string; url: string; code: string}>;
 /** Who asks: a person, or `host` for the host's own window while nobody is the host by a link. */
 export type Asker = {id: string; host: boolean; leave?: () => void};
 
@@ -262,7 +268,7 @@ const invitation = (hub: MemberHub, {id, code, many, may, until, used, looked}: 
 
 /** The requests of somebody who is in, by the path under `/auth/`. False: `route` is none of them. */
 export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: ServerResponse, route: string, asker: Asker) {
-  const [, what, id, ...more] = /^(people|invitations|leave)(?:\/([\w-]{1,64}))?(\/.*)?$/.exec(route) ?? [];
+  const [, what, id, ...more] = /^(people|invitations|leave|hubs)(?:\/([\w-]{1,64}))?(\/.*)?$/.exec(route) ?? [];
   if (!what || more[0] !== undefined) return false;
   const only = (...methods: string[]) => (methods.includes(req.method!) ? true : (res.writeHead(405).end(), false));
   const hosts = () => (asker.host ? true : (refuse(res, 403), false));
@@ -271,6 +277,21 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
     if (only('POST') && (await change(req, res, {}))) {
       asker.leave();
       done(res);
+    }
+  } else if (what === 'hubs') {
+    if (id || !hub.make) return false;
+    if (!hosts() || !only('POST')) return true;
+    const body = await change(req, res, NEW_HUB);
+    if (!body) return true;
+    try {
+      sendJson(res, 200, await hub.make(String(body.name ?? ''), hub.people.person(asker.id)!.name));
+    } catch (error) {
+      if (error instanceof NotMade) sendJson(res, error.status, {error: error.message});
+      else {
+        // what failed may name folders of this computer: that is for its log
+        console.error('paperboat share: a hub could not be made: ' + (error as Error).message);
+        sendJson(res, 500, {error: 'The server couldn’t make the hub. Its log says why.'});
+      }
     }
   } else if (what === 'people' && !id) {
     if (!only('GET', 'HEAD')) return true;
