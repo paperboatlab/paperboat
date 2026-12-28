@@ -78,11 +78,12 @@ class Socket {
 
   // False when the share has gone, or takes no WebSocket there. Once, before the others.
   bool open();
-  // False once the socket is closed. From any thread.
+  // False once the socket is closed, also by a message the share didn't take in a few seconds: waits that long at most.
+  // From any thread.
   bool send(const std::string& text);
   // The next message, on this thread; none once the share ends the socket or close() is called.
   std::optional<std::string> receive();
-  // Ends receive(). From any thread.
+  // Ends receive(), and a send() that waits for the share to read. From any thread, and at once.
   void close();
 
  private:
