@@ -140,7 +140,7 @@ void Container::read_manifest() {
   char buf[1 << 16];
   while (const std::size_t n = in->read(buf, sizeof buf)) {
     data.append(buf, n);
-    if (data.size() > kManifestLimit) throw Refused("not-container", "manifest.toml is over 1 MiB");
+    if (data.size() > kManifestLimit) throw Refused("not-container", "manifest.toml is over 16 MiB");
   }
   if (!is_utf8(data)) throw Refused("not-container", "manifest.toml is not UTF-8");
   try {

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <paperboat/pbr/pbr.hpp>
 
 namespace paperboat::pbrd {
 
@@ -82,7 +83,7 @@ struct Door {
 };
 
 struct Limits {
-  std::uint64_t manifest_bytes = std::uint64_t{1} << 20;
+  std::uint64_t manifest_bytes = pbr::kManifestLimit;
   std::uint64_t entries = 100000;
   std::uint64_t path_bytes = 255;
   std::uint64_t inflate_ratio = 1000;

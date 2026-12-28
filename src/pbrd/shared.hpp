@@ -29,7 +29,7 @@ std::vector<std::string> split_columns(const std::string& s);     // at the comm
 void only(const ojson& body, std::initializer_list<std::string_view> keys, const std::string& what);
 const ojson& list_of(const ojson& j, const char* key);
 ojson double_json(double x);  // NaN and the infinities as words (api.md 1.3)
-ojson json_body(const Request& r, const Limits& limits);  // a JSON object, within json_bytes
+ojson json_body(const Request& r, const Limits& limits, std::uint64_t most = 0);  // a JSON object, within json_bytes or `most`
 std::string query(const Request& r, const std::string& key, const std::string& fallback = {});
 std::string required(const Request& r, const std::string& key);
 

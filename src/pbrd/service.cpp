@@ -194,8 +194,8 @@ std::vector<std::string> split_columns(const std::string& s) {
   return out;
 }
 
-ojson json_body(const Request& r, const Limits& limits) {
-  if (r.body.size() > limits.json_bytes) throw ApiError(413, "limit", "a request's JSON is over its limit");
+ojson json_body(const Request& r, const Limits& limits, std::uint64_t most) {
+  if (r.body.size() > std::max(most, limits.json_bytes)) throw ApiError(413, "limit", "a request's JSON is over its limit");
   ojson body;
   try {
     body = r.body.empty() ? ojson::object() : ojson::parse(r.body);

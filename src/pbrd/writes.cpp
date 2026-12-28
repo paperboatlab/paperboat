@@ -660,7 +660,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits, 
   }
 
   if (what == "results/table") {
-    const ojson body = json_body(r, limits);
+    // a table's signals as JSON are what a manifest may hold, and longer than as TOML
+    const ojson body = json_body(r, limits, 2 * limits.manifest_bytes);
     if (!body.contains("table") || !body["table"].is_object() || !body.contains("signals") || !body["signals"].is_array())
       invalid("results/table takes { table, signals }");
     const ojson& given = body["table"];
@@ -711,10 +712,12 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits, 
     if (body.contains("columns")) {  // the order they have in the table, when it is not the signals'
       const ojson& order = body["columns"];
       Write::Table asked;
+      std::map<std::string, std::size_t> at_id;  // a table may have 100 000 columns: not searched one by one
+      for (std::size_t i = 0; i < t.ids.size(); ++i) at_id.emplace(t.ids[i], i);
       for (const auto& c : order.is_array() ? order : ojson::array())
-        if (const auto at = std::find(t.ids.begin(), t.ids.end(), c.is_string() ? c.get<std::string>() : std::string()); at != t.ids.end()) {
-          asked.ids.push_back(*at);
-          asked.types.push_back(t.types[static_cast<std::size_t>(at - t.ids.begin())]);
+        if (const auto at = at_id.find(c.is_string() ? c.get<std::string>() : std::string()); at != at_id.end()) {
+          asked.ids.push_back(at->first);
+          asked.types.push_back(t.types[at->second]);
         }
       const std::set<std::string> once(asked.ids.begin(), asked.ids.end());
       if (!order.is_array() || order.size() != t.ids.size() || once.size() != t.ids.size() || asked.ids[0] != "t")

@@ -34,7 +34,7 @@ namespace paperboat::pbr {
 inline constexpr std::string_view kVersion = "1.0";
 inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
-inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
+inline constexpr std::size_t kManifestLimit = std::size_t{16} << 20;  // signals are named in it: about 100 000 with units and descriptions
 
 using files::Beneath;
 using files::Error;        // a container, a part or a value that breaks the container's rules

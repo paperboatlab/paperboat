@@ -2109,6 +2109,24 @@ TEST_CASE("pbr service: a table's columns have the order asked, and a finish can
   CHECK(text.find("rows = 1") != std::string::npos);
 }
 
+TEST_CASE("pbr service: a table of 20 000 signals whose JSON is over 8 MiB is taken (#1157)", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json signals = json::array(), columns = json::array({"t"});
+  const std::string about(400, 'a');
+  for (int i = 19'998; i >= 0; --i)  // listed backwards: `columns` says the order
+    signals.push_back({{"id", "x" + std::to_string(i)}, {"table", "main"}, {"description", about}});
+  for (int i = 0; i < 19'999; ++i) columns.push_back("x" + std::to_string(i));
+  const std::string table = json{{"table", {{"id", "main"}}}, {"signals", signals}, {"columns", columns}}.dump();
+  CHECK(table.size() > pbrd::Limits{}.json_bytes);
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table)["columns"] == columns);
+  std::string row = "0";
+  for (int i = 0; i < 19'999; ++i) row += "," + std::to_string(i);
+  w.rows(id, row + "\n");
+  w.ok("POST", "write/" + id + "/finish");
+  CHECK(pbr::Results::open(w.root.path / "a.pbr").signals.size() == 19'999);
+}
+
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
           "[pbr-service]") {
   Writing w;

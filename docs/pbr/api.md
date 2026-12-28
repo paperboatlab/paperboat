@@ -358,9 +358,10 @@ spec's later kinds are added as they are specified, and every other kind goes th
   server install's front and an app server's relay, each signed in first.
 - **One user each.** paperboatd is per user, so is its service; a signed-in user's requests reach only their own
   service and roots.
-- **Limits** (`GET limits`, settings): `manifest_bytes` 1 048 576; `entries` 100 000; `path_bytes` 255; a part
+- **Limits** (`GET limits`, settings): `manifest_bytes` 16 777 216; `entries` 100 000; `path_bytes` 255; a part
   inflates to no more than its listed size and an unlisted one to no more than `inflate_ratio` (1 000) times its
-  packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON; `buckets` 8 192;
+  packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON (a table's signals, `results/table`,
+  may be twice `manifest_bytes`); `buckets` 8 192;
   `frame_rows` 65 536; `frame_bytes` 8 388 608 of a columns frame's values (a frame holds fewer rows when a row is
   wide); `row_bytes` 16 777 216 of one CSV row, each cell counted as at least 48 bytes (a longer row answers `limit`,
   naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows

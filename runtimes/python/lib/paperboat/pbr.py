@@ -39,7 +39,7 @@ VERSION = '1.0'  # what a new file says: a writer writes the lowest version that
 VERSION_READ = '1.1'  # the container's spec this library knows; an edit mark makes a file 1.1
 MAJOR = 1
 MANIFEST = 'manifest.toml'
-MANIFEST_LIMIT = 1 << 20
+MANIFEST_LIMIT = 16 << 20
 
 
 class PbrError(ValueError):
@@ -704,7 +704,7 @@ class Container:
         with self._raw(MANIFEST) as f:
             data = f.read(MANIFEST_LIMIT + 1)
         if len(data) > MANIFEST_LIMIT:
-            raise Refused('not-container', f'{MANIFEST} is over 1 MiB')
+            raise Refused('not-container', f'{MANIFEST} is over 16 MiB')
         try:
             m = parse_manifest(data)
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -889,6 +889,20 @@ def zip_folder(folder, target, types=None):
                 shutil.copyfileobj(f, out, 1 << 20)
 
 
+def _too_large(manifest, size):
+    """Why a manifest of `size` bytes isn't written: a results file names every variable there, so it says how many
+    there are and about how many like them fit."""
+    results = manifest.get('results') or {}
+    variables = sum(len(results.get(k) or []) for k in ('signal', 'parameter'))
+    def mib(n):
+        return f'{(n + (1 << 20) - 1) >> 20} MiB'
+    over = f"{mib(size)}, over the {mib(MANIFEST_LIMIT)} a file's may be"
+    if not variables:
+        return f'the manifest is {over}'
+    return (f'the manifest naming these {variables} variables is {over}: '
+            f'about {variables * MANIFEST_LIMIT // size // 100 * 100} like them fit')
+
+
 class Writer:
     """Writes a container: the folder form in `.<name>.writing/` beside the target while it writes (container.md
     1.6), its manifest first with state = "writing", then at close() the manifest complete, the zip made and renamed
@@ -914,7 +928,11 @@ class Writer:
         os.makedirs(self.folder)
         self._open = {}
         self._writer = _mark(self.folder)
-        self.write_manifest()
+        try:
+            self.write_manifest()
+        except BaseException:  # nothing was written: no folder stays to stand in the way of the next write
+            self.abort()
+            raise
 
     def _full(self, state, parts):
         m = {'format': 'paperboat', 'kind': self.manifest['kind'], 'version': self.manifest.get('version', VERSION),
@@ -929,7 +947,7 @@ class Writer:
             parts = [dict(e) for e in self._listed_as_is.values()] + [dict(e) for e in self._parts.values()]
         text = dump_manifest(self._full(state, parts), self.kind)
         if len(text.encode()) > MANIFEST_LIMIT:
-            raise PbrError('the manifest is over 1 MiB')
+            raise PbrError(_too_large(self.manifest, len(text.encode())))
         with builtins.open(os.path.join(self.folder, MANIFEST), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)
 

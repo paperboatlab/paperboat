@@ -184,13 +184,13 @@ Results::TableRows Results::rows(std::string_view table_id) const {
   Rows rows = container.csv(t->string_or("part"));
   std::vector<std::pair<std::size_t, std::string>> keep;
   std::vector<std::string> ids;
+  std::map<std::string_view, std::string_view> type_of;  // a table may have 100 000 columns: not searched one by one
+  for (const auto& [id, type] : known) type_of.try_emplace(id, type);
   for (std::size_t i = 0; i < rows.header().size(); ++i)
-    for (const auto& [id, type] : known)
-      if (id == rows.header()[i]) {
-        keep.emplace_back(i, type);
-        ids.push_back(id);
-        break;
-      }
+    if (const auto it = type_of.find(rows.header()[i]); it != type_of.end()) {
+      keep.emplace_back(i, std::string(it->second));
+      ids.emplace_back(it->first);
+    }
   return TableRows(std::move(rows), std::move(keep), std::move(ids));
 }
 
