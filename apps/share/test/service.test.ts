@@ -1002,7 +1002,8 @@ test('a Tailscale too old to serve a socket says which one is needed, and the ne
 // `paperboat hub new` and `hub remove`, which the service runs for New hub…: what they were asked is written down.
 function paperboat(s: ReturnType<typeof setup>) {
   const file = join(s.dir, 'paperboat'),
-    log = join(s.dir, 'seen', 'paperboat');
+    log = join(s.dir, 'seen', 'paperboat'),
+    hold = join(s.dir, 'seen', 'hold-new');
   writeFileSync(
     file,
     `#!/usr/bin/env node
@@ -1010,6 +1011,9 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n');
 if (args[1] === 'new') {
+  // held while the test says so, and not for ever
+  for (const end = Date.now() + 20_000; fs.existsSync(${JSON.stringify(hold)}) && Date.now() < end; )
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   const folder = args[args.indexOf('--in') + 1];
   fs.mkdirSync(folder + '/.paperboat');
   fs.writeFileSync(folder + '/.paperboat/hub.json', JSON.stringify({id: 'h_' + Buffer.from(args[2]).toString('hex'), name: args[2]}));
@@ -1099,3 +1103,42 @@ test('a hub that can’t be shared leaves no folder and no place in the lists, a
   assert.equal(listed(s.home).hubs.length, 1);
   assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie: s.cookie})).status, 200);
 });
+
+// an update restarts the service: the system asks it to end, whatever it is doing
+for (const breaks of [false, true])
+  test(`a share that ends while a hub is being made ${breaks ? 'takes back one that can’t be shared' : 'makes it first'}`, async t => {
+    const s = await hostOfOne(t);
+    const hold = join(s.dir, 'seen', 'hold-new'),
+      folder = join(s.dir, 'Hubs', 'Pump Study');
+    writeFileSync(hold, '');
+    if (breaks) writeFileSync(join(s.dir, 'seen', 'break-engine'), '');
+    const making = s.make('Pump Study');
+    for (let i = 0; i < 100 && !s.stand.ran().length; i++) await delay(50);
+    assert.equal(s.stand.ran().length, 1);
+    s.service.child.kill('SIGTERM');
+    await delay(500);
+    assert.equal(s.service.child.exitCode, null);
+    // one asked for now is not begun
+    const late = s.make('Second');
+    await delay(300);
+    rmSync(hold);
+    assert.equal((await making).status, breaks ? 500 : 200);
+    assert.deepEqual((await late).said, {error: 'The share on the server is ending just now. Try again in a moment.'});
+    assert.equal(await s.service.ended, 0);
+    assert.equal(existsSync(folder), !breaks);
+    assert.deepEqual(
+      listed(s.home).hubs.map((hub: {folder: string}) => hub.folder),
+      breaks ? [s.root] : [s.root, folder],
+    );
+    rmSync(join(s.dir, 'seen', 'break-engine'), {force: true});
+    const next = await s.serve([], s.stand.env);
+    assert.deepEqual(
+      (await next.status()).hubs.map(hub => [hub.name, hub.running]),
+      breaks
+        ? [['Test', true]]
+        : [
+            ['Test', true],
+            ['Pump Study', true],
+          ],
+    );
+  });

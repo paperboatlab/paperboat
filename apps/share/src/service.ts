@@ -14,7 +14,7 @@ import {rootOfTheComputer, Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
-import {hubName, newHub} from './make.ts';
+import {hubName, newHub, NotMade} from './make.ts';
 import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
@@ -220,6 +220,8 @@ export async function serve(terminal = false) {
     if (ending) return;
     ending = true;
     control.close();
+    // what is being changed is done first: a hub that is being made is made, or taken back, never left half
+    await last;
     // the address first: from then on a page reaches nothing, and asks again, where a socket that is gone would be a 502
     await tailnet.close();
     for (const [open, front] of fronts) shut(open, front);
@@ -366,6 +368,8 @@ export async function serve(terminal = false) {
   const make = (open: Open, typed: string, maker: string) =>
     held(() =>
       serial(async () => {
+        // one that had not begun is not begun: what is under way is made or taken back before the service ends
+        if (ending) throw new NotMade(409, 'The share on the server is ending just now. Try again in a moment.');
         const {folder, takeBack} = await newHub(hubName(typed));
         try {
           const {id, name, address} = await shareNow(folder, open);
