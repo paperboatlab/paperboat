@@ -28,6 +28,8 @@ export interface RemoteFetchResult {
 }
 
 export interface Bridge {
+  /** Set where the page is a shared hub's page in a browser (src/webBridge.ts): this hub only, and nothing of a computer. */
+  browser?: true;
   /** The person's home folder: the page writes a path in it from `~`. */
   home?: string;
   /** `paperboat <argv> [--json]`; progress lines come to onLine. */

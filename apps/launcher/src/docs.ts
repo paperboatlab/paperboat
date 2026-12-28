@@ -1,13 +1,13 @@
 // The Launcher's help ids and its way into the docs (paperboat-ui docs/export.md): every page, dialog and the rail has
 // a stable id; F1 with the focus in one opens its page in the docs' Interface reference, else the manual (as before),
 // and a toast's Learn more its message's entry in Messages, both at the docs of the version running (`next` for a
-// build that isn't a release: __DOCS__, scripts/build.ts). `npm run docs:export` writes INTERFACE and the catalogue
+// build that isn't a release: __DOCS__, scripts/page.ts). `npm run docs:export` writes INTERFACE and the catalogue
 // (messages.ts) to docs/export/launcher/help-ids.json.
 import {HELP_DOCS, appDocs, guideItems, helpIdAt, helpUrl, type GuidePage} from '@paperboatlab/ui';
 import type {HelpEntry} from '@paperboatlab/ui/export';
 import {MESSAGES, type MessageId} from './messages.ts';
 
-declare const __DOCS__: string; // scripts/build.ts: a release's version, else "next"
+declare const __DOCS__: string; // scripts/page.ts: a release's version, else "next"
 declare const __GUIDE__: GuidePage[]; // and the pages of Paperboat's two manuals
 
 /** The Launcher's name in the docs' URLs. */
@@ -42,7 +42,7 @@ export const INTERFACE = [
 const docs = appDocs({app: APP, version: typeof __DOCS__ === 'string' ? __DOCS__ : undefined, ids: INTERFACE, messages: MESSAGES});
 
 /** The ids by name (`HELP.apps`), the Launcher's docs at this version (a release's own, else "next": __DOCS__,
- *  scripts/build.ts) and a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere): the
+ *  scripts/page.ts) and a catalogue message as a toast with Learn more (`toast`; `news` for one said elsewhere): the
  *  kit's appDocs. */
 export const {HELP, docsAt, docsUrl, toast, news, failed} = docs;
 
