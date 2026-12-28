@@ -291,6 +291,8 @@ export function gateway(
       return pending.size > 0;
     }
     const alive = 12000;
+    // what the hub's own page reports itself as: the kit says "in the hub" of it, as it is no app somebody is in
+    const PAGE = 'launcher';
     /** What may be said of where somebody is: no hidden file, and of Julix's only its scripts. */
     function visible(p: string) {
       if (p.startsWith('/') || p.includes('\\') || p.split('/').some(part => !part || part.startsWith('.'))) return false;
@@ -311,7 +313,7 @@ export function gateway(
     function workspace(s: Session, data: URLSearchParams) {
       const id = data.get('window') ?? '';
       const app = data.get('app') ?? '';
-      if (!apps.some(a => a.name === app) || !/^[a-f0-9-]{36}$/.test(id)) return;
+      if ((app !== PAGE && !apps.some(a => a.name === app)) || !/^[a-f0-9-]{36}$/.test(id)) return;
       const path = data.get('path') || null;
       const now = Date.now();
       const retain = alive + 120000;
@@ -333,7 +335,9 @@ export function gateway(
           participants.push({actor: them.actor, name: them.name, documents: [w.path], online: !!live.length, lostAt: w.seen + alive});
       }
       const others = people({actor: who(s)!.actor, document: path}, participants, visible);
-      return {id: hub.id, name: hub.name, apps, scripts, people: others.map(p => ({...p, color: colors.get(p.actor)}))};
+      // on the hub's page whoever is connected is here, whichever file they have open
+      const shown = others.map(p => ({...p, state: app === PAGE && p.state === 'away' ? 'here' : p.state, color: colors.get(p.actor)}));
+      return {id: hub.id, name: hub.name, apps, scripts, people: shown};
     }
     async function tellWorkspace(req: IncomingMessage, res: ServerResponse, s: Session, signedIn: () => boolean) {
       if (req.method !== 'POST') return deny(res, 405);

@@ -204,3 +204,36 @@ test('People are read by everybody and changed by the host alone', async t => {
   assert.equal((await ask('/h/b/', {cookie: edit})).status, 403);
   assert.equal((await ask('/h/b/auth/sign-out', {cookie: run, method: 'POST'})).status, 303);
 });
+
+test('the page says that somebody is in the hub, and is told who else is', async t => {
+  const {ask, host, edit, run} = await three(t);
+  type Told = {name: string; state: string; document?: string}[];
+  const report = (cookie: string, app: string, path = '') =>
+    ask('/h/b/auth/workspace', {
+      cookie,
+      body: String(new URLSearchParams({app, path, window: crypto.randomUUID()})),
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+    });
+  const told = async (cookie: string, app: string) =>
+    ((await report(cookie, app)).body.people as Told).map(p => [p.name, p.state, p.document ?? '']).sort();
+  // nobody is told nothing and is nowhere
+  assert.equal((await report('', 'launcher')).status, 403);
+  assert.equal((await report(edit, 'malachite', 'flows.md')).status, 200);
+  // on the hub's page whoever is connected is here, with the file they have open
+  assert.deepEqual(await told(run, 'launcher'), [['Ada', 'here', 'flows.md']]);
+  // in an app that file is elsewhere, and who is on the hub's page has no file
+  assert.deepEqual(await told(host, 'malachite'), [
+    ['Ada', 'away', 'flows.md'],
+    ['Jonas', 'away', ''],
+  ]);
+  assert.deepEqual(await told(edit, 'launcher'), [
+    ['Jonas', 'here', ''],
+    ['Mika', 'here', ''],
+  ]);
+  // and the People tab hears that they are in
+  const people = (await ask('/h/b/auth/people', {cookie: host})).body.people as {name: string; here: {app: string}[]}[];
+  assert.deepEqual(
+    people.find(p => p.name === 'Jonas')!.here.map(p => p.app),
+    ['launcher'],
+  );
+});
