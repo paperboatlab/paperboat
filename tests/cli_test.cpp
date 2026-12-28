@@ -8063,6 +8063,147 @@ TEST_CASE("archive sources: an app and an example from one archive, downloaded o
   fs::remove_all(kHome);
 }
 
+// ── tools: a `tool` add-on is a folder of programs at <home>/tools/<name>, which an app runs from there ──
+
+namespace {
+// An archive of a tool: bin/cc, which says `says`, and bin/c++, a link to it
+std::string publish_tool(const std::string& says) {
+  const fs::path at = kHome / "made" / says;
+  fs::create_directories(at / "cc" / "bin");
+  std::ofstream(at / "cc" / "bin" / "cc") << "#!/bin/sh\necho " << says << "\n";
+  fs::permissions(at / "cc" / "bin" / "cc", fs::perms::owner_all);
+  fs::create_symlink("cc", at / "cc" / "bin" / "c++");
+  return publish("cc-" + says + ".tar.gz", at, {"cc"});
+}
+std::string tool_addon(const std::string& says, const std::string& sha) { return url_addon("tool", "cc", "cc-" + says + ".tar.gz", sha); }
+bool writable(const fs::path& p) { return (fs::status(p).permissions() & fs::perms::owner_write) != fs::perms::none; }
+// What the installed tool says when it runs
+std::string tool_says() { return ProcessRunner::run_sync({(kHome / "tools" / "cc" / "bin" / "c++").string()}).stdout_text; }
+void next_version(const fs::path& dir) {
+  std::string text = slurp(dir / "paperboat-package.toml");
+  text.replace(text.find("1.0.0"), 5, "1.1.0");
+  std::ofstream(dir / "paperboat-package.toml") << text;
+}
+}  // namespace
+
+TEST_CASE("a package's tool: run from tools/<name>, read-only, replaced on update, gone with the package", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const std::string one = publish_tool("one"), two = publish_tool("two");
+  const fs::path dir = package_folder("maker", tool_addon("one", one)), at = kHome / "tools" / "cc";
+  const json plan = json::parse(cli({"package", "install", "--from", dir.string(), "--dry-run", "--json"}, {}, web()).stdout_text);
+  CHECK(plan["addons"][0]["state"] == "install");
+  CHECK(plan["addons"][0]["why"] == "→ Paperboat tools");
+  auto r = cli({"package", "install", "--from", dir.string()}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(tool_says() == "one\n");
+  CHECK(fs::is_symlink(at / "bin" / "c++"));
+  CHECK_FALSE(writable(at / "bin" / "cc"));
+  CHECK_FALSE(writable(at / "bin"));
+  CHECK(fs::hard_link_count(at / "bin" / "cc") == 2);  // the cache's file, not a second copy of a compiler
+  CHECK(record("cc")["owner"] == "maker");
+  CHECK_THAT(cli({"package", "doctor", "--json"}).stdout_text, !ContainsSubstring("tool cc"));
+
+  package_folder("maker", tool_addon("two", two));
+  next_version(dir);
+  r = cli({"package", "update", "maker"}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(tool_says() == "two\n");
+  CHECK(std::distance(fs::directory_iterator(kHome / "tools"), fs::directory_iterator()) == 1);  // nothing of the old one beside it
+
+  REQUIRE(cli({"package", "remove", "maker"}).ok());
+  CHECK_FALSE(fs::exists(at));
+  CHECK(fs::is_empty(kHome / "tools"));
+
+  // cut short between the folder and its record: the next command that changes packages takes it out
+  CHECK(cli({"package", "install", "--from", dir.string()}, {}, {web()[0], web()[1], {"PAPERBOAT_TEST_DIE_AFTER", "install-added"}}).exit_code == 137);
+  CHECK(fs::exists(at));
+  CHECK(cli({"package", "remove", "no-such-package"}).exit_code == 2);
+  CHECK_FALSE(fs::exists(at));
+  CHECK(addons().empty());
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("two packages with a tool of one name: shared when it is the same archive, refused when it is another", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const std::string one = publish_tool("one"), two = publish_tool("two");
+  const fs::path a = package_folder("a", tool_addon("one", one)), b = package_folder("b", tool_addon("one", one)),
+                 c = package_folder("c", tool_addon("two", two));
+  REQUIRE(cli({"package", "install", "--from", a.string()}, {}, web()).ok());
+  auto r = cli({"package", "install", "--from", b.string()}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(record("cc")["owners"] == json{"a", "b"});
+
+  r = cli({"package", "install", "--from", c.string()}, {}, web());
+  INFO(r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("tool cc: c has another cc than a, b, and a tool's name is one folder: paperboat package remove a, then "
+                                              "paperboat package remove b, then paperboat package install --from "));
+  CHECK(tool_says() == "one\n");
+  CHECK(packages_installed().size() == 2);
+
+  // an update of one of the two to another archive: refused while the other has the old one
+  package_folder("a", tool_addon("two", two));
+  next_version(a);
+  r = cli({"package", "update", "a"}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("a has another cc than b"));
+  CHECK(tool_says() == "one\n");
+
+  REQUIRE(cli({"package", "remove", "a"}).ok());
+  CHECK(tool_says() == "one\n");
+  REQUIRE(cli({"package", "remove", "b"}).ok());
+  CHECK_FALSE(fs::exists(kHome / "tools" / "cc"));
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("a tool added from a folder is a copy, stands for a package's until removed, and has no link by its full path", "[cli][package-install][archive]") {
+  fs::remove_all(kHome);
+  const std::string one = publish_tool("one");
+  const fs::path mine = kHome / "mine" / "cc", at = kHome / "tools" / "cc";
+  fs::create_directories(mine / "bin");
+  std::ofstream(mine / "bin" / "cc") << "#!/bin/sh\necho mine\n";
+  fs::permissions(mine / "bin" / "cc", fs::perms::owner_all);
+  fs::create_symlink("cc", mine / "bin" / "c++");
+  auto r = cli({"addon", "add", "tool", mine.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("added tool cc → Paperboat tools"));
+  CHECK(tool_says() == "mine\n");
+  CHECK(fs::hard_link_count(at / "bin" / "cc") == 1);  // yours stays yours to change
+  CHECK(writable(mine / "bin" / "cc"));
+
+  // a package takes it over, and `addon remove` puts the package's own in its place
+  const fs::path dir = package_folder("maker", tool_addon("one", one));
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, {}, web()).ok());
+  CHECK(tool_says() == "mine\n");
+  r = cli({"addon", "remove", "tool", "cc"}, {}, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(tool_says() == "one\n");
+
+  // yours over the package's, then gone again
+  REQUIRE(cli({"addon", "add", "tool", mine.string()}).ok());
+  CHECK(tool_says() == "mine\n");
+  CHECK(record("cc")["owners"] == json{"maker"});
+  REQUIRE(cli({"addon", "remove", "tool", "cc"}, {}, web()).ok());
+  CHECK(tool_says() == "one\n");
+
+  fs::create_symlink(fs::absolute(mine / "bin" / "cc"), mine / "bin" / "gcc");
+  r = cli({"addon", "add", "tool", mine.string()});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("the tool has a link by its full path (bin/gcc → "));
+  CHECK(tool_says() == "one\n");
+  CHECK(std::distance(fs::directory_iterator(kHome / "tools"), fs::directory_iterator()) == 1);
+  REQUIRE(cli({"package", "remove", "maker"}).ok());
+  CHECK_FALSE(fs::exists(at));
+  fs::remove_all(kHome);
+}
+
 // pb#415: an add-on's source may be a list of builds, each naming the machines it is for; this machine's is the one
 // installed. A url source that names none is Linux x86_64's. No build for this machine: refused before any download,
 // the builds there are named.
@@ -8429,7 +8570,6 @@ void example_in(const fs::path& dir, const std::string& name, const std::string&
 std::string example_addon(const std::string& name) {
   return "[[addon]]\nkind = \"example\"\nname = \"" + name + "\"\nsource = { path = \"examples/" + name + "\" }\n";
 }
-bool writable(const fs::path& p) { return (fs::status(p).permissions() & fs::perms::owner_write) != fs::perms::none; }
 }  // namespace
 
 TEST_CASE("example add-ons: by id, read-only in examples/<package>/<example>; update and remove follow the package", "[cli][package-install][examples]") {

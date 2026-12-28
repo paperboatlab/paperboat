@@ -166,7 +166,7 @@ A part goes to the one installed app or runtime that has declared its kind. Pape
 
 | Kind | Declared by | Where |
 | --- | --- | --- |
-| `app`, `runtime`, `example` | Paperboat | `kinds.toml` |
+| `app`, `runtime`, `example`, `tool` | Paperboat | `kinds.toml` |
 | `julia-package`, `python-package`, `modelica-library` | The runtimes | `[packages] kind` in their `runtime.toml` |
 | `toolkit`, `subsystem-library`, `template` | The apps | Their `addons.toml` |
 
@@ -213,6 +213,27 @@ source = { path = "examples/lqr-cart" }
 People find it before they install the package, because an index lists the parts of each package: in the search of the app, and with `paperboat example search … --index`. Opening it then offers to install the package. In a script, `example open --json` answers with the command in `install` instead.
 
 [[develop/examples|Write an example]] describes `example.toml` and how to test an example.
+
+## Tools in packages: the `tool` kind
+
+A tool is a folder of programs that an app runs, such as a compiler. A package lists it like any other part:
+
+```toml
+[[addon]]
+kind = "tool"
+name = "avr-gcc-15"
+source = [
+  { url = "…-linux-x86_64.tar.gz", sha256 = "…", platforms = ["linux-x86_64"] },
+  { url = "…-darwin-arm64.tar.gz", sha256 = "…", platforms = ["darwin-arm64"] },
+]
+```
+
+- It is put at `<PAPERBOAT_HOME>/tools/<name>/`, read-only, and the app runs its programs from there: here `tools/avr-gcc-15/bin/avr-gcc`. Nothing is added to `PATH`. See [[develop/config|Configuration files]] for `<PAPERBOAT_HOME>`.
+- The folder holds what the source gives: the folder in the archive, or its `subdir`. The archive of each system needs the same paths inside, and is a `.tar.gz` without hard links. A link in it is relative and stays inside it.
+- A name is one folder. Two packages share a tool when both bring it from the same archive (`sha256` and `subdir`) or the same commit. If not, the second one isn't installed, and the message names the package to remove. Put the version in the name if two versions must stand side by side.
+- An update replaces the folder. It goes with the last package that brought it.
+- Without a package, `paperboat addon add tool <folder|git url>` adds one.
+- A package with a tool needs `paperboat = ">=0.19.0"`.
 
 ## Packages that come with an app
 

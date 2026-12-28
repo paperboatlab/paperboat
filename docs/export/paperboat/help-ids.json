@@ -869,6 +869,16 @@
       "title": "an example app package is a folder with an example.toml, or a repository URL"
     },
     {
+      "id": "paperboat.msg.tool-addon-what",
+      "kind": "message",
+      "title": "a tool app package is a folder, or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.tool-link-full-path",
+      "kind": "message",
+      "title": "the tool has a link by its full path ({link} → {to}), so nothing was installed"
+    },
+    {
       "id": "paperboat.msg.bad-name",
       "kind": "message",
       "title": "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
