@@ -30,6 +30,31 @@
       "fix": "Nothing to do: the package that holds it updates and removes it."
     },
     {
+      "id": "launcher.msg.hub-making",
+      "level": "info",
+      "from": "page",
+      "title": "Making {name}",
+      "detail": "on the server",
+      "params": {
+        "name": "the new hub’s name"
+      },
+      "meaning": "New hub… on a server: the server makes the hub in ~/Hubs, shares it and starts its apps.",
+      "fix": "Nothing to do; the toast says how it ended."
+    },
+    {
+      "id": "launcher.msg.hub-not-made",
+      "level": "error",
+      "from": "page",
+      "title": "{name} wasn’t made",
+      "detail": "{why}",
+      "params": {
+        "name": "the new hub’s name",
+        "why": "why, as the server said it"
+      },
+      "meaning": "The server made no hub, or made one this computer couldn’t sign in to.",
+      "fix": "Read the reason: another name where something is there already; else the server’s log, or paperboat share there for a link."
+    },
+    {
       "id": "launcher.msg.command-done",
       "level": "done",
       "from": "page",
