@@ -51,7 +51,7 @@ import {useUpdates} from './Updates.tsx';
 import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
 import {lateWords, type AutoUpdate} from './update.ts';
-import {useSettings, type LoadedSettings} from '@paperboatlab/ui/workspace';
+import {HubPeople, useSettings, useSharedHub, type LoadedSettings} from '@paperboatlab/ui/workspace';
 import {useScreenshot} from '@paperboatlab/ui/annotate';
 import {settingsIO} from './bridge.ts';
 import {Console} from './Console.tsx';
@@ -230,6 +230,9 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
     show,
   });
 
+  // in a browser, the page says that somebody is in the hub, and is told who else is
+  const present = useSharedHub(web ? 'launcher' : undefined, null);
+
   // packages.changed and packages.failed, from anywhere, to the bell (pb#258)
   const seen = useRef(new WeakSet<object>());
   useEffect(() => {
@@ -396,6 +399,15 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
           <span className="bend">
             {!web && page === 'apps' && (
               <VersionButton about={about} looked={updates.looked} onChannel={openChannel} onCheck={checkUpdates} />
+            )}
+            {present && (
+              <HubPeople
+                hub={present}
+                open={path => {
+                  const url = present.destination(path);
+                  if (url) window.location.assign(url);
+                }}
+              />
             )}
             <RuntimesKey
               name="Running runtimes" // the rail has the page called Runtimes
