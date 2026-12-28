@@ -9464,6 +9464,84 @@ TEST_CASE("package make --hub: into the hub's packages/, and added to its hub.to
   remove_app("demo");
 }
 
+// A hub's packages/, .paperboat or hub.toml that is a link: a command that writes into a hub refuses it, and says which.
+TEST_CASE("a hub whose packages, .paperboat or hub.toml is a link is refused, and it is said", "[cli][hub-packages]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "make = [\".kit\"]\n";
+  const fs::path mine = kHome / "my-work-link", elsewhere = kHome / "elsewhere";
+  fs::remove_all(mine);
+  fs::create_directories(mine);
+  std::ofstream(mine / "a.kit") << "one\n";
+  const auto refused = [](const std::vector<std::string>& args, const fs::path& link) {
+    INFO(args[0] << " " << args[1] << " " << link.string());
+    auto asked = args;
+    asked.emplace_back("--json");
+    const auto r = cli(asked);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.exit_code == 2);
+    const json said = json::parse(r.stdout_text, nullptr, false);
+    REQUIRE(said.is_object());
+    CHECK(said.value("msg", "") == "paperboat.msg.hub-link");
+    CHECK_THAT(said.value("error", ""), ContainsSubstring((fs::weakly_canonical(link.parent_path()) / link.filename()).string() + " is a link"));
+  };
+  // every name under a folder, with the bytes of each file
+  const auto contents = [](const fs::path& dir) {
+    std::map<std::string, std::string> all;
+    for (const auto& e : fs::recursive_directory_iterator(dir)) all[e.path().lexically_relative(dir).string()] = e.is_regular_file() ? slurp(e.path()) : "";
+    return all;
+  };
+
+  for (const std::string linked : {"packages", ".paperboat", "hub.toml"}) {
+    INFO(linked);
+    const fs::path hub = a_hub("hub-linked");
+    fs::remove_all(elsewhere);
+    fs::create_directories(elsewhere);
+    const fs::path link = linked == "hub.toml" ? hub / ".paperboat" / "hub.toml" : hub / linked;
+    const fs::path target = elsewhere / linked;
+    if (linked == "packages") fs::create_directories(target);
+    else fs::rename(link, target);
+    if (linked == "hub.toml") fs::create_symlink(target, link);
+    else fs::create_directory_symlink(target, link);
+    const auto there = contents(elsewhere);
+    const std::string ours = slurp(hub / ".paperboat" / "hub.toml");
+    const auto untouched = [&] {
+      CHECK(contents(elsewhere) == there);
+      CHECK(slurp(hub / ".paperboat" / "hub.toml") == ours);
+      CHECK(fs::is_symlink(link));
+    };
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string()}, link);
+    refused({"package", "make", "mytools", (mine / "a.kit").string(), "--hub", hub.string(), "--dry-run"}, link);
+    untouched();
+    CHECK_FALSE(fs::exists(hub / "packages" / "mytools"));
+    // install --hub records the hub it reads there: refused too, before the package is looked for
+    refused({"package", "install", "--from", (hub / "packages" / "mytools").string(), "--hub", hub.string()}, link);
+    if (linked != "packages") {
+      refused({"hub", "rename", hub.string(), "Orchard"}, link);
+      refused({"hub", "config", hub.string(), "author", "Iva"}, link);
+      untouched();
+    }
+  }
+
+  // hub new on a folder whose .paperboat already is a link: to an empty folder, to one with a hub.toml, to nothing
+  for (const std::string to : {"empty", "hub.toml", "nothing"}) {
+    INFO(to);
+    const fs::path dir = kHome / "hub-to-be", target = elsewhere / "target";
+    fs::remove_all(dir);
+    fs::remove_all(elsewhere);
+    fs::create_directories(dir);
+    fs::create_directories(elsewhere);
+    if (to != "nothing") fs::create_directories(target);
+    if (to == "hub.toml") std::ofstream(target / "hub.toml") << "id = \"h9\"\nname = \"Furuta Lab\"\n";
+    fs::create_directory_symlink(target, dir / ".paperboat");
+    const auto there = contents(elsewhere);
+    refused({"hub", "new", "Furuta Lab", "--in", dir.string()}, dir / ".paperboat");
+    CHECK(contents(elsewhere) == there);
+    CHECK(fs::is_symlink(dir / ".paperboat"));
+  }
+  fs::remove_all(elsewhere);
+  remove_app("demo");
+}
+
 namespace {
 // a second hub on the list, and packages made in a hub and installed from it
 fs::path orchard_hub(const std::string& dir, const std::string& asks) {
