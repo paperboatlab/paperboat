@@ -41,7 +41,7 @@ function answersOnce() {
 async function start(
   t: import('node:test').TestContext,
   lifetime?: number,
-  mount = false,
+  mount: boolean | 'both' = false, // Julix's server, or Articula's too
   packages: PackageStation[] = [],
   stations?: StationLifecycle,
   hubFiles: () => {kind: string; path: string; station?: {name: string; version: string}}[] = () => [
@@ -130,7 +130,8 @@ async function start(
         close() {},
       }
     : undefined;
-  const a = {...(await make('a')), julix, packages, stations, station: await backend()},
+  const articula: Julix | undefined = mount === 'both' ? {...julix!, port: await backend()} : undefined;
+  const a = {...(await make('a')), julix, articula, packages, stations, station: await backend()},
     b = await make('b');
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
@@ -235,7 +236,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('the windows of the user who shares are one more person, who comes in by a socket of the share', async t => {
-  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, true);
+  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, 'both');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
@@ -256,7 +257,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
   // each app hears the hub's author, whatever the request says
   const forged = {'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong', cookie: 'pb_a=1'};
   const heard = [];
-  for (const path of ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps']) {
+  const theirs = ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps'];
+  for (const path of [...theirs, '/articula/live/join', '/articula/live/moved']) {
     const {status, text} = await ask(path, 'POST', forged);
     assert.equal(status, 200, path);
     heard.push(JSON.parse(text) as Record<string, string>);
@@ -280,7 +282,11 @@ test('the windows of the user who shares are one more person, who comes in by a 
     ['/malachite/_paperboat/revoke', 'POST'],
     ['/simplicial/__paperboat/station/start?hub=a&path=one.pst', 'POST'],
     ['/julix/', 'GET'],
-    ['/articula/live/join', 'POST'],
+    ['/articula/live/moved', 'GET'],
+    ['/articula/live/access', 'GET'],
+    ['/articula/live/moved/..', 'POST'],
+    ['/julix/moved', 'POST'],
+    ['/malachite/api/live/moved', 'POST'],
     ['/auth/session', 'GET'],
     ['/h/a/malachite/api/live/join', 'POST'],
     ['/toString/', 'POST'],
