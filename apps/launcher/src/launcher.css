@@ -169,7 +169,6 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
-.hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 /* a hub's name has no tags under it; the row stays away unless it warns */
 .hubs-ws .detail-tags:empty { display: none; }
 /* a whole digest in a name's hint: it wraps, never cut */
