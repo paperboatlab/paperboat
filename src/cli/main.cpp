@@ -7618,6 +7618,16 @@ std::optional<HubInfo> active_hub(const Args& a) {
   return std::nullopt;
 }
 
+// The hub that `package make` and `package install` are given with --hub: refused, before any of it is read, where a folder
+// or file of it that they use is a link (hub.hpp refuse_linked).
+void refuse_linked_hub(const std::string& folder) {
+  try {
+    paperboat::hub::refuse_linked(fs::weakly_canonical(fs::absolute(folder)), true);
+  } catch (const paperboat::hub::HubError& e) {
+    throw Failure(e.what(), e.code, e.extra);
+  }
+}
+
 // A package's folder as a hub's is compared: canonical, without a trailing "/" ("…/mytools/" is that folder); empty when
 // it can't be told. install --hub's clash and check's hub-own row ask the same question.
 fs::path folder_key(const std::string& p) {
@@ -7761,6 +7771,7 @@ int package_make(Args& a) {
   }
   json file_list = json::array();  // --dry-run: each file and what takes it (none: said, not refused)
   if (a.has("--hub") && a.has("--to")) throw say("paperboat.msg.hub-or-to", {}, 2);
+  if (a.has("--hub")) refuse_linked_hub(a.get("--hub"));
   const std::optional<HubInfo> hub = a.has("--hub") ? std::optional(read_hub(a.get("--hub"))) : std::nullopt;
   for (const auto& f : files) {
     if (fs::is_directory(f, ec)) throw say("paperboat.msg.is-a-folder", {{"path", f}}, 2);
@@ -8817,6 +8828,7 @@ std::vector<toml::table> beside(std::vector<toml::table> installed, const std::v
 }
 
 int package_install(Args& a) {
+  if (a.has("--hub")) refuse_linked_hub(a.get("--hub"));
   if (!a.has("--dry-run")) heal_updates(a, true);
   if (!a.has("--dry-run"))  // apps installed from their releases, on the first package command (P9)
     for (const auto& d : adopt_release_apps(a, true))
