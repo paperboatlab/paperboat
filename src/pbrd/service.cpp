@@ -371,20 +371,27 @@ std::optional<FileStamp> manifest_stamp(const fs::path& at) {
                    moved.tv_sec * second + moved.tv_nsec};
 }
 
-// The large manifests of files opened lately, parsed, each kept while its file's size and times stay (#1157): parsing
-// one of 100 000 signals takes a few tenths of a second, and a page asks for a file's head, signals and frames one
-// after another. Everything else about the file is read and checked at each open.
+// The large manifests of files opened lately, as they were parsed and checked, each kept while its file's size and times
+// stay (#1157): 100 000 signals take most of a second, and a page asks for a file's head, signals and frames one after
+// another. The file itself is opened anew each time.
 class Manifests {
  public:
-  pbr::Container open(const fs::path& at) {
+  struct Opened {
+    pbr::Container c;
+    std::string etag;  // when the manifest is one that is kept
+  };
+  Opened open(const fs::path& at) {
     const auto stamp = manifest_stamp(at);
-    const auto parsed = stamp ? find(at, *stamp) : nullptr;
-    pbr::Container c = pbr::Container::open(at, parsed.get());
-    if (stamp != manifest_stamp(at)) return parsed ? pbr::Container::open(at) : std::move(c);  // written meanwhile
-    if (stamp && !parsed && !c.stopped)
-      if (const std::uint64_t bytes = c.size(std::string(pbr::kManifest)); bytes >= kFrom)
-        keep({at, *stamp, bytes, std::make_shared<const Value>(c.manifest)});
-    return c;
+    const auto kept = stamp ? find(at, *stamp) : nullptr;
+    pbr::Container c = pbr::Container::open(at, kept ? &kept->parsed : nullptr);
+    if (stamp != manifest_stamp(at)) return {kept ? pbr::Container::open(at) : std::move(c), {}};  // written meanwhile
+    if (kept) return {std::move(c), kept->etag};
+    if (!stamp || c.stopped) return {std::move(c), {}};
+    const std::uint64_t bytes = c.size(std::string(pbr::kManifest));
+    if (bytes < kFrom) return {std::move(c), {}};
+    const std::string etag = pbrd::etag(c);
+    keep(std::make_shared<const Kept>(Kept{at, *stamp, bytes, {c.manifest, c.unknown}, etag}));
+    return {std::move(c), etag};
   }
 
  private:
@@ -393,37 +400,38 @@ class Manifests {
     fs::path at;
     FileStamp stamp;
     std::uint64_t bytes;
-    std::shared_ptr<const Value> manifest;
+    pbr::Parsed parsed;
+    std::string etag;
   };
 
-  std::shared_ptr<const Value> find(const fs::path& at, const FileStamp& stamp) {
+  std::shared_ptr<const Kept> find(const fs::path& at, const FileStamp& stamp) {
     const std::lock_guard lock(mutex_);
     for (auto it = kept_.begin(); it != kept_.end(); ++it)
-      if (it->at == at && it->stamp == stamp) {
+      if ((*it)->at == at && (*it)->stamp == stamp) {
         kept_.splice(kept_.begin(), kept_, it);  // the latest used stays longest
-        return kept_.front().manifest;
+        return kept_.front();
       }
     return nullptr;
   }
 
-  void keep(Kept latest) {
+  void keep(std::shared_ptr<const Kept> latest) {
     const std::lock_guard lock(mutex_);
-    kept_.remove_if([&](const Kept& k) { return k.at == latest.at; });
+    kept_.remove_if([&](const auto& k) { return k->at == latest->at; });
     kept_.push_front(std::move(latest));
     std::uint64_t bytes = 0;
-    for (const auto& k : kept_) bytes += k.bytes;
-    for (; bytes > kMost && kept_.size() > 1; kept_.pop_back()) bytes -= kept_.back().bytes;
+    for (const auto& k : kept_) bytes += k->bytes;
+    for (; bytes > kMost && kept_.size() > 1; kept_.pop_back()) bytes -= kept_.back()->bytes;
   }
 
   std::mutex mutex_;
-  std::list<Kept> kept_;
+  std::list<std::shared_ptr<const Kept>> kept_;
 };
 
 }  // namespace
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
   static Manifests manifests;
-  File f{path, resolve(root, path, limits.path_bytes), nullptr, nullptr};
+  File f{path, resolve(root, path, limits.path_bytes), nullptr, nullptr, {}};
   {
     // a folder or a regular file only: opening a pipe or a device would wait for ever, holding its thread
     struct stat st{};
@@ -431,7 +439,8 @@ File open_file(const Root& root, const std::string& path, const Limits& limits) 
       throw ApiError(400, "path", path + ": not a file or a folder");
   }
   try {
-    pbr::Container c = manifests.open(f.at);
+    auto [c, kept_etag] = manifests.open(f.at);
+    f.etag = std::move(kept_etag);
     if (c.opens == pbr::Opens::kind && c.kind == "results") {
       const auto results = std::make_shared<pbr::Results>(pbr::Results::of(std::move(c)));
       f.c = std::shared_ptr<pbr::Container>(results, &results->container);
@@ -636,7 +645,7 @@ ojson head_json(const File& f, bool live) {
   h["edited"] = pbr::edited(marks);
   h["edits"] = {{"marks", marks.size()},
                 {"data", std::count_if(marks.begin(), marks.end(), [](const pbr::Mark& m) { return m.data(); })}};
-  h["etag"] = etag(c);
+  h["etag"] = f.etag.empty() ? etag(c) : f.etag;
   h["bytes"] = bytes_on_disk(f.at);
   return h;
 }

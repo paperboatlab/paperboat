@@ -47,6 +47,7 @@ struct File {
   std::filesystem::path at;  // on disk
   std::shared_ptr<paperboat::pbr::Container> c;
   std::shared_ptr<const paperboat::pbr::Results> results;  // of c, when it is a results file
+  std::string etag;                                        // the manifest's, when it was already made
 };
 File open_file(const Root& root, const std::string& path, const Limits& limits);
 ojson head_json(const File& f, bool live = false);  // `live`: the service is writing it

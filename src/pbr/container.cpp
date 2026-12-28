@@ -78,7 +78,7 @@ Container::Container(Container&&) noexcept = default;
 Container& Container::operator=(Container&&) noexcept = default;
 Container::~Container() = default;
 
-Container Container::open(const fs::path& source, const Value* parsed) {
+Container Container::open(const fs::path& source, const Parsed* parsed) {
   Container c;
   c.source = source;
   c.at_ = std::make_unique<const Beneath>(Beneath::to_read(source));
@@ -134,9 +134,9 @@ bool Container::has(std::string_view path) const {
   return form == "folder" ? files_.contains(p) : entries_.contains(p);
 }
 
-void Container::read_manifest(const Value* parsed) {
+void Container::read_manifest(const Parsed* parsed) {
   if (parsed) {
-    manifest = *parsed;
+    manifest = parsed->manifest;
   } else {
     auto in = raw(std::string(kManifest));
     std::string data;
@@ -195,7 +195,7 @@ void Container::read_manifest(const Value* parsed) {
     }
     parts[n] = std::move(part);
   }
-  unknown = find_unknown();
+  unknown = parsed ? parsed->unknown : find_unknown();
 }
 
 std::vector<std::string> Container::find_unknown() const {

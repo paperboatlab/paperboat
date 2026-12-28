@@ -235,15 +235,21 @@ struct Part {
 
 struct ZipEntry;  // zip.cpp's
 
+// What an open made of a file's manifest, for the next open of the same file to take instead of reading and checking
+// it again (the pbr service: a manifest of 100 000 signals takes most of a second).
+struct Parsed {
+  Value manifest;
+  std::vector<std::string> unknown;
+};
+
 enum class Opens { kind,
                    container };
 
 // A container opened for reading, from a zip or a folder. Between reads only the folder it is in stays open.
 class Container {
  public:
-  // Refused when a reader must refuse it. `parsed` is its manifest, parsed before from the same file: it isn't read
-  // again (the pbr service, for a manifest of many signals).
-  static Container open(const std::filesystem::path& source, const Value* parsed = nullptr);
+  // Refused when a reader must refuse it. `parsed`: its manifest isn't read again.
+  static Container open(const std::filesystem::path& source, const Parsed* parsed = nullptr);
   Container(Container&&) noexcept;
   Container& operator=(Container&&) noexcept;
   ~Container();
@@ -271,7 +277,7 @@ class Container {
   std::unique_ptr<Stream> raw(const std::string& path) const;
   void open_folder();
   void open_zip();
-  void read_manifest(const Value* parsed);
+  void read_manifest(const Parsed* parsed);
   std::vector<std::string> find_unknown() const;
   std::unique_ptr<const Beneath> at_;
   std::set<std::string> files_;                                // the folder form's
