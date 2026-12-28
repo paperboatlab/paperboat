@@ -11,6 +11,7 @@ import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 import {guestAnswers, ListUnread} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
+import {shared} from './shared-hub.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
   assert.deepEqual(resolveAllowlistedArgv(['package', 'status'], '/srv/hubs/a'), ['package', 'status', '--hub', '/srv/hubs/a']);
@@ -390,6 +391,27 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
       (e: Error) => ({error: e.message}),
     ),
   );
+});
+
+test("the hub's author is told to the host alone, on the overview and in the Console", async t => {
+  const launcher = {
+    root: '/srv/hubs/furuta',
+    listStations: async () => ({stations: []}),
+    runCli: async (argv: string[]) =>
+      argv[0] === 'hub' ? {id: 'a', name: 'Rig', author: 'serveruser', holds: {files: 1}, fileTypes: {notes: 1}, recent: []} : [],
+  };
+  const {ask, signIn, hostOf, a} = await shared(t, {a: () => ({launcher})});
+  const people = [await hostOf(a), await signIn('Ada')];
+  const told = [];
+  for (const cookie of people) {
+    const overview = (await ask('/h/a/api/launcher/overview', {cookie})).body;
+    const shown = (await ask('/h/a/api/launcher/console/exec', {cookie, json: {argv: ['hub', 'show']}})).body;
+    told.push([overview.hub.author, shown.result.hub.author]);
+  }
+  assert.deepEqual(told, [
+    ['serveruser', 'serveruser'],
+    ['', ''],
+  ]);
 });
 
 test('toGuestOverview keeps the whitelisted fields and nothing else', () => {

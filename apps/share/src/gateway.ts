@@ -662,7 +662,7 @@ export function gateway(
           return;
         }
         if (sub === '/overview' && read) {
-          sendJson(res, 200, await launcher.overview());
+          sendJson(res, 200, await launcher.overview(role === 'host'));
           return;
         }
         if (sub === '/apps' && read) {
@@ -694,7 +694,7 @@ export function gateway(
           const body = await jsonBody(req);
           if (lookup(req).s !== s) return deny(res, 401);
           if (body === undefined) return deny(res, 400);
-          const out = await launcher.consoleExec(body);
+          const out = await launcher.consoleExec(body, role === 'host');
           if (!out.ok) {
             sendJson(res, out.status, {error: out.error});
             return;

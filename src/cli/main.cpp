@@ -5650,7 +5650,8 @@ void install_folder(const fs::path& from, const fs::path& to, void (*copy)(const
     remove_read_only(old);
     copy(from, incoming);
     if (fs::exists(to, ec)) {
-      set_writable(to, true);  // a folder without write bits can't be renamed (macOS): its write bits go once it is in place
+      // a folder without its write bit can't be renamed (macOS). Only the folder: a tool's files are the cache's too
+      if (fs::is_directory(fs::symlink_status(to, ec))) fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, ec);
       fs::rename(to, old);
     }
     fs::rename(incoming, to);

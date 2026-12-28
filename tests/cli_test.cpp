@@ -3221,13 +3221,21 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   process("400", "/usr/bin/python3", 1234, {"python3", "--socket", "/z/control.sock"});
   process("500", "/usr/bin/paperboatd (deleted)", 1234, {"/usr/bin/paperboatd"});  // no socket named: not one the CLI started
   fs::create_directories(proc / "600");  // a process that ended between the glob and its read: nothing said (QA of 0.5.0, P1)
+  // the rule for boards is applied through udevadm; a stand-in says its words
+  const fs::path udev = kHome / "udev-said", udevs = kHome / "udev-stubs";
+  fs::create_directories(udevs);
+  std::ofstream(udevs / "udevadm") << "#!/bin/sh\necho \"$*\" >> '" << udev.string() << "'\n";
+  fs::permissions(udevs / "udevadm", fs::perms::owner_all);
+  const std::string with_udevadm = udevs.string() + ":" + bin.string() + ":/usr/bin:/bin";
   for (const char* arg : {"", "configure", "1"}) {
     fs::remove(said);
+    fs::remove(udev);
     std::vector<std::string> argv = {"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh"};
     if (*arg) argv.emplace_back(arg);
-    const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}});
+    const auto r = ProcessRunner::run_sync(argv, {}, {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}});
     CHECK(r.ok());
     CHECK(r.stderr_text.empty());
+    CHECK(slurp(udev) == "control --reload\ntrigger --subsystem-match=tty\n");
     std::ifstream in(said);
     std::vector<std::string> lines;
     for (std::string line; std::getline(in, line);) lines.push_back(line);
@@ -3241,10 +3249,23 @@ TEST_CASE("an upgrade stops each user's idle paperboatd of the version before", 
   }
   // dpkg's postinst on an aborted upgrade or remove: nothing
   fs::remove(said);
+  fs::remove(udev);
   CHECK(ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "abort-upgrade"}, {},
-                                {{"PATH", bin.string() + ":/usr/bin:/bin"}, {"PAPERBOAT_PROC", proc.string()}})
+                                {{"PATH", with_udevadm}, {"PAPERBOAT_PROC", proc.string()}})
             .ok());
   CHECK_FALSE(fs::exists(said));
+  CHECK_FALSE(fs::exists(udev));
+  // and where there is no udevadm (a container): the same as before, nothing said. A PATH of only what the script runs
+  const fs::path bare = kHome / "bare";
+  fs::create_directories(bare);
+  for (const char* tool : {"sh", "tr", "sed", "cut", "readlink", "timeout"})
+    for (const fs::path dir : {"/usr/bin", "/bin"})
+      if (fs::exists(dir / tool) && !fs::exists(bare / tool)) fs::create_symlink(dir / tool, bare / tool);
+  const auto r = ProcessRunner::run_sync({"sh", std::string(PAPERBOAT_SOURCE_DIR) + "/cmake/cli-posttrans.sh", "configure"}, {},
+                                         {{"PATH", bin.string() + ":" + bare.string()}, {"PAPERBOAT_PROC", proc.string()}});
+  CHECK(r.ok());
+  CHECK(r.stderr_text.empty());
+  CHECK_THAT(slurp(said), ContainsSubstring("daemon stop --if-idle"));
   fs::remove_all(kHome);
 }
 
@@ -8185,9 +8206,13 @@ TEST_CASE("a tool added from a folder is a copy, stands for a package's until re
   REQUIRE(r.ok());
   CHECK(tool_says() == "one\n");
 
-  // yours over the package's, then gone again
+  // yours over the package's, then gone again. The package's file is the cache's too (a hard link), so another name
+  // of it shows that it stays read-only
+  const fs::path cached = kHome / "the-caches-cc";
+  fs::create_hard_link(at / "bin" / "cc", cached);
   REQUIRE(cli({"addon", "add", "tool", mine.string()}).ok());
   CHECK(tool_says() == "mine\n");
+  CHECK_FALSE(writable(cached));
   CHECK(record("cc")["owners"] == json{"maker"});
   REQUIRE(cli({"addon", "remove", "tool", "cc"}, {}, web()).ok());
   CHECK(tool_says() == "one\n");
