@@ -16,6 +16,8 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <unordered_map>
+#include <unordered_set>
 #include <thread>
 
 #include <fcntl.h>
@@ -257,10 +259,12 @@ struct Columns::Data {
     data->rows = index.at("rows").get<std::uint64_t>();
     const std::uint64_t n = data->rows;
     if (!data->t.open(dir / "t", n * 8)) return nullptr;
+    std::unordered_map<std::string_view, const ojson*> listed;  // not searched for each: there may be 100 000
+    for (const auto& c : index.at("columns")) listed.try_emplace(c.at("id").get_ref<const std::string&>(), &c);
     for (const auto& [id, type] : wanted) {
-      const auto& list = index.at("columns");
-      const auto found = std::find_if(list.begin(), list.end(), [&](const ojson& c) { return c.at("id") == id; });
-      if (found == list.end() || found->at("type") != type) return nullptr;
+      const auto it = listed.find(id);
+      if (it == listed.end() || it->second->at("type") != type) return nullptr;
+      const ojson* found = it->second;
       auto c = std::make_unique<Column>();
       c->type = type_of(type);
       c->name = found->at("file").get<std::string>();
@@ -287,8 +291,10 @@ struct Columns::Data {
       pbr::Rows table(part, std::make_unique<Ahead>(std::make_unique<Hashed>(std::move(inflated), hash)), limits.row_bytes);
       std::vector<std::size_t> at;
       const auto& header = table.header();
+      const auto place = pbr::places(header);
       auto index = [&](const std::string& id) {
-        return static_cast<std::size_t>(std::find(header.begin(), header.end(), id) - header.begin());
+        const auto it = place.find(id);
+        return it == place.end() ? header.size() : it->second;
       };
       const std::size_t t_at = index("t");
       for (const auto& [id, type] : wanted) at.push_back(index(id));
@@ -423,8 +429,9 @@ std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Conta
                                            const std::vector<std::string>& asked, const Limits& limits) {
   if (dir.empty()) return nullptr;
   std::vector<std::pair<std::string, std::string>> read;
+  const std::unordered_set<std::string_view> wanted(asked.begin(), asked.end());
   for (const auto& column : columns)
-    if (std::find(asked.begin(), asked.end(), column.first) != asked.end()) read.push_back(column);
+    if (wanted.contains(column.first)) read.push_back(column);
   const auto found = file.parts.find(part);
   if (file.form != "zip" || file.stopped || found == file.parts.end() || !found->second.listed) return nullptr;
   std::string sha256 = found->second.entry.string_or("sha256");

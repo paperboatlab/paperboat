@@ -668,11 +668,11 @@ class TableReader {
  public:
   TableReader(const pbr::Container& c, const TableInfo& info, const std::vector<std::string>& ids, const Limits& limits)
       : rows_(csv(c, info.part, limits)) {
-    const auto& header = rows_.header();
+    const auto place = pbr::places(rows_.header());
     auto index = [&](const std::string& id) -> std::size_t {
-      const auto it = std::find(header.begin(), header.end(), id);
-      if (it == header.end()) invalid("table " + info.id + " has no column " + id, info.part);
-      return static_cast<std::size_t>(it - header.begin());
+      const auto it = place.find(id);
+      if (it == place.end()) invalid("table " + info.id + " has no column " + id, info.part);
+      return it->second;
     };
     t_ = index("t");
     for (const auto& id : ids) keep_.push_back(index(id));

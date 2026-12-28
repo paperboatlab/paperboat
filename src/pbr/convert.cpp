@@ -79,10 +79,11 @@ class Reading {
  public:
   Reading(const Results& r, const Export& what, const Value& table, const std::vector<std::string>& columns)
       : what_(what), part_(table.string_or("part")), rows_(what.rows ? what.rows(part_) : r.container.csv(part_)) {
+    const auto at = places(rows_.header());
     auto place = [&](const std::string& name) {
-      const auto at = std::find(rows_.header().begin(), rows_.header().end(), name);
-      if (at == rows_.header().end()) throw Error("table " + table.string_or("id") + " has no column " + name);
-      return static_cast<std::size_t>(at - rows_.header().begin());
+      const auto it = at.find(name);
+      if (it == at.end()) throw Error("table " + table.string_or("id") + " has no column " + name);
+      return it->second;
     };
     time_ = place("t");
     for (const auto& c : columns) places_.push_back(place(c));

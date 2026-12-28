@@ -338,13 +338,14 @@ void frame_rows(const std::string& body, const std::vector<std::string>& ids, co
     };
     std::vector<Column> columns;
     std::set<std::size_t> seen;
+    const auto column_at = pbr::places(ids);
     std::size_t row_bytes = 0, masks = 0;  // bytes a row, and columns with a mask
     for (const auto& c : head["columns"]) {
       if (!c.is_object()) invalid("a column of a frame is { id, type }");
       const std::string id = text_of(c, "id"), type = text_of(c, "type");
-      const auto it = std::find(ids.begin(), ids.end(), id);
-      if (it == ids.end()) invalid("the table has no column " + id);
-      const std::size_t i = static_cast<std::size_t>(it - ids.begin());
+      const auto it = column_at.find(id);
+      if (it == column_at.end()) invalid("the table has no column " + id);
+      const std::size_t i = it->second;
       if (!seen.insert(i).second) invalid("column " + id + " is twice in a frame");
       if (type != types[i]) invalid("column " + id + " is " + types[i] + ", not " + type);
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
