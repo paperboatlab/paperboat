@@ -388,6 +388,17 @@ std::pair<bool, std::string> quietly(const std::vector<std::string>& args) {
 
 std::string self() { return (paths::exe_dir() / "paperboat").string(); }
 
+/** For a hub on this network, where a firewall may keep the others out, as Fedora Server's does: the command that lets
+ *  them in, to the port and to the name (mDNS, 5353). An ordinary user may not ask firewalld what is open, only which zone
+ *  is the default one, so it is said for every zone but the two known to let them in. Empty with no firewalld. */
+std::string firewall_hint(const std::string& open, const std::string& address) {
+  if (open != "network") return "";
+  const auto zone = ProcessRunner::run_sync({"firewall-cmd", "--get-default-zone"}, {}, {}, std::chrono::seconds(5));
+  const std::string name = zone.stdout_text.substr(0, zone.stdout_text.find('\n'));
+  if (!zone.ok() || name == "FedoraWorkstation" || name == "trusted") return "";
+  return said::words("paperboat.msg.share-firewall", {{"port", address.substr(address.rfind(':') + 1)}});
+}
+
 // what a shared hub is served with: the first two are needed, the others are shared where they are
 struct App {
   const char *name, *label;
@@ -770,9 +781,11 @@ int share(const fs::path& script, const Asked& asked) {
   if (asked.name && !hub::valid_hub_name(*asked.name)) throw said::error("paperboat.msg.share-name", {{"name", *asked.name}});
   // before anything is installed or switched on for it
   if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
-  // before anything is started, asked or warned of: nothing is shared then
-  if (root_of_the_computer()) throw said::error("paperboat.msg.share-root-no-address", {});
   set_environment();
+  // before anything is started, asked or warned of: nothing is shared then. No address from Tailscale can be made for the
+  // computer's own root; on this network alone none is needed
+  if (root_of_the_computer() && asked.open != "network" && (asked.folder || asked.name || asked.open || shared_hubs().empty()))
+    throw said::error("paperboat.msg.share-root-no-address", {});
   const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
   warn_as_root(terminal);
   if (!asked.folder && !asked.name && !asked.open && !shared_hubs().empty()) return again(script, asked.json);
@@ -894,11 +907,13 @@ int share(const fs::path& script, const Asked& asked) {
   if (asked.json) {
     std::cout << row_of(id, said_name, address, link, service).dump(2) << std::endl;
     if (unsaid) std::cerr << said::words("paperboat.msg.share-unencrypted") << std::endl;
+    if (const std::string hint = firewall_hint(*open, address); !hint.empty()) std::cerr << hint << std::endl;
   } else {
     if (was_served) std::cout << running_with(said_name, link.value("people", 0)) << "\n";
     else std::cout << "✓ " << address << "\n✓ " << said_name << " is running" << service.how_long() << "\n";
     service.say_lingering();
     if (unsaid) std::cout << said::words("paperboat.msg.share-unencrypted") << "\n";
+    if (const std::string hint = firewall_hint(*open, address); !hint.empty()) std::cout << hint << "\n";
     std::cout << "Open this link on your own computer. It works once and makes you the host.\n\n  " << link.value("link", "") << std::endl;
   }
   return service.stay();

@@ -317,6 +317,8 @@ os.unlink(sock)
          "    PAPERBOAT_SHARE_UNIT=1 setsid \"$FAKE_OWN/bin/paperboat\" share --serve </dev/null >/dev/null 2>&1 & ;;\n"
          "  disable) [ -f \"$FAKE_OWN/pid\" ] && kill \"$(cat \"$FAKE_OWN/pid\")\" 2>/dev/null; exit 0 ;;\n"
          "  *) exit 0 ;;\nesac\n");
+    // firewalld's default zone: the one in `zone`, and no firewalld where there is none
+    stub("firewall-cmd", "[ -e \"$FAKE_OWN/zone\" ] && cat \"$FAKE_OWN/zone\" || exit 252\n");
     stub("loginctl",
          "echo \"$*\" >> \"$FAKE_OWN/loginctl\"\ncase \"$2\" in\n"
          "  show-user) if [ -e \"$FAKE_OWN/lingers\" ]; then echo Linger=yes; else echo Linger=no; fi ;;\n"
@@ -881,6 +883,31 @@ TEST_CASE("share to this network only says once that it isn't encrypted", "[cli]
   CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs network "));
 }
 
+TEST_CASE("share says how to open a firewall that may keep others from a hub on this network", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  share.flag("once");
+  std::ofstream(share.own / "address") << json::array({{{"state", "ready"}, {"address", "http://furuta.local:30470"}}}).dump();
+  const std::string line = "sudo firewall-cmd --permanent --add-port=30470/tcp --add-port=5353/udp && sudo firewall-cmd --reload";
+  const auto said = [&](const char* zone, const char* open, bool as_json = false) {
+    if (zone) std::ofstream(share.own / "zone") << zone << "\n";
+    else fs::remove(share.own / "zone");
+    std::vector<std::string> args = {"share", share.hub.string(), "--open", open};
+    if (as_json) args.push_back("--json");
+    const auto r = share.run(args);
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    if (as_json) CHECK(json::parse(r.stdout_text, nullptr, false).is_object());
+    return std::pair(r.stdout_text.find(line) != std::string::npos, r.stderr_text.find(line) != std::string::npos);
+  };
+  CHECK(said("FedoraServer", "network") == std::pair(true, false));
+  CHECK(said("public", "network", true) == std::pair(false, true));
+  // the desktop's zone lets them in, no firewalld keeps nobody out, and Tailscale needs no port of this computer
+  CHECK(said("FedoraWorkstation", "network") == std::pair(false, false));
+  CHECK(said(nullptr, "network") == std::pair(false, false));
+  CHECK(said("FedoraServer", "tailscale") == std::pair(false, false));
+}
+
 TEST_CASE("share says that a hub moves to or from this network, the only one shared too", "[cli]") {
   const ShareStandIn share;
   share.flag("own-ids");
@@ -945,7 +972,7 @@ TEST_CASE("share says once what sharing as root means, before anything is asked"
 
 // root of the computer itself is user 0 where user ids are the system's own: a namespace stands in for it, with such a
 // map over its own (by the shell's number, which the command keeps)
-TEST_CASE("share tells root of the computer that it has no address to give, before anything is started", "[cli]") {
+TEST_CASE("share gives root of the computer an address on this network only, and says before anything why not another", "[cli]") {
   ShareStandIn share;
   std::ofstream(share.own / "uid_map") << "         0          0 4294967295\n";
   const std::vector<std::string> root = {"unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
@@ -956,16 +983,24 @@ TEST_CASE("share tells root of the computer that it has no address to give, befo
   share.under = root;
   const std::string hub = share.hub.string();
   for (const auto& args : std::vector<std::vector<std::string>>{
-           {"share"}, {"share", hub, "--open", "anywhere"}, {"share", "--name", "Team", "--open", "tailscale", "--json"}}) {
+           {"share"}, {"share", hub}, {"share", hub, "--open", "anywhere"}, {"share", "--name", "Team", "--open", "tailscale", "--json"}}) {
     const auto refused = share.run(args);
     const std::string said = refused.stdout_text + refused.stderr_text;
     INFO(said);
     CHECK(refused.exit_code != 0);
-    CHECK_THAT(said, ContainsSubstring("as root, Paperboat can't give a hub an address yet: start it as an ordinary user"));
+    CHECK_THAT(said, ContainsSubstring("as root, Paperboat shares a hub on this network only: add --open network"));
     CHECK_THAT(said, !ContainsSubstring("Sharing as root"));
   }
   CHECK(share.of("systemctl").empty());
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
+  // on this network alone it is shared as anybody's is, with the warning, and then says who is in
+  share.flag("no-systemd");
+  share.flag("once");
+  const auto shared = share.run({"share", hub, "--open", "network"});
+  INFO(shared.stderr_text);
+  CHECK(shared.exit_code == 0);
+  CHECK_THAT(shared.stderr_text, ContainsSubstring("Sharing as root"));
+  CHECK_THAT(share.of("asked"), ContainsSubstring("POST /hubs network "));
   // the share of a terminal needs no address: it goes on, with the warning
   share.stub("node", "exit 0\n");
   const auto local = share.run({"share", hub, "--run-code"});
