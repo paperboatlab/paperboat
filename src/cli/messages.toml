@@ -1209,6 +1209,19 @@ meaning = "An example is added from its folder or its repository."
 fix = "Give one of those."
 
 [[message]]
+id = "paperboat.msg.tool-addon-what"
+title = "a tool app package is a folder, or a repository URL"
+meaning = "A tool is added from its folder or its repository."
+fix = "Give one of those."
+
+[[message]]
+id = "paperboat.msg.tool-link-full-path"
+title = "the tool has a link by its full path ({link} → {to}), so nothing was installed"
+params = { link = "the link", to = "where it leads" }
+meaning = "A tool is put into Paperboat's folder of tools, links and all. A link that names a place by its full path would lead to where the tool came from, which may go when the install ends."
+fix = "Make the link relative to the folder it stands in. A package's tool is its publisher's to fix."
+
+[[message]]
 id = "paperboat.msg.bad-name"
 title = "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
 params = { name = "the name" }
