@@ -6,7 +6,7 @@ import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -187,6 +187,9 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   for (let i = 0; i < 10; i++) assert.deepEqual(await tried('/join/look', 'AAAA-AAAA-AAAA'), [200, {state: 'off'}, null]);
   assert.equal((await tried('/join/look', 'AAAA-AAAA-AAAA'))[0], 429);
   await delay(1100);
+  // a page of it is told that it is not there now, not that it may not come in; one of no hub here is refused
+  assert.equal((await s.send(here, '/h/h_gone/auth/session')).status, 503);
+  assert.equal((await s.send(here, '/h/h_nobody/auth/session')).status, 403);
   // no longer shared: off
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
   assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
@@ -322,6 +325,44 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const second = await s.serve();
   assert.deepEqual((await second.status()).hubs, [{...entry, open: 'anywhere', name: 'Test', running: true}]);
   assert.equal(await session(here), 200);
+});
+
+test('what is asked of a hub while the service starts again waits for it, and is not refused', async t => {
+  const s = setup(t);
+  const first = await s.serve();
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  const cookie = (await s.comeIn(here, 'h_test'))!;
+  first.child.kill();
+  assert.equal(await first.ended, 0);
+
+  // the next one is held while it starts an app: the address is there, the hub not yet
+  const before = s.said('malachite.pid');
+  writeFileSync(join(s.dir, 'seen', 'hold'), '');
+  const second = s.serve();
+  for (let i = 0; s.said('malachite.pid') === before; i++) {
+    assert.ok(i < 200, 'the app is not started again');
+    await delay(50);
+  }
+  let status: number | undefined, closed: boolean | undefined;
+  const session = s.send(here, '/h/h_test/auth/session', {cookie}).then(reply => (status = reply.status));
+  const socket = s.net.serve().Web![new URL(here).hostname + ':443'].Handlers['/'].Proxy.slice('unix:'.length);
+  const upgrade = http.request({
+    socketPath: socket,
+    path: '/h/h_test/julix/live',
+    headers: {connection: 'Upgrade', upgrade: 'websocket', origin: here, 'x-forwarded-host': new URL(here).host},
+  });
+  const ended = new Promise<void>(done => {
+    upgrade.on('error', () => done()).on('close', () => done());
+  }).then(() => (closed = true));
+  upgrade.end();
+  await delay(500);
+  assert.deepEqual([status, closed], [undefined, undefined]);
+  rmSync(join(s.dir, 'seen', 'hold'));
+  await session;
+  assert.equal(status, 200);
+  // handed to the hub, which knows no such person
+  await ended;
+  await second;
 });
 
 test('two hubs share one address, and stopping one leaves the other', async t => {

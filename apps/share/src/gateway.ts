@@ -1,6 +1,7 @@
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
@@ -116,12 +117,25 @@ async function form(req: IncomingMessage) {
   }
   return new URLSearchParams(body);
 }
+/** How long a request waits for a hub that is on its way. */
+const COMING = 60_000;
 export function gateway(
   hubs: Hub[],
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
-  // for a hub that is shared and not among these yet
-  {lifetime = week, starting = 20_000, away = () => false}: {lifetime?: number; starting?: number; away?: (code: string) => boolean} = {},
+  // for a hub that is shared and not among these yet. `unserved`: whether a hub that is not among these is shared here
+  // all the same, about to be served (`starting`) or not for now (`failed`)
+  {
+    lifetime = week,
+    starting = 20_000,
+    away = () => false,
+    unserved = () => undefined,
+  }: {
+    lifetime?: number;
+    starting?: number;
+    away?: (code: string) => boolean;
+    unserved?: (id: string) => 'starting' | 'failed' | undefined;
+  } = {},
 ) {
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
@@ -977,7 +991,15 @@ export function gateway(
     if (url.pathname !== req.url.split('?')[0]) return;
     return url;
   }
-  const hubAt = (url: URL | undefined) => (url?.pathname.startsWith('/h/') ? contexts.get(url.pathname.split('/')[2]) : undefined);
+  const idAt = (url: URL | undefined) => (url?.pathname.startsWith('/h/') ? url.pathname.split('/')[2] : undefined);
+  const hubAt = (url: URL | undefined) => contexts.get(idAt(url) ?? '');
+  // After the service started again, a page of a hub is open and asks before the hub is served. It waits: a refusal would
+  // tell it that it has been put out, and it would take what was typed there with it
+  async function arrival(id: string, gone: () => boolean) {
+    for (const late = Date.now() + COMING; !contexts.has(id) && unserved(id) === 'starting' && !gone() && Date.now() < late; )
+      await delay(100);
+    return contexts.get(id);
+  }
   function request(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'same-origin');
@@ -985,18 +1007,34 @@ export function gateway(
     try {
       const url = route(req);
       if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
+      const handle = (hub: NonNullable<ReturnType<typeof hubAt>>) =>
+        hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
       const hub = hubAt(url);
-      if (!hub) return deny(res);
-      hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
+      if (hub) return void handle(hub);
+      const id = idAt(url);
+      if (!id || !unserved(id)) return deny(res);
+      void arrival(id, () => res.destroyed)
+        .then(hub => {
+          if (hub) return handle(hub);
+          // not now, which is not the same as no
+          if (!res.destroyed) res.writeHead(503, {'retry-after': '5'}).end();
+        })
+        .catch(error => failed(res, error));
     } catch {
       deny(res, 400);
     }
   }
   function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer) {
     try {
-      const hub = hubAt(route(req));
-      if (!hub) return socket.destroy();
-      hub.upgrade(req, socket, head);
+      const url = route(req),
+        hub = hubAt(url),
+        id = idAt(url);
+      if (hub) return hub.upgrade(req, socket, head);
+      if (!id || !unserved(id)) return socket.destroy();
+      socket.on('error', () => socket.destroy());
+      void arrival(id, () => socket.destroyed)
+        .then(hub => (hub ? hub.upgrade(req, socket, head) : socket.destroy()))
+        .catch(() => socket.destroy());
     } catch {
       socket.destroy();
     }
