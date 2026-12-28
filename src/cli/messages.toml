@@ -989,6 +989,19 @@ params = { file = "the file" }
 meaning = "The list of the hubs this computer shares couldn't be read; it is left as it is."
 fix = "Repair it, or delete it and share the hubs again."
 
+[[message]]
+id = "paperboat.msg.share-as-root"
+level = "warning"
+title = "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+meaning = "What a guest runs in a shared hub runs with the rights of whoever shares it."
+fix = "Start paperboat share as an ordinary user."
+
+[[message]]
+id = "paperboat.msg.share-root-no-address"
+title = "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+meaning = "paperboat share was started as the computer's own root, not as the root of a container. No address can be made for it, so nothing was started or shared."
+fix = "Start paperboat share as an ordinary user."
+
 # ── packages: a runtime's ──
 
 [[message]]
