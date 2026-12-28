@@ -5,8 +5,10 @@
 #include <paperboat/pbr/pbr.hpp>
 #include <paperboat/pbr/results.hpp>
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,6 +43,9 @@ std::filesystem::path resolve(const Root& root, const std::string& path, std::ui
                               bool must_exist = true);
 bool under(const std::string& path, const std::vector<std::string>& dirs);
 
+// A file's identity and what changes when it is written, as find's cache has it.
+using FileStamp = std::array<std::int64_t, 5>;
+
 // A container, opened for one request.
 struct File {
   std::string path;          // as asked
@@ -48,6 +53,7 @@ struct File {
   std::shared_ptr<paperboat::pbr::Container> c;
   std::shared_ptr<const paperboat::pbr::Results> results;  // of c, when it is a results file
   std::string etag;                                        // the manifest's, when it was already made
+  std::optional<FileStamp> stamp;  // of the zip, or a folder's manifest.toml, when it stayed while c was opened
 };
 File open_file(const Root& root, const std::string& path, const Limits& limits);
 ojson head_json(const File& f, bool live = false);  // `live`: the service is writing it

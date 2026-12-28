@@ -355,13 +355,9 @@ void map_library_error(const std::exception& e) {
   if (dynamic_cast<const fs::filesystem_error*>(&e)) throw ApiError(500, "io", e.what());
 }
 
-// A file's identity and what changes when it is written (as find's cache has it): of a zip, or a folder's manifest.toml.
-using FileStamp = std::array<std::int64_t, 5>;
-std::optional<FileStamp> manifest_stamp(const fs::path& at) {
+std::optional<FileStamp> file_stamp(const fs::path& at) {  // of a regular file, and not through a link
   struct stat st{};
-  if (::lstat(at.c_str(), &st) != 0) return std::nullopt;
-  if (S_ISDIR(st.st_mode) && ::lstat((at / std::string(pbr::kManifest)).c_str(), &st) != 0) return std::nullopt;
-  if (!S_ISREG(st.st_mode)) return std::nullopt;
+  if (::lstat(at.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
 #ifdef __APPLE__
   const timespec changed = st.st_mtimespec, moved = st.st_ctimespec;
 #else
@@ -373,6 +369,12 @@ std::optional<FileStamp> manifest_stamp(const fs::path& at) {
                    moved.tv_sec * second + moved.tv_nsec};
 }
 
+// Of a zip, or of a folder's manifest.toml.
+std::optional<FileStamp> manifest_stamp(const fs::path& at) {
+  std::error_code ec;
+  return file_stamp(fs::is_directory(fs::symlink_status(at, ec)) ? at / std::string(pbr::kManifest) : at);
+}
+
 // The large manifests of files opened lately, as they were parsed and checked, each kept while its file's size and times
 // stay (#1157): 100 000 signals take most of a second, and a page asks for a file's head, signals and frames one after
 // another. The file itself is opened anew each time.
@@ -381,19 +383,20 @@ class Manifests {
   struct Opened {
     pbr::Container c;
     std::string etag;  // when the manifest is one that is kept
+    std::optional<FileStamp> stamp;  // none when the file was written while it was opened
   };
   Opened open(const fs::path& at) {
     const auto stamp = manifest_stamp(at);
     const auto kept = stamp ? find(at, *stamp) : nullptr;
     pbr::Container c = pbr::Container::open(at, kept ? &kept->parsed : nullptr);
-    if (stamp != manifest_stamp(at)) return {kept ? pbr::Container::open(at) : std::move(c), {}};  // written meanwhile
-    if (kept) return {std::move(c), kept->etag};
-    if (!stamp || c.stopped) return {std::move(c), {}};
+    if (stamp != manifest_stamp(at)) return {kept ? pbr::Container::open(at) : std::move(c), {}, {}};  // written meanwhile
+    if (kept) return {std::move(c), kept->etag, stamp};
+    if (!stamp || c.stopped) return {std::move(c), {}, stamp};
     const std::uint64_t bytes = c.size(std::string(pbr::kManifest));
-    if (bytes < kFrom) return {std::move(c), {}};
+    if (bytes < kFrom) return {std::move(c), {}, stamp};
     const std::string etag = pbrd::etag(c);
     keep(std::make_shared<const Kept>(Kept{at, *stamp, bytes, {c.manifest, c.unknown}, etag}));
-    return {std::move(c), etag};
+    return {std::move(c), etag, stamp};
   }
 
  private:
@@ -429,11 +432,45 @@ class Manifests {
   std::list<std::shared_ptr<const Kept>> kept_;
 };
 
+// A results table's rows and its first and last t, which results/signals says with each table. Finding them is reading
+// the whole table, seconds for one of 100 000 columns (#1157), so they are kept while the file they are read from stays:
+// the zip, or in a folder the table's own file.
+struct Ends {
+  std::uint64_t rows = 0;
+  double first = 0, last = 0;  // when it has rows
+};
+
+class TableEnds {
+ public:
+  Ends of(const File& f, const std::string& part, const std::function<Ends()>& read) {
+    const bool folder = f.c->form == "folder";
+    const fs::path at = folder ? f.at / part : f.at;
+    const std::optional<FileStamp> stamp = folder ? file_stamp(at) : f.stamp;  // as it was before it is read
+    const std::pair<std::string, std::string> key{f.at.string(), part};
+    if (stamp) {
+      const std::lock_guard lock(mutex_);
+      if (const auto it = kept_.find(key); it != kept_.end() && it->second.first == *stamp) return it->second.second;
+    }
+    const Ends ends = read();
+    if (stamp && stamp == file_stamp(at)) {  // the same file all the while
+      const std::lock_guard lock(mutex_);
+      if (kept_.size() >= kMost) kept_.clear();
+      kept_[key] = {*stamp, ends};
+    }
+    return ends;
+  }
+
+ private:
+  static constexpr std::size_t kMost = 4096;  // tables
+  std::mutex mutex_;
+  std::map<std::pair<std::string, std::string>, std::pair<FileStamp, Ends>> kept_;
+};
+
 }  // namespace
 
 File open_file(const Root& root, const std::string& path, const Limits& limits) {
   static Manifests manifests;
-  File f{path, resolve(root, path, limits.path_bytes), nullptr, nullptr, {}};
+  File f{path, resolve(root, path, limits.path_bytes), nullptr, nullptr, {}, {}};
   {
     // a folder or a regular file only: opening a pipe or a device would wait for ever, holding its thread
     struct stat st{};
@@ -441,8 +478,9 @@ File open_file(const Root& root, const std::string& path, const Limits& limits) 
       throw ApiError(400, "path", path + ": not a file or a folder");
   }
   try {
-    auto [c, kept_etag] = manifests.open(f.at);
+    auto [c, kept_etag, stamp] = manifests.open(f.at);
     f.etag = std::move(kept_etag);
+    f.stamp = stamp;
     if (c.opens == pbr::Opens::kind && c.kind == "results") {
       const auto results = std::make_shared<pbr::Results>(pbr::Results::of(std::move(c)));
       f.c = std::shared_ptr<pbr::Container>(results, &results->container);
@@ -1788,12 +1826,19 @@ Response Service::route(const Request& r, const Door* door) {
       j["unit"] = t->string_or("unit", "s");
       ojson first = nullptr, last = nullptr;
       std::uint64_t n = 0;
-      if (c.has(t->string_or("part"))) {
-        TableReader rows(c, table_info(res, id), {}, limits_);
-        while (rows.next()) {
-          if (n++ == 0) first = double_json(rows.t);
-          last = double_json(rows.t);
-        }
+      if (const std::string part = t->string_or("part"); c.has(part)) {
+        static TableEnds kept;
+        const Ends ends = kept.of(f, part, [&] {
+          Ends found;
+          TableReader rows(c, table_info(res, id), {}, limits_);
+          while (rows.next()) {
+            if (found.rows++ == 0) found.first = rows.t;
+            found.last = rows.t;
+          }
+          return found;
+        });
+        n = ends.rows;
+        if (n) first = double_json(ends.first), last = double_json(ends.last);
       }
       const Value* want = t->find("rows");
       j["rows"] = want && want->is_integer() && !c.stopped ? want->as_int() : static_cast<std::int64_t>(n);

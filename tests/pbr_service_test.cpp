@@ -2173,6 +2173,35 @@ TEST_CASE("pbr service: a file of many signals is read anew when it changes (#11
   }
 }
 
+TEST_CASE("pbr service: a table's rows and times are said anew when its file changes (#1157)", "[pbr-service]") {
+  Writing w;
+  const auto write = [&](const std::string& name, int from, int rows, pbr::Form form) {
+    pbr::Value manifest, results, signal;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    signal.set("id", "x");
+    signal.set("table", "main");
+    results.set("signal", pbr::Value::array({signal}));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    auto& table = out.open_table("main", {"t", "x"});
+    for (int i = 0; i < rows; ++i) table.append({static_cast<double>(from + i), 1.0});
+    out.close(form);
+  };
+  const auto said = [&](const std::string& name) {
+    const json t = w.ok("GET", "results/signals", {}, {{"path", name}})["tables"][0];
+    return json{t["rows"], t["first"], t["last"]};
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, 0, 3, form);
+    CHECK(said(name) == json{3, 0, 2});
+    CHECK(said(name) == json{3, 0, 2});  // as it was kept
+    write(name, 5, 4, form);
+    CHECK(said(name) == json{4, 5, 8});
+  }
+}
+
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
           "[pbr-service]") {
   Writing w;
