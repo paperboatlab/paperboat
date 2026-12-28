@@ -44,6 +44,9 @@ jobs:
     steps:
       - run: dnf -y install git cmake ninja-build gcc-c++ rpm-build nodejs npm json-devel xz  # the system json: no download (pb#218)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # a release stops here when its paperboat-station would be built from an older Simplicial than the released one
+      - if: github.ref_type == 'tag'
+        run: scripts/check_station_pin.sh
       - run: npm ci && npm run build -w @paperboat/cli -w @paperboat/share
       - uses: ./.github/actions/cmake-downloads
       - id: sdk
