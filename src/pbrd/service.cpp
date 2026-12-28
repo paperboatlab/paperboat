@@ -21,6 +21,8 @@
 #include <future>
 #include <list>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <cmath>
 #include <cstdio>
@@ -1898,45 +1900,47 @@ Response Service::route(const Request& r, const Door* door) {
     else
       for (const auto* s : res.signals)
         for (const auto& e : pbr::element_ids(*s)) wanted.push_back(e);
-    // each column's table, read once for all of its columns
+    // Each column's table, read once for all of its columns. There may be 100 000 of them, so nothing is searched once
+    // for each.
+    std::unordered_map<std::string, const Value*> signal_of;
+    for (const auto* s : res.signals)
+      for (auto& e : pbr::element_ids(*s)) signal_of[std::move(e)] = s;
     std::map<std::string, std::vector<std::string>> by_table;
-    std::map<std::string, const Value*> signal_of;
+    std::unordered_map<std::string_view, ojson> found;  // each column's value, null where it has none
     for (const auto& id : wanted) {
-      const Value* s = nullptr;
-      for (const auto* x : res.signals)
-        for (const auto& e : pbr::element_ids(*x))
-          if (e == id) s = x;
-      if (!s) missing("no column " + id);
-      signal_of[id] = s;
-      by_table[s->string_or("table")].push_back(id);
+      const auto it = signal_of.find(id);
+      if (it == signal_of.end()) missing("no column " + id);
+      by_table[it->second->string_or("table")].push_back(id);
+      found.try_emplace(id, nullptr);
     }
-    ojson values = ojson::object();
-    for (const auto& id : wanted) values[id] = nullptr;
     for (const auto& [table, ids] : by_table) {
       const TableInfo info = table_info(res, table);
       std::vector<std::string> types;
       for (const auto& id : ids) types.push_back(pbr::signal_type(*signal_of.at(id)));
       const auto numeric = cached_columns(c, info, limits_);
-      const bool all = std::all_of(ids.begin(), ids.end(), [&](const std::string& id) {
-        return std::any_of(numeric.begin(), numeric.end(), [&](const auto& n) { return n.first == id; });
-      });
+      std::unordered_set<std::string_view> numbers;
+      for (const auto& n : numeric) numbers.insert(n.first);
+      const bool all = std::all_of(ids.begin(), ids.end(), [&](const std::string& id) { return numbers.contains(id); });
       const auto kept = all ? Columns::of(columns, c, info.part, numeric, ids, limits_) : nullptr;
       const bool left = side == "left";
       const Around a = kept ? around(*kept, ids, t, left) : around(c, info, ids, types, t, left, limits_);
       for (std::size_t k = 0; k < ids.size(); ++k) {
         if (!a.on.empty()) {
-          values[ids[k]] = datum_json(a.on[k]);
+          found[ids[k]] = datum_json(a.on[k]);
         } else if (!a.before.empty()) {
           const std::string how = types[k] == "f64" ? interpolation(*signal_of.at(ids[k]), info.table) : "hold";
           const auto* x = std::get_if<double>(&a.before[k]);
           const auto* y = std::get_if<double>(&a.after[k]);
           if (how == "linear" && x && y)
-            values[ids[k]] = double_json(*x + (*y - *x) * (t - a.before_t) / (a.after_t - a.before_t));
-          else if (how == "hold") values[ids[k]] = datum_json(a.before[k]);
+            found[ids[k]] = double_json(*x + (*y - *x) * (t - a.before_t) / (a.after_t - a.before_t));
+          else if (how == "hold") found[ids[k]] = datum_json(a.before[k]);
         }
       }
     }
-    return json_answer({{"t", double_json(t)}, {"values", values}});
+    ojson::object_t values;  // in the order asked; only appended to, for it looks a key up by trying them all
+    for (const auto& id : wanted)
+      if (auto one = found.extract(id)) values.emplace_back(id, std::move(one.mapped()));
+    return json_answer({{"t", double_json(t)}, {"values", ojson(std::move(values))}});
   }
 
   if (route == "results/records") {

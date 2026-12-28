@@ -2127,6 +2127,12 @@ TEST_CASE("pbr service: a table of 20 000 signals whose JSON is over 8 MiB is ta
   w.rows(id, row + "\n");
   w.ok("POST", "write/" + id + "/finish");
   CHECK(pbr::Results::open(w.root.path / "a.pbr").signals.size() == 19'999);
+  // every column's value at a time, asked without naming them
+  const json all = w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}})["values"];
+  CHECK(all.size() == 19'999);
+  CHECK(all["x19998"] == 19'998);
+  CHECK(w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}, {"columns", "x7,x3,x7"}})["values"] ==
+        json{{"x3", 3}, {"x7", 7}});
 }
 
 TEST_CASE("pbr service: a file of many signals is read anew when it changes (#1157)", "[pbr-service]") {
