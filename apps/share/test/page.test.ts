@@ -83,7 +83,8 @@ test('the page and its files are for who is signed in, each by its own name', as
       assert.match(String(got.headers['content-security-policy']), /script-src 'self'; object-src 'none'; base-uri 'none'/);
       assert.match(String(got.headers['content-security-policy']), /frame-ancestors 'none'/);
       assert.equal(got.headers['x-content-type-options'], 'nosniff');
-      assert.equal(got.headers['cache-control'], 'no-store');
+      // every file but index.html is named by what it holds: kept for good, by this browser alone
+      assert.equal(got.headers['cache-control'], name ? 'private, max-age=31536000, immutable' : 'no-store', name);
     }
   // an app is where it was, so that an old link to it still opens it
   assert.equal((await ask('/h/b/malachite/', {cookie: all[0]})).status, 200);
@@ -97,11 +98,40 @@ test('the page and its files are for who is signed in, each by its own name', as
   }
 });
 
+test('text goes compressed to a browser that takes it, the better way first', async t => {
+  const {origin, all} = await three(t);
+  const get = (name: string, accepted: string) => fetch(origin + '/h/b/' + name, {headers: {cookie: all[0], 'accept-encoding': accepted}});
+  for (const [accepted, way] of [
+    ['gzip, deflate, br', 'br'],
+    ['gzip', 'gzip'],
+    ['br;q=0, gzip;q=0.5', 'gzip'],
+    ['identity', null],
+  ] as const) {
+    const got = await get('main.js', accepted);
+    assert.deepEqual(
+      [got.headers.get('content-encoding'), got.headers.get('vary'), await got.text()],
+      [way, 'Accept-Encoding', 'export {}'],
+      accepted,
+    );
+  }
+  // a font is compressed as it is
+  assert.equal((await get('fonts/a.woff2', 'br')).headers.get('content-encoding'), null);
+});
+
 test('nobody gets neither the page nor a file of it, and no word of the hub', async t => {
   const {ask} = await three(t);
-  for (const name of [...files.map(f => f[0]), ...reads.map(r => 'api/launcher/' + r), 'auth/people']) {
-    const got = await ask('/h/b/' + name, {headers: {accept: 'text/html'}});
-    assert.deepEqual([got.status, got.text], [403, ''], name);
+  const paths = [...files.map(f => '/h/b/' + f[0]), ...reads.map(r => '/h/b/api/launcher/' + r), '/h/b', '/h/b/auth/people'];
+  // a browser reads how to come in, the same at every path and at an address where there is no hub
+  const shown = (await ask('/h/b/', {headers: {accept: 'text/html'}})).text;
+  assert.match(shown, /To come in, open your invitation link\./);
+  // no heading, where a hub's name would stand, nor anything to run or fill in
+  assert.ok(!/<h1|<form|<script|&lt;Bench|Furuta/.test(shown));
+  for (const path of [...paths, '/h/none/', '/h/none/api/launcher/overview']) {
+    const got = await ask(path, {headers: {accept: 'text/html'}});
+    assert.deepEqual([got.status, got.text], [403, shown], path);
+    // and anything else is told nothing
+    const bare = await ask(path);
+    assert.deepEqual([bare.status, bare.text], [403, ''], path);
   }
   assert.equal((await ask('/h/b/api/launcher/console/exec', {json: {argv: ['about']}})).status, 403);
   // a hub shared with a developer code asks for it, on the kit's page and not the hub's

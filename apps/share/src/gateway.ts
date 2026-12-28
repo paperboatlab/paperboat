@@ -14,7 +14,7 @@ import {createLauncherService, type LauncherProvider} from './launcher.ts';
 import {digest, IDLE, personName, PeopleUnwritten, type May, type Person, type PeopleStore} from './people.ts';
 import {olderApps, type AppName, type Older} from './older.ts';
 import {linkRequests, LINKS, memberRequest, sendJson, via, wrongCodes, type LinkHub, type MemberHub, type Place} from './join.ts';
-import {sendSignedOutPage, type Way} from './signed-out.ts';
+import {sendNotInPage, sendSignedOutPage, type Way} from './signed-out.ts';
 import {sendTakenOutPage} from './taken-out.ts';
 import {pageFiles, sendPageFile} from './page.ts';
 
@@ -95,6 +95,11 @@ function redirect(res: ServerResponse, location: string) {
 function deny(res: ServerResponse, status = 403) {
   if (res.headersSent) res.destroy();
   else res.writeHead(status).end();
+}
+/** No sign-in, and no code to ask for: a browser that asks for a page reads how to come in; anything else gets 403 alone. */
+function turnAway(req: IncomingMessage, res: ServerResponse) {
+  if ((req.method === 'GET' || req.method === 'HEAD') && req.headers.accept?.includes('text/html')) sendNotInPage(res);
+  else deny(res);
 }
 async function jsonBody(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return undefined;
@@ -596,7 +601,7 @@ export function gateway(
           return read && req.headers.accept?.includes('text/html')
             ? sendTakenOutPage(res, hub.name, out)
             : sendJson(res, 401, {gone: {by: out}});
-        if (!coded) return deny(res);
+        if (!coded) return turnAway(req, res);
       } else keep(() => hub.people.touch(hash) && res.setHeader('Set-Cookie', cookies(token)));
       if (url.pathname === base + '/auth/sign-out') {
         if (req.method !== 'POST') return deny(res, 405);
@@ -698,7 +703,7 @@ export function gateway(
       if (url.pathname === base || url.pathname === login) return redirect(res, base + '/');
       // the hub's page and its files; the apps are at their own names below the hub's address
       const file = read && url.pathname.startsWith(base + '/') && files.get(url.pathname.slice(base.length + 1) || 'index.html');
-      if (file) return sendPageFile(res, file);
+      if (file) return sendPageFile(req, res, file);
       if (url.pathname === base + '/') return deny(res, 404);
       await forward(req, res, url, s);
     }
@@ -999,7 +1004,8 @@ export function gateway(
       const url = route(req);
       if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
       const hub = hubAt(url);
-      if (!hub) return deny(res);
+      // a hub's address that is none answers as one that is, to somebody who isn't signed in
+      if (!hub) return url?.pathname.startsWith('/h/') ? turnAway(req, res) : deny(res);
       hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
     } catch {
       deny(res, 400);
