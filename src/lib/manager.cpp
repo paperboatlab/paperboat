@@ -759,6 +759,8 @@ json Manager::acquire_once(const AcquireRequest& req, int client, bool again) {
   l.holders.insert(client);
   fs::create_directories(l.ipc);
   fs::create_directories(l.work);
+  // with its links resolved, as the system says where a process works: runtime.cancel compares the two (paperboat#1120)
+  l.work = fs::canonical(l.work);
   if (!l.deps.empty()) fs::create_directories(l.deps);
   if (!shared_deps.empty()) fs::create_directories(shared_deps);
   if (!user_ro.empty()) fs::create_directories(user_ro);
