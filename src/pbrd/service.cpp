@@ -167,6 +167,27 @@ std::vector<std::string> split(const std::string& s, char sep) {
   }
 }
 
+// A text with each %XX as its byte; nothing when a % is not followed by two hex digits.
+std::optional<std::string> percent_decoded(std::string_view s) {
+  const auto hex = [](char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  std::string out;
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    if (s[i] != '%') {
+      out += s[i];
+      continue;
+    }
+    if (i + 2 >= s.size() || hex(s[i + 1]) < 0 || hex(s[i + 2]) < 0) return std::nullopt;
+    out += static_cast<char>(hex(s[i + 1]) * 16 + hex(s[i + 2]));
+    i += 2;
+  }
+  return out;
+}
+
 }  // namespace
 
 // A query's number: what a caller sends as from, to or t.
@@ -182,19 +203,13 @@ double number(const std::string& text, const std::string& what) {
   return x;
 }
 
-// A list of column ids: split at the commas outside brackets, as a matrix element's id R[1,1] has one.
-std::vector<std::string> split_columns(const std::string& s) {
+// A query's list of ids (api.md 1.3): split at its commas, then each id percent-decoded, so an id may hold a comma.
+std::vector<std::string> listed_ids(const std::string& s) {
   std::vector<std::string> out;
-  if (s.empty()) return out;
-  std::size_t from = 0;
-  int depth = 0;
-  for (std::size_t i = 0; i <= s.size(); ++i) {
-    if (i < s.size() && s[i] == '[') ++depth;
-    else if (i < s.size() && s[i] == ']' && depth > 0) --depth;
-    else if (i == s.size() || (s[i] == ',' && depth == 0)) {
-      out.push_back(s.substr(from, i - from));
-      from = i + 1;
-    }
+  for (const auto& sent : split(s, ',')) {
+    auto id = percent_decoded(sent);
+    if (!id) invalid("\"" + sent + "\" is not a percent-encoded id: a % is written %25");
+    out.push_back(std::move(*id));
   }
   return out;
 }
@@ -217,23 +232,9 @@ namespace {
 // text around, trimmed, and 60 characters at most, as the share's sign-in takes it. "" when nothing is left of it, or
 // it isn't such text.
 std::string guest_name(const std::string& sent) {
-  const auto hex = [](char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-  };
-  std::string bytes;
-  for (std::size_t i = 0; i < sent.size(); ++i) {
-    if (sent[i] != '%') {
-      bytes += sent[i];
-      continue;
-    }
-    if (i + 2 >= sent.size() || hex(sent[i + 1]) < 0 || hex(sent[i + 2]) < 0) return {};
-    bytes += static_cast<char>(hex(sent[i + 1]) * 16 + hex(sent[i + 2]));
-    i += 2;
-  }
-  if (!pbr::is_utf8(bytes)) return {};
+  const auto decoded = percent_decoded(sent);
+  if (!decoded || !pbr::is_utf8(*decoded)) return {};
+  const std::string& bytes = *decoded;
   std::string out;
   std::size_t kept = 0;
   for (std::size_t i = 0, n = 0; i < bytes.size() && kept < 60; i += n) {
@@ -824,7 +825,7 @@ std::vector<std::string> asked_columns(const Request& r, const pbr::Container& c
                                        const Limits& limits) {
   std::vector<std::string> ids;
   if (const std::string cols = query(r, "columns"); !cols.empty()) {
-    for (const auto& id : split_columns(cols)) {
+    for (const auto& id : listed_ids(cols)) {
       if (id == "t") continue;
       if (!info.signal_of.contains(id)) missing("table " + info.id + " has no column " + id);
       ids.push_back(id);
@@ -1941,7 +1942,7 @@ Response Service::route(const Request& r, const Door* door) {
     const std::string side = query(r, "side", "right");
     if (side != "left" && side != "right") invalid("side is left or right");
     std::vector<std::string> wanted;
-    if (const std::string cols = query(r, "columns"); !cols.empty()) wanted = split_columns(cols);
+    if (const std::string cols = query(r, "columns"); !cols.empty()) wanted = listed_ids(cols);
     else
       for (const auto* s : res.signals)
         for (const auto& e : pbr::element_ids(*s)) wanted.push_back(e);

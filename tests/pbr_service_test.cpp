@@ -3650,7 +3650,16 @@ TEST_CASE("pbr service: paperboat pbr convert and export, alone and through pape
     for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
              {"pbr", "export"}, {"pbr", "export", "in/step.pbr", "--out"}, {"pbr", "convert"}})
       CHECK(cli(wrong).exit_code == 2);
-    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr"})
+
+    // --signals takes the ids as they are, and the CLI writes each as the route's list has it. A lone x[3,1] is x(3,1)
+    spit(hub / "in/odd.csv", "t (s),\"x[3,1]\",50%,\"R[1,1]\",\"R[1,2]\"\n0,1,2,3,4\n1,5,6,7,8\n");
+    r = cli({"pbr", "convert", "in/odd.csv"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    r = cli({"pbr", "export", "in/odd.pbr", "--signals", "x(3,1),50%,R[1,2]"});
+    INFO(r.stderr_text);
+    CHECK(r.stdout_text == "t (s),\"x[3,1]\",50%,\"R[1,2]\"\n0,1,2,4\n1,5,6,8\n");
+    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr", hub / "in/odd.pbr"})
       fs::remove(made);
   };
   const fs::path pbr_sock = dir.path / "run/pbr.sock";

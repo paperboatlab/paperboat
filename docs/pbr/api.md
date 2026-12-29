@@ -76,6 +76,10 @@ it is opened beneath its root, never through a link, never a hidden name (but th
 - A double is a JSON number; a non-finite one is the string `"NaN"`, `"Inf"` or `"-Inf"`. An `i64` is a JSON
   number when it is within ±2^53, else a string of its digits. A `bool` is `true` or `false`; text is a string;
   a missing cell is `null`. A time is RFC 3339 with `Z`.
+- **A list of ids** in a query (`columns=`, `signals=`) has commas between them, each id percent-encoded by itself,
+  at least its `%` as `%25` and its `,` as `%2C`, so an id with neither is written as it is. The list is then a query
+  value like any other, encoded again on the wire. The service splits it at the commas and decodes each id after that;
+  a `%` without two hex digits is 422 `invalid`. `x(1,2)`, `a,b` and `50%` are asked for as `x(1%2C2),a%2Cb,50%25`.
 - A manifest as JSON (`manifest`) turns each TOML date and time into its RFC 3339 string and keeps every key,
   the unknown ones too; the exact text is `as=toml`.
 - **CSV** answers are the parts' own canonical text (container.md 3), `Content-Type: text/csv`.
@@ -138,9 +142,9 @@ answers 422 `version`.
 | --- | --- |
 | `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
-| `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
+| `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (a list of ids, 1.3; default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
 | `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. Where cells are missing between two of these samples, one with no value (the frame's mask) stands between them, at the `t` of the first missing cell, so a line drawn of them breaks there, also when the gap is shorter than a bucket. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
-| `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
+| `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` (`columns` a list of ids, 1.3) by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
 | `GET results/records?path=&part=&offset=&limit=` | `{ part, rows: [object], next }` for `events.csv`, `parameters.csv` or `log.csv`: each row an object by column (`t` a number, the rest as the file's cells, missing `null`); `next` the offset of the next page or `null` |
 | `GET sources?path=` | `{ sources: [{ path, role, sha256, bytes, copied, state: "current"\|"stale"\|"missing" }] }`: each `[[source]]`, `copied` the path of its copy or `null` (read it with `part`) |
 
@@ -240,7 +244,7 @@ A transform (scale, filter, a formula) is not an op: the caller computes the val
 
 | Route | Does |
 | --- | --- |
-| `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule. `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
+| `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule; `signals` is a list of ids (1.3). `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
 | `POST import?as=&target=&from=&init=`, or `name=&dir=` for `target` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target`, or under a free name made as `POST write` makes it from `name` (`dir` is `runs` unless said), never over a file, and answers its head |
 
 Pictures (PNG, SVG, Copy picture) stay the kit's: drawn in the page from what the plot shows.
@@ -283,7 +287,7 @@ when its file has changed, so what is copied in or removed from outside is seen 
 | `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
 | `pbr edit <file> --undo [<edit>]` | `POST undo` |
 | `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find`; a file whose state nobody here can tell shows `-`, and no `--state` lists it |
-| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
+| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `<ids>` with commas between them, one inside brackets or parentheses being the id's own; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
 | `pbr convert <file.csv\|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]` | `POST import`; by default beside its source, never over a file |
 
 Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.

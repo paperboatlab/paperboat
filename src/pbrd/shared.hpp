@@ -28,7 +28,7 @@ struct ApiError : std::runtime_error {
 
 Response json_answer(const ojson& j, int status = 200);
 double number(const std::string& text, const std::string& what);  // never NaN
-std::vector<std::string> split_columns(const std::string& s);     // at the commas outside brackets
+std::vector<std::string> listed_ids(const std::string& s);        // a query's list: at its commas, each id decoded
 void only(const ojson& body, std::initializer_list<std::string_view> keys, const std::string& what);
 const ojson& list_of(const ojson& j, const char* key);
 ojson double_json(double x);  // NaN and the infinities as words (api.md 1.3)

@@ -453,6 +453,21 @@ void write_file(const fs::path& file, const std::function<void(std::ostream&)>& 
   }
 }
 
+// --signals as the route takes a list (api.md 1.3): each id's % and commas encoded. A comma inside brackets or
+// parentheses is the id's own, as in a matrix element's R[1,1] and in x(1,2).
+std::string listed_signals(std::string_view typed) {
+  std::string out;
+  int depth = 0;
+  for (const char c : typed) {
+    if (c == '[' || c == '(') ++depth;
+    else if ((c == ']' || c == ')') && depth > 0) --depth;
+    if (c == '%') out += "%25";
+    else if (c == ',' && depth > 0) out += "%2C";
+    else out += c;
+  }
+  return out;
+}
+
 // GET export: written where --out says, or a CSV to the output.
 int export_file(Client& c, const std::string& path, const std::string& file, const Options& opt, bool json_out) {
   const fs::path out = opt.contains("--out") ? fs::absolute(opt.at("--out")).lexically_normal() : fs::path();
@@ -466,6 +481,7 @@ int export_file(Client& c, const std::string& path, const std::string& file, con
   std::map<std::string, std::string> query = {{"path", path}, {"as", as}};
   for (const auto& [flag, key] : {std::pair{"--signals", "signals"}, std::pair{"--from", "from"}, std::pair{"--to", "to"}})
     if (opt.contains(flag)) query[key] = opt.at(flag);
+  if (query.contains("signals")) query["signals"] = listed_signals(query["signals"]);
   if (as == "pbr") query["app"] = "paperboat";
   auto into = [&](std::ostream& to) {
     return c.fetch("export", query, [&to](std::string_view s) {

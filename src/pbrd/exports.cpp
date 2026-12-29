@@ -49,7 +49,7 @@ void check_range(const Chosen& what) {
 }
 
 Chosen chosen_in_query(const Request& r) {
-  Chosen what{format_of(required(r, "as")), split_columns(query(r, "signals"))};
+  Chosen what{format_of(required(r, "as")), listed_ids(query(r, "signals"))};
   for (const auto& [name, at] : {std::pair{"from", &what.from}, std::pair{"to", &what.to}})
     if (const std::string v = query(r, name); !v.empty()) {
       *at = number(v, name);
