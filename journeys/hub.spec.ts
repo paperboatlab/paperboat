@@ -8,6 +8,7 @@ import {
   browserLog,
   examples,
   expect,
+  heardSaved,
   hubOrOffer,
   importantFilesOnly,
   knownBug,
@@ -177,6 +178,7 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await expect
       .poll(() => readFileSync(join(copy, 'pedal/diagrams/pedal-1.diagram.svg'), 'utf8'), {message: 'the box saved'})
       .toContain('"text":"Battery"');
+    await heardSaved(mine); // the window closes as the test ends
     await shot(mine, info, 'copy');
   }
 });

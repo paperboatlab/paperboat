@@ -3,7 +3,7 @@
 import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {Page} from '@playwright/test';
-import {expect, noteSource, openFolder, root, shot, test, type App} from './lib.ts';
+import {expect, heardSaved, noteSource, openFolder, root, shot, test, type App} from './lib.ts';
 
 // longer than the window: a mode line that floats over the code has code under it
 const more = Array.from({length: 60}, (_, i) => `y${i} = ${i}`);
@@ -89,6 +89,7 @@ test('Vim from Settings: one mode row under the code, insert mode, :w saves; Edi
   await page.keyboard.type(':w');
   await page.keyboard.press('Enter');
   await expect.poll(() => readFileSync(file, 'utf8'), {message: ':w saved the insert'}).toContain(note);
+  await heardSaved(page); // the window closes as the test ends
   expect(
     readFileSync(file, 'utf8')
       .split('\n')
