@@ -144,7 +144,7 @@ if(PAPERBOAT_SIMPLICIAL_SDK)
     endif()
   endforeach()
   add_executable(paperboat-station src/station/main.cpp src/station/module_page.cpp)
-  target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat_warnings)
+  target_link_libraries(paperboat-station PRIVATE paperboat::module_host paperboat::core paperboat::board_run paperboat_warnings)
   target_include_directories(paperboat-station BEFORE PRIVATE "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}")
   install(TARGETS paperboat-station RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT cli)
   # What it links in, with their licences beside it: Wasmtime (Apache-2.0 WITH LLVM-exception), and Simplicial's SDK

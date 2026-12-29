@@ -7,6 +7,8 @@
 #include <paperboat/sha256.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/system.h>
+#include <paperboat/toolkit/descriptor.hpp>
+#include <paperboat/toolkit/registry.hpp>
 #include <paperboat/toolkit/variables.hpp>
 
 #include <unistd.h>
@@ -730,8 +732,13 @@ class ModulePage final : public core::Page {
 
   core::PageHello hello() override {
     const json h = ui("pb_page_hello", {});
+    describe(h.value("catalog", json()));
     return {.station_view = h.value("station_view", json()), .flows = h.value("flows", json()), .catalog = h.value("catalog", json()), .graph = h.value("graph", json())};
   }
+
+  // A board's program is written here, of the built-in blocks and of what the module's catalog says of the station's
+  // own: their code is in the module, behind the board's pins.
+  const core::Station* station() const override { return board_ ? &*board_ : nullptr; }
 
   std::vector<json> show(const json& station, const json& variables, bool report) override {
     json out;
@@ -847,9 +854,23 @@ class ModulePage final : public core::Page {
     }
   }
 
+  // Once: a board's job holds what this makes.
+  void describe(const json& catalog) {
+    if (board_ || !catalog.is_object()) return;
+    try {
+      catalog_ = tk::described_catalog(catalog.dump(), registry_);
+      board_ = core::Station{.engine = info_.engine, .catalog = &catalog_, .run = info_.run};
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat-station: no flow of this station runs on a board: " << e.what() << '\n';
+    }
+  }
+
   const StationModule& module_;
   core::PageStart start_;
   core::PageInfo info_;
+  tk::Registry registry_ = tk::builtins();
+  tk::Catalog catalog_;
+  std::optional<core::Station> board_;
   std::mutex ui_mutex_, run_mutex_;
   std::unique_ptr<Instance> ui_;      // the session's calls, on its socket's thread
   std::unique_ptr<Instance> runner_;  // runs, on the run's thread

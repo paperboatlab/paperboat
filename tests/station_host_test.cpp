@@ -9,7 +9,9 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
+#include <paperboat/codegen/codegen.hpp>
 #include <paperboat/pbr/results.hpp>
+#include <paperboat/toolkit/target.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -19,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -233,6 +236,57 @@ struct Live {
 };
 
 }  // namespace
+
+TEST_CASE("a flow of a station served from its module is written for a board, the station's objects left out") {
+  namespace station = paperboat::station;
+  // the test station with the pin blocks, as a station that has them imports them
+  const fs::path dir = home() / "pins-station";
+  fs::create_directories(dir);
+  std::ifstream original(kDescriptor);
+  std::string text{std::istreambuf_iterator<char>(original), std::istreambuf_iterator<char>()};
+  const auto board = text.find("\"board\"");
+  REQUIRE(board != std::string::npos);
+  text.insert(board, "\"pins\", ");
+  std::ofstream(dir / "descriptor.toml") << text;
+  const station::StationModule module = station::load(kModule, dir / "descriptor.toml", home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  const paperboat::core::Station* spec = page->station();
+  REQUIRE(spec);
+
+  // the tank is the model behind pin 9: the board has the pin, and no tank
+  const json rig = {{"objects", {{{"id", "tank-1"}, {"type", "tank"}, {"props", {{"x0", 0.2}}}}}}};
+  const json graph = {{"nodes",
+                       {{{"id", "half"}, {"type", "constant"}, {"params", {{"value", 0.5}}}},
+                        {{"id", "pwm"}, {"type", "pwm_out"}, {"params", {{"pin", "D9"}}}},
+                        {{"id", "tank-1"}, {"type", "tank"}}}},
+                      {"edges",
+                       {{{"from", {"half", "y"}}, {"to", {"pwm", "u"}}},
+                        {{"from", {"pwm", "sim"}}, {"to", {"tank-1", "u"}}}}}};
+  const fs::path package = PAPERBOAT_TEST_BOARD;
+  std::ifstream described(package / "targets" / "mk2.toml");
+  const std::string toml{std::istreambuf_iterator<char>(described), std::istreambuf_iterator<char>()};
+  const auto target = paperboat::toolkit::read_target(toml, "rover", "mk2", package);
+  const paperboat::core::ProgramBoard mk2{target};
+  const auto program = paperboat::core::write_program(*spec, graph, spec->run, rig, nullptr, {}, &mk2);
+  CHECK_THAT(program.sketch, ContainsSubstring("pwmPin(D9);"));
+  CHECK_THAT(program.sketch, !ContainsSubstring("tank"));
+
+  // the served page writes it too: with no board of Simplicial's made-up package plugged in, the run gets as far as
+  // looking for one
+  Live host(kModule, dir / "descriptor.toml", {{"PAPERBOAT_TOOLKIT_PATH", package.parent_path().string()}});
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  client->ws.send(json({{"type", "target.run"}, {"graph", graph}, {"station", rig}, {"settings", {{"on", "rover/mk2"}}}}).dump());
+  json refused;
+  for (int i = 0; i < 300 && refused.is_null(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    for (const json& m : of_type(client->all(), "target.state"))
+      if (m.contains("refused")) refused = m["refused"];
+  }
+  INFO(refused.dump());
+  CHECK(refused.value("why", "") == "unplugged");
+}
 
 TEST_CASE("paperboat-station --run runs the station's starter in its module, as the station's own --run") {
   const auto r = headless(kModule, kDescriptor);

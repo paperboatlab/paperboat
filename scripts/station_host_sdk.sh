@@ -11,7 +11,7 @@
 #                     as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=94af3061774ffebcc08a5d87f08e80a35d4b860b  # v0.16.1
+SIMPLICIAL_COMMIT=b5d4966720786d48945a57c7b64b3fd529fb7fa9  # draft: simplicial cyyth/exported-boards, to be repinned to a release
 # the released modules the tests run beside the pin's: station ABI 2, and ABI 3 before pb_page_data
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 SIMPLICIAL_ABI3_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0
@@ -114,6 +114,7 @@ if [ "$sdk_only" != --sdk-only ]; then
          -DPAPERBOAT_TEST_ABI2_MODULE="$dir/modules/module-station-abi2/station.wasm"
          -DPAPERBOAT_TEST_ABI2_DESCRIPTOR="$abi2/engine/tests/module-station/descriptor.toml"
          -DPAPERBOAT_TEST_ABI3_MODULE="$dir/modules/module-station-abi3/station.wasm"
-         -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$abi3/engine/tests/module-station/descriptor.toml")
+         -DPAPERBOAT_TEST_ABI3_DESCRIPTOR="$abi3/engine/tests/module-station/descriptor.toml"
+         -DPAPERBOAT_TEST_BOARD="$src/engine/tests/boards/rover")
 fi
 printf '%s\n' "${args[@]}"
