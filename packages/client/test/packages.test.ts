@@ -63,8 +63,8 @@ test('an event in words: what changed, how many app packages, where it started',
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},
   );
   // by its label, when the event says one
-  const labelled = {...changed, packages: [{name: 'codegen', label: 'Code generation', version: '0.3.1', was: ''}]};
-  assert.equal(packageNote(labelled)!.title, 'Code generation 0.3.1 installed');
+  const labelled = {...changed, packages: [{name: 'levelview', label: 'Level view', version: '0.3.1', was: ''}]};
+  assert.equal(packageNote(labelled)!.title, 'Level view 0.3.1 installed');
   assert.equal(packageNote({...failed, label: 'Robotics lab'})!.title, "Robotics lab can't be installed");
   // installed with a hub in use: what its needs got, or why they didn't
   const said = (hub: object) => packageNote({...changed, hub})!.detail;
