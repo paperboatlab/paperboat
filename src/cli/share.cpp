@@ -182,6 +182,48 @@ bool lingering_off() {
 /** The computer starts this user's services without a sign-in from now on. False: it may not be asked without root. */
 bool linger() { return loginctl("enable-linger").ok(); }
 
+// ── the shares that run ──
+
+/** The words of a file of /proc, which ends each with a zero. */
+std::vector<std::string> words_in(const fs::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  std::vector<std::string> words;
+  for (std::string word; std::getline(in, word, '\0');) words.push_back(word);
+  return words;
+}
+
+/** A share server of this user's: what it was started by. */
+struct Running {
+  std::string version, home;
+  bool unit;  // the user's paperboat-share.service, else a terminal's
+};
+
+/** Each one that runs this installation's `script`, the service's, a terminal's, one of a hub folder alike: none where
+ *  there is no /proc. */
+std::vector<Running> running(const fs::path& script) {
+  const std::string stand_in = variable("PAPERBOAT_PROC");  // the tests'
+  std::vector<Running> out;
+  if (script.empty()) return out;  // this installation has no share server
+  std::error_code ec;
+  for (fs::directory_iterator it(stand_in.empty() ? "/proc" : stand_in, ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string pid = it->path().filename().string();
+    struct stat found{};
+    if (pid.find_first_not_of("0123456789") != std::string::npos || ::stat(it->path().c_str(), &found) != 0 || found.st_uid != ::getuid()) continue;
+    const auto args = words_in(it->path() / "cmdline");
+    if (args.size() < 3 || args[1] != script.string()) continue;
+    Running one{.version = {}, .home = {}, .unit = false};
+    bool marked = false;
+    for (const std::string& set : words_in(it->path() / "environ")) {
+      if (set.starts_with("PAPERBOAT_SHARE_VERSION=")) one.version = set.substr(set.find('=') + 1);
+      else if (set.starts_with("PAPERBOAT_HOME=")) one.home = set.substr(set.find('=') + 1);
+      else if (set.starts_with("PAPERBOAT_SHARE_UNIT=")) marked = true;
+    }
+    one.unit = marked && args[2] == "--serve" && std::ranges::find(args, "--terminal") == args.end();
+    if (!one.version.empty()) out.push_back(std::move(one));
+  }
+  return out;
+}
+
 // ── the list (shared.ts) ──
 
 fs::path list_file() { return paths::home() / "shared" / "hubs.json"; }
@@ -485,6 +527,8 @@ struct Service {
     } else if (!said) {
       here.emplace(script);
       said = await_service([&] { return here->running(); });
+    } else if (said->value("paperboat", "") != PAPERBOAT_VERSION) {
+      say_old(script, false);  // a terminal's, which this command talks to and doesn't start again
     }
     if (!said && !here && !g_signal) {
       give_up();
@@ -772,6 +816,30 @@ void warn_as_root(bool terminal) {
 void serve(const fs::path& script) {
   set_environment();
   ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
+}
+
+void say_old(const fs::path& script, bool unit) {
+  std::string service, terminal;
+  for (const Running& one : running(script))
+    if (one.version != PAPERBOAT_VERSION) (one.unit ? service : terminal) = one.version;
+  if (unit && !service.empty())
+    std::cerr << "paperboat: " << said::words("paperboat.msg.share-old", {{"now", PAPERBOAT_VERSION}, {"was", service}}) << std::endl;
+  if (!terminal.empty())
+    std::cerr << "paperboat: " << said::words("paperboat.msg.share-old-terminal", {{"now", PAPERBOAT_VERSION}, {"was", terminal}}) << std::endl;
+}
+
+void apps_updated(const fs::path& script, const std::string& apps) {
+  find_runtime_dir();  // where the user's systemd is asked
+  bool service = false, terminal = false;
+  for (const Running& one : running(script))
+    if (one.home == paths::home().string()) (one.unit ? service : terminal) = true;  // another home has apps of its own
+  if (service) {
+    // not waited for: this command may be one of the service's own, which ends with it
+    const bool asked = systemctl({"--no-block", "try-restart", kUnit}).has_value();
+    std::cerr << "paperboat: " << said::words(asked ? "paperboat.msg.share-apps-restarting" : "paperboat.msg.share-apps-not-restarted", {{"apps", apps}})
+              << std::endl;
+  }
+  if (terminal) std::cerr << "paperboat: " << said::words("paperboat.msg.share-apps-terminal", {{"apps", apps}}) << std::endl;
 }
 
 int share(const fs::path& script, const Asked& asked) {

@@ -88,7 +88,11 @@ ${
 }, 6000));`
     : ''
 }
-http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
+// a test holds its start back by a file, until it takes it away
+(function start() {
+  if (fs.existsSync(${JSON.stringify(join(seen, 'hold'))})) return setTimeout(start, 50);
+  http.createServer((q, r) => r.writeHead(403).end()).listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1');
+})();
 `,
   );
   // Simplicial's server writes down what it is told of running code

@@ -124,6 +124,16 @@
       "title": "{name} is already installed"
     },
     {
+      "id": "launcher.msg.hub-making",
+      "kind": "message",
+      "title": "Making {name}"
+    },
+    {
+      "id": "launcher.msg.hub-not-made",
+      "kind": "message",
+      "title": "{name} wasn’t made"
+    },
+    {
       "id": "launcher.msg.command-done",
       "kind": "message",
       "title": "Command done"

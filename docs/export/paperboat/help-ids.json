@@ -699,6 +699,36 @@
       "title": "Not encrypted: others on this network can read what you send."
     },
     {
+      "id": "paperboat.msg.share-firewall",
+      "kind": "message",
+      "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+    },
+    {
+      "id": "paperboat.msg.share-old",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-old-terminal",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again"
+    },
+    {
+      "id": "paperboat.msg.share-apps-restarting",
+      "kind": "message",
+      "title": "Your shared hubs are starting again, to run {apps} as updated"
+    },
+    {
+      "id": "paperboat.msg.share-apps-not-restarted",
+      "kind": "message",
+      "title": "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-apps-terminal",
+      "kind": "message",
+      "title": "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again"
+    },
+    {
       "id": "paperboat.msg.share-as-root",
       "kind": "message",
       "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
@@ -706,7 +736,7 @@
     {
       "id": "paperboat.msg.share-root-no-address",
       "kind": "message",
-      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+      "title": "as root, Paperboat shares a hub on this network only: add --open network"
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",
@@ -1182,6 +1212,11 @@
       "id": "paperboat.msg.hub-unreadable",
       "kind": "message",
       "title": "{file} can't be read: {error}"
+    },
+    {
+      "id": "paperboat.msg.hub-link",
+      "kind": "message",
+      "title": "{path} is a link: nothing was written through it"
     },
     {
       "id": "paperboat.msg.hub-has-package",

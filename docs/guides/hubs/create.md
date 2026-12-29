@@ -8,7 +8,7 @@ The history is recorded by [Malachite](pb:malachite/index), the app for notes, s
 
 1. In the Launcher, click the button in the middle of the bar. It says *connect* while you use no hub. The **Hubs** window opens.
 2. Press the plus above the list, **New hub…**.
-3. Type a name, for example `Furuta Lab`, and press **Create**.
+3. Type a name, for example `Furuta Lab`, and press **Make**.
 4. Press **Use this hub**.
 
 The button in the bar now says *Furuta Lab · local*, and every app you open from the **Apps** page works in that hub. Its folder is `Documents/paperboat/Furuta Lab` in your home folder. Fill it as you like: Paperboat has no rules for the names of folders and files.

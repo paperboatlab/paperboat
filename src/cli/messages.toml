@@ -1004,6 +1004,46 @@ meaning = "A hub was shared on this network only, and this computer's firewall (
 fix = "Run the command it shows, once. It stays after a restart."
 
 [[message]]
+id = "paperboat.msg.share-old"
+level = "warning"
+title = "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
+params = { now = "the version installed now", was = "the version the share runs" }
+meaning = "An upgrade replaced Paperboat while your hubs were shared, and the service couldn't be started again for it: the share goes on with the version before."
+fix = "Run the command it names. The hubs keep their address, and the people in them stay signed in."
+
+[[message]]
+id = "paperboat.msg.share-old-terminal"
+level = "warning"
+title = "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again"
+params = { now = "the version installed now", was = "the version the share runs" }
+meaning = "A share that runs in a terminal was started by the version before an upgrade, and goes on with it."
+fix = "End that share with Ctrl C in its terminal, then run paperboat share again."
+
+[[message]]
+id = "paperboat.msg.share-apps-restarting"
+level = "warning"
+title = "Your shared hubs are starting again, to run {apps} as updated"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started, so the service starts again after one of them is updated. The hubs keep their address, and the people in them stay signed in."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.share-apps-not-restarted"
+level = "warning"
+title = "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started, and the service couldn't be started again."
+fix = "Run the command it names."
+
+[[message]]
+id = "paperboat.msg.share-apps-terminal"
+level = "warning"
+title = "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started."
+fix = "End that share with Ctrl C in its terminal, then run paperboat share again."
+
+[[message]]
 id = "paperboat.msg.share-as-root"
 level = "warning"
 title = "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
@@ -1690,6 +1730,13 @@ title = "{file} can't be read: {error}"
 params = { file = "the file", error = "where, and why" }
 meaning = "The hub's hub.toml isn't one Paperboat can read."
 fix = "Fix it where the error says."
+
+[[message]]
+id = "paperboat.msg.hub-link"
+title = "{path} is a link: nothing was written through it"
+params = { path = "the hub's folder or file that is a link" }
+meaning = "A hub's .paperboat folder, its hub.toml and its packages folder have to be in the hub itself, not links."
+fix = "Put the folder or file itself where the link is."
 
 [[message]]
 id = "paperboat.msg.hub-has-package"

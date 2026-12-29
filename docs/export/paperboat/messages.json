@@ -1597,6 +1597,71 @@
       "fix": "Share it in your Tailscale network, or with people you invite from anywhere, to have it encrypted."
     },
     {
+      "id": "paperboat.msg.share-firewall",
+      "level": "warning",
+      "from": "server",
+      "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload",
+      "meaning": "A hub was shared on this network only, and this computer's firewall (firewalld, in a zone other than FedoraWorkstation or trusted) may keep others from the port and from the computer's .local name.",
+      "fix": "Run the command it shows, once. It stays after a restart."
+    },
+    {
+      "id": "paperboat.msg.share-old",
+      "level": "warning",
+      "from": "server",
+      "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share",
+      "params": {
+        "now": "the version installed now",
+        "was": "the version the share runs"
+      },
+      "meaning": "An upgrade replaced Paperboat while your hubs were shared, and the service couldn't be started again for it: the share goes on with the version before.",
+      "fix": "Run the command it names. The hubs keep their address, and the people in them stay signed in."
+    },
+    {
+      "id": "paperboat.msg.share-old-terminal",
+      "level": "warning",
+      "from": "server",
+      "title": "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again",
+      "params": {
+        "now": "the version installed now",
+        "was": "the version the share runs"
+      },
+      "meaning": "A share that runs in a terminal was started by the version before an upgrade, and goes on with it.",
+      "fix": "End that share with Ctrl C in its terminal, then run paperboat share again."
+    },
+    {
+      "id": "paperboat.msg.share-apps-restarting",
+      "level": "warning",
+      "from": "server",
+      "title": "Your shared hubs are starting again, to run {apps} as updated",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started, so the service starts again after one of them is updated. The hubs keep their address, and the people in them stay signed in.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.share-apps-not-restarted",
+      "level": "warning",
+      "from": "server",
+      "title": "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started, and the service couldn't be started again.",
+      "fix": "Run the command it names."
+    },
+    {
+      "id": "paperboat.msg.share-apps-terminal",
+      "level": "warning",
+      "from": "server",
+      "title": "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again",
+      "params": {
+        "apps": "the apps that were updated"
+      },
+      "meaning": "A shared hub runs its apps as they were when the share started.",
+      "fix": "End that share with Ctrl C in its terminal, then run paperboat share again."
+    },
+    {
       "id": "paperboat.msg.share-as-root",
       "level": "warning",
       "from": "server",
@@ -1608,9 +1673,9 @@
       "id": "paperboat.msg.share-root-no-address",
       "level": "error",
       "from": "server",
-      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user",
-      "meaning": "paperboat share was started as the computer's own root, not as the root of a container. No address can be made for it, so nothing was started or shared.",
-      "fix": "Start paperboat share as an ordinary user."
+      "title": "as root, Paperboat shares a hub on this network only: add --open network",
+      "meaning": "paperboat share was started as the computer's own root, not as the root of a container, to share through Tailscale or without saying how. No Tailscale address can be made for root, so nothing was started or shared.",
+      "fix": "Share on this network only, with --open network, or start paperboat share as an ordinary user."
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",
@@ -2724,6 +2789,17 @@
       },
       "meaning": "The hub's hub.toml isn't one Paperboat can read.",
       "fix": "Fix it where the error says."
+    },
+    {
+      "id": "paperboat.msg.hub-link",
+      "level": "error",
+      "from": "server",
+      "title": "{path} is a link: nothing was written through it",
+      "params": {
+        "path": "the hub's folder or file that is a link"
+      },
+      "meaning": "A hub's .paperboat folder, its hub.toml and its packages folder have to be in the hub itself, not links.",
+      "fix": "Put the folder or file itself where the link is."
     },
     {
       "id": "paperboat.msg.hub-has-package",

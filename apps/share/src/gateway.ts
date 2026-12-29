@@ -1,6 +1,7 @@
 import http, {type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
 
@@ -134,24 +135,27 @@ async function form(req: IncomingMessage) {
   }
   return new URLSearchParams(body);
 }
+/** How long a request waits for a hub that is on its way. */
+const COMING = 60_000;
 export function gateway(
   hubs: Hub[],
   origin: string,
   // `starting`: how long a request waits for an app that is being started again. `away`: whether a link's code is good
-  // for a hub that is shared and not among these yet, `coming`: whether there is such a hub at all. `page`: the folder of
-  // the hub's page as it was built. `make`: makes a hub for the host of one of them (make.ts)
+  // for a hub that is shared and not among these yet. `unserved`: whether a hub that is not among these is shared here
+  // all the same, about to be served (`starting`) or not for now (`failed`). `page`: the folder of the hub's page as it
+  // was built. `make`: makes a hub for the host of one of them (make.ts)
   {
     lifetime = week,
     starting = 20_000,
     away = () => false,
-    coming = () => false,
+    unserved = () => undefined,
     page = fileURLToPath(new URL('page/', import.meta.url)),
     make,
   }: {
     lifetime?: number;
     starting?: number;
     away?: (code: string) => boolean;
-    coming?: () => boolean;
+    unserved?: (id: string) => 'starting' | 'failed' | undefined;
     page?: string;
     make?: Make;
   } = {},
@@ -1024,7 +1028,15 @@ export function gateway(
     if (url.pathname !== req.url.split('?')[0]) return;
     return url;
   }
-  const hubAt = (url: URL | undefined) => (url?.pathname.startsWith('/h/') ? contexts.get(url.pathname.split('/')[2]) : undefined);
+  const idAt = (url: URL | undefined) => (url?.pathname.startsWith('/h/') ? url.pathname.split('/')[2] : undefined);
+  const hubAt = (url: URL | undefined) => contexts.get(idAt(url) ?? '');
+  // After the service started again, a page of a hub is open and asks before the hub is served. It waits: a refusal would
+  // tell it that it has been put out, and it would take what was typed there with it
+  async function arrival(id: string, gone: () => boolean) {
+    for (const late = Date.now() + COMING; !contexts.has(id) && unserved(id) === 'starting' && !gone() && Date.now() < late; )
+      await delay(100);
+    return contexts.get(id);
+  }
   function request(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'same-origin');
@@ -1032,25 +1044,37 @@ export function gateway(
     try {
       const url = route(req);
       if (url && LINKS.has(url.pathname)) return void links(req, res, url.pathname).catch(error => failed(res, error));
+      const handle = (hub: NonNullable<ReturnType<typeof hubAt>>) =>
+        hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
       const hub = hubAt(url);
-      if (!hub) {
-        if (!url?.pathname.startsWith('/h/')) return deny(res);
-        // it may be a hub that is still to be taken on, as after a restart: to be asked again. A refusal there would tell
-        // an open page that its sign-in is gone
-        if (coming()) return void res.writeHead(503, {'retry-after': '5'}).end();
-        // an address that is none answers as a hub does to somebody who isn't signed in
-        return turnAway(req, res);
-      }
-      hub.handle(req, res, url!).catch(e => (e instanceof ListUnread ? sendJson(res, 502, {error: e.message}) : failed(res, e)));
+      if (hub) return void handle(hub);
+      const id = idAt(url);
+      if (id === undefined) return deny(res);
+      // an address that is none answers as a hub does to somebody who isn't signed in
+      if (!unserved(id)) return turnAway(req, res);
+      // it is still to be served, as after a restart: a refusal would tell an open page that its sign-in is gone
+      void arrival(id, () => res.destroyed)
+        .then(hub => {
+          if (hub) return handle(hub);
+          // not now, which is not the same as no
+          if (!res.destroyed) res.writeHead(503, {'retry-after': '5'}).end();
+        })
+        .catch(error => failed(res, error));
     } catch {
       deny(res, 400);
     }
   }
   function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer) {
     try {
-      const hub = hubAt(route(req));
-      if (!hub) return socket.destroy();
-      hub.upgrade(req, socket, head);
+      const url = route(req),
+        hub = hubAt(url),
+        id = idAt(url);
+      if (hub) return hub.upgrade(req, socket, head);
+      if (!id || !unserved(id)) return socket.destroy();
+      socket.on('error', () => socket.destroy());
+      void arrival(id, () => socket.destroyed)
+        .then(hub => (hub ? hub.upgrade(req, socket, head) : socket.destroy()))
+        .catch(() => socket.destroy());
     } catch {
       socket.destroy();
     }
