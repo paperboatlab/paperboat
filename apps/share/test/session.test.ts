@@ -26,6 +26,7 @@ import {findShare, openDoor} from '@paperboatlab/collab/share';
 import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 import type {Julix} from '../src/julix.ts';
+import './own-ports.ts';
 
 /** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
 function answersOnce() {

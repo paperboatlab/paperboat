@@ -16,6 +16,7 @@ import {findShare} from '@paperboatlab/collab/share';
 
 import {PeopleStore, type Invitation} from '../src/people.ts';
 import {installed, type Julix, type More} from './installed.ts';
+import {ownBlock} from './own-ports.ts';
 
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
 async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
@@ -157,10 +158,10 @@ test('without --run-code no app is given a way to run code', async t => {
 });
 
 /** A system that gives out the first of these ports nobody holds: one let go is the next one given. They and the share's
- *  are in a row below the ports a system picks from by itself, so no other test is given one of them. */
+ *  are in a block of this test's own (own-ports.ts), so no other test is given one of them. */
 const firstFree = async () => {
-  const from = 10_000 + Math.floor(Math.random() * 20_000);
-  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + i);
+  const from = await ownBlock();
+  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + 1 + i);
   const patch = `import net from 'node:net';
 const {listen} = net.Server.prototype, held = new Set();
 const ports = [${first}, Number(process.env.PAPERBOAT_SHARE_PORT), ${rest}];
