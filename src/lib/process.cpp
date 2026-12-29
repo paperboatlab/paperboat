@@ -12,6 +12,7 @@
 #include <fstream>
 #include <optional>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -230,7 +231,7 @@ pid_t spawn_piped(const std::vector<std::string>& args, const fs::path& cwd, con
 
 // Read both pipes until both close. Each round: `before()` (false stops), a poll of up to
 // 100 ms, each chunk read to `on_data` (stream 0 stdout, 1 stderr), then `after()` (false
-// stops). Closes the pipes.
+// stops, once what the pipes hold by then is read). Closes the pipes.
 void pump(Pipes pipes,
           const std::function<bool()>& before,
           const std::function<void(int, std::string_view)>& on_data,
@@ -269,7 +270,21 @@ void pump(Pipes pipes,
       }
     }
 
-    if (!after()) break;
+    if (!after()) {
+      // What the pipes hold by now was written before the child ended: read that, and no more, as a process it left
+      // behind may go on writing.
+      for (std::size_t i = 0; i < 2; ++i) {
+        int left = 0;
+        if (closed[i] || ioctl(owned[i], FIONREAD, &left) != 0) continue;
+        while (left > 0) {
+          const ssize_t n = read(owned[i], buf.data(), std::min(buf.size(), static_cast<std::size_t>(left)));
+          if (n <= 0) break;
+          on_data(static_cast<int>(i), {buf.data(), static_cast<std::size_t>(n)});
+          left -= static_cast<int>(n);
+        }
+      }
+      break;
+    }
   }
 
   for (std::size_t i = 0; i < 2; ++i) {
