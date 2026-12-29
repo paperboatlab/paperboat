@@ -27,6 +27,19 @@ std::pair<std::string, std::uint64_t> hash_file(const Beneath& file) {
   return {h.hex(), n};
 }
 
+// What `in` gives, into the file `to`, a block at a time.
+void pour(Stream& in, const Beneath& to, const std::string& path) {
+  std::ofstream f = to.write();
+  std::vector<char> buf(std::size_t{1} << 16);
+  while (f) {
+    const std::size_t got = in.read(buf.data(), buf.size());
+    if (got == 0) break;
+    f.write(buf.data(), static_cast<std::streamsize>(got));
+  }
+  f.close();
+  if (!f) cannot_write(path);
+}
+
 // Where a saved file is written again: hidden beside it, its own for each write, and short enough for any name.
 fs::path again_folder(const fs::path& target) {
   std::string name = target.filename().string();
@@ -170,6 +183,7 @@ Beneath Writer::file(const std::string& path) {
     for (const auto& [p, e] : *m)
       if (p != path && folded(p) == low) throw Error(path + " and " + p + " differ only by case");
   if (const auto slash = path.rfind('/'); slash != std::string::npos) folder_at_->in(path.substr(0, slash)).make_folder();
+  copied_.erase(path);  // written anew
   return folder_at_->in(path);
 }
 
@@ -204,11 +218,13 @@ std::ofstream& Writer::append(const std::string& path, const std::string& type, 
   return it->second;
 }
 
-void Writer::keep(const std::string& path, std::string_view data, const std::optional<Value>& entry_) {
-  std::ofstream f = file(path).write();
-  f.write(data.data(), static_cast<std::streamsize>(data.size()));
-  f.close();
-  if (!f) cannot_write(path);
+void Writer::keep(const Container& from, const std::string& path, const std::optional<Value>& entry_) {
+  const Beneath to = file(path);
+  // a stopped container's text ends at its last whole line, so it is read, not copied
+  if (from.form == "zip" && !from.stopped)
+    copied_[path] = std::make_shared<const Copied>(Copied{*from.at_, *from.entries_.at(path)});
+  else
+    pour(*from.open_part(path), to, path);
   if (entry_) as_is_[path] = *entry_;
 }
 
@@ -273,6 +289,8 @@ void Writer::place(Form form, const std::map<std::string, std::string>& types) {
   };
   const auto taken = [&] { return Exists(target_.string() + " is there already"); };
   if (form == Form::folder) {
+    // a folder has each part's own bytes
+    for (const auto& [path, from] : copied_) pour(*open_zip_entry(from->zip, from->entry), folder.in(path), path);
     if (!over) {
       if (!folder.rename_new(target)) throw taken();
       return;
@@ -298,7 +316,7 @@ void Writer::place(Form form, const std::map<std::string, std::string>& types) {
   }
   const Beneath zipping = beside(".zipping");
   try {
-    zip_folder(folder, zipping, types);
+    zip_folder(folder, zipping, types, copied_);
     if (again) zipping.mode_of(target);
     if (over) zipping.rename(target);
     else if (!zipping.rename_new(target)) throw taken();
@@ -350,7 +368,7 @@ void write_again(const Container& c, const fs::path& target, Value manifest,
     for (const auto& [path, part] : c.parts) {
       if (parts.contains(path)) continue;
       const auto it = listed.find(path);
-      w.keep(path, c.read(path), it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
+      w.keep(c, path, it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
     }
     for (const auto& [path, p] : parts) w.add(path, p.data, p.type, p.role, p.extra);
   } catch (...) {

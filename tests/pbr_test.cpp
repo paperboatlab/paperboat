@@ -2463,3 +2463,237 @@ TEST_CASE("pbr: a person's own links lead to their files as before", "[pbr][bene
   CHECK(pbr::Container::open(p.in / "last.pbr").read("note.txt") == "a note");
   CHECK(pbr::Container::open(p.in / "latest/deep/er/r.pbr").read("note.txt") == "a note");
 }
+
+namespace {
+
+// ---- a file written again takes the entries it doesn't change as they are (#1162) ----
+
+void put_le(std::string& s, std::uint64_t v, int bytes) {
+  for (int i = 0; i < bytes; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
+}
+
+std::uint32_t crc32_of(const std::string& s) {
+  std::uint32_t c = 0xFFFFFFFF;
+  for (const char b : s) {
+    c ^= static_cast<unsigned char>(b);
+    for (int i = 0; i < 8; ++i) c = (c >> 1) ^ (0xEDB88320 & (0U - (c & 1)));
+  }
+  return ~c;
+}
+
+// Deflate's stored blocks: a writer that compressed the text again would not make them.
+std::string stored_blocks(const std::string& s) {
+  std::string out;
+  std::size_t at = 0;
+  do {
+    const std::size_t n = std::min<std::size_t>(s.size() - at, 0xFFFF);
+    out += static_cast<char>(at + n == s.size() ? 1 : 0);
+    put_le(out, n, 2);
+    put_le(out, ~n & 0xFFFF, 2);
+    out += s.substr(at, n);
+    at += n;
+  } while (at < s.size());
+  return out;
+}
+
+// A zip made here, as no writer of ours makes one: the manifest first, then each part, the CSV and TOML ones deflated in
+// stored blocks and the others stored; parameters.csv with its CRC and sizes after its bytes (a data descriptor).
+void zip_by_hand(const fs::path& path, const std::map<std::string, std::string>& parts) {
+  std::vector<std::string> names = {"manifest.toml"};
+  for (const auto& [name, data] : parts)
+    if (name != "manifest.toml") names.push_back(name);
+  std::string zip, central;
+  for (const auto& name : names) {
+    const std::string& data = parts.at(name);
+    const bool deflated = name != "manifest.toml" && (name.ends_with(".csv") || name.ends_with(".toml"));
+    const std::string packed = deflated ? stored_blocks(data) : data;
+    const std::size_t offset = zip.size();
+    const bool after = name == "parameters.csv";
+    const auto header = [&](std::string& to, bool said) {
+      put_le(to, after ? 0x808 : 0x800, 2);
+      put_le(to, deflated ? 8 : 0, 2);
+      put_le(to, 0, 2);
+      put_le(to, 0x21, 2);
+      put_le(to, said ? crc32_of(data) : 0, 4);
+      put_le(to, said ? packed.size() : 0, 4);
+      put_le(to, said ? data.size() : 0, 4);
+      put_le(to, name.size(), 2);
+      put_le(to, 0, 2);
+    };
+    put_le(zip, 0x04034b50, 4);
+    put_le(zip, 20, 2);
+    header(zip, !after);
+    zip += name + packed;
+    if (after) {
+      put_le(zip, 0x08074b50, 4);
+      put_le(zip, crc32_of(data), 4);
+      put_le(zip, packed.size(), 4);
+      put_le(zip, data.size(), 4);
+    }
+    put_le(central, 0x02014b50, 4);
+    put_le(central, 0x0314, 2);
+    put_le(central, 20, 2);
+    header(central, true);
+    put_le(central, 0, 6);  // no comment, the first disk, no internal attributes
+    put_le(central, std::uint32_t{0644} << 16, 4);
+    put_le(central, offset, 4);
+    central += name;
+  }
+  std::string end;
+  put_le(end, 0x06054b50, 4);
+  put_le(end, 0, 4);
+  put_le(end, names.size(), 2);
+  put_le(end, names.size(), 2);
+  put_le(end, central.size(), 4);
+  put_le(end, zip.size(), 4);
+  put_le(end, 0, 2);
+  std::ofstream(path, std::ios::binary) << zip << central << end;
+}
+
+// Each entry as it lies in the zip: what the directory says of it, and its bytes.
+std::map<std::string, std::tuple<int, std::uint32_t, std::uint64_t, std::string>> entries_of(const fs::path& zip) {
+  const std::string file = slurp(zip);
+  const auto le16 = [&](std::size_t at) {
+    return static_cast<std::size_t>(static_cast<unsigned char>(file[at]) | static_cast<unsigned char>(file[at + 1]) << 8);
+  };
+  std::map<std::string, std::tuple<int, std::uint32_t, std::uint64_t, std::string>> out;
+  for (const auto& e : pbr::read_zip_directory(pbr::Beneath::to_read(zip))) {
+    const auto at = static_cast<std::size_t>(e.offset);
+    out[e.name] = {e.method, e.crc, e.size, file.substr(at + 30 + le16(at + 26) + le16(at + 28), e.compressed)};
+  }
+  return out;
+}
+
+const std::string kBlob = "extensions/me/blob.bin";
+
+// A results file with a table, parameters and a binary part, in a zip no writer of ours made. Each part's bytes.
+std::map<std::string, std::string> by_hand(const fs::path& path) {
+  const fs::path made = path.string() + ".made";
+  write_small(made);
+  std::string blob;
+  for (int i = 0; i < 100'000; ++i) blob += static_cast<char>(i % 251);
+  pbr::rewrite(made, made, {}, {{kBlob, blob}});
+  std::map<std::string, std::string> parts;
+  {
+    const auto c = pbr::Container::open(made);
+    parts["manifest.toml"] = c.read("manifest.toml");
+    for (const auto& [name, part] : c.parts) parts[name] = c.read(name);
+  }
+  fs::remove(made);
+  zip_by_hand(path, parts);
+  return parts;
+}
+
+pbr::ResultsPatch titled(const std::string& title) {
+  pbr::ResultsPatch patch;
+  patch.title = title;
+  return patch;
+}
+
+}  // namespace
+
+TEST_CASE("pbr: a file written again takes the entries it doesn't change as they are (#1162)", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path source = tmp.path / "a.pbr", out = tmp.path / "b.pbr";
+  const auto parts = by_hand(source);
+  const auto was = entries_of(source);
+  REQUIRE(std::get<0>(was.at("tables/main.csv")) == 8);
+  const auto kept = [&](const fs::path& file, const std::vector<std::string>& names) {
+    const auto now = entries_of(file);
+    for (const auto& name : names) {
+      CAPTURE(file, name);
+      CHECK(now.at(name) == was.at(name));
+    }
+    for (const auto& [part, status] : pbr::Results::open(file).check()) CHECK(status == "ok");
+  };
+  const std::vector<std::string> every = {"tables/main.csv", "parameters.csv", kBlob};
+  const auto by_me = by("articula", "a@one", "2026-12-14T10:00:00Z");
+
+  CHECK(pbr::patch_results(source, out, titled("Renamed"), by_me) == 1);
+  kept(out, every);
+  CHECK(pbr::Results::open(out).manifest().at("title").as_string() == "Renamed");
+  CHECK(entries_of(out).at("manifest.toml") != was.at("manifest.toml"));
+
+  pbr::rewrite(source, out);
+  kept(out, every);
+
+  fs::copy_file(source, out, fs::copy_options::overwrite_existing);
+  CHECK(edit(out, {pbr::SetSignal{.signal = "x", .unit = "mm"}}) == 1);  // in place
+  kept(out, every);
+
+  pbr::subset_results(source, tmp.path / "all.pbr", {.signals = std::vector<std::string>{"x", "v"}});
+  kept(tmp.path / "all.pbr", every);
+
+  // a part that changes is written anew, the others not
+  const std::string table = "t,x,v\n0,1,2\n";
+  pbr::rewrite(source, out, {}, {{"tables/main.csv", table}});
+  kept(out, {"parameters.csv", kBlob});
+  CHECK(entries_of(out).at("tables/main.csv") != was.at("tables/main.csv"));
+  CHECK(pbr::Container::open(out).read("tables/main.csv") == table);
+
+  // the folder form has each part's own bytes, and gives them to a zip again
+  const fs::path folder = tmp.path / "f.pbr", again = tmp.path / "g.pbr";
+  pbr::rewrite(source, folder, {}, {}, pbr::Form::folder);
+  for (const auto& name : every) CHECK(files_of(folder).at(name) == parts.at(name));
+  pbr::rewrite(folder, again);
+  for (const auto& name : every) CHECK(pbr::Container::open(again).read(name) == parts.at(name));
+  for (const auto& name : every) CHECK(files_of(folder).at(name) == parts.at(name));  // nothing was moved away
+  CHECK(entries_of(source) == was);
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: a damaged entry goes over as it is, and reading it says so (#1162)", "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path source = tmp.path / "a.pbr", out = tmp.path / "b.pbr";
+  const auto parts = by_hand(source);
+  std::string bytes = slurp(source);
+  const auto at = bytes.find(parts.at(kBlob));
+  REQUIRE(at != std::string::npos);
+  bytes[at + 500] = static_cast<char>(bytes[at + 500] ^ 1);
+  std::ofstream(source, std::ios::binary) << bytes;
+  const auto damaged = entries_of(source).at(kBlob);
+
+  CHECK(pbr::patch_results(source, out, titled("Renamed"), by("articula", "a@one", "2026-12-14T10:00:00Z")) == 1);
+  CHECK(entries_of(out).at(kBlob) == damaged);
+  CHECK_THROWS_WITH(pbr::Container::open(out).read(kBlob), Catch::Matchers::ContainsSubstring("CRC"));
+  // into a folder it is inflated, so it is found at once, and nothing is left
+  CHECK_THROWS_WITH(pbr::rewrite(source, tmp.path / "f.pbr", {}, {}, pbr::Form::folder),
+                    Catch::Matchers::ContainsSubstring("CRC"));
+  CHECK(!fs::exists(tmp.path / "f.pbr"));
+  CHECK(hidden_in(tmp.path).empty());
+}
+
+TEST_CASE("pbr: an entry whose local header says something else than the directory is not copied (#1162)",
+          "[pbr][edit]") {
+  TempDir tmp;
+  const fs::path source = tmp.path / "a.pbr";
+  by_hand(source);
+  const std::string whole = slurp(source);
+  std::size_t local = 0;
+  for (const auto& e : pbr::read_zip_directory(pbr::Beneath::to_read(source)))
+    if (e.name == kBlob) local = static_cast<std::size_t>(e.offset);
+  REQUIRE(local > 0);
+  const std::size_t record = whole.rfind(kBlob) - 46;  // its record in the central directory
+  const auto refused = [&](std::string bytes, const std::string& why) {
+    CAPTURE(why);
+    std::ofstream(source, std::ios::binary) << bytes;
+    CHECK_THROWS_MATCHES(pbr::rewrite(source, source), pbr::Refused,
+                         Catch::Matchers::MessageMatches(Catch::Matchers::ContainsSubstring(why)));
+    CHECK(slurp(source) == bytes);
+    CHECK(hidden_in(tmp.path).empty());
+  };
+  const auto with = [&](std::size_t at, char byte) {
+    std::string bytes = whole;
+    bytes[at] = byte;
+    return bytes;
+  };
+  const std::string says = "its local header doesn't say";
+  refused(with(local, 'X'), "no local header");
+  refused(with(local + 30, 'X'), says);                                   // another name
+  refused(with(local + 8, 8), says);                                      // another method
+  refused(with(local + 6, 1), says);                                      // encrypted
+  refused(with(record + 20, '\x01'), "it is stored, yet its two sizes");  // the compressed size alone
+  std::string longer = whole;
+  longer[record + 23] = longer[record + 27] = '\x7f';  // both sizes past the end of the file
+  refused(longer, "its bytes end early");
+}

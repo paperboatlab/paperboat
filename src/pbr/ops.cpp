@@ -1020,7 +1020,7 @@ int Plan::write(const fs::path& source, const fs::path& target, const std::strin
     for (const auto& [path, part] : c_.parts) {
       if (written.contains(path) || new_parts.contains(path)) continue;
       const auto it = listed.find(path);
-      w.keep(path, c_.read(path), it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
+      w.keep(c_, path, it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
     }
     for (const auto& [path, p] : new_parts) w.add(path, p.data, p.type, p.role, p.extra);
     w.close(form);

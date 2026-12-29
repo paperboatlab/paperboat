@@ -922,7 +922,7 @@ void subset_results(const std::filesystem::path& source, const std::filesystem::
     for (const auto& [path, part] : c.parts) {
       if (gone.contains(path) || anew.contains(path)) continue;
       const auto it = listed.find(path);
-      w.keep(path, c.read(path), it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
+      w.keep(c, path, it == listed.end() ? std::nullopt : std::optional<Value>(it->second));
     }
     const auto open = [&](const std::string& path) -> std::ofstream& {
       const auto it = listed.find(path);
