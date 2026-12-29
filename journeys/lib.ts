@@ -123,6 +123,16 @@ export const versionOf = (what: App | 'paperboat') =>
         .replace(/^paperboat /, '')
     : (installed()[what] ?? '');
 
+/** Waits until the page has heard that what it wrote is saved. A file is on disk a moment before its page knows, and a
+ *  reload or a close in that moment is asked about: the window then waits for an answer. */
+export async function heardSaved(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => !dispatchEvent(new Event('beforeunload', {cancelable: true}))), {
+      message: 'the page says nothing is left unsaved',
+    })
+    .toBe(false);
+}
+
 export async function shot(page: Page, info: TestInfo, name = 'end') {
   const slug = `${info.project.name}-${info.titlePath
     .at(-1)!
