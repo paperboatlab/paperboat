@@ -1060,6 +1060,7 @@ RowSource rows_of(const std::shared_ptr<pbr::Container>& file, const TableInfo& 
 RowSource rows_of(const std::shared_ptr<const Columns>& kept, const std::string& id, std::uint64_t row) {
   return [kept, column = kept->place(id), row](double& t, std::vector<pbr::Datum>& values) mutable {
     if (row >= kept->rows()) return false;
+    kept->passed(row);
     t = kept->t(row);
     values.assign(1, kept->value(column, row));
     ++row;
@@ -1914,6 +1915,7 @@ Response Service::route(const Request& r, const Door* door) {
                         Frames out(cols, limits.frame_rows, limits.frame_bytes);
                         std::vector<pbr::Datum> row(cols.size());
                         for (std::uint64_t i = first; i < end; ++i) {
+                          kept->passed(i);
                           row[0] = kept->t(i);
                           for (std::size_t k = 0; k < places.size(); ++k) row[k + 1] = kept->value(places[k], i);
                           if (!out.add(row, write)) return {};
