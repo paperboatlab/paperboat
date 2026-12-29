@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -232,6 +232,11 @@
       "id": "paperboat.msg.unpack-failed",
       "kind": "message",
       "title": "could not unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.disk-full",
+      "kind": "message",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}"
     },
     {
       "id": "paperboat.msg.not-a-folder",
@@ -1227,6 +1232,46 @@
       "id": "paperboat.msg.hub-has-package",
       "kind": "message",
       "title": "{hub} already has {package} in its [packages]"
+    },
+    {
+      "id": "paperboat.msg.hub-listed",
+      "kind": "message",
+      "title": "{hub} lists it now: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-range-changed",
+      "kind": "message",
+      "title": "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-lists-already",
+      "kind": "message",
+      "title": "{hub} lists it already: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-lists-own",
+      "kind": "message",
+      "title": "{hub} lists its own {package}: its entry stays"
+    },
+    {
+      "id": "paperboat.msg.hub-would-list",
+      "kind": "message",
+      "title": "{hub} would list it: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-would-change",
+      "kind": "message",
+      "title": "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-not-listed",
+      "kind": "message",
+      "title": "{package} is installed, but {hub} doesn't list it: {why}"
+    },
+    {
+      "id": "paperboat.msg.hub-changed",
+      "kind": "message",
+      "title": "{file} was changed meanwhile"
     },
     {
       "id": "paperboat.msg.hub-remove-declined",

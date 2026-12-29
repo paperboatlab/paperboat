@@ -21,11 +21,12 @@ base     = "docker.io/openmodelica/openmodelica:v1.27.1-minimal@sha256:ac9a0223e
 # commit (`simplicial`): main's until the release that carries what the image needs from it, then that tag's
 # commit. `version` is that engine's; the runtime manifest is runtimes/wasm-build/runtime.toml.
 # `toolkits`: the optional toolkits the SDK carries for a station's module (pb#392), each at its release's commit (the
-# ones toolkits.toml pins), a toolkit after those it needs; their dependencies are simplicial's scripts/build_wasm_deps.sh's.
+# newest the package index lists), a toolkit after those it needs; their dependencies are simplicial's
+# scripts/build_wasm_deps.sh's.
 [wasm-build]
-version    = "0.15.0-dev"
-revision   = 2
+version    = "0.18.0-dev"
+revision   = 1
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "395bd34e0033e72e2f82b21e36b77073233e1f08"  # main after simplicial#926 (make_pch.sh)
-toolkits   = "optimization=4fb48b07af4a0797471ce548675a433bfa3111fd control=2683bf8346f6ea38716ce2775d3378432722e779 opencv=509bdabdfcbbf1dbe7736e626677b5aecbc47243"  # v0.1.1, v0.3.0, v0.2.2
+simplicial = "094a6603b3d32de593bb0f088f6f8b0f506d12db"  # main after simplicial#1090 (the speed of a board's line)
+toolkits   = "optimization=20f7e9d87a134a35939f4833ffda5b9ccfcb51ca control=fe4d53c10f7f49f5b2f4cc29138abca8297a24fd opencv=e1399927de7c8693d6a167f5182f1c10092163b9"  # v0.3.0, v0.4.0, v0.2.5

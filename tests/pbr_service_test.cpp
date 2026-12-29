@@ -3650,7 +3650,16 @@ TEST_CASE("pbr service: paperboat pbr convert and export, alone and through pape
     for (const std::vector<std::string>& wrong : std::vector<std::vector<std::string>>{
              {"pbr", "export"}, {"pbr", "export", "in/step.pbr", "--out"}, {"pbr", "convert"}})
       CHECK(cli(wrong).exit_code == 2);
-    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr"})
+
+    // --signals takes the ids as they are, and the CLI writes each as the route's list has it. A lone x[3,1] is x(3,1)
+    spit(hub / "in/odd.csv", "t (s),\"x[3,1]\",50%,\"R[1,1]\",\"R[1,2]\"\n0,1,2,3,4\n1,5,6,7,8\n");
+    r = cli({"pbr", "convert", "in/odd.csv"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    r = cli({"pbr", "export", "in/odd.pbr", "--signals", "x(3,1),50%,R[1,2]"});
+    INFO(r.stderr_text);
+    CHECK(r.stdout_text == "t (s),\"x[3,1]\",50%,\"R[1,2]\"\n0,1,2,4\n1,5,6,8\n");
+    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr", hub / "in/odd.pbr"})
       fs::remove(made);
   };
   const fs::path pbr_sock = dir.path / "run/pbr.sock";
@@ -3904,6 +3913,149 @@ bool soon(const std::function<bool()>& is) {
 }
 
 }  // namespace
+
+TEST_CASE("pbr service: a large table's rows come from its column cache as its CSV says", "[pbr-service]") {
+  TempDir home, root;
+  // every kind of value, event times, gaps over the edge of a group of the cache, and wide enough to have several
+  constexpr std::size_t kRows = 3000, kWide = 300;
+  std::string header = "t,s,x,n,on";
+  for (std::size_t k = 0; k < kWide; ++k) header += ",w" + std::to_string(k);
+  std::string csv = header + "\n";
+  const std::array<std::string, 5> ints = {"9007199254740993", "-9223372036854775808", "9223372036854775807", "", "-7"};
+  for (std::size_t i = 0; i < kRows; ++i) {
+    csv += std::to_string(i - i / 10) + ".5," + (i % 7 == 0 ? "\"a, b\"" : i % 5 == 0 ? ""
+                                                                                      : "run") +
+           ",";
+    if (i % 97 == 3) csv += "NaN";
+    else if (i % 89 == 4) csv += "Inf";
+    else if (i % 83 == 5) csv += "-Inf";
+    else if (i % 79 == 6) csv += "-0";
+    else if (i % 13 != 5 && (i < 1600 || i >= 1800)) csv += std::to_string(i % 101) + ".125";
+    csv += "," + ints[i % ints.size()] + "," + (i % 11 == 0 ? "" : i % 2 ? "1"
+                                                                         : "0");
+    for (std::size_t k = 0; k < kWide; ++k) csv += "," + std::to_string((i * 7 + k) % 100003) + ".25";
+    csv += "\n";
+  }
+  REQUIRE(csv.size() > (std::size_t{4} << 20));
+  std::string manifest =
+      "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
+      "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n[[part]]\npath = \"tables/main.csv\"\n"
+      "type = \"text/csv\"\nbytes = " +
+      std::to_string(csv.size()) + "\nsha256 = \"" + pbr::sha256_hex(csv) +
+      "\"\nrole = \"table\"\n\n[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\n";
+  const auto signal = [&](const std::string& id, const std::string& type) {
+    manifest += "\n[[results.signal]]\nid = \"" + id + "\"\ntable = \"main\"\ntype = \"" + type + "\"\n";
+  };
+  signal("s", "text");
+  signal("x", "f64");
+  signal("n", "i64");
+  signal("on", "bool");
+  for (std::size_t k = 0; k < kWide; ++k) signal("w" + std::to_string(k), "f64");
+  {
+    TempDir scratch;
+    spit(scratch.path / "folder/tables/main.csv", csv);
+    spit(scratch.path / "folder/manifest.toml", manifest);
+    pbr::zip_folder(scratch.path / "folder", root.path / "big.pbr");
+  }
+  const fs::path cache = home.path / "cache/pbr/columns";
+  fs::create_directories(cache.parent_path());
+  std::ofstream(cache) << "in the way";  // no cache can be made: every answer is read from the CSV
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  const std::vector<std::map<std::string, std::string>> asked = {
+      {{"columns", "x,n,on"}},
+      {{"columns", "on,w299,x"}},  // the order asked
+      {{"columns", "w0"}},
+      {{"columns", "x,n"}, {"rows", "0-0"}},
+      {{"columns", "x,n,w150"}, {"rows", "1590-1810"}},  // the gap, over a group's edge
+      {{"columns", "x"}, {"rows", "2990-10000"}},        // past the end
+      {{"columns", "x"}, {"rows", "3000-3001"}},         // nothing
+      {{"columns", "x,w17"}, {"from", "9.5"}, {"to", "18.5"}},  // both ends on a time of two rows
+      {{"columns", "x"}, {"from", "2000"}},
+      {{"columns", "x"}, {"to", "-1"}},
+      {{"columns", "x"}, {"from", "100"}, {"to", "50"}},
+      {{"columns", "x"}, {"from", "-inf"}, {"to", "inf"}},
+      {{"columns", "s,x,n,on"}, {"as", "csv"}},  // text, and CSV, the part's own text
+      {{"columns", "x,n,on"}, {"rows", "3-40"}, {"as", "csv"}}};
+  auto ask = [&](const std::string& route, std::map<std::string, std::string> query) {
+    query.insert({{"root", id}, {"path", "big.pbr"}, {"table", "main"}});
+    Answer a = over_http(helper.socket, {.route = route, .query = query});
+    INFO(a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    return a.body;
+  };
+  std::vector<std::string> read, thinned;
+  for (const auto& q : asked) read.push_back(ask("results/rows", q));
+  for (const char* column : {"x", "w150"}) thinned.push_back(ask("results/thin", {{"columns", column}, {"buckets", "7"}}));
+  CHECK(read[0].size() > kRows * 8 * 3);
+  CHECK(fs::is_regular_file(cache));
+
+  fs::remove(cache);
+  for (std::size_t i = 0; i < asked.size(); ++i) {
+    INFO("query " << i);
+    CHECK((ask("results/rows", asked[i]) == read[i]));  // the same bytes: the same doubles, gaps and frames
+  }
+  // rows made the cache, and thin reads the same one
+  const fs::path kept = cache / pbr::sha256_hex(csv);
+  REQUIRE(fs::is_regular_file(kept / "index.json"));
+  CHECK(std::distance(fs::directory_iterator(kept), fs::directory_iterator()) == 5);  // however wide the table is
+  CHECK(points(ask("results/thin", {{"columns", "x"}, {"buckets", "7"}})) == points(thinned[0]));
+  CHECK(points(ask("results/thin", {{"columns", "w150"}, {"buckets", "7"}})) == points(thinned[1]));
+}
+
+// A run that is still written has no cache: its rows are read from the CSV, and finished they are the same from one.
+TEST_CASE("pbr service: a growing run's rows are the same before and after it has a column cache", "[pbr-service]") {
+  TempDir home, root;
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}, {"write", true}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  auto call = [&](const std::string& method, const std::string& route, const std::string& body,
+                  std::map<std::string, std::string> query = {}, const std::string& type = "application/json") {
+    query.insert({"root", id});
+    const Answer a = over_http(helper.socket, {.method = method,
+                                               .route = route,
+                                               .query = query,
+                                               .headers = {{"Paperboat-Pbr", "0"}, {"Content-Type", type}},
+                                               .body = body});
+    INFO(method << " " << route << ": " << a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    return a.body;
+  };
+  const std::string write = json::parse(call(
+      "POST", "write", ojson{{"kind", "results"}, {"manifest", Writing::manifest()}, {"path", "run.pbr"}}.dump()))["id"];
+  call("POST", "write/" + write + "/results/table",
+       R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"},{"id":"n","table":"main","type":"i64"}]})");
+  auto add = [&](std::size_t from, std::size_t to) {
+    std::string csv;
+    for (std::size_t i = from; i < to; ++i)
+      csv += std::to_string(i) + ".5," + (i % 9 ? std::to_string(i) + ".0625" : "") + "," + std::to_string(i) + "\n";
+    call("POST", "write/" + write + "/results/rows", csv, {{"table", "main"}}, "text/csv");
+  };
+  auto rows = [&](std::map<std::string, std::string> query) {
+    query.insert({{"path", "run.pbr"}, {"table", "main"}});
+    return call("GET", "results/rows", {}, query);
+  };
+  add(0, 150'000);
+  const std::string first = rows({{"rows", "149990-200000"}});
+  add(150'000, 300'000);
+  const std::string grown = rows({{"rows", "149990-200000"}});
+  CHECK(grown.size() > first.size());
+  const std::string whole = rows({});
+  const fs::path cache = home.path / "cache/pbr/columns";
+  CHECK((!fs::exists(cache) || fs::is_empty(cache)));
+  call("POST", "write/" + write + "/finish", "{}");
+  CHECK((rows({}) == whole));
+  CHECK((rows({{"rows", "149990-200000"}}) == grown));
+  REQUIRE(fs::exists(cache));
+  CHECK(!fs::is_empty(cache));
+}
 
 TEST_CASE("pbr service: a finished kept run is thinned from a column cache, which goes with the run", "[pbr-service]") {
   TempDir home;

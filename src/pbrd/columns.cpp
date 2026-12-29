@@ -37,7 +37,12 @@ namespace {
 // The smallest blocks, and how many of one size make the next.
 constexpr std::uint64_t kBlock = 64, kFan = 16;
 constexpr std::uint32_t kNone = 0xFFFFFFFF;  // a block with no sample to compare
-constexpr std::size_t kHeld = std::size_t{32} << 20;  // the bytes held before they are written out
+// The bytes of a group of rows, which are held until they are written: so few that one column read out of its groups
+// takes few pages.
+constexpr std::uint64_t kGroup = std::uint64_t{4} << 20;
+constexpr std::size_t kHeld = std::size_t{32} << 20;  // the blocks' bytes held before they are written out
+// What a reader going forward has passed is let go this much at a time: it holds about this and a group of the cache.
+constexpr std::uint64_t kBehind = std::uint64_t{2} << 20;
 
 // A file of the cache, mapped to be read.
 class Map {
@@ -47,26 +52,56 @@ class Map {
   Map& operator=(const Map&) = delete;
   ~Map() {
     if (data_) ::munmap(data_, size_);
+    if (fd_ >= 0) ::close(fd_);
   }
   bool open(const fs::path& p, std::uint64_t size) {
     if (size == 0) return true;
-    const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return false;
+    fd_ = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     struct stat st{};
-    void* m = MAP_FAILED;
-    if (::fstat(fd, &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size)
-      m = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-    ::close(fd);
+    return fd_ >= 0 && ::fstat(fd_, &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size && map(size);
+  }
+  // The file of `of` mapped once more, for a reader that lets go of what it has passed while others read that one.
+  bool again(const Map& of) {
+    if (!of.data_) return true;
+    fd_ = ::fcntl(of.fd_, F_DUPFD_CLOEXEC, 0);
+    return fd_ >= 0 && map(of.size_);
+  }
+  const char* data() const { return static_cast<const char*>(data_); }
+  // For a reader going forward: the pages before `to` are let go, kBehind or more at a time.
+  void passed(std::uint64_t to) {
+    if (to < gone_ + kBehind) return;
+    static const auto page = static_cast<std::uint64_t>(::sysconf(_SC_PAGESIZE));
+    const std::uint64_t end = std::min<std::uint64_t>(to, size_) / page * page;
+    if (end <= gone_) return;
+    afresh(gone_, end);
+    gone_ = end;
+  }
+  // Lets every page go, for a reader that starts at the front again.
+  void forget() {
+    if (data_) afresh(0, size_);
+    gone_ = 0;
+  }
+
+ private:
+  bool map(std::uint64_t size) {
+    void* m = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd_, 0);
     if (m == MAP_FAILED) return false;
     data_ = m;
     size_ = size;
     return true;
   }
-  const char* data() const { return static_cast<const char*>(data_); }
+  // Maps the file over these bytes again, which takes their pages out of the process on Linux and on a Mac alike; a
+  // Mac's madvise would be no more than a hint. They are read from the file again if asked for.
+  void afresh(std::uint64_t from, std::uint64_t to) {
+    if (::mmap(static_cast<char*>(data_) + from, to - from, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd_,
+               static_cast<off_t>(from)) == MAP_FAILED)
+      throw std::runtime_error("cannot map the column cache again");
+  }
 
- private:
   void* data_ = nullptr;
   std::size_t size_ = 0;
+  std::uint64_t gone_ = 0;  // the bytes before it have been let go
+  int fd_ = -1;
 };
 
 // A numeric column's type, asked of every row it looks at: never by its name there.
@@ -76,37 +111,75 @@ enum class Type { f64,
 Type type_of(const std::string& name) { return name == "f64" ? Type::f64 : name == "i64" ? Type::i64
                                                                                          : Type::boolean; }
 
+// How `values` is laid out: groups of `group` rows, the last with what is left, and in each the columns one after
+// another, each its values and then its mask, a bit a row. One file for them all: a file for each column made the
+// first look at a table of 100 000 take minutes.
+struct Layout {
+  std::uint64_t rows = 0, group = 1, columns = 0, width = 0;  // width: the bytes of one row's values
+  static std::uint64_t mask_bytes(std::uint64_t n) { return (n + 7) / 8; }
+  std::uint64_t group_bytes(std::uint64_t n) const { return width * n + columns * mask_bytes(n); }
+  std::uint64_t in(std::uint64_t g) const { return std::min(group, rows - g * group); }  // the rows of group g
+  std::uint64_t group_start(std::uint64_t row) const { return row / group * group_bytes(group); }  // of the row's group
+  // where column `index`, with `before` bytes of the other columns before it in a row, starts in a group of n rows
+  static std::uint64_t start(std::uint64_t index, std::uint64_t before, std::uint64_t n) {
+    return before * n + index * mask_bytes(n);
+  }
+  std::uint64_t bytes() const { return rows / group * group_bytes(group) + group_bytes(rows % group); }
+};
+
 struct Column {
   Type type = Type::f64;
-  std::string name;  // its files': c<n>
-  bool missing = false;  // has a mask
-  Map values, mask, blocks;
+  bool missing = false;  // has a row with no value
+  std::uint64_t index = 0, before = 0;  // its place among the columns, and the bytes of a row before it
+  const Layout* layout = nullptr;
+  const char* values = nullptr;  // the cache's `values`, every column's
+  const char* blocks = nullptr;  // its own of `blocks`
 
   std::size_t width() const { return type == Type::boolean ? 1 : 8; }
+  // Its part of group g: its values, its mask, the group's first row and how many it has.
+  struct Part {
+    const char* values;
+    const char* mask;
+    std::uint64_t first, rows;
+  };
+  Part part(std::uint64_t g) const {
+    const std::uint64_t n = layout->in(g);
+    const char* at = values + g * layout->group_bytes(layout->group) + Layout::start(index, before, n);
+    return {at, at + n * width(), g * layout->group, n};
+  }
+  static bool gap(const Part& p, std::uint64_t i) { return static_cast<unsigned char>(p.mask[i / 8]) >> (i % 8) & 1u; }
   bool there(std::uint64_t row) const {
-    return !missing || !(static_cast<unsigned char>(mask.data()[row / 8]) >> (row % 8) & 1u);
+    if (!missing) return true;
+    const Part p = part(row / layout->group);
+    return !gap(p, row - p.first);
   }
   // The first row of [from, to) with no value, else `to`: a word of the mask at a time.
   std::uint64_t first_missing(std::uint64_t from, std::uint64_t to) const {
     if (!missing) return to;
     while (from < to) {
-      if (from % 64 == 0 && to - from >= 64) {
-        std::uint64_t word;
-        std::memcpy(&word, mask.data() + from / 8, sizeof word);
-        if (word == 0) {
-          from += 64;
-          continue;
+      const Part p = part(from / layout->group);
+      const std::uint64_t end = std::min(p.rows, to - p.first);
+      for (std::uint64_t i = from - p.first; i < end;) {
+        if (i % 64 == 0 && end - i >= 64) {
+          std::uint64_t word;
+          std::memcpy(&word, p.mask + i / 8, sizeof word);
+          if (word == 0) {
+            i += 64;
+            continue;
+          }
         }
+        if (gap(p, i)) return p.first + i;
+        ++i;
       }
-      if (!there(from)) return from;
-      ++from;
+      from = p.first + end;
     }
     return to;
   }
   std::uint64_t bits(std::uint64_t row) const {
-    if (type == Type::boolean) return static_cast<unsigned char>(values.data()[row]);
+    const Part p = part(row / layout->group);
+    if (type == Type::boolean) return static_cast<unsigned char>(p.values[row - p.first]);
     std::uint64_t v = 0;
-    std::memcpy(&v, values.data() + row * 8, 8);  // this machine's own order, as it wrote them
+    std::memcpy(&v, p.values + (row - p.first) * 8, 8);  // this machine's own order, as it wrote them
     return v;
   }
   bool comparable(std::uint64_t row) const {
@@ -238,14 +311,20 @@ class Ahead : public pbr::Stream {
 }  // namespace
 
 struct Columns::Data {
-  std::uint64_t rows = 0;
-  Map t;
-  std::map<std::string, std::unique_ptr<Column>> columns;
+  Layout layout;
+  Map t, values, blocks;
+  std::vector<Column> columns;  // those asked for
+  std::unordered_map<std::string, std::size_t> places;
 
   double time(std::uint64_t row) const {
     double x = 0;
     std::memcpy(&x, t.data() + row * 8, 8);
     return x;
+  }
+  // A reader going forward is done with the rows before `row`: their times and values are let go.
+  void passed(std::uint64_t row) {
+    t.passed(row * 8);
+    values.passed(layout.group_start(row));
   }
 
   // The cache in `dir`, if it is whole and has every column of `wanted`.
@@ -254,25 +333,40 @@ struct Columns::Data {
     std::ifstream in(dir / "index.json", std::ios::binary);
     if (!in) return nullptr;
     const ojson index = ojson::parse(in, nullptr, false);
-    if (!index.is_object() || !index.contains("rows") || !index.contains("columns")) return nullptr;
+    if (!index.is_object() || !index.contains("rows") || !index.contains("group") || !index.contains("columns"))
+      return nullptr;
     auto data = std::make_unique<Data>();
-    data->rows = index.at("rows").get<std::uint64_t>();
-    const std::uint64_t n = data->rows;
-    if (!data->t.open(dir / "t", n * 8)) return nullptr;
-    std::unordered_map<std::string_view, const ojson*> listed;  // not searched for each: there may be 100 000
-    for (const auto& c : index.at("columns")) listed.try_emplace(c.at("id").get_ref<const std::string&>(), &c);
+    Layout& layout = data->layout;
+    layout.rows = index.at("rows").get<std::uint64_t>();
+    layout.group = index.at("group").get<std::uint64_t>();
+    if (layout.group == 0) return nullptr;
+    struct Listed {
+      const ojson* column;
+      std::uint64_t index, before;
+    };
+    std::unordered_map<std::string_view, Listed> listed;  // not searched for each: there may be 100 000
+    for (const auto& c : index.at("columns")) {
+      listed.try_emplace(c.at("id").get_ref<const std::string&>(), Listed{&c, layout.columns, layout.width});
+      ++layout.columns;
+      layout.width += type_of(c.at("type").get<std::string>()) == Type::boolean ? 1 : 8;
+    }
+    const std::uint64_t n = layout.rows, in_blocks = blocks_bytes(n);
+    if (!data->t.open(dir / "t", n * 8) || !data->values.open(dir / "values", layout.bytes()) ||
+        !data->blocks.open(dir / "blocks", layout.columns * in_blocks))
+      return nullptr;
     for (const auto& [id, type] : wanted) {
       const auto it = listed.find(id);
-      if (it == listed.end() || it->second->at("type") != type) return nullptr;
-      const ojson* found = it->second;
-      auto c = std::make_unique<Column>();
-      c->type = type_of(type);
-      c->name = found->at("file").get<std::string>();
-      c->missing = found->at("missing").get<bool>();
-      if (!c->values.open(dir / c->name, n * c->width()) || !c->blocks.open(dir / (c->name + ".blocks"), blocks_bytes(n)) ||
-          (c->missing && !c->mask.open(dir / (c->name + ".mask"), (n + 7) / 8)))
-        return nullptr;
-      data->columns[id] = std::move(c);
+      if (it == listed.end() || it->second.column->at("type") != type) return nullptr;
+      Column c;
+      c.type = type_of(type);
+      c.missing = it->second.column->at("missing").get<bool>();
+      c.index = it->second.index;
+      c.before = it->second.before;
+      c.layout = &data->layout;
+      c.values = data->values.data();
+      c.blocks = data->blocks.data() + c.index * in_blocks;
+      data->places[id] = data->columns.size();
+      data->columns.push_back(c);
     }
     return data;
   }
@@ -281,9 +375,16 @@ struct Columns::Data {
   static bool build(const fs::path& dir, const pbr::Container& file, const std::string& part, const std::string& sha256,
                     const std::vector<std::pair<std::string, std::string>>& wanted, const Limits& limits) {
     pbr::Sha256 hash;
-    std::vector<std::string> values(wanted.size()), masks(wanted.size());
     std::vector<bool> gaps(wanted.size(), false);
-    std::string times;
+    std::vector<std::uint64_t> widths, befores;
+    Layout layout;
+    layout.columns = wanted.size();
+    for (const auto& [id, type] : wanted) {
+      widths.push_back(type_of(type) == Type::boolean ? 1 : 8);
+      befores.push_back(layout.width);
+      layout.width += widths.back();
+    }
+    layout.group = std::max<std::uint64_t>(kGroup / (layout.width + Layout::mask_bytes(layout.columns) + 8), 1);
     std::uint64_t n = 0;
     {
       // three threads: one inflates, one hashes, this one parses
@@ -300,24 +401,28 @@ struct Columns::Data {
       for (const auto& [id, type] : wanted) at.push_back(index(id));
       if (t_at == header.size() || std::find(at.begin(), at.end(), header.size()) != at.end()) return false;
 
-      std::size_t held = 0;
-      auto out = [&] {
+      std::string group(layout.group_bytes(layout.group), '\0'), times;
+      // the `rows` rows of a group, its columns moved together when it is not a whole one
+      auto out = [&](std::uint64_t rows) {
         put(dir / "t", times);
         times.clear();
-        for (std::size_t i = 0; i < wanted.size(); ++i) {
-          put(dir / ("c" + std::to_string(i)), values[i]);
-          values[i].clear();
-          // whole bytes only: the last, part-filled one stays
-          const std::size_t whole = masks[i].size() - (n % 8 ? 1 : 0);
-          put(dir / ("c" + std::to_string(i) + ".mask"), masks[i].substr(0, whole));
-          masks[i].erase(0, whole);
+        if (rows == layout.group) {
+          put(dir / "values", group);
+        } else {
+          std::string last;
+          last.reserve(layout.group_bytes(rows));
+          for (std::size_t i = 0; i < wanted.size(); ++i) {
+            const std::uint64_t from = Layout::start(i, befores[i], layout.group);
+            last.append(group, from, widths[i] * rows);
+            last.append(group, from + widths[i] * layout.group, Layout::mask_bytes(rows));
+          }
+          put(dir / "values", last);
         }
-        held = 0;
+        std::fill(group.begin(), group.end(), '\0');
       };
-      std::vector<std::size_t> widths;
-      for (const auto& [id, type] : wanted) widths.push_back(type_of(type) == Type::boolean ? 1 : 8);
       pbr::Row row;
       double last = -HUGE_VAL;
+      std::uint64_t held = 0;  // rows in `group`
       while (table.next(row)) {
         if (!row[t_at] || n >= kNone) return false;
         const double x = pbr::parse_double(*row[t_at]);
@@ -330,36 +435,46 @@ struct Columns::Data {
           if (const auto* d = std::get_if<double>(&v)) bits = std::bit_cast<std::uint64_t>(*d);
           else if (const auto* k = std::get_if<std::int64_t>(&v)) bits = static_cast<std::uint64_t>(*k);
           else if (const auto* b = std::get_if<bool>(&v)) bits = *b ? 1 : 0;
-          values[i].append(reinterpret_cast<const char*>(&bits), widths[i]);
-          if (n % 8 == 0) masks[i].push_back(0);
+          const std::uint64_t from = Layout::start(i, befores[i], layout.group);
+          std::memcpy(group.data() + from + held * widths[i], &bits, widths[i]);
           if (std::holds_alternative<std::monostate>(v)) {
-            masks[i].back() = static_cast<char>(static_cast<unsigned char>(masks[i].back()) | 1u << (n % 8));
+            char& byte = group[from + widths[i] * layout.group + held / 8];
+            byte = static_cast<char>(static_cast<unsigned char>(byte) | 1u << (held % 8));
             gaps[i] = true;
           }
-          held += widths[i];
         }
         ++n;
-        if (held + times.size() >= kHeld) out();
+        if (++held == layout.group) {
+          out(held);
+          held = 0;
+        }
       }
-      out();
-      for (std::size_t i = 0; i < wanted.size(); ++i) put(dir / ("c" + std::to_string(i) + ".mask"), masks[i]);
+      out(held);
     }
     if (hash.hex() != sha256) return false;  // the key must say what the values are of
 
+    layout.rows = n;
+    Map values;
+    if (!values.open(dir / "values", layout.bytes())) return false;
     ojson list = ojson::array();
+    std::string blocks;
+    // so many columns at a time that their values, some 16 MiB, are what is resident of the whole table
+    const std::size_t together = static_cast<std::size_t>(std::max<std::uint64_t>((std::uint64_t{2} << 20) / (n + 1), 1));
     for (std::size_t i = 0; i < wanted.size(); ++i) {
-      const std::string name = "c" + std::to_string(i);
+      if (i % together == 0) values.forget();
       Column c;
       c.type = type_of(wanted[i].second);
       c.missing = gaps[i];
-      if (!c.values.open(dir / name, n * c.width()) || (c.missing && !c.mask.open(dir / (name + ".mask"), (n + 7) / 8)))
-        return false;
-      if (!c.missing) fs::remove(dir / (name + ".mask"));
+      c.index = i;
+      c.before = befores[i];
+      c.layout = &layout;
+      c.values = values.data();
       std::vector<Extremes> below, level;
-      std::string blocks;
       for (std::uint64_t size = kBlock; size <= n; size *= kFan) {
+        if (together == 1) values.forget();  // a column this long is let go as it is read, each time it is
         level.assign(static_cast<std::size_t>(n / size), {});
         for (std::size_t b = 0; b < level.size(); ++b) {
+          if (together == 1) values.passed(layout.group_start(b * size));
           if (size == kBlock)
             for (std::uint64_t r = b * kBlock; r < (b + 1) * kBlock; ++r) level[b].row(c, r);
           else
@@ -369,10 +484,15 @@ struct Columns::Data {
         }
         below.swap(level);
       }
-      put(dir / (name + ".blocks"), blocks);
-      list.push_back({{"id", wanted[i].first}, {"type", wanted[i].second}, {"file", name}, {"missing", c.missing}});
+      if (blocks.size() >= kHeld) {
+        put(dir / "blocks", blocks);
+        blocks.clear();
+      }
+      list.push_back({{"id", wanted[i].first}, {"type", wanted[i].second}, {"missing", c.missing}});
     }
-    put(dir / "index.json", ojson{{"rows", n}, {"columns", list}}.dump());  // last: a folder without it is not whole
+    put(dir / "blocks", blocks);
+    // last: a folder without it is not whole
+    put(dir / "index.json", ojson{{"rows", n}, {"group", layout.group}, {"columns", list}}.dump());
     return true;
   }
 };
@@ -609,22 +729,31 @@ std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Conta
   }
 }
 
-std::uint64_t Columns::rows() const { return data_->rows; }
+std::uint64_t Columns::rows() const { return data_->layout.rows; }
 double Columns::t(std::uint64_t row) const { return data_->time(row); }
-pbr::Datum Columns::value(const std::string& id, std::uint64_t row) const {
-  const Column& c = *data_->columns.at(id);
+void Columns::passed(std::uint64_t row) const { data_->passed(row); }
+std::size_t Columns::place(const std::string& id) const { return data_->places.at(id); }
+pbr::Datum Columns::value(std::size_t column, std::uint64_t row) const {
+  const Column& c = data_->columns[column];
   return c.there(row) ? c.datum(row) : pbr::Datum(std::monostate{});
 }
 
 bool Columns::thin(const std::string& id, double from, double to, std::uint64_t buckets,
                    const std::function<bool(double, const pbr::Datum&)>& take) const {
-  const Column& c = *data_->columns.at(id);
-  const std::uint64_t n = data_->rows;
+  // t and the values mapped once more, for this call alone: it lets go of what it has passed while other threads thin
+  // this cache's other columns
+  Data own;
+  own.layout = data_->layout;
+  if (!own.t.again(data_->t) || !own.values.again(data_->values))
+    throw std::runtime_error("cannot map the column cache again");
+  Column c = data_->columns[place(id)];
+  c.values = own.values.data();
+  const std::uint64_t n = own.layout.rows;
   // the first row of [lo, hi) for which `past` holds, t never falling
   auto first_row = [&](std::uint64_t lo, std::uint64_t hi, const auto& past) {
     while (lo < hi) {
       const std::uint64_t mid = lo + (hi - lo) / 2;
-      if (past(data_->time(mid))) hi = mid;
+      if (past(own.time(mid))) hi = mid;
       else lo = mid + 1;
     }
     return lo;
@@ -638,10 +767,11 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
 
   std::optional<std::uint64_t> previous;  // the last row handed on
   while (a < end) {
-    const std::uint64_t k = cut.of(data_->time(a));
+    own.passed(a);
+    const std::uint64_t k = cut.of(own.time(a));
     auto later = [&](double x) { return cut.of(x) > k; };
     std::uint64_t step = 1;  // the next bucket's first row is near: looked for outwards from this one's
-    while (a + step < end && !later(data_->time(a + step))) step *= 2;
+    while (a + step < end && !later(own.time(a + step))) step *= 2;
     const std::uint64_t b = first_row(a + step / 2, std::min(end, a + step), later);
     std::uint64_t first = a, last = b;
     while (first < b && !c.there(first)) ++first;
@@ -658,7 +788,7 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
         std::uint64_t size = kBlock;
         while (level + 1 < starts.size() && r % (size * kFan) == 0 && r + size * kFan <= b) size *= kFan, ++level;
         std::uint32_t pair[2];
-        std::memcpy(pair, c.blocks.data() + (starts[level] + r / size) * 8, 8);
+        std::memcpy(pair, c.blocks + (starts[level] + r / size) * 8, 8);
         found.add(c, pair[0], pair[1]);
         r += size;
       }
@@ -669,9 +799,9 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
         if (i > 0 && kept[i] == kept[i - 1]) continue;
         if (previous) {
           const std::uint64_t gap = c.first_missing(*previous + 1, kept[i]);
-          if (gap < kept[i] && !take(data_->time(gap), std::monostate{})) return false;
+          if (gap < kept[i] && !take(own.time(gap), std::monostate{})) return false;
         }
-        if (!take(data_->time(kept[i]), c.datum(kept[i]))) return false;
+        if (!take(own.time(kept[i]), c.datum(kept[i]))) return false;
         previous = kept[i];
       }
     }

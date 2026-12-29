@@ -67,14 +67,6 @@ export function useServers(hubs: readonly RemoteHubConnection[], fetchFor: (id: 
   return [...servers].map(([address, through]) => ({address, through}));
 }
 
-/** What somebody who was taken out reads in the hub's place. */
-export const TakenOut = ({by}: {by: string}) => (
-  <>
-    <p>{by} has taken you out of this hub.</p>
-    <p>To come back, ask for a new invitation.</p>
-  </>
-);
-
 export const RemoveFromList = ({onRemove, primary}: {onRemove: () => void; primary?: boolean}) => (
   <Key size={primary ? undefined : 'sm'} kind={primary ? 'primary' : undefined} onClick={onRemove}>
     Remove from the list

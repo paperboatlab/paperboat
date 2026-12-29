@@ -105,14 +105,19 @@ std::string data_dir(const fs::path& data = {}) {
 }
 
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
-                  const fs::path& cwd = {}) {
+                  const fs::path& cwd = {}, const std::vector<std::string>& under = {}) {  // `under`: what it is started in
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+  args.insert(args.begin(), under.begin(), under.end());
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""},
                          // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
                          // example's id is looked up there too); a test that wants a GitHub names its own
                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // never a running Launcher's (a test's own, given first, wins)
                          {"PAPERBOAT_TOOL_DIRS", ""}});  // PATH as the test gives it, on macOS too: no /opt/homebrew/bin after it
   env.emplace_back("PAPERBOAT_DATA_DIR", data_dir(data));
+  if (!under.empty()) {  // a shell in between keeps the last of a name given twice, not the first: the test's own goes alone
+    std::set<std::string> seen;
+    std::erase_if(env, [&](const auto& set) { return !seen.insert(set.first).second; });
+  }
   // longer than the 30 s app open waits for an app's port: a server that never listens is said by the CLI, with its log
   auto r = ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(45));
   if (r.timed_out) {  // its test sees no output at all: which call it was goes to stderr
@@ -4627,6 +4632,49 @@ TEST_CASE("update --check follows the selected channel; on dev it names main's n
   fs::remove_all(kHome);
 }
 
+// A release is out with Linux's packages before macOS's are added to it: until its files are there, a computer it has none
+// for is neither offered it nor told of it, and takes the newest that has them
+TEST_CASE("update: a release with no packages for this computer yet is neither offered nor said", "[cli]") {
+  fs::remove_all(kHome);
+  const fs::path gh = kHome / "github", releases = gh / "repos" / "paperboatlab" / "paperboat" / "releases";
+  fs::create_directories(releases.parent_path());
+  const auto release = [](const std::string& version, const std::vector<std::string>& names) {
+    json assets = json::array();
+    for (const auto& n : names) assets.push_back({{"name", n}, {"browser_download_url", "file:///nowhere"}});
+    return json{{"tag_name", "v" + version}, {"html_url", "u/" + version}, {"assets", assets}};
+  };
+  const auto linux_files = [](const std::string& v) {
+    return std::vector<std::string>{"paperboat-cli-" + v + "-1.x86_64.rpm", "paperboat-devel-" + v + "-1.x86_64.rpm", "paperboat-launcher-" + v + "-1.x86_64.rpm"};
+  };
+  std::vector<std::string> newer = linux_files("99.0.0"), before = linux_files("98.0.0");
+  before.insert(before.end(), {"paperboat-98.0.0-Darwin.pkg", "paperboat-launcher-98.0.0-arm64.dmg"});
+  const auto publish = [&] { std::ofstream(releases) << json{release("99.0.0", newer), release("98.0.0", before)}.dump(); };
+  const auto check = [&](const std::string& sys) {
+    const auto r = cli({"update", "--check", "--json"}, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys}});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const std::string mac = "pkg arm64 cli devel launcher";
+  publish();
+  json j = check(mac);
+  CHECK(j["newest"]["version"] == "98.0.0");
+  CHECK(j["channels"]["release"] == "98.0.0");
+  CHECK(j["update"] == true);
+  CHECK(check("rpm x86_64 cli devel launcher")["newest"]["version"] == "99.0.0");
+  // the pkg is in, the dmg not yet: offered where no Launcher is installed
+  newer.push_back("paperboat-99.0.0-Darwin.pkg");
+  publish();
+  CHECK(check(mac)["newest"]["version"] == "98.0.0");
+  CHECK(check("pkg arm64 cli devel")["newest"]["version"] == "99.0.0");
+  newer.push_back("paperboat-launcher-99.0.0-arm64.dmg");
+  publish();
+  CHECK(check(mac)["newest"]["version"] == "99.0.0");
+  // none has a package for it (an Intel Mac): the newest, as before, and --install says why it can't
+  CHECK(check("pkg x86_64 cli devel")["newest"]["version"] == "99.0.0");
+  fs::remove_all(kHome);
+}
+
 // A name is never a path (pb#177): `app uninstall ../config` removed <home>/config.toml, as if it were an app's marker.
 TEST_CASE("app uninstall and session logs take names, never paths", "[cli]") {
   fs::create_directories(kHome / "apps");
@@ -5668,6 +5716,86 @@ json record(const std::string& name) {
 }
 
 }  // namespace
+
+namespace {
+
+// 3 MB that don't compress, so an archive of them takes as much as they do
+void write_noise(const fs::path& file) {
+  std::mt19937 noise(1);
+  std::ofstream out(file, std::ios::binary);
+  for (int i = 0; i < 3'000'000; ++i) out.put(static_cast<char>(noise()));
+}
+
+// `demo`'s release with such an archive, on a stand-in for GitHub: what an install of it has in its environment
+std::vector<std::pair<std::string, std::string>> big_release(const fs::path& data) {
+  const fs::path gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0.tar.gz";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  fs::create_directories(rel / "demo-1.0.0" / "bin");
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27220\n";
+  std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\n";
+  write_noise(rel / "demo-1.0.0" / "data");
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
+  fs::create_directories(gh / "repos" / "x" / "demo");
+  const json asset = {{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", fs::file_size(tgz)}};
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {asset}}}}.dump();
+  return {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}};
+}
+
+}  // namespace
+
+// a full disk is said in one sentence with how much is needed. Here tar says what it says on one
+TEST_CASE("an install that tar stops for want of room says how much it needs, not tar's lines", "[cli]") {
+  const fs::path data = kHome / "data", stubs = kHome / "stubs";
+  auto env = big_release(data);
+  const fs::path kit = package_folder("big-kit", kRuntime), packed = kHome / "packed" / "big-kit-1.0.0.pbpkg";
+  write_noise(kit / "rt" / "data");
+  const auto made = cli({"package", "pack", kit.string(), "--to", packed.parent_path().string()}, data);
+  INFO(made.stderr_text);
+  REQUIRE(made.ok());
+  fs::create_directories(stubs);
+  std::ofstream(stubs / "tar") << "#!/bin/sh\n[ \"$1\" = -xzf ] || exec /usr/bin/tar \"$@\"\n"
+                                  "echo 'tar: data: Cannot write: No space left on device' >&2\necho 'tar: bin: Cannot mkdir: No space left on device' >&2\nexit 2\n";
+  fs::permissions(stubs / "tar", fs::perms::owner_all);
+  env.emplace_back("PATH", stubs.string() + ":" + std::getenv("PATH"));
+
+  const auto app = cli({"app", "install", "demo"}, data, env);
+  CHECK(app.exit_code == 1);
+  CHECK_THAT(app.stderr_text, ContainsSubstring("paperboat: not enough disk space to install demo-1.0.0.tar.gz: it needs about 7 MB free in " + kHome.string() + "\n"));
+  CHECK_THAT(app.stderr_text, !ContainsSubstring("tar:"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demo-1.0.0.tar.gz"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demo.new"));
+
+  const auto package = cli({"package", "install", "--from", packed.string()}, data, env);
+  CHECK(package.exit_code != 0);
+  // the packed file is the person's own, there already: only what is in it
+  CHECK_THAT(package.stderr_text, ContainsSubstring("not enough disk space to install " + packed.string() + ": it needs about 4 MB free in " + kHome.string() + "\n"));
+  CHECK_THAT(package.stderr_text, !ContainsSubstring("tar:"));
+  fs::remove_all(kHome);
+}
+
+// the same where the disk is full indeed: a small one of the test's own, in a namespace (Linux's, and not everywhere)
+TEST_CASE("an install on a disk too small says how much it needs, while downloading and while unpacking", "[cli]") {
+  const fs::path data = kHome / "data", small = kHome / "small";
+  auto env = big_release(data);
+  fs::create_directories(small);
+  env.emplace_back("PAPERBOAT_HOME", small.string());  // given first, it wins
+  const auto on = [&](const char* size) {
+    return std::vector<std::string>{"unshare", "--user", "--map-root-user", "--mount", "sh", "-c", "mount -t tmpfs -o size=\"$0\" none \"$1\" && shift && exec \"$@\"", size, small.string()};
+  };
+  auto probe = on("1m");
+  probe.push_back("true");
+  if (!ProcessRunner::run_sync(probe, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  for (const char* size : {"1m", "5m"}) {  // 1 MB fills while it downloads; 5 MB holds the archive and not what is in it
+    const auto r = cli({"app", "install", "demo"}, data, env, {}, on(size));
+    INFO(size << ": " << r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("not enough disk space to install demo-1.0.0.tar.gz: it needs about 7 MB free in " + small.string() + "\n"));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("tar:"));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("curl:"));
+  }
+  fs::remove_all(kHome);
+}
 
 // QA of 0.6.0, NB4: after app update simplicial, the toolkits it hosts were built for the old version and not loaded,
 // and doctor said nothing. An add-on of an app's kind records the app's version it went in for; doctor says one for
@@ -7847,7 +7975,7 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
                              "user_start = 'L=\"$PAPERBOAT_DEPS/hangs\"; mkdir -p \"$L\"; '\n"
                              "user_change = 'true; '\nuser_change_end = 'true; '\n"
                              "add = 'touch \"$L/{name}\"; '\nremove = 'rm -f \"$L/{name}\"; '\n"
-                             "list = 'if [ -e \"$L/.hang\" ]; then echo $$ > \"$L/.pid\"; exec sleep 300; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                             "list = 'if [ -e \"$L/.hang\" ]; then echo >> \"$L/.asked\"; echo $$ > \"$L/.pid\"; exec sleep 300; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
   const auto run = [&](const std::vector<std::string>& args) {
     auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_TEST_ANSWER_MS", "5000"}});
     UNSCOPED_INFO(r.stdout_text << r.stderr_text);
@@ -7860,15 +7988,20 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
     if (x.path().filename() == "Thing") hangs = x.path().parent_path();
   REQUIRE_FALSE(hangs.empty());
   std::ofstream(hangs / ".hang") << "";
-  // asked for what a change left half in, and for what a record names: waited for once
-  const auto from = std::chrono::steady_clock::now();
+  // asked for what a change left half in, and for what a record names: waited for once. Counted, not timed: before it
+  // asks, doctor has every installed program say its version, which for Julia takes seconds the first time on a machine.
+  const auto asked = [&] {
+    const std::string lines = slurp(hangs / ".asked");
+    return std::count(lines.begin(), lines.end(), '\n');
+  };
   const auto r = run({"package", "doctor"});
-  CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(10));
+  CHECK(asked() == 1);
   CHECK_THAT(r.stdout_text, ContainsSubstring("hangrt's packages weren't checked: it didn't answer in 5 seconds"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("run paperboat package doctor again once it answers"));
   CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
   // the apps list this one beside the problems, so the note says which runtime wasn't looked at (news notes don't)
   const json said = json::parse(run({"package", "doctor", "--json"}).stdout_text);
+  CHECK(asked() == 2);  // once more, in this run
   REQUIRE(said["notes"].size() == 1);
   CHECK(said["notes"][0].value("unchecked", "") == "hangrt");
   pid_t pid = 0;
@@ -13610,7 +13743,8 @@ TEST_CASE("package update of a package another one needs: that one goes out firs
 TEST_CASE("package install --dry-run: an app that builds an add-on here says what that takes, and what of it isn't here (pb#444)", "[cli][package-install]") {
   fs::remove_all(kHome);
   const fs::path log = handler_app("demo-kit"), addons = kHome / "apps" / "demo" / "addons.toml";
-  const fs::path dir = package_folder("built", kKit), bin = kHome / "build-tools";
+  const std::string blocks = kKit + "provides = [\"block_a\"]\n";
+  const fs::path dir = package_folder("built", blocks), bin = kHome / "build-tools";
   fs::remove_all(bin);
   fs::create_directories(bin);
   const auto program = [&](const char* name) {
@@ -13647,10 +13781,35 @@ TEST_CASE("package install --dry-run: an app that builds an add-on here says wha
   CHECK_FALSE(fs::exists(log));
 
   // one that brings its plugin builds nothing
-  const fs::path ready = package_folder("ready", kKit + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
+  const fs::path ready = package_folder("ready", blocks + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
   const auto brought = cli({"package", "install", "--from", ready.string(), "--dry-run", "--json"}, {}, {{"PATH", bin.string()}});
   CHECK(json::parse(brought.stdout_text)["addons"][0]["why"] == "→ Demo kits");
   CHECK(brought.exit_code == 0);
+  remove_app("demo");
+}
+
+// A board's toolkit has no block and no C++: its add-on provides nothing, and no compiler is asked for
+TEST_CASE("package install: an add-on that provides nothing has nothing to build (pb#444)", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit"), bin = kHome / "no-build-tools";
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "builds = [\"cmake\", \"c++\"]\n";
+  fs::create_directories(bin);
+  const fs::path dir = package_folder("board", kKit);
+  const auto run = [&](std::vector<std::string> words) {
+    words.insert(words.begin(), {"package", "install", "--from", dir.string()});
+    return cli(words, {}, {{"PATH", bin.string()}, {"CXX", ""}});
+  };
+
+  const auto dry = run({"--dry-run", "--json"});
+  INFO(dry.stdout_text << dry.stderr_text);
+  const json plan = json::parse(dry.stdout_text);
+  CHECK(plan["addons"][0]["why"] == "→ Demo kits");
+  CHECK(plan["ok"] == true);
+  CHECK(plan["problems"].empty());
+  const auto r = run({});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a"));
   remove_app("demo");
 }
 
@@ -13957,7 +14116,7 @@ TEST_CASE("a package that can't be built on this computer is offered with what i
   std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-builds\"\nsource = \"" << index.generic_string() << "\"\n";
   const std::string sha = installable_offer_index(index);
   package_index_entry(index, "demo-base", "0.2.0", url_addon("demo-plain", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
-  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "provides = [\"block_a\"]\n[dependencies]\ndemo-base = \"^0.2.0\"\n");
   const auto with = [](const std::string& cxx) {
     auto env = web();
     env.emplace_back("CXX", cxx);
@@ -14881,6 +15040,169 @@ TEST_CASE("an index that rewrote an installed version is said, and never silentl
   CHECK_THAT(r.stderr_text, ContainsSubstring("--accept-rewrite"));
   CHECK(packages_installed().empty());
   REQUIRE(cli({"index", "remove", "labr"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("package install <name> --hub: installed for you, and the hub lists it", "[cli][index][hub-packages]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("labh");
+  kit_entry(lab, "ctl", "0.2.0");
+  kit_entry(lab, "ctl", "0.3.0", "[dependencies]\nopt = \"^0.1.0\"\n");
+  kit_entry(lab, "opt", "0.1.1");
+  kit_entry(lab, "sim", "1.0.0");
+  keep_kit("ctl", "0.3.0");
+  keep_kit("opt", "0.1.1");
+  keep_kit("sim", "1.0.0");
+  REQUIRE(cli({"index", "add", "labh", lab.string()}).ok());
+  const fs::path hub = a_hub("hub-by-name"), file = hub / ".paperboat" / "hub.toml";
+  const std::string head = slurp(file) + "\n[packages]\n", theirs = "# what we use\nother = \"^2.0\"  # theirs\n";
+  put(file, head + theirs);
+  const std::vector<std::pair<std::string, std::string>> in_hub = {{"PAPERBOAT_ACTIVE_HUB", hub.string()}};  // as the Launcher runs it
+  const std::vector<std::string> ctl = {"package", "install", "ctl", "--hub", hub.string()};
+  const auto with = [](std::vector<std::string> args, const std::vector<std::string>& more) {
+    args.insert(args.end(), more.begin(), more.end());
+    return args;
+  };
+
+  // a dry run says what would be written, and writes nothing
+  auto r = cli(with(ctl, {"--dry-run"}), {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study would list it: ctl = \"^0.3.0\""));
+  r = cli(with(ctl, {"--dry-run", "--json"}), {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["hub"] == json{{"name", "Pump study"}, {"listed", true}, {"state", "added"}, {"range", "^0.3.0"}});
+  CHECK(slurp(file) == head + theirs);
+  CHECK(packages_installed().empty());
+
+  // the install: for you with what it needs, from the index; only what was asked is listed, the rest of the file as it was
+  r = cli(ctl, {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists it now: ctl = \"^0.3.0\""));
+  CHECK(packages_installed().size() == 2);
+  CHECK(status_of("ctl")["hub"].is_null());
+  CHECK(status_of("ctl")["source"] == "index:labh ctl@0.3.0");
+  CHECK(slurp(file) == head + "ctl = \"^0.3.0\"\n" + theirs);
+  CHECK(json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text)[0]["state"] == "ok");
+
+  // listed with a range that takes what you have: left as it is
+  const std::string listed = slurp(file);
+  r = cli(ctl);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists it already: ctl = \"^0.3.0\""));
+  CHECK(slurp(file) == listed);
+  CHECK(cli({"package", "install", "ctl"}).exit_code == 2);  // without --hub, as before
+
+  // installed already: only listed; one whose range doesn't take yours is changed to one that does, its comment kept
+  REQUIRE(cli({"package", "install", "sim"}).ok());
+  r = cli({"package", "install", "sim", "--hub", hub.string(), "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["hub"]["state"] == "added");
+  CHECK(json::parse(r.stdout_text)["installed"].empty());
+  CHECK_THAT(slurp(file), ContainsSubstring("[packages]\nsim = \"^1.0.0\"\nctl = \"^0.3.0\"\n"));
+  put(file, slurp(file) + "'opt' = '^0.2.0'  # the old solver\n");
+  r = cli({"package", "install", "opt", "--hub", hub.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study now asks for opt = \"^0.1.1\" (it asked for \"^0.2.0\")"));
+  CHECK_THAT(slurp(file), ContainsSubstring(theirs + "'opt' = \"^0.1.1\"  # the old solver\n"));
+  const std::string full = slurp(file);
+  r = cli({"package", "install", "sim@^2.0.0", "--hub", hub.string()});  // not the version you have: as before
+  CHECK(r.exit_code == 2);
+  CHECK(slurp(file) == full);
+
+  // a hub's own folder of that name stays its entry
+  put(file, head + "sim = { path = \"packages/sim\" }\n");
+  r = cli({"package", "install", "sim", "--hub", hub.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists its own sim: its entry stays"));
+  CHECK(slurp(file) == head + "sim = { path = \"packages/sim\" }\n");
+
+  // no [packages] yet, no id (Malachite gives one when it opens it), and Windows' line ends
+  for (const std::string eol : {"\n", "\r\n"}) {
+    put(file, "name = \"Pump study\"" + eol);
+    r = cli({"package", "install", "sim", "--hub", hub.string()}, {}, in_hub);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(toml::parse(slurp(file))["packages"]["sim"].value_or(std::string()) == "^1.0.0");
+    CHECK(slurp(file).starts_with("name = \"Pump study\"" + eol));
+    put(file, "name = \"Pump study\"" + eol + "[packages]" + eol + "other = \"^2.0\"" + eol);
+    REQUIRE(cli({"package", "install", "sim", "--hub", hub.string()}).ok());
+    CHECK(slurp(file) == "name = \"Pump study\"" + eol + "[packages]" + eol + "sim = \"^1.0.0\"" + eol + "other = \"^2.0\"" + eol);
+  }
+
+  // a hub.toml that can't be written: the install stands, and it is said that the hub doesn't list it
+  const auto again = [] {  // sim as if never installed, its copy kept: nothing is fetched
+    REQUIRE(cli({"package", "remove", "sim"}).ok());
+    keep_kit("sim", "1.0.0");
+  };
+  const auto stays_out = [&](const std::string& why) {
+    const std::string as_was = slurp(file);
+    again();
+    auto out = cli({"package", "install", "sim", "--hub", hub.string()}, {}, in_hub);
+    INFO(out.stdout_text << out.stderr_text);
+    REQUIRE(out.ok());
+    CHECK_THAT(out.stdout_text, ContainsSubstring("sim is installed, but "));
+    CHECK_THAT(out.stdout_text, ContainsSubstring(" doesn't list it: "));
+    CHECK_THAT(out.stdout_text, ContainsSubstring(why));
+    CHECK(status_of("sim").is_object());
+    CHECK(slurp(file) == as_was);
+  };
+  put(file, "name = \"Pump study\"\npackages = { other = \"^2.0\" }\n");  // no line can be added to it
+  stays_out("[packages] is written inline or by dotted keys");
+  put(file, head);
+  fs::permissions(file, fs::perms::owner_read);
+  stays_out("read-only");
+  fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+  const fs::path elsewhere = kHome / "hub-by-name-elsewhere.toml";
+  fs::rename(file, elsewhere);
+  fs::create_symlink(elsewhere, file);
+  stays_out("is a link");
+  CHECK(fs::is_symlink(file));
+  fs::remove(file);
+  fs::rename(elsewhere, file);
+  // its packages/ elsewhere is nothing to an install by name, which writes hub.toml alone
+  put(file, head);
+  fs::create_directories(kHome / "hub-by-name-packages");
+  fs::create_directory_symlink(kHome / "hub-by-name-packages", hub / "packages");
+  again();
+  REQUIRE(cli({"package", "install", "sim", "--hub", hub.string()}).ok());
+  CHECK(slurp(file) == head + "sim = \"^1.0.0\"\n");
+  fs::remove(hub / "packages");
+
+  // saved by another meanwhile: theirs stays
+  put(file, head);
+  again();
+  const fs::path go = kHome / "go-listing";
+  fs::remove(go);
+  fs::remove(go.string() + ".held");
+  auto install = std::async(std::launch::async, [&] {
+    return cli({"package", "install", "sim", "--hub", hub.string()}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "hub-listing:" + go.string()}});
+  });
+  for (int i = 0; i < 400 && !fs::exists(go.string() + ".held"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(go.string() + ".held"));
+  put(file, head + theirs);
+  put(go, "go\n");
+  r = install.get();
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("was changed meanwhile"));
+  CHECK(slurp(file) == head + theirs);
+
+  // no hub there: nothing is installed
+  REQUIRE(cli({"package", "remove", "sim"}).ok());
+  r = cli({"package", "install", "sim", "--hub", (kHome / "indexes-src").string()});
+  CHECK(r.exit_code == 2);
+  CHECK(status_of("sim").is_null());
+
+  REQUIRE(cli({"package", "remove", "ctl"}).ok());
+  REQUIRE(cli({"package", "remove", "opt"}).ok());
+  REQUIRE(cli({"index", "remove", "labh"}).ok());
   remove_app("demo");
 }
 

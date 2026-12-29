@@ -38,7 +38,7 @@ jobs:
           v=$(node -p 'require("./package.json").version')
           python3 .paperboat/scripts/index_entry.py index-entry \
             "linux-x86_64=archives/$app-$v$SUFFIX.tar.gz" "darwin-arm64=archives/$app-$v-darwin-arm64$SUFFIX.tar.gz" \
-            --repo "https://github.com/$GITHUB_REPOSITORY" --license GPL-3.0-only --requires ">=0.17.0" \
+            --repo "https://github.com/$GITHUB_REPOSITORY" --license GPL-3.0-only --requires ">=0.19.0" \
             --paperboat "$RUNNER_TEMP/pb/root/usr/bin/paperboat"
           tar -czf "index-entry-$app-$v.tar.gz" -C index-entry "$(ls index-entry)"  # the folder the script writes: packages-2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

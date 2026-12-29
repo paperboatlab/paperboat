@@ -6,7 +6,7 @@
 // hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {composing, Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -799,7 +799,7 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
           autoFocus
           value={from}
           onChange={e => setFrom(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && from.trim() && go()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && from.trim() && go()}
         />
         <Key
           onClick={() =>

@@ -320,6 +320,7 @@ class InOne(InSession):
 class ReadOnly(InSession):
     readonly = True
 
+    @unittest.skipIf(sys.platform == 'darwin', 'on a Mac a read-only session gets no results-service socket')
     def test_a_folder_that_is_only_read(self):
         path = os.path.join(self.session.project, 'kept.pbr')
         env = self.alone()

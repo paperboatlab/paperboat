@@ -18,6 +18,7 @@ constexpr std::uint32_t kLocal = 0x04034b50, kCentral = 0x02014b50, kEnd = 0x060
                         kLocator64 = 0x07064b50;
 constexpr std::uint32_t kMax32 = 0xFFFFFFFF;
 constexpr std::uint64_t kQuickTable = std::uint64_t{4} << 20;  // from this size on a table is compressed for speed
+constexpr std::uint16_t kDate = (1 << 5) | 1;  // 1980-01-01, 00:00
 
 std::uint16_t u16(const unsigned char* p) { return static_cast<std::uint16_t>(p[0] | p[1] << 8); }
 std::uint32_t u32(const unsigned char* p) {
@@ -136,6 +137,92 @@ class EntryStream : public Stream {
   std::uint64_t total_ = 0;
 };
 
+// An entry's local header. `big`: its sizes are in a Zip64 field, which begins 4 bytes after the name.
+std::string local_header(const std::string& name, std::uint16_t method, bool big, std::uint64_t crc,
+                         std::uint64_t compressed, std::uint64_t size) {
+  std::string h;
+  put32(h, kLocal);
+  put16(h, big ? 45 : 20);
+  put16(h, 0x800);  // a UTF-8 name
+  put16(h, method);
+  put16(h, 0);
+  put16(h, kDate);
+  put32(h, crc);
+  put32(h, big ? kMax32 : compressed);
+  put32(h, big ? kMax32 : size);
+  put16(h, name.size());
+  put16(h, big ? 20 : 0);
+  h += name;
+  if (big) {
+    put16(h, 1);
+    put16(h, 16);
+    put64(h, size);
+    put64(h, compressed);
+  }
+  return h;
+}
+
+// An entry's record, added to the central directory. `big`: as its local header.
+void central_record(std::string& central, const std::string& name, std::uint16_t method, bool big, std::uint64_t crc,
+                    std::uint64_t compressed, std::uint64_t size, std::uint64_t offset) {
+  std::string extra;
+  const bool z64 = size >= kMax32 || compressed >= kMax32 || offset >= kMax32;
+  if (z64) {
+    put16(extra, 1);
+    put16(extra, 24);
+    put64(extra, size);
+    put64(extra, compressed);
+    put64(extra, offset);
+  }
+  put32(central, kCentral);
+  put16(central, 0x0300 | (z64 || big ? 45 : 20));  // made on Unix
+  put16(central, z64 || big ? 45 : 20);
+  put16(central, 0x800);
+  put16(central, method);
+  put16(central, 0);
+  put16(central, kDate);
+  put32(central, crc);
+  put32(central, z64 ? kMax32 : compressed);
+  put32(central, z64 ? kMax32 : size);
+  put16(central, name.size());
+  put16(central, extra.size());
+  put16(central, 0);
+  put16(central, 0);
+  put16(central, 0);
+  put32(central, std::uint32_t{0644} << 16);
+  put32(central, z64 ? kMax32 : offset);
+  central += name;
+  central += extra;
+}
+
+// Another zip's entry, put in as it is: its compressed bytes, CRC and sizes, a block at a time. Nothing is inflated, so
+// the CRC is not looked at and damage stays for a reader to find. Its local header must say what its directory does.
+void copy_entry(std::fstream& out, std::string& central, const Copied& from, std::vector<char>& buf) {
+  const ZipEntry& e = from.entry;
+  const auto refused = [&](const std::string& why) { return Refused("not-container", e.name + ": " + why, e.name); };
+  std::ifstream in = from.zip.read();
+  const std::string local = read_at(in, e.offset, 30);
+  if (local.size() < 30 || u32(bytes(local)) != kLocal) throw refused("no local header where the zip says");
+  const std::size_t name = u16(bytes(local) + 26), more = u16(bytes(local) + 28);
+  if ((u16(bytes(local) + 6) & 1) || u16(bytes(local) + 8) != e.method || read_at(in, e.offset + 30, name) != e.name)
+    throw refused("its local header doesn't say what the zip's directory does");
+  if (e.method == 0 && e.compressed != e.size) throw refused("it is stored, yet its two sizes differ");
+  const bool big = e.size >= kMax32 || e.compressed >= kMax32;
+  const std::uint64_t offset = static_cast<std::uint64_t>(out.tellp());
+  const std::string header = local_header(e.name, e.method, big, e.crc, e.compressed, e.size);
+  out.write(header.data(), static_cast<std::streamsize>(header.size()));
+  in.clear();
+  in.seekg(static_cast<std::streamoff>(e.offset + 30 + name + more));
+  for (std::uint64_t left = e.compressed; left > 0;) {
+    in.read(buf.data(), static_cast<std::streamsize>(std::min<std::uint64_t>(left, buf.size())));
+    const auto got = static_cast<std::size_t>(in.gcount());
+    if (got == 0) throw refused("its bytes end early");
+    out.write(buf.data(), static_cast<std::streamsize>(got));
+    left -= got;
+  }
+  central_record(central, e.name, e.method, big, e.crc, e.compressed, e.size, offset);
+}
+
 }  // namespace
 
 std::unique_ptr<Stream> open_file(const Beneath& file, std::uint64_t offset, std::optional<std::uint64_t> length) {
@@ -233,18 +320,24 @@ void zip_folder(const fs::path& folder, const fs::path& target, const std::map<s
   zip_folder(Beneath::to_read(folder), Beneath::to_write(target), types);
 }
 
-void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types) {
+void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types,
+                const std::map<std::string, std::shared_ptr<const Copied>>& copied) {
   std::vector<std::string> names = folder.files();
+  for (const auto& [name, from] : copied) names.push_back(name);
   std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
     if ((a == kManifest) != (b == kManifest)) return a == kManifest;
     return a < b;
   });
   std::fstream out = target.remake();
-  constexpr std::uint16_t kDate = (1 << 5) | 1;  // 1980-01-01, 00:00
   std::string central;
   std::uint64_t count = 0;
   std::vector<char> in_buf(std::size_t{1} << 16), out_buf(std::size_t{1} << 16);
   for (const auto& name : names) {
+    ++count;
+    if (const auto as = copied.find(name); as != copied.end()) {
+      copy_entry(out, central, *as->second, in_buf);
+      continue;
+    }
     const Beneath src = folder.in(name);
     const std::uint64_t size = src.bytes();
     const auto t = types.find(name);
@@ -252,26 +345,7 @@ void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std
     const std::uint16_t method = stored ? 0 : 8;
     const bool big = size + size / 16 + 1024 >= kMax32;  // a deflate a little longer than its input still fits
     const std::uint64_t offset = static_cast<std::uint64_t>(out.tellp());
-    const std::uint16_t needed = big ? 45 : 20;
-    std::string local;
-    put32(local, kLocal);
-    put16(local, needed);
-    put16(local, 0x800);
-    put16(local, method);
-    put16(local, 0);
-    put16(local, kDate);
-    put32(local, 0);
-    put32(local, big ? kMax32 : 0);
-    put32(local, big ? kMax32 : 0);
-    put16(local, name.size());
-    put16(local, big ? 20 : 0);
-    local += name;
-    if (big) {
-      put16(local, 1);
-      put16(local, 16);
-      put64(local, 0);
-      put64(local, 0);
-    }
+    const std::string local = local_header(name, method, big, 0, 0, 0);  // the CRC and sizes are written once known
     out.write(local.data(), static_cast<std::streamsize>(local.size()));
 
     std::ifstream in = src.read();
@@ -334,35 +408,7 @@ void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std
     out.write(patch.data(), static_cast<std::streamsize>(patch.size()));
     out.seekp(end);
 
-    std::string extra;
-    const bool z64 = size >= kMax32 || compressed >= kMax32 || offset >= kMax32;
-    if (z64) {
-      put16(extra, 1);
-      put16(extra, 24);
-      put64(extra, size);
-      put64(extra, compressed);
-      put64(extra, offset);
-    }
-    put32(central, kCentral);
-    put16(central, 0x0300 | (z64 ? 45 : needed));  // made on Unix
-    put16(central, z64 ? 45 : needed);
-    put16(central, 0x800);
-    put16(central, method);
-    put16(central, 0);
-    put16(central, kDate);
-    put32(central, crc);
-    put32(central, z64 ? kMax32 : compressed);
-    put32(central, z64 ? kMax32 : size);
-    put16(central, name.size());
-    put16(central, extra.size());
-    put16(central, 0);
-    put16(central, 0);
-    put16(central, 0);
-    put32(central, std::uint32_t{0644} << 16);
-    put32(central, z64 ? kMax32 : offset);
-    central += name;
-    central += extra;
-    ++count;
+    central_record(central, name, method, big, crc, compressed, size, offset);
   }
   const std::uint64_t cd_offset = static_cast<std::uint64_t>(out.tellp());
   out.write(central.data(), static_cast<std::streamsize>(central.size()));
