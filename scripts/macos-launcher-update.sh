@@ -11,9 +11,10 @@ pkg=$(cd "$(dirname "$1")" && pwd)/$(basename "$1") dmg=$(cd "$(dirname "$2")" &
 app=/Applications/paperboat-launcher.app dir=$(mktemp -d)
 trap 'hdiutil detach -quiet "$dir/mnt" 2>/dev/null || :; rm -rf "$dir"' EXIT
 
-# the Launcher a user has: the newest release's, marked so that a copy of the new one is told from it
+# the Launcher a user has: the newest dmg released (a release is out before macOS's files are added to it), marked so that
+# a copy of the new one is told from it
 repo=paperboatlab/paperboat  # the releases a user has before: paperboat's, a fork's run too
-tag=$(gh release list -R "$repo" -L 1 --json tagName -q '.[0].tagName')
+tag=$(gh api "repos/$repo/releases?per_page=50" -q '[.[] | select(any(.assets[]; .name | endswith("-arm64.dmg")))][0].tag_name')
 gh release download "$tag" -R "$repo" -p 'paperboat-launcher-*-arm64.dmg' -D "$dir/old"
 hdiutil attach "$dir"/old/*.dmg -mountpoint "$dir/mnt" -nobrowse -readonly
 sudo rm -rf "$app" && cp -R "$dir/mnt/paperboat-launcher.app" /Applications/ && hdiutil detach -quiet "$dir/mnt"

@@ -234,6 +234,7 @@ struct Part {
 };
 
 struct ZipEntry;  // zip.cpp's
+struct Copied;    // another zip's entry, to be put into a zip as it is
 
 // What an open made of a file's manifest, for the next open of the same file to take instead of reading and checking
 // it again (the pbr service: a manifest of 100 000 signals takes most of a second).
@@ -282,6 +283,7 @@ class Container {
   std::unique_ptr<const Beneath> at_;
   std::set<std::string> files_;                                // the folder form's
   std::map<std::string, std::unique_ptr<ZipEntry>> entries_;  // the zip form's
+  friend class Writer;                                         // which keeps an entry as it is
 };
 
 // ---- the edit marks (container.md 2.8, container 1.1) ----
@@ -353,8 +355,9 @@ class Writer {
   // A text part written as it goes (a run's table): a stream to write and flush, closed at close().
   std::ofstream& append(const std::string& path, const std::string& type, const std::string& role = {},
                         const Value& extra = {});
-  // A part kept as it was, by a rewrite: its bytes, and its [[part]] entry as it was (nullopt: not listed).
-  void keep(const std::string& path, std::string_view data, const std::optional<Value>& entry);
+  // A part of `from` kept as it was, by a rewrite, and its [[part]] entry as it was (nullopt: not listed). Into a zip
+  // from a zip, its entry goes over as it is, neither inflated nor read whole; else its bytes, a block at a time.
+  void keep(const Container& from, const std::string& path, const std::optional<Value>& entry);
   // A part begun with append(), written anew: `make` gets what it was and where it goes now, which append() goes on with.
   void again(const std::string& path, const std::function<void(std::unique_ptr<Stream> was, std::ostream& out)>& make);
   void close(Form form = Form::zip);
@@ -375,6 +378,7 @@ class Writer {
   Writing writing_;
   std::map<std::string, Value> parts_;      // path -> its [[part]] entry, without bytes and sha256
   std::map<std::string, Value> as_is_;      // path -> an entry kept as it was (a rewrite's parts it doesn't change)
+  std::map<std::string, std::shared_ptr<const Copied>> copied_;  // path -> a zip's entry that isn't in the folder
   std::map<std::string, std::ofstream> open_;
   bool done_ = false;
 };

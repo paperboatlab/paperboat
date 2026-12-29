@@ -4,6 +4,13 @@ What to install to build and check the Paperboat repositories from a checkout: t
 (`paperboat`), the UI kit (`paperboat-ui`) and the apps (`simplicial`, `articula`, `julix`,
 `malachite`). The commands are the ones each repository's `.github/workflows/ci.yml` runs.
 
+GitHub often has no Mac to give a job, so no pull request, check of `main`, tag or release waits for
+one. `ci.yml` and `package.yml` are Linux's. What only a Mac answers is `mac.yml`'s: on `main`, the
+newest commit alone, and by Run workflow on a branch; its last job says when there was no machine. A
+`v*` tag's release is out with Linux's files as soon as Linux's jobs and the journeys pass, and macOS's
+files are added to it once theirs do (`package.yml`'s `release-macos`). When GitHub had no Mac, Re-run
+failed jobs on the tag's run adds them later.
+
 Julia, Python and OpenModelica are **not** on this list: they run in containers that `paperboatd`
 pulls on first use. The C++ libraries (nlohmann/json, toml++, IXWebSocket, Eigen, Boost.Math,
 SUNDIALS, Catch2) are not either: CMake downloads them on the first configure, so that one needs

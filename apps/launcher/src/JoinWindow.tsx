@@ -1,34 +1,21 @@
 // The window that asks before a link of an invitation joins (electron/join.ts asks the server; this draws what it said,
 // as text). Nothing joins without a press on Join.
-import {Dialog, Icon, Key, PersonDisc, Spinner} from '@paperboatlab/ui';
+import {composing, Dialog, Icon, Key, PersonDisc, Spinner} from '@paperboatlab/ui';
+import {inviteWords} from '@paperboatlab/ui/hub';
 import {useEffect, useRef, useState} from 'react';
 import type {Invitation} from '../electron/join.ts';
 import {HELP} from './docs.ts';
 
-/** The words of a link that lets nobody in: what it is, and what to do. */
+const WORDS = inviteWords();
+
+/** The words of a link that lets nobody in: what it is, and what to do. `old`, the app's own ticket over, is only here. */
 function overSays({over, by, forHost}: Invitation): [string, string] {
-  const whoever = by || 'whoever shares the hub';
-  if (over === 'used')
-    return [
-      'This link has been used. It worked once.',
-      forHost ? 'For a new one, run paperboat share on the server.' : `Ask ${whoever} for a new one.`,
-    ];
-  if (over === 'full') return ['This hub is full.', `Ask ${whoever} to make room, then open the link again.`];
-  if (over === 'old') return ['This link no longer works.', "Press Open in Paperboat on the invitation's page again."];
-  return ['This link no longer works.', 'Ask whoever sent it for a new one.'];
+  if (over === 'old') return [WORDS.over('off')[0], "Press Open in Paperboat on the invitation's page again."];
+  return WORDS.over(over!, by, forHost);
 }
 
 /** Where the name last joined with is kept, for the next invitation that brings none. */
 const NAME = 'paperboat.invitation.name';
-
-const ERRORS: Record<NonNullable<Invitation['error']>, string> = {
-  name: "That name can't be used. Try another.",
-  wait: 'Too many tries. Wait a moment, then try again.',
-  away: "This hub isn't reachable right now. Try again in a moment.",
-  unreached: "Can't reach the hub. Check your connection, then try again.",
-  unwritten: "This hub can't keep your sign-in right now. Tell the person who shares it.",
-  failed: "Couldn't join. Try again.",
-};
 
 export function JoinWindow({
   invitation,
@@ -88,12 +75,12 @@ export function JoinWindow({
         <>
           {!over && !asks && error ? (
             <Key kind="primary" busy={busy} onClick={onRetry}>
-              Try again
+              {WORDS.tryAgain}
             </Key>
           ) : (
             !over && (
               <Key kind="primary" busy={sending} disabled={!can} onClick={join}>
-                Join
+                {WORDS.join}
               </Key>
             )
           )}
@@ -115,7 +102,7 @@ export function JoinWindow({
           {asks && (
             <p className="join-by">
               {forHost ? (
-                'You become the host of this hub.'
+                WORDS.host
               ) : (
                 <>
                   <PersonDisc name={by ?? ''} color={1} small /> {by} invites you to this hub.
@@ -129,7 +116,7 @@ export function JoinWindow({
             <span className="join-address">{host}</span>
             {asks && (
               <>
-                <label htmlFor="join-name">Your name</label>
+                <label htmlFor="join-name">{WORDS.yourName}</label>
                 <span className="well">
                   <input
                     ref={field}
@@ -141,7 +128,7 @@ export function JoinWindow({
                       setName(e.target.value);
                     }}
                     // a key held down in the window before this one joins nothing
-                    onKeyDown={e => e.key === 'Enter' && !e.repeat && join()}
+                    onKeyDown={e => e.key === 'Enter' && !composing(e) && !e.repeat && join()}
                   />
                 </span>
               </>
@@ -154,7 +141,7 @@ export function JoinWindow({
           )}
           {error && (
             <p className="field-error" role="alert">
-              {ERRORS[error]}
+              {WORDS.errors[error]}
             </p>
           )}
         </>

@@ -1,0 +1,158 @@
+# macOS's packages (arm64): the .pkg and the Launcher's dmg, built and tested. Called by package.yml for a tag, whose
+# release takes them once they pass (its release-macos job), and by mac.yml on main and by hand. GitHub often has no Mac:
+# nothing but these files and that job waits for one.
+name: macos-packages
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:  # the commit a package is built from (cmake/commit.cmake), as package.yml's: a caller's env isn't inherited
+  PAPERBOAT_BUILD_COMMIT: ${{ github.sha }}
+
+jobs:
+  macos-arm:
+    # the Mac of a tag's push is the one MAC_RELEASE_RUNNER names (arm64, macOS 15), where it is set; any other run's is
+    # GitHub's. It needs, beyond Xcode, node and brew: cmake 3.25, gh, sudo without a password, and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}  # Xcode 16.3+: libc++ with std::jthread
+    timeout-minutes: 75  # its tests alone took 33 one after another (v0.17.0, cut off at 45)
+    env:  # its two builds through ccache, kept between runs; a tag's (a release's) builds from nothing
+      CMAKE_CXX_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
+      CMAKE_C_COMPILER_LAUNCHER: ${{ github.ref_type != 'tag' && 'ccache' || '' }}
+      CCACHE_MAXSIZE: 500M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: brew install ninja nlohmann-json  # Homebrew's json: no download (pb#218); the pkg carries its header
+      - run: scripts/sandbox-test.sh  # the sandbox every test runs in, on macOS's realpath and directory service (#416, #417)
+      - if: github.ref_type != 'tag'
+        run: brew install ccache && echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+      - if: github.ref_type != 'tag'
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-macos-arm-${{ github.sha }}
+          restore-keys: ccache-macos-arm-
+      - run: npm ci && npm run build -w @paperboat/cli
+      - uses: ./.github/actions/cmake-downloads
+      - id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: station-host-sdk-macos-arm-${{ hashFiles('scripts/station_host_sdk.sh') }}
+      # paperboat-station (pb#301) goes in the pkg's cli component: Simplicial's SDK at its pin, once per pin (cached)
+      - name: Simplicial's SDK and Wasmtime, for paperboat-station
+        run: |
+          CMAKE_OSX_DEPLOYMENT_TARGET=14.0 JOBS=3 scripts/station_host_sdk.sh .cache/station-host --sdk-only > "$RUNNER_TEMP/station-host.args"
+          echo "-DPAPERBOAT_WASMTIME=$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")" >> "$RUNNER_TEMP/station-host.args"
+      - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/station-host
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+      - run: |
+          pre=dev; case $GITHUB_REF in refs/tags/v*) t=${GITHUB_REF_NAME#v}  # the tag decides: v0.2.0-beta.1 is beta.1, v0.2.0 none
+            [ "${t%%-*}" = "$(sed -n 's/^project(paperboat VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" ] || { echo "tag $GITHUB_REF_NAME isn't CMakeLists' version"; exit 1; }
+            case $t in *-*) pre=${t#*-} ;; *) pre= ;; esac ;; esac
+          PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/share  # in the cli package: the hub's page, its version as the CLI's
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_PRERELEASE="$pre" -DPAPERBOAT_WERROR=ON \
+            $(cat "$RUNNER_TEMP/station-host.args")
+      - run: ninja -C build  # a warning of Apple clang's in paperboat's code is an error (PAPERBOAT_WERROR, pb#553)
+      - run: scripts/test-parts.sh 3 ${{ github.run_number }} -d yes  # every binary's cases, in three parts side by side
+      # a sandbox on macOS has no podman (#418): a podman case says it is skipped there, and why; never a pass (Catch2's 4: all skipped)
+      - name: the container tests' podman cases are skipped on macOS, saying so
+        run: |
+          code=0; scripts/container-test.sh "julia and omc run from their pinned images,an interrupt through a slow podman kill never stops the next cell (pb#114)" > "$RUNNER_TEMP/ct.log" 2>&1 || code=$?
+          cat "$RUNNER_TEMP/ct.log"
+          [ "$code" = 4 ]
+          [ "$(grep -c 'skipped on macOS: a sandbox has no podman there (pb#418)' "$RUNNER_TEMP/ct.log")" -ge 2 ]
+      # the station engine on macOS too, against the pinned Wasmtime (pb#301): a build of its own, not packaged yet
+      - run: |
+          cmake -S . -B build-wasmtime -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DPAPERBOAT_WERROR=ON \
+            -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+          ninja -C build-wasmtime paperboat_module_host_tests && ./build-wasmtime/tests/paperboat_module_host_tests
+      - run: cd build && cpack -G productbuild
+      - run: scripts/macos-pkg-text.sh build/paperboat-*-Darwin.pkg  # the Installer's own title, Welcome and Read Me (pb#640)
+      # the pre-release in the name (pb#83); a beta's pkg, installed first, is upgraded by this one
+      - name: a beta's pkg says so, and this one installs over it
+        run: |
+          v=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' build/CMakeCache.txt) pre=$(sed -n 's/^PAPERBOAT_PRERELEASE:STRING=//p' build/CMakeCache.txt)
+          test -f build/paperboat-$v${pre:+-$pre}-Darwin.pkg
+          cmake build -DPAPERBOAT_PRERELEASE=beta.0
+          ninja -C build paperboat paperboatd
+          (cd build && cpack -G productbuild -B "$RUNNER_TEMP/beta")
+          sudo installer -pkg "$RUNNER_TEMP/beta/paperboat-$v-beta.0-Darwin.pkg" -target /
+          /usr/local/bin/paperboat --version | grep -qx "paperboat $v-beta.0"
+          pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v-beta.0"
+          cmake build -DPAPERBOAT_PRERELEASE="$pre"
+          ninja -C build paperboat paperboatd  # back to this build's
+          sudo installer -pkg build/paperboat-*.pkg -target /
+          /usr/local/bin/paperboat --version | grep -qx "paperboat $v${pre:+-$pre}"
+          /usr/local/bin/paperboat-station --help | grep -q -- --module  # the station host (pb#301), and its licences
+          test -f /usr/local/share/licenses/paperboat-station/wasmtime/LICENSE
+          test -f /usr/local/share/licenses/paperboat-station/simplicial/LICENSE
+          pkgutil --pkg-info org.paperboatlab.paperboat.cli | grep -qx "version: $v${pre:+-$pre}"
+      # and over the pkgs users have: the newest release's, and the last with a plain 0.2.0 receipt
+      - run: scripts/macos-pkg-upgrade.sh build/paperboat-*-Darwin.pkg
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: install and use
+        run: |
+          sudo installer -pkg build/paperboat-*.pkg -target /
+          pkgutil --files org.paperboatlab.paperboat.cli | head -5 || true
+          /usr/local/bin/paperboat help >/dev/null
+          /usr/local/bin/paperboat toolkits
+          # the devel part carries json's header itself: a real folder, nothing else of Homebrew's (pb#218)
+          test -f /usr/local/include/nlohmann/json.hpp
+          test ! -L /usr/local/include/nlohmann
+          test ! -e /usr/local/include/include
+          printf '#include <nlohmann/json.hpp>\nint main() { return nlohmann::json::parse("1").get<int>() - 1; }\n' |
+            c++ -std=c++20 -x c++ - -o "$RUNNER_TEMP/json" && "$RUNNER_TEMP/json"
+      - run: scripts/macos-finder-engines.sh  # with launchd's PATH, as from the Finder, it finds Homebrew's podman
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with: { name: macos-arm64, path: build/*.pkg }
+      - if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+  macos-launcher-arm:
+    needs: macos-arm  # the CLI's pkg first, as a user installs them
+    # as macos-arm's; it needs, beyond Xcode, node and brew: gh, jq, sudo without a password, a user who is logged in on
+    # the screen (the Launcher's window opens), and no Paperboat installed
+    runs-on: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.MAC_RELEASE_RUNNER || 'macos-15' }}
+    timeout-minutes: 15  # 2 to 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: npm ci
+      - name: package
+        env: { CSC_FOR_PULL_REQUEST: "true" }  # ad hoc (identity -): no secret, and an unsigned app doesn't start on Apple silicon
+        run: |  # the dmg's version is the whole one: paperboat-launcher-0.2.0-beta.1-arm64.dmg
+          v=$(node -p 'require("./apps/launcher/package.json").version')
+          pre=dev; case $GITHUB_REF in refs/tags/v*) v=${GITHUB_REF_NAME#v} pre= ; case $v in *-*) pre=${v#*-} ;; esac ;; esac
+          PAPERBOAT_PRERELEASE=$pre npm run build -w @paperboat/launcher  # its version, as the CLI's (pb#145)
+          npm run package -w @paperboat/launcher -- --mac dmg -c.extraMetadata.version=$v
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with: { name: macos-arm64, path: cli }
+      - name: install and start
+        run: |
+          sudo installer -pkg cli/paperboat-*.pkg -target /
+          hdiutil attach apps/launcher/release/paperboat-launcher-*-arm64.dmg -mountpoint /Volumes/pl -nobrowse
+          cp -R /Volumes/pl/paperboat-launcher.app /Applications/
+          hdiutil detach /Volumes/pl
+          codesign --verify --deep /Applications/paperboat-launcher.app
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' /Applications/paperboat-launcher.app/Contents/Info.plist)" = 14.0 ]  # the CLI's (pb#641)
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' /Applications/paperboat-launcher.app/Contents/Info.plist)" = paperboat ]  # an invitation's link
+          [ "$(/Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version)" = "$(/usr/local/bin/paperboat --version | sed 's/^paperboat //')" ]
+          [ "$(ELECTRON_RUN_AS_NODE=1 /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher --version)" = "$(/usr/local/bin/paperboat --version | sed 's/^paperboat //')" ]  # never Node (#205)
+      - name: opened with launchd's PATH (from Finder), it reaches the CLI in /usr/local/bin
+        run: |
+          env -i HOME="$HOME" /Applications/paperboat-launcher.app/Contents/MacOS/paperboat-launcher >"$RUNNER_TEMP/launcher.log" 2>&1 & pid=$!
+          for _ in $(seq 60); do pgrep -f '^/usr/local/bin/paperboat' >/dev/null && break; sleep 1; done
+          r=0; pgrep -fl '^/usr/local/bin/paperboat' || r=1  # its window's `paperboat runtime events`, or the paperboatd that starts
+          kill $pid; /usr/local/bin/paperboat daemon stop || true; cat "$RUNNER_TEMP/launcher.log"; exit $r
+      - run: scripts/macos-launcher-update.sh cli/paperboat-*.pkg apps/launcher/release/paperboat-launcher-*-arm64.dmg  # Updates updates the app too
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with: { name: macos-launcher-arm64, path: apps/launcher/release/*.dmg }

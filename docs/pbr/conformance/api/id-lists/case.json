@@ -1,0 +1,190 @@
+{
+  "about": "Ids that hold a comma or a percent sign (x(1,2), a,b and 50%) asked for in a list, on rows, thin, at and export: each id percent-encoded by itself, the list split at its commas and each id decoded after that.",
+  "root": {
+    "files": {
+      "runs/odd.pbr/manifest.toml": {
+        "text": "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\ncreated = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\napp_version = \"0.4.1\"\n\n[[part]]\npath = \"tables/main.csv\"\ntype = \"text/csv\"\nbytes = 56\nsha256 = \"84b5d541eefe781b8398388f9a4b4ba2797f5109a7cea42fb4ac79300e7ffce7\"\nrole = \"table\"\n\n[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\nrows = 3\n\n[[results.signal]]\nid = \"x(1,2)\"\ntable = \"main\"\n\n[[results.signal]]\nid = \"a,b\"\ntable = \"main\"\n\n[[results.signal]]\nid = \"50%\"\ntable = \"main\"\n\n[[results.signal]]\nid = \"y\"\ntable = \"main\"\n"
+      },
+      "runs/odd.pbr/tables/main.csv": {
+        "text": "t,\"x(1,2)\",\"a,b\",50%,y\n0,1,4,7,10\n1,2,5,8,11\n2,3,6,9,12\n"
+      }
+    }
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "x(1%2C2)",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,\"x(1,2)\"\n0,1\n1,2\n2,3\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "50%25,y,a%2Cb",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,50%,y,\"a,b\"\n0,7,10,4\n1,8,11,5\n2,9,12,6\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "x%281%2c2%29",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "text": "t,\"x(1,2)\"\n0,1\n1,2\n2,3\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/thin",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "x(1%2C2),a%2Cb,50%25",
+          "buckets": "1"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/vnd.paperboat.columns"
+        },
+        "base64": "eyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6IngoMSwyKSIsInR5cGUiOiJmNjQifV0sInJvd3MiOjIsImZvciI6IngoMSwyKSJ9CgAAAAAAAAAAAAAAAAAAAEAAAAAAAADwPwAAAAAAAAhAeyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6ImEsYiIsInR5cGUiOiJmNjQifV0sInJvd3MiOjIsImZvciI6ImEsYiJ9CgAAAAAAAAAAAAAAAAAAAEAAAAAAAAAQQAAAAAAAABhAeyJjb2x1bW5zIjpbeyJpZCI6InQiLCJ0eXBlIjoiZjY0In0seyJpZCI6IjUwJSIsInR5cGUiOiJmNjQifV0sInJvd3MiOjIsImZvciI6IjUwJSJ9CgAAAAAAAAAAAAAAAAAAAEAAAAAAAAAcQAAAAAAAACJA"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/at",
+        "query": {
+          "path": "runs/odd.pbr",
+          "t": "0.5",
+          "columns": "x(1%2C2),a%2Cb,50%25"
+        }
+      },
+      "response": {
+        "status": 200,
+        "json": {
+          "t": 0.5,
+          "values": {
+            "x(1,2)": 1.5,
+            "a,b": 4.5,
+            "50%": 7.5
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "export",
+        "query": {
+          "path": "runs/odd.pbr",
+          "as": "csv",
+          "signals": "a%2Cb,50%25"
+        }
+      },
+      "response": {
+        "status": 200,
+        "text": "t (s),\"a,b\",50%\n0,4,7\n1,5,8\n2,6,9\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "x(1,2)",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 404,
+        "json": {
+          "error": {
+            "code": "missing",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "results/rows",
+        "query": {
+          "path": "runs/odd.pbr",
+          "table": "main",
+          "columns": "50%",
+          "as": "csv"
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "error": {
+            "code": "invalid",
+            "message": "@any"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "export",
+        "query": {
+          "path": "runs/odd.pbr",
+          "as": "csv",
+          "signals": "50%"
+        }
+      },
+      "response": {
+        "status": 422,
+        "json": {
+          "error": {
+            "code": "invalid",
+            "message": "@any"
+          }
+        }
+      }
+    }
+  ]
+}

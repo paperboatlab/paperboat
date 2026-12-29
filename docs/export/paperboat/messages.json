@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -545,6 +545,19 @@
       },
       "meaning": "The downloaded archive couldn't be unpacked.",
       "fix": "Try again; check there is room on the disk."
+    },
+    {
+      "id": "paperboat.msg.disk-full",
+      "level": "error",
+      "from": "server",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}",
+      "params": {
+        "file": "the archive",
+        "size": "how much, as about 135 MB",
+        "folder": "where Paperboat installs"
+      },
+      "meaning": "The disk ran out of room while the archive was downloaded or unpacked, and nothing of it was kept.",
+      "fix": "Free that much on the folder's disk, and install again."
     },
     {
       "id": "paperboat.msg.not-a-folder",
@@ -2796,6 +2809,109 @@
       },
       "meaning": "The hub already uses the package.",
       "fix": "Nothing to do; change its entry in hub.toml to change the version."
+    },
+    {
+      "id": "paperboat.msg.hub-listed",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} lists it now: {package} = \"{range}\"",
+      "params": {
+        "hub": "the hub",
+        "package": "the package",
+        "range": "the range written"
+      },
+      "meaning": "The package is installed for you, and the hub's hub.toml [packages] names it, so others who open the hub are offered it.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hub-range-changed",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")",
+      "params": {
+        "hub": "the hub",
+        "package": "the package",
+        "range": "the range written",
+        "was": "the range before"
+      },
+      "meaning": "The version installed isn't one the hub asked for, so its hub.toml [packages] asks for this one.",
+      "fix": "To keep the hub's old range, write it back in hub.toml."
+    },
+    {
+      "id": "paperboat.msg.hub-lists-already",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} lists it already: {package} = \"{range}\"",
+      "params": {
+        "hub": "the hub",
+        "package": "the package",
+        "range": "the range it has"
+      },
+      "meaning": "The hub's range takes the installed version, so its hub.toml stays as it is.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hub-lists-own",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} lists its own {package}: its entry stays",
+      "params": {
+        "hub": "the hub",
+        "package": "the package"
+      },
+      "meaning": "The hub's hub.toml names the package by a folder of the hub.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hub-would-list",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} would list it: {package} = \"{range}\"",
+      "params": {
+        "hub": "the hub",
+        "package": "the package",
+        "range": "the range"
+      },
+      "meaning": "A dry run: what the hub's hub.toml [packages] would get.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hub-would-change",
+      "level": "error",
+      "from": "server",
+      "title": "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")",
+      "params": {
+        "hub": "the hub",
+        "package": "the package",
+        "range": "the range",
+        "was": "the range now"
+      },
+      "meaning": "A dry run: how the hub's hub.toml [packages] would change.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "paperboat.msg.hub-not-listed",
+      "level": "error",
+      "from": "server",
+      "title": "{package} is installed, but {hub} doesn't list it: {why}",
+      "params": {
+        "package": "the package",
+        "hub": "the hub",
+        "why": "why its hub.toml wasn't written"
+      },
+      "meaning": "The install stands; only the hub's hub.toml [packages] doesn't name the package.",
+      "fix": "Fix what the reason names and install it again with --hub, or write its line in [packages] yourself."
+    },
+    {
+      "id": "paperboat.msg.hub-changed",
+      "level": "error",
+      "from": "server",
+      "title": "{file} was changed meanwhile",
+      "params": {
+        "file": "the hub's hub.toml"
+      },
+      "meaning": "Another person or app saved hub.toml while Paperboat was about to write it, so their change stays.",
+      "fix": "Try again."
     },
     {
       "id": "paperboat.msg.hub-remove-declined",
