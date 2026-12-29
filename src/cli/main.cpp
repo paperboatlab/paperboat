@@ -5205,7 +5205,8 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
                                   (again.empty() ? "paperboat package install " + p.name : again) + " --replace puts " + wants + " in its place";
     }
     // an app that builds an add-on here says so before anything is fetched, and what of it this computer lacks (pb#444)
-    if (const bool goes_in = state == "install" || state == "replace"; goes_in && a.plugin.url.empty())
+    // one that provides nothing, a toolkit with no blocks, has nothing to build
+    if (const bool goes_in = state == "install" || state == "replace"; goes_in && a.plugin.url.empty() && !a.provides.empty())
       if (const BuildNeeds needs = build_needs(by[0]->builds); !needs.all.empty()) {
         why += ", built on this computer with " + needs.all;
         if (!needs.missing.empty()) why += "; " + needs.missing;

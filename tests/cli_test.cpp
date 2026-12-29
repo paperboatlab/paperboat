@@ -13575,7 +13575,8 @@ TEST_CASE("package update of a package another one needs: that one goes out firs
 TEST_CASE("package install --dry-run: an app that builds an add-on here says what that takes, and what of it isn't here (pb#444)", "[cli][package-install]") {
   fs::remove_all(kHome);
   const fs::path log = handler_app("demo-kit"), addons = kHome / "apps" / "demo" / "addons.toml";
-  const fs::path dir = package_folder("built", kKit), bin = kHome / "build-tools";
+  const std::string blocks = kKit + "provides = [\"block_a\"]\n";
+  const fs::path dir = package_folder("built", blocks), bin = kHome / "build-tools";
   fs::remove_all(bin);
   fs::create_directories(bin);
   const auto program = [&](const char* name) {
@@ -13612,10 +13613,35 @@ TEST_CASE("package install --dry-run: an app that builds an add-on here says wha
   CHECK_FALSE(fs::exists(log));
 
   // one that brings its plugin builds nothing
-  const fs::path ready = package_folder("ready", kKit + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
+  const fs::path ready = package_folder("ready", blocks + "plugin = { url = \"https://example.invalid/kit-a.plugin.wasm\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
   const auto brought = cli({"package", "install", "--from", ready.string(), "--dry-run", "--json"}, {}, {{"PATH", bin.string()}});
   CHECK(json::parse(brought.stdout_text)["addons"][0]["why"] == "→ Demo kits");
   CHECK(brought.exit_code == 0);
+  remove_app("demo");
+}
+
+// A board's toolkit has no block and no C++: its add-on provides nothing, and no compiler is asked for
+TEST_CASE("package install: an add-on that provides nothing has nothing to build (pb#444)", "[cli][package-install]") {
+  fs::remove_all(kHome);
+  const fs::path log = handler_app("demo-kit"), bin = kHome / "no-build-tools";
+  std::ofstream(kHome / "apps" / "demo" / "addons.toml", std::ios::app) << "builds = [\"cmake\", \"c++\"]\n";
+  fs::create_directories(bin);
+  const fs::path dir = package_folder("board", kKit);
+  const auto run = [&](std::vector<std::string> words) {
+    words.insert(words.begin(), {"package", "install", "--from", dir.string()});
+    return cli(words, {}, {{"PATH", bin.string()}, {"CXX", ""}});
+  };
+
+  const auto dry = run({"--dry-run", "--json"});
+  INFO(dry.stdout_text << dry.stderr_text);
+  const json plan = json::parse(dry.stdout_text);
+  CHECK(plan["addons"][0]["why"] == "→ Demo kits");
+  CHECK(plan["ok"] == true);
+  CHECK(plan["problems"].empty());
+  const auto r = run({});
+  INFO(r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a"));
   remove_app("demo");
 }
 
@@ -13922,7 +13948,7 @@ TEST_CASE("a package that can't be built on this computer is offered with what i
   std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-builds\"\nsource = \"" << index.generic_string() << "\"\n";
   const std::string sha = installable_offer_index(index);
   package_index_entry(index, "demo-base", "0.2.0", url_addon("demo-plain", "kit-b", "kit-suite.tar.gz", sha, "kit-b"));
-  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "[dependencies]\ndemo-base = \"^0.2.0\"\n");
+  package_index_entry(index, "demo-suite", "1.0.0", url_addon("demo-kit", "kit-a", "kit-suite.tar.gz", sha, "kit-a") + "provides = [\"block_a\"]\n[dependencies]\ndemo-base = \"^0.2.0\"\n");
   const auto with = [](const std::string& cxx) {
     auto env = web();
     env.emplace_back("CXX", cxx);
