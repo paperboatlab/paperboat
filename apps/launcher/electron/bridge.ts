@@ -2,7 +2,7 @@
 // an app's page in a Paperboat window through window.paperboatShell (app-preload.ts), and every page its own
 // window's keys through window.paperboatWindow (both). The kit mirrors Shell and WindowControls.
 
-import type {Invitation} from './join.ts';
+import type {Invitation, Made} from './join.ts';
 import type {Answer, Question} from './unsaved.ts';
 import type {RemoteHubConnection} from '@paperboat/client';
 
@@ -69,6 +69,8 @@ export interface Bridge {
   hubStateGet(): Promise<unknown>;
   hubStateSetActive(scope: unknown): Promise<unknown>;
   hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  /** New hub… on the server of the saved hub `through`: made there, signed in to and saved. */
+  hubRemoteMake(through: string, name: string): Promise<Made>;
   hubRemoteRemove(idOrUrl: string): Promise<unknown>;
   /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
   hubRemoteFetch(

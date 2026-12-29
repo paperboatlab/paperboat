@@ -16,6 +16,8 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <unordered_map>
+#include <unordered_set>
 #include <thread>
 
 #include <fcntl.h>
@@ -257,10 +259,12 @@ struct Columns::Data {
     data->rows = index.at("rows").get<std::uint64_t>();
     const std::uint64_t n = data->rows;
     if (!data->t.open(dir / "t", n * 8)) return nullptr;
+    std::unordered_map<std::string_view, const ojson*> listed;  // not searched for each: there may be 100 000
+    for (const auto& c : index.at("columns")) listed.try_emplace(c.at("id").get_ref<const std::string&>(), &c);
     for (const auto& [id, type] : wanted) {
-      const auto& list = index.at("columns");
-      const auto found = std::find_if(list.begin(), list.end(), [&](const ojson& c) { return c.at("id") == id; });
-      if (found == list.end() || found->at("type") != type) return nullptr;
+      const auto it = listed.find(id);
+      if (it == listed.end() || it->second->at("type") != type) return nullptr;
+      const ojson* found = it->second;
       auto c = std::make_unique<Column>();
       c->type = type_of(type);
       c->name = found->at("file").get<std::string>();
@@ -287,8 +291,10 @@ struct Columns::Data {
       pbr::Rows table(part, std::make_unique<Ahead>(std::make_unique<Hashed>(std::move(inflated), hash)), limits.row_bytes);
       std::vector<std::size_t> at;
       const auto& header = table.header();
+      const auto place = pbr::places(header);
       auto index = [&](const std::string& id) {
-        return static_cast<std::size_t>(std::find(header.begin(), header.end(), id) - header.begin());
+        const auto it = place.find(id);
+        return it == place.end() ? header.size() : it->second;
       };
       const std::size_t t_at = index("t");
       for (const auto& [id, type] : wanted) at.push_back(index(id));
@@ -376,6 +382,99 @@ namespace {
 // A cache being made, or left half made: <sha256>.<number>.
 bool unnamed(const fs::path& folder) { return folder.filename().string().find('.') != std::string::npos; }
 
+// Each file a cache was made from, or read for, is a `from.<of the file and part>` in the cache's folder: what the
+// bytes of the table were in had then, the part, and the file. So a cache goes with the last of the files that has
+// its table: one deleted, or replaced by other data.
+constexpr std::string_view kFrom = "from.";
+
+struct Had {
+  std::uintmax_t size = 0;
+  std::int64_t time = 0;
+  bool operator==(const Had&) const = default;
+};
+
+// The file a part's bytes are in: a folder's table is one of its own, a zip is the whole.
+fs::path holding(const fs::path& file, const std::string& part) {
+  std::error_code ec;
+  return fs::is_directory(file, ec) ? file / fs::path(part) : file;
+}
+
+std::optional<Had> had(const fs::path& at) {
+  std::error_code size_error, time_error;
+  const std::uintmax_t size = fs::file_size(at, size_error);
+  const fs::file_time_type time = fs::last_write_time(at, time_error);
+  if (size_error || time_error) return std::nullopt;
+  return Had{size, static_cast<std::int64_t>(time.time_since_epoch().count())};
+}
+
+struct From {
+  Had then;
+  std::string part, file;
+};
+
+std::optional<From> read_from(const fs::path& record) {
+  std::ifstream in(record, std::ios::binary);
+  From from;
+  if (!(in >> from.then.size >> from.then.time) || in.get() != '\n' || !std::getline(in, from.part)) return std::nullopt;
+  from.file.assign(std::istreambuf_iterator<char>(in), {});  // the rest: a path may hold a newline
+  if (from.file.empty()) return std::nullopt;
+  return from;
+}
+
+fs::path from_record(const fs::path& cache, const fs::path& file, const std::string& part) {
+  return cache / (std::string(kFrom) + pbr::sha256_hex(file.string() + '\n' + part).substr(0, 32));
+}
+
+// Written whole or not at all: one half written would read as a file that is gone.
+void note_from(const fs::path& cache, const fs::path& file, const std::string& part, const Had& then) {
+  const fs::path record = from_record(cache, file, part);
+  if (const auto was = read_from(record); was && was->then == then) return;
+  std::random_device entropy;
+  const fs::path making = cache / ("new." + std::to_string(entropy()));
+  std::ofstream out(making, std::ios::binary);
+  out << then.size << ' ' << then.time << '\n'
+      << part << '\n'
+      << file.string();
+  out.close();
+  std::error_code ec;
+  if (out) fs::rename(making, record, ec);
+  if (!out || ec) fs::remove(making, ec);
+}
+
+// A folder's table is a file of its own, which can be changed with the listing left as it was: its cache is taken
+// only while the file is what it was when the cache was made from it. A zip's listing says what is in it.
+bool unchanged(const fs::path& cache, const pbr::Container& file, const std::string& part, const Had& now) {
+  if (file.form != "folder") return true;
+  const auto was = read_from(from_record(cache, file.source, part));
+  return was && was->then == now;
+}
+
+std::string hash_of(const pbr::Part& part) {
+  std::string sha256 = part.entry.string_or("sha256");
+  if (sha256.starts_with("sha256:")) sha256.erase(0, 7);
+  return sha256;
+}
+
+// Whether the file a record of `cache` names still has its table. One that changed and does is noted as it is now, so
+// it is not opened again; a folder's table is hashed for that, as its listing does not say what the file holds.
+bool still_has(const fs::path& cache, const From& from) {
+  const fs::path file = from.file;
+  const std::optional<Had> now = had(holding(file, from.part));  // before it is read
+  if (now == from.then) return true;                             // as it was: not opened
+  struct stat st{};
+  if (!now || ::lstat(file.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return false;
+  try {
+    const pbr::Container c = pbr::Container::open(file);
+    const auto part = c.parts.find(from.part);
+    if (c.stopped || part == c.parts.end() || !part->second.listed || hash_of(part->second) != cache.filename().string()) return false;
+    if (c.form == "folder" && c.check(from.part) != "ok") return false;
+    note_from(cache, file, from.part, *now);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 }  // namespace
 
 void clear_unfinished_columns(const fs::path& dir) {
@@ -386,6 +485,31 @@ void clear_unfinished_columns(const fs::path& dir) {
     if (unnamed(it->path()) || !fs::exists(it->path() / "index.json", no)) left.push_back(it->path());
   }
   for (const fs::path& p : left) fs::remove_all(p, ec);
+}
+
+void drop_left_columns(const fs::path& dir) {
+  std::error_code ec;
+  std::vector<fs::path> caches;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    if (!unnamed(it->path())) caches.push_back(it->path());
+  for (const fs::path& cache : caches) {
+    const std::shared_ptr<std::mutex> one = lock_of(cache);
+    const std::unique_lock making_it(*one, std::try_to_lock);
+    if (!making_it) continue;
+    bool kept = false;
+    std::vector<fs::path> gone;
+    std::error_code no;
+    for (fs::directory_iterator it(cache, no), end; !no && it != end; it.increment(no)) {
+      if (!it->path().filename().string().starts_with(kFrom)) continue;
+      const auto from = read_from(it->path());
+      if (from && still_has(cache, *from)) kept = true;
+      else gone.push_back(it->path());
+    }
+    // one that names no file (made by a version before) goes by its age alone, as trim_columns has it
+    if (!kept && !gone.empty()) fs::remove_all(cache, no);
+    else
+      for (const fs::path& record : gone) fs::remove(record, no);
+  }
 }
 
 void trim_columns(const fs::path& dir, const fs::path& keep, std::uint64_t cap) {
@@ -423,21 +547,27 @@ std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Conta
                                            const std::vector<std::string>& asked, const Limits& limits) {
   if (dir.empty()) return nullptr;
   std::vector<std::pair<std::string, std::string>> read;
+  const std::unordered_set<std::string_view> wanted(asked.begin(), asked.end());
   for (const auto& column : columns)
-    if (std::find(asked.begin(), asked.end(), column.first) != asked.end()) read.push_back(column);
+    if (wanted.contains(column.first)) read.push_back(column);
   const auto found = file.parts.find(part);
-  if (file.form != "zip" || file.stopped || found == file.parts.end() || !found->second.listed) return nullptr;
-  std::string sha256 = found->second.entry.string_or("sha256");
-  if (sha256.starts_with("sha256:")) sha256.erase(0, 7);
+  // not one still being written, or left by a writer that stopped
+  if (file.stopped || found == file.parts.end() || !found->second.listed) return nullptr;
+  const std::string sha256 = hash_of(found->second);
   // the key names a folder: nothing but a hash may
   if (sha256.size() != 64 || sha256.find_first_not_of("0123456789abcdef") != std::string::npos) return nullptr;
   try {
     if (file.size(part) < kCachedFrom) return nullptr;
     const fs::path at = dir / sha256;
     std::error_code ec;
+    // before its bytes are read: a change while they are shows next time
+    const std::optional<Had> now = had(holding(file.source, part));
+    if (!now) return nullptr;
     auto kept = [&]() -> std::shared_ptr<const Columns> {
+      if (!unchanged(at, file, part, *now)) return nullptr;
       auto data = Data::open(at, read);
       if (!data) return nullptr;
+      note_from(at, file.source, part, *now);
       fs::last_write_time(at / "index.json", fs::file_time_type::clock::now(), ec);  // used: the last to go
       return std::shared_ptr<const Columns>(new Columns(std::move(data)));
     };
@@ -462,7 +592,14 @@ std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Conta
       }
     } cleanup{making};
     if (!Data::build(making, file, part, sha256, columns, limits)) return nullptr;
-    fs::remove_all(at, ec);  // one that is there but not whole
+    // the other files that read the one that is there now still have this table
+    for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec))
+      if (const std::string name = it->path().filename().string(); name.starts_with(kFrom)) {
+        std::error_code no;
+        fs::copy_file(it->path(), making / name, no);
+      }
+    note_from(making, file.source, part, *now);
+    fs::remove_all(at, ec);  // one that is there but not whole, or made before a change
     fs::rename(making, at, ec);
     auto made = kept();
     if (made) trim_columns(dir, at, limits.cache_bytes);

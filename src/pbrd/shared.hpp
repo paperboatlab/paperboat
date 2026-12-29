@@ -3,9 +3,12 @@
 #include "service.hpp"
 
 #include <paperboat/pbr/pbr.hpp>
+#include <paperboat/pbr/results.hpp>
 
+#include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -29,7 +32,7 @@ std::vector<std::string> split_columns(const std::string& s);     // at the comm
 void only(const ojson& body, std::initializer_list<std::string_view> keys, const std::string& what);
 const ojson& list_of(const ojson& j, const char* key);
 ojson double_json(double x);  // NaN and the infinities as words (api.md 1.3)
-ojson json_body(const Request& r, const Limits& limits);  // a JSON object, within json_bytes
+ojson json_body(const Request& r, const Limits& limits, std::uint64_t most = 0);  // a JSON object, within json_bytes or `most`
 std::string query(const Request& r, const std::string& key, const std::string& fallback = {});
 std::string required(const Request& r, const std::string& key);
 
@@ -40,11 +43,17 @@ std::filesystem::path resolve(const Root& root, const std::string& path, std::ui
                               bool must_exist = true);
 bool under(const std::string& path, const std::vector<std::string>& dirs);
 
+// A file's identity and what changes when it is written, as find's cache has it.
+using FileStamp = std::array<std::int64_t, 5>;
+
 // A container, opened for one request.
 struct File {
   std::string path;          // as asked
   std::filesystem::path at;  // on disk
   std::shared_ptr<paperboat::pbr::Container> c;
+  std::shared_ptr<const paperboat::pbr::Results> results;  // of c, when it is a results file
+  std::string etag;                                        // the manifest's, when it was already made
+  std::optional<FileStamp> stamp;  // of the zip, or a folder's manifest.toml, when it stayed while c was opened
 };
 File open_file(const Root& root, const std::string& path, const Limits& limits);
 ojson head_json(const File& f, bool live = false);  // `live`: the service is writing it

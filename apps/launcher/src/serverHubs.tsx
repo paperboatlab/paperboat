@@ -39,6 +39,34 @@ export function useListedHubs(
   return read;
 }
 
+/** A server a hub can be made on from here: its address, and the saved hub there that is asked for it. */
+export type Server = {address: string; through: RemoteHubConnection};
+
+/** One for each address where a saved hub says that this person, its host, can have a hub made, in the list's order. */
+export function useServers(hubs: readonly RemoteHubConnection[], fetchFor: (id: string) => RemoteFetchFn, rev = 0): Server[] {
+  const [makes, setMakes] = useState<Record<string, boolean>>({});
+  const asked = hubs.map(h => `${h.id} ${h.url}`).join('\n');
+  useEffect(() => {
+    let on = true;
+    for (const hub of hubs) {
+      const put = (can: boolean) => on && setMakes(m => ({...m, [hub.url]: can}));
+      void fetchFor(hub.id)(`${hub.url}/api/launcher/health`, {credentials: 'include'})
+        .then(async res => put(res.ok && ((await res.json()) as {makesHubs?: unknown}).makesHubs === true))
+        .catch(() => put(false));
+    }
+    return () => {
+      on = false;
+    };
+  }, [asked, fetchFor, rev]);
+  const servers = new Map<string, RemoteHubConnection>();
+  for (const hub of hubs) {
+    if (!makes[hub.url]) continue;
+    const address = new URL(hub.url).host;
+    if (!servers.has(address)) servers.set(address, hub);
+  }
+  return [...servers].map(([address, through]) => ({address, through}));
+}
+
 /** What somebody who was taken out reads in the hub's place. */
 export const TakenOut = ({by}: {by: string}) => (
   <>

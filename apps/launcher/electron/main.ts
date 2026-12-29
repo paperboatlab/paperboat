@@ -46,7 +46,7 @@ import {closeHubsOver, overDrawn, pageOver, showHubsOver, showQuestionOver, wind
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
 import {renameHubStation, trashHubStation} from './hubStations.ts';
-import {invitationHost} from './join-host.ts';
+import {hubMaker, invitationHost} from './join-host.ts';
 import {appLink, isAppLink, pageLink, withoutLinks} from './joinLink.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
@@ -596,6 +596,8 @@ const invitations = invitationHost(hubStateStore, {
     ownWindow()?.webContents.send('launcher:joined', hub);
   },
 });
+const makeHubOn = hubMaker(hubStateStore);
+ipcMain.handle('hub:remote:make', (e, through: unknown, name: unknown) => (launcherOnly(e), makeHubOn(String(through), String(name))));
 // a Join on its way is waited for before Paperboat quits (the last window closed, or Quit): the link may be used up by
 // then, and only this run would have the sign-in it gave
 app.on('will-quit', e => {

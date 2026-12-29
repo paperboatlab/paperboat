@@ -1308,11 +1308,11 @@ TEST_CASE("pbr service: paperboat pbr inspect, check and kinds give the routes' 
 namespace {
 
 // A results file whose parts are `parts` (path to bytes), each listed by what it really holds: a table "main" of the
-// signal x in tables/main.csv, and any other part a file may carry.
+// signal x in tables/main.csv, and any other part a file may carry. A zip, or with `zipped` false the folder form.
 fs::path file_of(const fs::path& root, const std::string& name, const std::map<std::string, std::string>& parts,
-                 const std::map<std::string, std::string>& unlisted = {}, const std::string& lie = {}) {
+                 const std::map<std::string, std::string>& unlisted = {}, const std::string& lie = {}, bool zipped = true) {
   TempDir scratch;
-  const fs::path folder = scratch.path / "folder";
+  const fs::path folder = zipped ? scratch.path / "folder" : root / name;
   std::string manifest =
       "format = \"paperboat\"\nkind = \"results\"\nversion = \"1.0\"\nkind_version = \"1.0\"\nstate = \"complete\"\n"
       "created = 2026-12-09T14:42:09Z\n\n[origin]\napp = \"simplicial\"\n\n";
@@ -1327,8 +1327,10 @@ fs::path file_of(const fs::path& root, const std::string& name, const std::map<s
       "[[results.table]]\nid = \"main\"\npart = \"tables/main.csv\"\nkind = \"variable\"\n\n"
       "[[results.signal]]\nid = \"x\"\ntable = \"main\"\n";
   spit(folder / "manifest.toml", manifest);
-  fs::create_directories(root);
-  pbr::zip_folder(folder, root / name);
+  if (zipped) {
+    fs::create_directories(root);
+    pbr::zip_folder(folder, root / name);
+  }
   return root / name;
 }
 
@@ -2107,6 +2109,97 @@ TEST_CASE("pbr service: a table's columns have the order asked, and a finish can
   CHECK(text.find("x_mine = 0.5") != std::string::npos);
   CHECK(text.find("part = \"tables/main.csv\"") != std::string::npos);
   CHECK(text.find("rows = 1") != std::string::npos);
+}
+
+TEST_CASE("pbr service: a table of 20 000 signals whose JSON is over 8 MiB is taken (#1157)", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json signals = json::array(), columns = json::array({"t"});
+  const std::string about(400, 'a');
+  for (int i = 19'998; i >= 0; --i)  // listed backwards: `columns` says the order
+    signals.push_back({{"id", "x" + std::to_string(i)}, {"table", "main"}, {"description", about}});
+  for (int i = 0; i < 19'999; ++i) columns.push_back("x" + std::to_string(i));
+  const std::string table = json{{"table", {{"id", "main"}}}, {"signals", signals}, {"columns", columns}}.dump();
+  CHECK(table.size() > pbrd::Limits{}.json_bytes);
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table)["columns"] == columns);
+  std::string row = "0";
+  for (int i = 0; i < 19'999; ++i) row += "," + std::to_string(i);
+  w.rows(id, row + "\n");
+  w.ok("POST", "write/" + id + "/finish");
+  CHECK(pbr::Results::open(w.root.path / "a.pbr").signals.size() == 19'999);
+  // every column's value at a time, asked without naming them
+  const json all = w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}})["values"];
+  CHECK(all.size() == 19'999);
+  CHECK(all["x19998"] == 19'998);
+  CHECK(w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}, {"columns", "x7,x3,x7"}})["values"] ==
+        json{{"x3", 3}, {"x7", 7}});
+}
+
+TEST_CASE("pbr service: a file of many signals is read anew when it changes (#1157)", "[pbr-service]") {
+  Writing w;
+  // 3000 signals with a description each: a manifest of the size the service keeps parsed
+  const auto write = [&](const std::string& name, const std::string& title, pbr::Form form) {
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (int i = 0; i < 3000; ++i) {
+      pbr::Value signal;
+      ids.push_back("x" + std::to_string(i));
+      signal.set("id", ids.back());
+      signal.set("table", "main");
+      signal.set("description", std::string(100, 'a'));
+      signals.push_back(std::move(signal));
+    }
+    pbr::Value manifest, results;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    manifest.set("title", title);
+    results.set("signal", pbr::Value::array(std::move(signals)));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    out.open_table("main", ids).append(std::vector<pbr::Datum>(ids.size(), 1.0));
+    out.close(form);
+  };
+  const auto title = [&](const std::string& name) {
+    return w.ok("GET", "head", {}, {{"path", name}})["title"].get<std::string>();
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, "first", form);
+    CHECK(title(name) == "first");
+    CHECK(title(name) == "first");
+    write(name, "other", form);  // the same size: only its times and number say it is another
+    CHECK(title(name) == "other");
+    CHECK(w.ok("GET", "results/signals", {}, {{"path", name}})["signals"].size() == 3000);
+  }
+}
+
+TEST_CASE("pbr service: a table's rows and times are said anew when its file changes (#1157)", "[pbr-service]") {
+  Writing w;
+  const auto write = [&](const std::string& name, int from, int rows, pbr::Form form) {
+    pbr::Value manifest, results, signal;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    signal.set("id", "x");
+    signal.set("table", "main");
+    results.set("signal", pbr::Value::array({signal}));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    auto& table = out.open_table("main", {"t", "x"});
+    for (int i = 0; i < rows; ++i) table.append({static_cast<double>(from + i), 1.0});
+    out.close(form);
+  };
+  const auto said = [&](const std::string& name) {
+    const json t = w.ok("GET", "results/signals", {}, {{"path", name}})["tables"][0];
+    return json{t["rows"], t["first"], t["last"]};
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, 0, 3, form);
+    CHECK(said(name) == json{3, 0, 2});
+    CHECK(said(name) == json{3, 0, 2});  // as it was kept
+    write(name, 5, 4, form);
+    CHECK(said(name) == json{4, 5, 8});
+  }
 }
 
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
@@ -3792,6 +3885,144 @@ TEST_CASE("pbr service: a large table is thinned from its column cache as its CS
   (void)thin("falls.pbr", asked[1]);
   CHECK(!fs::exists(cache / pbr::sha256_hex(falls)));
   CHECK(std::distance(fs::directory_iterator(cache), fs::directory_iterator()) == 1);
+}
+
+namespace {
+
+// The caches there are: a folder each, by the hash of its table.
+std::set<std::string> caches_in(const fs::path& dir) {
+  std::set<std::string> out;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) out.insert(it->path().filename().string());
+  return out;
+}
+
+// The service looks every few seconds for files that are gone.
+bool soon(const std::function<bool()>& is) {
+  for (int i = 0; i < 300 && !is(); ++i) std::this_thread::sleep_for(50ms);
+  return is();
+}
+
+}  // namespace
+
+TEST_CASE("pbr service: a finished kept run is thinned from a column cache, which goes with the run", "[pbr-service]") {
+  TempDir home;
+  const fs::path cache = home.path / "cache/pbr/columns";
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const std::map<std::string, std::string> spool = {{"root", "spool:simplicial"}};
+  auto call = [&](const std::string& method, const std::string& route, std::map<std::string, std::string> query,
+                  const std::string& body = {}, const std::string& type = "application/json") {
+    const Answer a = over_http(helper.socket, {.method = method,
+                                               .route = route,
+                                               .query = std::move(query),
+                                               .headers = {{"Paperboat-Pbr", "0"}, {"Content-Type", type}},
+                                               .body = body,
+                                               .type = type});
+    INFO(method << " " << route << ": " << a.body.substr(0, 300));
+    REQUIRE(a.status == 200);
+    return a.body;
+  };
+  const std::string table = large_table(400'000);
+  const std::string csv = table.substr(table.find('\n') + 1);  // the rows alone: the service writes the header
+  // a kept run of the table, written and not yet finished: its id
+  auto written = [&](const std::string& name) {
+    const std::string id = json::parse(call("POST", "write", {},
+                                            ojson{{"kind", "results"},
+                                                  {"spool", "simplicial"},
+                                                  {"keep", 5},
+                                                  {"path", name},
+                                                  {"manifest", {{"origin", {{"app", "simplicial"}}}}}}
+                                                .dump()))["id"];
+    call("POST", "write/" + id + "/results/table", spool,
+         R"({"table":{"id":"main","kind":"variable"},"signals":[{"id":"x","table":"main"}]})");
+    call("POST", "write/" + id + "/results/rows", {{"root", "spool:simplicial"}, {"table", "main"}}, csv, "text/csv");
+    return id;
+  };
+  auto thin = [&](const std::string& name) {
+    return points(call("GET", "results/thin", {{"root", "spool:simplicial"}, {"path", name}, {"table", "main"}, {"buckets", "1000"}}));
+  };
+
+  const std::string one = written("one.pbr");
+  const auto while_written = thin("one.pbr");  // still being written: read as it is, nothing kept of it
+  CHECK(caches_in(cache).empty());
+  call("POST", "write/" + one + "/finish", spool);
+  CHECK(fs::is_directory(home.path / "cache/pbr/spool/simplicial/one.pbr"));  // a kept run stays a folder
+  CHECK(thin("one.pbr") == while_written);
+  REQUIRE(caches_in(cache).size() == 1);
+  const fs::path made = cache / *caches_in(cache).begin();
+  // the second look is answered from the cache, and says it was used
+  fs::last_write_time(made / "index.json", fs::file_time_type::clock::now() - std::chrono::hours(1));
+  CHECK(thin("one.pbr") == while_written);
+  CHECK((fs::file_time_type::clock::now() - fs::last_write_time(made / "index.json") < std::chrono::minutes(1)));  // in two: a Mac cannot print a file time
+
+  // a second run of the same numbers has the same table, so the same cache
+  call("POST", "write/" + written("two.pbr") + "/finish", spool);
+  CHECK(thin("two.pbr") == while_written);
+  CHECK(caches_in(cache) == std::set<std::string>{made.filename().string()});
+  // which stays for as long as one of them does
+  call("DELETE", "runs", {{"root", "spool:simplicial"}, {"path", "one.pbr"}});
+  CHECK(fs::exists(made / "index.json"));
+  CHECK(thin("two.pbr") == while_written);
+  call("DELETE", "runs", {{"root", "spool:simplicial"}, {"path", "two.pbr"}});
+  CHECK(caches_in(cache).empty());
+}
+
+TEST_CASE("pbr service: a folder that is changed, replaced or deleted is not read from the cache of what it was", "[pbr-service]") {
+  TempDir home, root;
+  const fs::path cache = home.path / "cache/pbr/columns";
+  const std::string csv = large_table(400'000);
+  file_of(root.path, "big.pbr", {{"tables/main.csv", csv}}, {}, {}, false);
+  Helper helper({{"PAPERBOAT_HOME", home.path.string()}});
+  const Answer reg = over_http(helper.socket, {.method = "POST",
+                                               .route = "roots",
+                                               .headers = {{"Paperboat-Pbr", "0"}},
+                                               .body = json{{"dir", root.path.string()}}.dump()});
+  const std::string id = json::parse(reg.body)["root"];
+  auto thin = [&](const std::string& path = "big.pbr") {
+    const Answer a = over_http(helper.socket,
+                               {.route = "results/thin", .query = {{"root", id}, {"path", path}, {"table", "main"}, {"buckets", "1"}}});
+    INFO(a.body.substr(0, 200));
+    REQUIRE(a.status == 200);
+    return points(a.body);
+  };
+  const auto first = thin();
+  CHECK(caches_in(cache) == std::set<std::string>{pbr::sha256_hex(csv)});
+
+  // touched, or copied back as it was: the service's look hashes it once and notes it, and the cache serves as before
+  const fs::path table = root.path / "big.pbr/tables/main.csv", made = cache / pbr::sha256_hex(csv);
+  const auto built = fs::last_write_time(made / "t");
+  fs::last_write_time(table, fs::file_time_type::clock::now() + std::chrono::seconds(1));
+  const std::string stamped = std::to_string(static_cast<std::int64_t>(fs::last_write_time(table).time_since_epoch().count()));
+  CHECK(soon([&] {
+    for (const auto& e : fs::directory_iterator(made))
+      if (e.path().filename().string().starts_with("from.") && slurp(e.path()).find(stamped) != std::string::npos) return true;
+    return false;
+  }));
+  CHECK(thin() == first);
+  CHECK((fs::last_write_time(made / "t") == built));  // not made again
+
+  // the table changed by hand, as long as before and the listing left: what the file says now, not the cache
+  std::string by_hand = csv;
+  by_hand.replace(by_hand.find("-50000.25"), 9, "-90000.25");
+  spit(table, by_hand);
+  fs::last_write_time(table, fs::file_time_type::clock::now() + std::chrono::seconds(2));
+  const auto changed = thin();
+  CHECK(changed != first);
+  CHECK(thin() == changed);
+
+  // another folder that lists the same table, changed before anything read it: not the cache of what it lists
+  file_of(root.path, "other.pbr", {{"tables/main.csv", csv}}, {}, {}, false);
+  spit(root.path / "other.pbr/tables/main.csv", by_hand);
+  CHECK(thin("other.pbr") == changed);
+
+  // another run in its place: its cache is made, and the one of what was there goes
+  fs::remove_all(root.path / "big.pbr");
+  file_of(root.path, "big.pbr", {{"tables/main.csv", by_hand}}, {}, {}, false);
+  CHECK(thin() == changed);
+  CHECK(soon([&] { return caches_in(cache) == std::set<std::string>{pbr::sha256_hex(by_hand)}; }));
+  // deleted by hand
+  fs::remove_all(root.path / "big.pbr");
+  CHECK(soon([&] { return caches_in(cache).empty(); }));
 }
 
 TEST_CASE("pbr service: first looks at one table at once make its cache once", "[pbr-service]") {

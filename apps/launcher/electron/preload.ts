@@ -63,6 +63,7 @@ const bridge: Bridge = {
   hubStateGet: () => ipcRenderer.invoke('hub:state:get'),
   hubStateSetActive: scope => ipcRenderer.invoke('hub:state:set-active', scope),
   hubRemoteSave: input => ipcRenderer.invoke('hub:remote:save', input),
+  hubRemoteMake: (through, name) => ipcRenderer.invoke('hub:remote:make', through, name),
   hubRemoteRemove: idOrUrl => ipcRenderer.invoke('hub:remote:remove', idOrUrl),
   hubRemoteFetch: (hubId, url, init) => ipcRenderer.invoke('hub:remote:fetch', hubId, url, init),
   hubRemoteSignIn: (hubUrl, title) => ipcRenderer.invoke('hub:remote:sign-in', hubUrl, title),

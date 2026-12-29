@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {RemoteHubConnection} from '@paperboat/client';
-import {createInvitations, type Answer, type Deps, type Invitation} from '../electron/join.ts';
+import {createInvitations, makeHub, type Answer, type Deps, type Invitation} from '../electron/join.ts';
 import {appLink, isAppLink, pageLink, withoutLinks} from '../electron/joinLink.ts';
 
 const TICKET = 'abcdefghijklmnopqrstuv';
@@ -281,5 +281,78 @@ test('a plain link of the network says that it is read by others, and this compu
     await invitations.follow({origin, ticket: TICKET});
     assert.equal(shown.at(-1)?.plain, plain, origin);
     assert.equal(shown[0]?.plain, plain, `${origin} at once`);
+  }
+});
+
+/** A server with New hub…: what it answers for the making and for the sign-in that follows. */
+function maker(made: Answer, joined: Answer = {status: 200, data: {url: '/h/pump-study/'}}) {
+  const asked: {partition: string; url: string; body: object; ms?: number}[] = [];
+  const kept: {url: string; name: string; partition: string}[] = [];
+  const forgot: string[] = [];
+  const deps: Parameters<typeof makeHub>[0] = {
+    post: async (partition, url, body, ms) => {
+      asked.push({partition, url, body, ms});
+      return url.endsWith('/auth/hubs') ? made : joined;
+    },
+    partitionOf: hub => `saved-${hub.id}`,
+    keep: async (hub, partition) => {
+      kept.push({...hub, partition});
+      return {...bench, ...hub, id: 'new'};
+    },
+    forget: partition => forgot.push(partition),
+  };
+  return {deps, asked, kept, forgot};
+}
+const given = {status: 200, data: {id: 'pump-study', name: 'Pump Study', url: '/h/pump-study/', code: CODE}};
+
+test('New hub… on a server is asked through the saved hub, and signs in with the code in a session of its own', async () => {
+  const {deps, asked, kept, forgot} = maker(given);
+  const made = await makeHub(deps, bench, 'Pump Study');
+  assert.ok('hub' in made);
+  // the code stays here
+  assert.ok(!JSON.stringify(made).includes(CODE));
+  assert.deepEqual(
+    asked.map(a => [a.url, a.body]),
+    [
+      ['https://lab.example.org/h/lab/auth/hubs', {name: 'Pump Study'}],
+      ['https://lab.example.org/join', {code: CODE, name: ''}],
+    ],
+  );
+  assert.equal(asked[0]!.partition, 'saved-mine');
+  assert.ok((asked[0]!.ms ?? 0) >= 60_000, 'the server starts the apps before it answers');
+  const own = asked[1]!.partition;
+  assert.notEqual(own, 'saved-mine');
+  assert.deepEqual(kept, [{url: 'https://lab.example.org/h/pump-study', name: 'Pump Study', partition: own}]);
+  assert.deepEqual(forgot, [own]);
+});
+
+test('New hub… that is refused says why, as the server does or by its status, and signs in nowhere', async () => {
+  const taken = 'There is already something at ~/Hubs/Pump Study on the server. Pick another name.';
+  for (const [answer, says] of [
+    [{status: 409, data: {error: taken}}, taken],
+    [{status: 403, data: null}, 'Only the host of a hub there can make one.'],
+    [{status: 404, data: null}, 'That server can’t make hubs. Update Paperboat there.'],
+    [{status: 0, data: null}, 'The server can’t be reached.'],
+    [{status: 200, data: {}}, 'The server couldn’t make the hub.'],
+  ] as const) {
+    const {deps, asked, kept} = maker(answer);
+    assert.deepEqual(await makeHub(deps, bench, 'Pump Study'), {error: says});
+    assert.equal(asked.length, 1);
+    assert.equal(kept.length, 0);
+  }
+});
+
+test('New hub… whose sign-in fails says that the hub is there, and keeps no hub', async () => {
+  for (const joined of [
+    {status: 409, data: {state: 'used'}},
+    {status: 0, data: null},
+    // a page on another origin is not taken
+    {status: 200, data: {url: '//elsewhere.example.org/h/x/'}},
+  ]) {
+    const {deps, kept, forgot} = maker(given, joined);
+    const made = await makeHub(deps, bench, 'Pump Study');
+    assert.ok('error' in made && made.error.startsWith('The hub was made, but'));
+    assert.equal(kept.length, 0);
+    assert.equal(forgot.length, 1);
   }
 });

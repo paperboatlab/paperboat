@@ -1,7 +1,8 @@
 #pragma once
 // The column cache (api.md 6): a large table's columns as raw values, with the rows of the lowest and highest of each
 // block of them, made in one pass over its CSV and found again by the part's hash. It is the service's own, never in a
-// hub; anything in it can be removed at any time, and is made again when it is asked for.
+// hub; anything in it can be removed at any time, and is made again when it is asked for. It goes when no file it was
+// made from or read for has that table any more.
 #include "service.hpp"
 
 #include <paperboat/pbr/pbr.hpp>
@@ -25,8 +26,8 @@ class Columns {
   // The cache of the table `part` of `file` under `dir`, made if it is not there. `columns` are the table's numeric
   // ones, (id, type), all of them kept; only the `asked` are mapped to be read, so a wide table takes no more of the
   // address space than what is read of it. Calls for one part at once wait for one of them to make it, and get none if
-  // it could not. None, and the caller reads the CSV, for a part under kCachedFrom or not listed, a file that is not a
-  // saved zip, a part whose bytes are not its hash, a t that is not finite or falls, or a disk that says no.
+  // it could not. None, and the caller reads the CSV, for a part under kCachedFrom or not listed, a file still being
+  // written or left so, a part whose bytes are not its hash, a t that is not finite or falls, or a disk that says no.
   static std::shared_ptr<const Columns> of(const std::filesystem::path& dir, const paperboat::pbr::Container& file,
                                            const std::string& part,
                                            const std::vector<std::pair<std::string, std::string>>& columns,
@@ -50,6 +51,9 @@ class Columns {
 // Removes from `dir` all that is no whole cache: what a service left that stopped while it made or removed one. Only
 // for when nothing is being made there.
 void clear_unfinished_columns(const std::filesystem::path& dir);
+
+// Removes from `dir` each cache whose files are all deleted, or hold other data now.
+void drop_left_columns(const std::filesystem::path& dir);
 
 // Removes the caches under `dir` least lately used until those left fit under `cap` bytes; `keep` stays.
 void trim_columns(const std::filesystem::path& dir, const std::filesystem::path& keep, std::uint64_t cap);

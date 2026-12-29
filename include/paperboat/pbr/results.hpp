@@ -63,6 +63,7 @@ struct LogLine {
 class Results {
  public:
   static Results open(const std::filesystem::path& source);
+  static Results of(Container c);  // the same of a container already open
 
   Container container;
   const Value& manifest() const { return container.manifest; }

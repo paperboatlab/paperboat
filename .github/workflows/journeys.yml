@@ -129,7 +129,8 @@ jobs:
         run: |
           for f in own/*.rpm own/*.tar.gz; do  # each replaces the fetched one of its package (paperboat-cli, julix, …)
             [ -e "$f" ] || continue
-            n=$(basename "$f") && rm -f "$JOURNEYS_DIST/${n%%-[0-9]*}"-[0-9]*
+            n=$(basename "$f")
+            rm -f "$JOURNEYS_DIST/${n%%-[0-9]*}"-[0-9]*
             cp "$f" "$JOURNEYS_DIST"/
             echo "| $n | this run's own build |" >> "$GITHUB_STEP_SUMMARY"
           done

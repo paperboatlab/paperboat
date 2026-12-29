@@ -25,8 +25,8 @@ const only = (r: Row, ...keys: string[]): Row => Object.fromEntries(keys.filter(
 
 /** The list could not be read, so nothing can be said of what rests on it: an empty answer would be "there is nothing". */
 export class ListUnread extends Error {
-  constructor() {
-    super('The server could not read what it has. Try again, or tell the person who shares the hub.');
+  constructor(message = 'The server could not read what it has. Try again, or tell the person who shares the hub.') {
+    super(message);
   }
 }
 

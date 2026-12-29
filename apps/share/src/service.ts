@@ -4,19 +4,22 @@
 // leaves the list alone. It ends when it is told to stop the last hub it shares, after a minute with nothing to serve, and
 // with a fault when an app's server or Tailscale ends: the system starts it again. What it writes to its log never has a
 // code in it.
+import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
-import {hostname} from 'node:os';
+import {BlockList} from 'node:net';
+import {hostname, networkInterfaces} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {promisify} from 'node:util';
 import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {rootOfTheComputer, Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
-import {hubName, newHub} from './make.ts';
+import {hubName, newHub, NotMade} from './make.ts';
 import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
@@ -44,6 +47,31 @@ const holds = (folder: string, id: string) =>
     hub => hub.id === id,
     () => false,
   );
+
+/** From a network of this computer's: an address that only such a network has, or one in the subnet of one of its
+ *  interfaces, as where a university or a company gives its computers public addresses. */
+export function fromNearby(address: string, interfaces = networkInterfaces()) {
+  if (isLocalNetworkHost(address)) return true;
+  const subnets = new BlockList();
+  for (const {family, cidr} of Object.values(interfaces).flatMap(list => list ?? [])) {
+    const [own, bits] = cidr?.split('/') ?? [];
+    // a prefix of 0 would be the whole internet
+    if (family === 'IPv4' && Number(bits) > 0) subnets.addSubnet(own, Number(bits));
+  }
+  return subnets.check(address);
+}
+
+/** The name this computer answers to on its network. avahi says which one it publishes, which is not the host name's
+ *  where none is set (`linux.local`) or another computer has it already (`name-2.local`). With no avahi to ask, the host
+ *  name's. */
+async function localName() {
+  const call = ['--system', '--timeout=5', 'call', 'org.freedesktop.Avahi', '/', 'org.freedesktop.Avahi.Server', 'GetHostNameFqdn'];
+  const published = await promisify(execFile)('busctl', call).then(
+    ({stdout}) => /^s "([^"]+\.local)"/.exec(stdout)?.[1],
+    () => undefined,
+  );
+  return (published ?? hostname().split('.')[0] + '.local').toLowerCase();
+}
 
 export async function serve(terminal = false) {
   const home = process.env.PAPERBOAT_HOME!;
@@ -110,21 +138,46 @@ export async function serve(terminal = false) {
   // and no other.
   type Front = {gate: ReturnType<typeof gateway>; listener: http.Server; address: string};
   const fronts = new Map<Open, Front>();
-  const comingTo = (open: Open) => () => [...hubs.values()].some(running => running.entry.open === open && !running.served);
+  /** What the gateway of `open` asks about a hub it doesn't serve: whether it is on the list, to be served there. */
+  const unserved = (open: Open) => (id: string) => {
+    const running = hubs.get(id);
+    if (ending || !running || running.served || running.entry.open !== open) return undefined;
+    return running.error ? 'failed' : 'starting';
+  };
+
   const gatewayAt = (open: Open, address: string) =>
-    gateway([], address, {away: away(open), coming: comingTo(open), make: (name, maker) => make(open, name, maker)});
+    gateway([], address, {away: away(open), unserved: unserved(open), make: (name, maker) => make(open, name, maker)});
+
+  /** A gateway at `address`, on the socket of its own that Tailscale hands on to. */
+  async function listening(open: Open, address: string): Promise<Front> {
+    const gate = gatewayAt(open, address);
+    const listener = gate.proxied();
+    // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
+    for (const event of ['request', 'upgrade'])
+      listener.prependListener(event, (req: http.IncomingMessage) => {
+        req.headers.host = req.headers['x-forwarded-host'] as string | undefined;
+      });
+    // a socket of its own, for what Tailscale hands on: who speaks there is from away, and signs in
+    rmSync(socketOf(open), {force: true});
+    listener.listen(socketOf(open));
+    await once(listener, 'listening');
+    chmodSync(socketOf(open), 0o600);
+    const front = {gate, listener, address};
+    fronts.set(open, front);
+    return front;
+  }
 
   /** For this network only: served by this computer itself, under its name on the network, over plain http. */
   async function nearby(): Promise<Front> {
     const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-    const address = 'http://' + hostname().split('.')[0].toLowerCase() + '.local:' + port;
+    const address = 'http://' + (await localName()) + ':' + port;
     await renamed('network', address);
     const made = fronts.get('network');
     if (made) return made;
     const gate = gatewayAt('network', address);
     // from this network alone: a port that a router forwards brings nobody in from outside
     gate.on('connection', socket => {
-      if (!isLocalNetworkHost(socket.remoteAddress ?? '')) socket.destroy();
+      if (!fromNearby(socket.remoteAddress ?? '')) socket.destroy();
     });
     gate.listen(port, '0.0.0.0');
     await once(gate, 'listening').catch((error: NodeJS.ErrnoException) => {
@@ -136,10 +189,16 @@ export async function serve(terminal = false) {
     return next;
   }
 
-  /** Where hubs open to `open` are served. It fails, saying why, while the address isn't there. */
-  async function front(open: Open, name: string): Promise<Front> {
+  /**
+   * Where hubs open to `open` are served. It fails, saying why, while the address isn't there. `last`: the address a hub
+   * was served at before the service started again, which is listened at before Tailscale hands anything on there.
+   */
+  async function front(open: Open, name: string, last?: string): Promise<Front> {
     // never through Tailscale: that is more people than were asked for
     if (open === 'network') return nearby();
+    // what a page asks meanwhile waits (gateway.ts): a socket that isn't there yet would be a 502, which ends what it
+    // listens on
+    if (last && !fronts.has(open)) await listening(open, last);
     let step = await tailnet.step(open, name, socketOf(open));
     for (const late = Date.now() + 30_000; step.state === 'starting' && !ending && Date.now() < late; ) {
       await delay(200);
@@ -152,23 +211,7 @@ export async function serve(terminal = false) {
           : 'Tailscale waits for you: run `paperboat share` to see what it asks.',
       );
     await renamed(open, step.address);
-    const made = fronts.get(open);
-    if (made) return made;
-    const gate = gatewayAt(open, step.address);
-    const listener = gate.proxied();
-    // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
-    for (const event of ['request', 'upgrade'])
-      listener.prependListener(event, (req: http.IncomingMessage) => {
-        req.headers.host = req.headers['x-forwarded-host'] as string | undefined;
-      });
-    // a socket of its own, for what Tailscale hands on: who speaks there is from away, and signs in
-    rmSync(socketOf(open), {force: true});
-    listener.listen(socketOf(open));
-    await once(listener, 'listening');
-    chmodSync(socketOf(open), 0o600);
-    const next = {gate, listener, address: step.address};
-    fronts.set(open, next);
-    return next;
+    return fronts.get(open) ?? listening(open, step.address);
   }
 
   /** A front's listener and its socket go. */
@@ -236,9 +279,12 @@ export async function serve(terminal = false) {
     if (ending) return;
     ending = true;
     control.close();
+    // what is being changed is done first: a hub that is being made is made, or taken back, never left half
+    await last;
+    // the address first: from then on a page reaches nothing, and asks again, where a socket that is gone would be a 502
+    await tailnet.close();
     for (const [open, front] of fronts) shut(open, front);
     await Promise.all([
-      tailnet.close(),
       ...[...hubs.values()].map(running => {
         clearTimeout(running.retry);
         return running.share?.close();
@@ -252,7 +298,7 @@ export async function serve(terminal = false) {
     const {id, name} = await peekHub(entry.folder);
     running.name = name;
     if (id !== entry.id) throw Error('Its folder holds another hub now.');
-    const {gate, address} = await front(entry.open, name);
+    const {gate, address} = await front(entry.open, name, entry.address || undefined);
     let up = false;
     const share = new HubShare(entry.folder, {
       // who may run code is People's to say, and people come in by links
@@ -385,6 +431,8 @@ export async function serve(terminal = false) {
   const make = (open: Open, typed: string, maker: string) =>
     held(() =>
       serial(async () => {
+        // one that had not begun is not begun: what is under way is made or taken back before the service ends
+        if (ending) throw new NotMade(409, 'The share on the server is ending just now. Try again in a moment.');
         const {folder, takeBack} = await newHub(hubName(typed));
         try {
           const {id, name, address} = await shareNow(folder, open);
