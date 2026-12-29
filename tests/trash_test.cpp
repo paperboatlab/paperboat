@@ -493,6 +493,21 @@ TEST_CASE("a Delete, Restore or removal that fails changes nothing and says why 
   CHECK(read(p.work / "d/a.csv") == "1,2\n");
 }
 
+TEST_CASE("a restore that has moved the item back answers, also when what is back can't be read", "[trash]") {
+  if (::geteuid() == 0) SKIP("an administrator may read anything");
+  const Place p;
+  auto bin = p.bin();
+  write(p.work / "rig/a.psf", "a");
+  const std::string id = id_of(bin.put("rig"));
+  fs::permissions(bin.held(id), fs::perms::owner_read, fs::perm_options::remove);  // it moves, and can't be listed
+  json back;
+  CHECK_NOTHROW(back = bin.restore(id));
+  fs::permissions(p.work / "rig", fs::perms::owner_read, fs::perm_options::add);
+  CHECK(back == json{{"path", "rig"}, {"kind", "folder"}, {"expect", nullptr}});  // no stamp: the next step compares nothing
+  CHECK(read(p.work / "rig/a.psf") == "a");
+  CHECK(bin.list().empty());
+}
+
 TEST_CASE("the trash never goes through a link to its folder, or to a folder on the way", "[trash]") {
   for (const std::string linked : {".app/trash", ".app"}) {
     INFO(linked);
