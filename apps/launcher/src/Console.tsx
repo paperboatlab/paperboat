@@ -2,7 +2,7 @@
 // scoped to the active HubScope (`none` | `local` with PAPERBOAT_ACTIVE_HUB | `remote` allowlisted runner).
 
 import {useEffect, useRef, useState} from 'react';
-import {Key, Spinner} from '@paperboatlab/ui';
+import {composing, Key, Spinner} from '@paperboatlab/ui';
 import {complete, findCommand, ghost as ghostOf, remember, splitWords, type Client, type Sources} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun} from './act.ts';
@@ -98,6 +98,7 @@ export function Console({
   }
 
   function onKey(e: React.KeyboardEvent) {
+    if (composing(e)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       const f = top;
