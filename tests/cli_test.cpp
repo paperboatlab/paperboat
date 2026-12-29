@@ -105,14 +105,19 @@ std::string data_dir(const fs::path& data = {}) {
 }
 
 ProcessResult cli(std::vector<std::string> args, const fs::path& data = {}, std::vector<std::pair<std::string, std::string>> env = {},
-                  const fs::path& cwd = {}) {
+                  const fs::path& cwd = {}, const std::vector<std::string>& under = {}) {  // `under`: what it is started in
   args.insert(args.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
+  args.insert(args.begin(), under.begin(), under.end());
   env.insert(env.end(), {{"PAPERBOAT_HOME", kHome.string()}, {"PAPERBOAT_RUNTIME_DIR", (kHome / "run").string()}, {"XDG_DATA_HOME", (kHome / "xdg").string()}, {"PAPERBOAT_LAUNCHER_SOCKET", ""},
                          // never GitHub: a test that reached it cached the real paperboat-examples for the next one (an
                          // example's id is looked up there too); a test that wants a GitHub names its own
                          {"PAPERBOAT_GITHUB_API", "file:///nowhere"},  // never a running Launcher's (a test's own, given first, wins)
                          {"PAPERBOAT_TOOL_DIRS", ""}});  // PATH as the test gives it, on macOS too: no /opt/homebrew/bin after it
   env.emplace_back("PAPERBOAT_DATA_DIR", data_dir(data));
+  if (!under.empty()) {  // a shell in between keeps the last of a name given twice, not the first: the test's own goes alone
+    std::set<std::string> seen;
+    std::erase_if(env, [&](const auto& set) { return !seen.insert(set.first).second; });
+  }
   // longer than the 30 s app open waits for an app's port: a server that never listens is said by the CLI, with its log
   auto r = ProcessRunner::run_sync(args, cwd, env, std::chrono::seconds(45));
   if (r.timed_out) {  // its test sees no output at all: which call it was goes to stderr
@@ -5548,6 +5553,86 @@ json record(const std::string& name) {
 }
 
 }  // namespace
+
+namespace {
+
+// 3 MB that don't compress, so an archive of them takes as much as they do
+void write_noise(const fs::path& file) {
+  std::mt19937 noise(1);
+  std::ofstream out(file, std::ios::binary);
+  for (int i = 0; i < 3'000'000; ++i) out.put(static_cast<char>(noise()));
+}
+
+// `demo`'s release with such an archive, on a stand-in for GitHub: what an install of it has in its environment
+std::vector<std::pair<std::string, std::string>> big_release(const fs::path& data) {
+  const fs::path gh = kHome / "github", rel = kHome / "release", tgz = rel / "demo-1.0.0.tar.gz";
+  fs::remove_all(kHome);
+  fs::create_directories(data);
+  fs::create_directories(rel / "demo-1.0.0" / "bin");
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27220\n";
+  std::ofstream(rel / "demo-1.0.0" / "bin" / "serve") << "#!/bin/sh\n";
+  write_noise(rel / "demo-1.0.0" / "data");
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", rel.string(), "demo-1.0.0"}).ok());
+  fs::create_directories(gh / "repos" / "x" / "demo");
+  const json asset = {{"name", "demo-1.0.0.tar.gz"}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", fs::file_size(tgz)}};
+  std::ofstream(gh / "repos" / "x" / "demo" / "releases") << json{{{"tag_name", "v1.0.0"}, {"html_url", "u"}, {"assets", {asset}}}}.dump();
+  return {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}};
+}
+
+}  // namespace
+
+// a full disk is said in one sentence with how much is needed. Here tar says what it says on one
+TEST_CASE("an install that tar stops for want of room says how much it needs, not tar's lines", "[cli]") {
+  const fs::path data = kHome / "data", stubs = kHome / "stubs";
+  auto env = big_release(data);
+  const fs::path kit = package_folder("big-kit", kRuntime), packed = kHome / "packed" / "big-kit-1.0.0.pbpkg";
+  write_noise(kit / "rt" / "data");
+  const auto made = cli({"package", "pack", kit.string(), "--to", packed.parent_path().string()}, data);
+  INFO(made.stderr_text);
+  REQUIRE(made.ok());
+  fs::create_directories(stubs);
+  std::ofstream(stubs / "tar") << "#!/bin/sh\n[ \"$1\" = -xzf ] || exec /usr/bin/tar \"$@\"\n"
+                                  "echo 'tar: data: Cannot write: No space left on device' >&2\necho 'tar: bin: Cannot mkdir: No space left on device' >&2\nexit 2\n";
+  fs::permissions(stubs / "tar", fs::perms::owner_all);
+  env.emplace_back("PATH", stubs.string() + ":" + std::getenv("PATH"));
+
+  const auto app = cli({"app", "install", "demo"}, data, env);
+  CHECK(app.exit_code == 1);
+  CHECK_THAT(app.stderr_text, ContainsSubstring("paperboat: not enough disk space to install demo-1.0.0.tar.gz: it needs about 7 MB free in " + kHome.string() + "\n"));
+  CHECK_THAT(app.stderr_text, !ContainsSubstring("tar:"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demo-1.0.0.tar.gz"));
+  CHECK_FALSE(fs::exists(kHome / "apps" / ".demo.new"));
+
+  const auto package = cli({"package", "install", "--from", packed.string()}, data, env);
+  CHECK(package.exit_code != 0);
+  // the packed file is the person's own, there already: only what is in it
+  CHECK_THAT(package.stderr_text, ContainsSubstring("not enough disk space to install " + packed.string() + ": it needs about 4 MB free in " + kHome.string() + "\n"));
+  CHECK_THAT(package.stderr_text, !ContainsSubstring("tar:"));
+  fs::remove_all(kHome);
+}
+
+// the same where the disk is full indeed: a small one of the test's own, in a namespace (Linux's, and not everywhere)
+TEST_CASE("an install on a disk too small says how much it needs, while downloading and while unpacking", "[cli]") {
+  const fs::path data = kHome / "data", small = kHome / "small";
+  auto env = big_release(data);
+  fs::create_directories(small);
+  env.emplace_back("PAPERBOAT_HOME", small.string());  // given first, it wins
+  const auto on = [&](const char* size) {
+    return std::vector<std::string>{"unshare", "--user", "--map-root-user", "--mount", "sh", "-c", "mount -t tmpfs -o size=\"$0\" none \"$1\" && shift && exec \"$@\"", size, small.string()};
+  };
+  auto probe = on("1m");
+  probe.push_back("true");
+  if (!ProcessRunner::run_sync(probe, {}, {}, std::chrono::seconds(10)).ok()) SKIP("no user namespaces here");
+  for (const char* size : {"1m", "5m"}) {  // 1 MB fills while it downloads; 5 MB holds the archive and not what is in it
+    const auto r = cli({"app", "install", "demo"}, data, env, {}, on(size));
+    INFO(size << ": " << r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK_THAT(r.stderr_text, ContainsSubstring("not enough disk space to install demo-1.0.0.tar.gz: it needs about 7 MB free in " + small.string() + "\n"));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("tar:"));
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("curl:"));
+  }
+  fs::remove_all(kHome);
+}
 
 // QA of 0.6.0, NB4: after app update simplicial, the toolkits it hosts were built for the old version and not loaded,
 // and doctor said nothing. An add-on of an app's kind records the app's version it went in for; doctor says one for

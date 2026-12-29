@@ -547,6 +547,19 @@
       "fix": "Try again; check there is room on the disk."
     },
     {
+      "id": "paperboat.msg.disk-full",
+      "level": "error",
+      "from": "server",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}",
+      "params": {
+        "file": "the archive",
+        "size": "how much, as about 135 MB",
+        "folder": "where Paperboat installs"
+      },
+      "meaning": "The disk ran out of room while the archive was downloaded or unpacked, and nothing of it was kept.",
+      "fix": "Free that much on the folder's disk, and install again."
+    },
+    {
       "id": "paperboat.msg.not-a-folder",
       "level": "error",
       "from": "server",
