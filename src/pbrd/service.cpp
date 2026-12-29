@@ -910,7 +910,7 @@ Around around(const Columns& kept, const std::vector<std::string>& ids, double t
   std::uint64_t lo = first_at(kept, t);
   auto at = [&](std::uint64_t row) {
     std::vector<pbr::Datum> out;
-    for (const auto& id : ids) out.push_back(kept.value(id, row));
+    for (const auto& id : ids) out.push_back(kept.value(kept.place(id), row));
     return out;
   };
   Around a;
@@ -1058,10 +1058,10 @@ RowSource rows_of(const std::shared_ptr<pbr::Container>& file, const TableInfo& 
 
 // The same from a column cache, from its row `row`.
 RowSource rows_of(const std::shared_ptr<const Columns>& kept, const std::string& id, std::uint64_t row) {
-  return [kept, id, row](double& t, std::vector<pbr::Datum>& values) mutable {
+  return [kept, column = kept->place(id), row](double& t, std::vector<pbr::Datum>& values) mutable {
     if (row >= kept->rows()) return false;
     t = kept->t(row);
-    values.assign(1, kept->value(id, row));
+    values.assign(1, kept->value(column, row));
     ++row;
     return true;
   };
@@ -1897,8 +1897,30 @@ Response Service::route(const Request& r, const Door* door) {
     TableInfo own;  // what the stream reads: info's table and signals point into `res`, which ends with this call
     own.id = info.id;
     own.part = info.part;
+    // Frames of a large table come from its column cache, as thin's and at's do. CSV is the part's own text.
+    const auto numeric = frames ? cached_columns(c, info, limits_) : std::vector<std::pair<std::string, std::string>>{};
     return streamed(frames ? "application/vnd.paperboat.columns" : "text/csv",
-                    [=](const Write& write) -> Headers {
+                    [=, cache = columns](const Write& write) -> Headers {
+                      if (const auto kept = frames ? Columns::of(cache, *file, own.part, numeric, ids, limits) : nullptr) {
+                        std::uint64_t first = 0, end = kept->rows();
+                        if (rows) {
+                          first = rows->first;
+                          end = std::min(end, rows->second + 1);
+                        }
+                        if (from) first = first_at(*kept, *from);
+                        if (to) end = first_at(*kept, std::nextafter(*to, HUGE_VAL));  // the first row past it
+                        std::vector<std::size_t> places;
+                        for (const auto& id : ids) places.push_back(kept->place(id));
+                        Frames out(cols, limits.frame_rows, limits.frame_bytes);
+                        std::vector<pbr::Datum> row(cols.size());
+                        for (std::uint64_t i = first; i < end; ++i) {
+                          row[0] = kept->t(i);
+                          for (std::size_t k = 0; k < places.size(); ++k) row[k + 1] = kept->value(places[k], i);
+                          if (!out.add(row, write)) return {};
+                        }
+                        out.flush(write, true);
+                        return {};
+                      }
                       TableReader reader(*file, own, ids, limits);
                       Frames out(cols, limits.frame_rows, limits.frame_bytes);
                       std::string text;
