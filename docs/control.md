@@ -35,7 +35,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `prune` | `dry_run?` | `{removed: [{path, project}], dry_run}` |
 | `subscribe` | – | `{}`; this connection now receives every event |
 | `packages.status` | – | what `installed.toml` records for you: `paperboat package status --json`, run beside the daemon (below) |
-| `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
+| `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from`, `hub?` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
 | `list.changed` | – | `{}`; the CLI's word that `paperboat list` has other rows now, sent on to every subscriber as the event of the same name |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
@@ -169,11 +169,13 @@ The daemon tells, it never installs: installing stays in the CLI, which reports 
 to a running daemon (never starting one) and the daemon passes it on to every subscriber, whoever
 started it (the Launcher, an app, a terminal).
 
-- **`packages.changed`** (`kinds`, `added`, `removed`, `packages`, `from`), after a command changed the
+- **`packages.changed`** (`kinds`, `added`, `removed`, `packages`, `from`, `hub?`), after a command changed the
   record: `added` and `removed` are the add-ons (`{kind, name, version, owners}`; an update is the old
   version removed and the new one added), `kinds` every kind among them, `packages` each package
   installed, updated or removed (`{name, version, was}`: `was` is `""` for a new one, `version` is
-  `""` for one removed). An app acts on the kinds it uses.
+  `""` for one removed). `hub`, after `package install --hub`: `{name, listed, state?, range?, was?,
+  why?}`, what that hub's `[packages]` got (`state` `added`, `changed`, `listed` already or `own`
+  folder), or with `listed` false why its hub.toml wasn't written. An app acts on the kinds it uses.
 - **`packages.failed`** (`package`, `why`, `command`, `from`), when an install, update or remove was
   refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
   `why` is the CLI's words.

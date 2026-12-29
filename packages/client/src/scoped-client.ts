@@ -30,13 +30,17 @@ export interface ScopedStatus {
   error?: string;
 }
 
-// The commands that take the chosen hub: what it needs and brought, installing from its packages/ folder, its sessions.
+// The commands that take the chosen hub: what it needs and brought, installing a package for it, its sessions.
 // A package is installed for the user, so listing, adding and removing take none
 const HUB_FLAG_CMDS = new Set(['package status', 'package install', 'runtime ps']);
 
-function needsHubFlag(argv: readonly string[]): boolean {
+// A package installed by name is listed in the hub's needs; one from a folder, file or repository takes the hub only
+// when it is one of the hub's own packages/
+function needsHubFlag(argv: readonly string[], hubPath: string): boolean {
   if (argv.includes('--hub')) return false;
   const two = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
+  const from = argv.indexOf('--from');
+  if (two === 'package install' && from >= 0 && !isPathWithinRoot(argv[from + 1] ?? '', `${hubPath}/packages`)) return false;
   return HUB_FLAG_CMDS.has(two);
 }
 
@@ -127,7 +131,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
   }
 
   function withHubArgs(argv: string[]): string[] {
-    if (scope.kind === 'local' && needsHubFlag(argv)) {
+    if (scope.kind === 'local' && needsHubFlag(argv, scope.hub.path)) {
       return [...argv, '--hub', scope.hub.path];
     }
     return argv;
