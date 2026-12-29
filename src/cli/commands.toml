@@ -12,6 +12,10 @@
 #   group    Apps | Examples | Sessions | Stations | Toolkits | Runtimes | Packages | Paperboat
 #   alias    other words for the same command (a plural that lists)
 #   tui      true: the TUI only
+#   console  what the Launcher's Console shows of a run (docs/control.md "Console"): "no" (nothing: it only looks),
+#            "run" (its words and how it ended), "output" (also what it prints)
+#   told     the arguments the Console may show: "1", "2"… (the places after the name), "*" (every place), a flag's
+#            name (its value). Every other one reads …, so whatever can hold a password or a token is left out
 
 # ── Apps ──
 [[command]]
@@ -20,6 +24,8 @@ name = "app list"
 alias = ["apps"]
 also = ["--refresh", "--kept"]
 desc = "The apps: installed, running and available"
+console = "no"
+told = []
 group = "Apps"
 
 [[command]]
@@ -28,6 +34,8 @@ name = "app open"
 args = "<app> [<folder>] [--start] [--no-open]"
 also = ["--port"]
 desc = "Start an app if needed and open its window"
+console = "output"
+told = ["1", "2", "--port"]
 group = "Apps"
 
 [[command]]
@@ -35,6 +43,8 @@ id = "app.install"
 name = "app install"
 args = "<app>[@<version>] | <app> --from <folder>"
 desc = "Install an app and the runtimes it uses"
+console = "output"
+told = ["1", "--from"]
 group = "Apps"
 
 [[command]]
@@ -42,6 +52,8 @@ id = "app.update"
 name = "app update"
 args = "<app>"
 desc = "Update an app on your channel"
+console = "output"
+told = ["1"]
 group = "Apps"
 
 [[command]]
@@ -49,6 +61,8 @@ id = "app.uninstall"
 name = "app uninstall"
 args = "<app> | --all"
 desc = "Remove an app; your projects stay"
+console = "output"
+told = ["1"]
 group = "Apps"
 
 [[command]]
@@ -56,6 +70,8 @@ id = "app.check"
 name = "app check"
 args = "[<folder>]"
 desc = "Check an app's folder: its app.toml and its commands"
+console = "output"
+told = ["1"]
 group = "Apps"
 
 [[command]]
@@ -63,6 +79,8 @@ id = "app.stop"
 name = "app stop"
 args = "<app>"
 desc = "Stop a running app"
+console = "output"
+told = ["1"]
 group = "Apps"
 
 # ── Examples (installed packages' and paperboat-examples'; every app's Ctrl+K has Open example: <name>, pb#72, pb#296) ──
@@ -72,6 +90,8 @@ name = "example list"
 alias = ["examples"]
 args = "[--app <app>] [--package <package>] [--index] [--refresh]"
 desc = "The examples, each with the app it opens in"
+console = "no"
+told = []
 group = "Examples"
 
 [[command]]
@@ -79,6 +99,8 @@ id = "example.search"
 name = "example search"
 args = "<text> [--app <app>] [--index]"
 desc = "The examples whose id, name, description, app or package has every word of the text (--index: packages you don't have too)"
+console = "no"
+told = []
 group = "Examples"
 
 [[command]]
@@ -86,6 +108,8 @@ id = "example.check"
 name = "example check"
 args = "<example|folder>… [--list] [--update] [--strict] [--package <package>]"
 desc = "Run examples headless and compare their results with their golden files (example.toml's [[check]]s)"
+console = "output"
+told = ["*", "--package"]
 group = "Examples"
 
 [[command]]
@@ -94,6 +118,8 @@ name = "example open"
 args = "<example> [--to <folder>] [--no-open]"
 also = ["--port"]
 desc = "Open an example where it is, in its app (--to: where its Copy goes)"
+console = "output"
+told = ["1", "--to", "--port"]
 group = "Examples"
 
 [[command]]
@@ -102,6 +128,8 @@ name = "example copy"
 args = "<example> --to <folder> [--open]"
 also = ["--no-open", "--port"]
 desc = "Copy an example into a folder of yours (and open the copy)"
+console = "output"
+told = ["1", "--to", "--port"]
 group = "Examples"
 
 # ── Sessions ──
@@ -110,6 +138,8 @@ id = "session.list"
 name = "session list"
 alias = ["sessions"]
 desc = "Apps and stations running now"
+console = "no"
+told = []
 group = "Sessions"
 
 [[command]]
@@ -118,6 +148,8 @@ name = "session logs"
 args = "<session>"
 also = ["--tail"]
 desc = "Follow a session's output"
+console = "no"
+told = []
 group = "Sessions"
 
 [[command]]
@@ -125,6 +157,8 @@ id = "session.restart"
 name = "session restart"
 args = "<session>"
 desc = "Restart a session"
+console = "output"
+told = ["1"]
 group = "Sessions"
 
 [[command]]
@@ -132,6 +166,8 @@ id = "session.stop"
 name = "session stop"
 args = "<session>|--all"
 desc = "Stop one session, or all of them"
+console = "output"
+told = ["1"]
 group = "Sessions"
 
 [[command]]
@@ -139,6 +175,8 @@ id = "toolkit.list"
 name = "toolkit list"
 alias = ["toolkits"]
 desc = "Built-in and optional toolkits"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -146,6 +184,8 @@ id = "toolkit.info"
 name = "toolkit info"
 args = "<toolkit> [--refresh]"
 desc = "A toolkit's version, licence, blocks and README, from its repository"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -153,6 +193,8 @@ id = "runtime.list"
 name = "runtime list"
 alias = ["runtimes"]
 desc = "Runtimes, where they can run, and how many are running"
+console = "no"
+told = []
 group = "Runtimes"
 
 [[command]]
@@ -161,6 +203,8 @@ name = "runtime pull"
 args = "<runtime>"
 also = ["--backend"]
 desc = "Fetch a runtime's pinned image"
+console = "output"
+told = ["1", "--backend"]
 group = "Runtimes"
 
 [[command]]
@@ -168,6 +212,8 @@ id = "runtime.machine"
 name = "runtime machine"
 args = "init"
 desc = "Make podman's machine, which runs the containers on a Mac (a 936 MB download)"
+console = "output"
+told = ["1"]
 group = "Runtimes"
 
 [[command]]
@@ -175,6 +221,8 @@ id = "runtime.ps"
 name = "runtime ps"
 args = "[--hub <hub folder>]"
 desc = "Running instances: kernels and stations"
+console = "no"
+told = []
 group = "Runtimes"
 
 [[command]]
@@ -182,6 +230,8 @@ id = "runtime.stats"
 name = "runtime stats"
 args = "<instance>"
 desc = "CPU, memory and processes of an instance"
+console = "no"
+told = []
 group = "Runtimes"
 
 [[command]]
@@ -190,6 +240,8 @@ name = "runtime logs"
 args = "<instance>"
 also = ["--tail"]
 desc = "An instance's last 200 lines"
+console = "no"
+told = []
 group = "Runtimes"
 
 [[command]]
@@ -197,6 +249,8 @@ id = "runtime.interrupt"
 name = "runtime interrupt"
 args = "<kernel>"
 desc = "Interrupt a kernel's running cell"
+console = "output"
+told = ["1"]
 group = "Runtimes"
 
 [[command]]
@@ -204,12 +258,17 @@ id = "runtime.prune"
 name = "runtime prune"
 args = "[--dry-run]"
 desc = "Remove package volumes of deleted projects, and station modules unused for 30 days"
+console = "output"
+told = []
 group = "Runtimes"
 
 [[command]]
 id = "runtime.events"
 name = "runtime events"
+also = ["--console"]
 desc = "Follow runtime events as they happen"
+console = "no"
+told = []
 group = "Runtimes"
 
 [[command]]
@@ -218,6 +277,8 @@ name = "module build"
 args = "<folder> [--to <folder>] [--json]"
 also = ["--backend"]
 desc = "Build a C++ station's module, station.wasm, in Paperboat's build image"
+console = "output"
+told = ["1", "--to", "--backend"]
 group = "Runtimes"
 
 [[command]]
@@ -225,6 +286,8 @@ id = "module.toolkits"
 name = "module toolkits"
 args = "<folder> [--json]"
 desc = "The optional toolkits a C++ station's module links from the build image, and those it lacks"
+console = "no"
+told = []
 group = "Runtimes"
 
 # ── Packages ──
@@ -234,6 +297,8 @@ name = "package list"
 args = "[<runtime>]"
 also = ["--backend"]
 desc = "The Paperboat packages installed, or a runtime's packages"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -242,6 +307,8 @@ name = "package add"
 args = "<runtime> <package>[@<version>]|<git url>[@<tag>|@<commit>] [--dry-run] [--yes | --only]"
 also = ["--accept-rewrite", "--backend", "--name", "--pre", "--replace"]
 desc = "Add a runtime package for you, in every folder (Julia: or a git URL, at a tag's commit); the new form is addon add"
+console = "output"
+told = ["1", "2", "--backend", "--name"]
 group = "Packages"
 
 [[command]]
@@ -250,6 +317,8 @@ name = "package remove"
 args = "<package> | <runtime> <package>"
 also = ["--backend"]
 desc = "Remove a Paperboat package and its app packages (or a runtime package: addon remove)"
+console = "output"
+told = ["1", "2", "--backend"]
 group = "Packages"
 
 [[command]]
@@ -258,6 +327,8 @@ name = "package search"
 args = "[<text>] | <runtime> <name> [--refresh]"
 also = ["--kept"]
 desc = "Search the Paperboat indexes, every package without a word (or Julia's General registry)"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -265,6 +336,8 @@ id = "package.info"
 name = "package info"
 args = "--from <folder> | <runtime> <package> [--refresh]"
 desc = "A Paperboat package's app packages, or a package in Julia's General registry"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -273,6 +346,8 @@ name = "package install"
 args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]"
 also = ["--backend"]
 desc = "Install a Paperboat package: each app package where its kind goes"
+console = "output"
+told = ["1", "--from", "--hub", "--index", "--backend"]
 group = "Packages"
 
 [[command]]
@@ -281,6 +356,8 @@ name = "package update"
 args = "[<package>…] [--pre] [--dry-run]"
 also = ["--backend"]
 desc = "Update packages to the newer version where each came from"
+console = "output"
+told = ["*", "--backend"]
 group = "Packages"
 
 [[command]]
@@ -288,6 +365,8 @@ id = "package.new"
 name = "package new"
 args = "<name> [--to <folder>]"
 desc = "Start a Paperboat package: a folder with its manifest"
+console = "output"
+told = ["1", "--to"]
 group = "Packages"
 
 [[command]]
@@ -295,6 +374,8 @@ id = "package.make"
 name = "package make"
 args = "<name> <file>… [--needs <package>[@<range>],… | <json>] [--to <folder> | --hub <hub folder>] [--guest <hub folder>] [--license <spdx>] [--dry-run]"
 desc = "Make a package from your own files: each to the kind that takes it"
+console = "output"
+told = ["*", "--to", "--hub", "--guest", "--license"]
 group = "Packages"
 
 [[command]]
@@ -302,6 +383,8 @@ id = "package.pack"
 name = "package pack"
 args = "[<folder>] [--to <folder>]"
 desc = "Check a package and write it as one .pbpkg file to share"
+console = "output"
+told = ["1", "--to"]
 group = "Packages"
 
 [[command]]
@@ -310,6 +393,8 @@ name = "package check"
 args = "--needs <json> | <hub folder> | <package folder>"
 also = ["--hub"]
 desc = "What a file or a hub needs, and what is wrong with a package you make"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -317,6 +402,8 @@ id = "package.provides"
 name = "package provides"
 args = "<kind> <symbol>"
 desc = "Which packages provide a block, a module or a library"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -324,6 +411,8 @@ id = "package.offer"
 name = "package offer"
 args = "<kind> <name>[@<version>]"
 desc = "Which packages contain one app package, and what each brings"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -331,6 +420,8 @@ id = "index.list"
 name = "index list"
 alias = ["indexes"]
 desc = "The indexes packages are found in"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -338,6 +429,8 @@ id = "index.add"
 name = "index add"
 args = "<name> <folder>|<git url> [--key <ssh-ed25519 public key>]"
 desc = "Add an index: a folder or a git repository of packages"
+console = "output"
+told = ["1", "2"]
 group = "Packages"
 
 [[command]]
@@ -345,6 +438,8 @@ id = "index.remove"
 name = "index remove"
 args = "<name>"
 desc = "Remove an index you added"
+console = "output"
+told = ["1"]
 group = "Packages"
 
 [[command]]
@@ -352,6 +447,8 @@ id = "index.update"
 name = "index update"
 args = "[<name>]"
 desc = "Fetch the indexes again"
+console = "output"
+told = ["1"]
 group = "Packages"
 
 [[command]]
@@ -359,6 +456,8 @@ id = "package.doctor"
 name = "package doctor"
 args = "[--fix]"
 desc = "Check that every app package is where its record says; --fix makes them agree"
+console = "output"
+told = []
 group = "Packages"
 
 [[command]]
@@ -366,12 +465,16 @@ id = "package.status"
 name = "package status"
 args = "[--hub <hub folder>]"
 desc = "What is installed for you: each package with its app packages and where each goes, the loose and the waiting app packages, and the kinds"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
 id = "addon.kinds"
 name = "addon kinds"
 desc = "The app package kinds installed apps and runtimes take, and where each goes"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -380,6 +483,8 @@ name = "addon add"
 args = "<kind> <folder>|<git url>[@<tag>|@<commit>]|<file>|<name>[@<version>] [--name <name>] [--dry-run] [--yes | --only]"
 also = ["--accept-rewrite", "--backend", "--pre", "--replace"]
 desc = "Add one app package, with no package: a toolkit, a runtime package, a library"
+console = "output"
+told = ["1", "2", "--name", "--backend"]
 group = "Packages"
 
 [[command]]
@@ -388,6 +493,8 @@ name = "addon list"
 alias = ["addons"]
 args = "[<kind>] [--loose]"
 desc = "The app packages your packages and you added"
+console = "no"
+told = []
 group = "Packages"
 
 [[command]]
@@ -396,6 +503,8 @@ name = "addon remove"
 args = "<kind> <name>"
 also = ["--backend"]
 desc = "Remove an app package you added"
+console = "output"
+told = ["1", "2", "--backend"]
 group = "Packages"
 
 # ── Results files (.pbr, docs/pbr): through paperboatd's pbr service when it runs, else alone ──
@@ -404,6 +513,8 @@ id = "pbr.inspect"
 name = "pbr inspect"
 args = "<file.pbr>"
 desc = "What a .pbr file is: its kind, state, source, parts and edit marks"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -411,12 +522,16 @@ id = "pbr.check"
 name = "pbr check"
 args = "<file.pbr>"
 desc = "Check a .pbr file against its spec: its paths, every hash, its tables"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
 id = "pbr.kinds"
 name = "pbr kinds"
 desc = "The .pbr kinds Paperboat knows, from the kinds registry"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -424,6 +539,8 @@ id = "pbr.edit"
 name = "pbr edit"
 args = "<file.pbr> (--title <text> | --description <text> | --ops <ops.json> | --undo [<edit>]) [--note <text>] [--summary <text>]"
 desc = "Change a results file, leaving an edit mark, or undo a change"
+console = "output"
+told = ["1"]
 group = "Paperboat"
 
 [[command]]
@@ -431,6 +548,8 @@ id = "pbr.find"
 name = "pbr find"
 args = "[<folder>] [--deep] [--kind <kind>] [--app <app>] [--source <path>] [--state <state>] [--since <time>] [--until <time>] [--edited]"
 desc = "The .pbr files in a folder, newest first"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -438,6 +557,8 @@ id = "pbr.export"
 name = "pbr export"
 args = "<file.pbr> [--as csv|mat|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]"
 desc = "A results file's signals as CSV, MAT or a smaller .pbr"
+console = "output"
+told = ["1", "--as", "--out"]
 group = "Paperboat"
 
 [[command]]
@@ -445,6 +566,8 @@ id = "pbr.convert"
 name = "pbr convert"
 args = "<file.csv|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]"
 desc = "A CSV, or OpenModelica's or Dymola's results, as a .pbr results file"
+console = "output"
+told = ["1", "--out"]
 group = "Paperboat"
 
 # ── Hubs (owned by paperboat; metadata lives in .paperboat/hub.toml) ──
@@ -454,6 +577,8 @@ name = "hub list"
 alias = ["hubs"]
 also = ["--no-counts"]
 desc = "The hubs this machine knows"
+console = "no"
+told = []
 group = "Hubs"
 
 [[command]]
@@ -461,6 +586,8 @@ id = "hub.show"
 name = "hub show"
 args = "<hub> [--limit <n>]"
 desc = "Read-only overview of a hub: file category counts, recent modifications, and metadata"
+console = "no"
+told = []
 group = "Hubs"
 
 [[command]]
@@ -468,6 +595,8 @@ id = "hub.new"
 name = "hub new"
 args = "<name> [--in <folder>]"
 desc = "Create and register a hub in ~/Documents/paperboat, or make the --in folder one"
+console = "output"
+told = ["1", "--in"]
 group = "Hubs"
 
 [[command]]
@@ -475,6 +604,8 @@ id = "hub.add"
 name = "hub add"
 args = "<folder>"
 desc = "Register an existing hub folder"
+console = "output"
+told = ["1"]
 group = "Hubs"
 
 [[command]]
@@ -482,6 +613,8 @@ id = "hub.rename"
 name = "hub rename"
 args = "<hub> <name>"
 desc = "Rename a hub (the folder keeps its name)"
+console = "output"
+told = ["1", "2"]
 group = "Hubs"
 
 [[command]]
@@ -489,6 +622,8 @@ id = "hub.config"
 name = "hub config"
 args = "<hub> [<key> [<value>]]"
 desc = "Show or change a hub setting (author, keep, ignore)"
+console = "output"
+told = ["1", "2"]
 group = "Hubs"
 
 [[command]]
@@ -496,6 +631,8 @@ id = "hub.move"
 name = "hub move"
 args = "<hub> <folder>"
 desc = "Move a hub folder, or point a missing hub at its new folder"
+console = "output"
+told = ["1", "2"]
 group = "Hubs"
 
 [[command]]
@@ -503,6 +640,8 @@ id = "hub.trust"
 name = "hub trust"
 args = "<hub>"
 desc = "Trust a hub: its own packages install when it opens, without asking"
+console = "output"
+told = ["1"]
 group = "Hubs"
 
 [[command]]
@@ -510,6 +649,8 @@ id = "hub.untrust"
 name = "hub untrust"
 args = "<hub>"
 desc = "Trust a hub no more: its own packages ask before they install"
+console = "output"
+told = ["1"]
 group = "Hubs"
 
 [[command]]
@@ -517,6 +658,8 @@ id = "hub.history"
 name = "hub history"
 args = "<hub> [<path>]"
 desc = "Versions saved for a hub or one file in it"
+console = "no"
+told = []
 group = "Hubs"
 
 [[command]]
@@ -524,6 +667,8 @@ id = "hub.restore"
 name = "hub restore"
 args = "<hub> <version> [<path>]"
 desc = "Restore a hub or file from a saved version"
+console = "output"
+told = ["*"]
 group = "Hubs"
 
 [[command]]
@@ -531,6 +676,8 @@ id = "hub.remove"
 name = "hub remove"
 args = "<hub> [--dry-run] [--yes]"
 desc = "Take a hub off the list; its files stay on disk. The packages only it brought go too, on a yes"
+console = "output"
+told = ["1"]
 group = "Hubs"
 
 # ── Paperboat ──
@@ -539,6 +686,8 @@ id = "paperboat.list"
 name = "list"
 args = "[--guest <hub folder>]"
 desc = "What a search finds, installed or not; --guest: what a guest of a hub may see"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -546,6 +695,8 @@ id = "paperboat.update"
 name = "update"
 args = "[--check | --install [--yes]]"
 desc = "Paperboat's newest release on your channel; --install downloads, checks and installs it"
+console = "output"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -553,6 +704,8 @@ id = "paperboat.channel"
 name = "channel"
 args = "[release|beta|dev]"
 desc = "Show or set the update channel"
+console = "output"
+told = ["1"]
 group = "Paperboat"
 
 [[command]]
@@ -560,6 +713,8 @@ id = "paperboat.settings"
 name = "settings"
 args = "[set [<json>]]"
 desc = "Every app's settings (settings.json); set merges the ones given"
+console = "output"
+told = ["1"]
 group = "Paperboat"
 
 [[command]]
@@ -567,6 +722,8 @@ id = "paperboat.daemon"
 name = "daemon"
 args = "status|stop [--if-idle]"
 desc = "The runtime daemon (paperboatd)"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -574,12 +731,16 @@ id = "paperboat.launcher"
 name = "launcher"
 args = "[--page apps|stations|packages|runtimes|console] [--runtime <runtime>] [--hubs]"
 desc = "Open the Launcher, on a page and a runtime, or open the Hub Manager"
+console = "output"
+told = ["--page", "--runtime"]
 group = "Paperboat"
 
 [[command]]
 id = "paperboat.about"
 name = "about"
 desc = "Versions of Paperboat, the daemon, apps and toolkits"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
@@ -588,6 +749,8 @@ name = "share"
 args = "[<hub folder>]"
 also = ["--name", "--open", "--run-code", "--stop", "--serve"]
 desc = "Share a hub from this computer with a link; typed again, say who is in and give a new host link"
+console = "run"
+told = ["1", "--name"]
 flags = [
   "--name <name>  The hub to share: the one of that name, else a new one in ~/Hubs/<name>.",
   "--open anywhere|tailscale  Who may reach it. What --name and --open don't say is asked.",
@@ -602,12 +765,16 @@ id = "paperboat.help"
 name = "help"
 args = "[<command>]"
 desc = "Every command, or one in detail"
+console = "no"
+told = []
 group = "Paperboat"
 
 [[command]]
 id = "paperboat.clear"
 name = "clear"
 desc = "Clear the transcript"
+console = "no"
+told = []
 group = "Paperboat"
 tui = true
 
@@ -615,6 +782,8 @@ tui = true
 id = "paperboat.packages"
 name = "packages"
 desc = "The packages you have, the index, updates, waiting app packages and the Developer tab"
+console = "no"
+told = []
 group = "Paperboat"
 tui = true
 
@@ -622,5 +791,7 @@ tui = true
 id = "paperboat.quit"
 name = "quit"
 desc = "Leave"
+console = "no"
+told = []
 group = "Paperboat"
 tui = true

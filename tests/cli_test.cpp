@@ -3023,11 +3023,11 @@ struct OldDaemon {
   explicit OldDaemon(bool busy) {
     fs::create_directories(socket.parent_path());
     std::ofstream(kHome / "old-daemon.py")
-        << "import json, os, socket, sys\npath, said, busy = sys.argv[1], sys.argv[2], sys.argv[3] == 'busy'\n"
+        << "import json, os, socket, sys, threading\npath, said, busy = sys.argv[1], sys.argv[2], sys.argv[3] == 'busy'\n"
            "s = socket.socket(socket.AF_UNIX)\ns.bind(path)\ns.listen()\n"
            "lease = {'id': 'l1', 'runtime': 'python@3.12', 'state': 'running', 'owner': 'simplicial', 'project': '/p', 'mode': 'session'}\n"
-           "while True:\n"
-           "  c, _ = s.accept()\n  f = c.makefile('rw')\n"
+           "def serve(c):\n"
+           "  f = c.makefile('rw')\n"
            "  for line in f:\n"
            "    r = json.loads(line)\n    op = r['op']\n    open(said, 'a').write(json.dumps(r) + '\\n')\n"
            "    if op == 'hello': res = {'protocol': 'paperboat-control/0', 'version': '0.0.1', 'pid': os.getpid()}\n"
@@ -3038,7 +3038,8 @@ struct OldDaemon {
            "    elif op == 'shutdown': os.unlink(path); res = {}\n"
            "    else: f.write(json.dumps({'id': r['id'], 'ok': False, 'error': 'old: no ' + op}) + '\\n'); f.flush(); continue\n"
            "    f.write(json.dumps({'id': r['id'], 'ok': True, 'result': res}) + '\\n'); f.flush()\n"
-           "    if op == 'shutdown': sys.exit(0)\n";
+           "    if op == 'shutdown': os._exit(0)\n"
+           "while True:\n  threading.Thread(target=serve, args=(s.accept()[0],)).start()\n";
     pid = ProcessRunner::run_detached({"python3", (kHome / "old-daemon.py").string(), socket.string(), said.string(), busy ? "busy" : "idle"});
     for (int i = 0; i < 50 && !fs::exists(socket); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     REQUIRE(fs::exists(socket));
@@ -18741,4 +18742,479 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml is published"));
   wipe_home();
+}
+
+// ── the Console (docs/control.md "Console"): what a command does, said to a paperboatd that runs ──
+
+namespace {
+
+// A subscriber on the test's daemon, a Console or (`as` empty) one from before there was any: what it hears, in order.
+struct ConsoleListener {
+  struct Heard {
+    std::mutex m;
+    std::vector<json> events;
+  };
+  std::shared_ptr<Heard> heard = std::make_shared<Heard>();
+  explicit ConsoleListener(const fs::path& socket, const json& as = {{"console", true}}) {
+    auto c = std::make_shared<ControlClient>(socket, false);
+    c->on_event = [h = heard](const json& e) {
+      const std::lock_guard lock(h->m);
+      h->events.push_back(e);
+      return true;
+    };
+    c->call("subscribe", as);
+    std::thread([c] {
+      try {
+        c->listen();
+      } catch (const std::exception&) {
+      }
+    }).detach();  // ends when the daemon stops
+  }
+  std::vector<json> all() const {
+    const std::lock_guard lock(heard->m);
+    return heard->events;
+  }
+  // The lines of the run whose command line is `command`, once it has ended (up to 20 s).
+  std::vector<json> run(const std::string& command) const {
+    for (int i = 0; i < 200; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
+      std::vector<json> out;
+      std::string id;
+      for (const auto& e : all()) {
+        if (id.empty() && e.value("kind", "") == "cmd" && e.value("text", "") == command) id = e["run"];
+        if (!id.empty() && e.value("run", "") == id) {
+          out.push_back(e);
+          if (e["kind"] == "ok" || e["kind"] == "failed") return out;
+        }
+      }
+    }
+    std::string said;
+    for (const auto& e : all()) said += e.dump() + "\n";
+    FAIL("no run of `" + command + "` ended; heard:\n" + said);
+    return {};
+  }
+};
+
+std::string texts(const std::vector<json>& lines, const std::string& kind = "out") {
+  std::string out;
+  for (const auto& e : lines)
+    if (e.value("kind", "") == kind) out += e.value("text", "") + "\n";
+  return out;
+}
+
+// A connection to the test's daemon that says lines of its own, as the CLI does, and can ask (which waits for them all).
+struct Sayer {
+  int fd = -1;
+  explicit Sayer(const fs::path& socket) {
+    fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un sa{};
+    sa.sun_family = AF_UNIX;
+    std::strncpy(sa.sun_path, socket.c_str(), sizeof sa.sun_path - 1);
+    REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  }
+  ~Sayer() { close(); }
+  void close() {
+    if (fd >= 0) ::close(fd);
+    fd = -1;
+  }
+  void say(const json& args) const { REQUIRE(write_json_line(fd, {{"id", 0}, {"op", "console.say"}, {"args", args}})); }
+  void line(const std::string& run, const std::string& kind, const std::string& text, const json& more = json::object()) const {
+    json a = {{"run", run}, {"from", "test"}, {"kind", kind}, {"text", text}};
+    a.update(more);
+    say(a);
+  }
+  // Every line said so far is with the daemon once it answers.
+  void heard() const {
+    REQUIRE(write_json_line(fd, {{"id", 1}, {"op", "ping"}}));
+    std::string in;
+    char chunk[4096];
+    while (in.find('\n') == std::string::npos) {
+      const ssize_t n = ::read(fd, chunk, sizeof chunk);
+      REQUIRE(n > 0);
+      in.append(chunk, static_cast<std::size_t>(n));
+    }
+    CHECK(json::parse(in.substr(0, in.find('\n')))["ok"] == true);  // it answered nothing else
+  }
+};
+
+// What a subscriber that joins now is told of the lines kept.
+std::vector<json> kept(const fs::path& socket) {
+  const ConsoleListener late(socket);  // the kept lines come before the answer to subscribe
+  return late.all();
+}
+
+}  // namespace
+
+TEST_CASE("every command says what the Console may show of it", "[cli][console]") {
+  const toml::table reg = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/src/cli/commands.toml");
+  for (const auto& node : *reg["command"].as_array()) {
+    const auto& c = *node.as_table();
+    INFO(c["id"].value_or(std::string()) + ": console = \"no\", \"run\" or \"output\" and told = [ … ] (the file's head says which)");
+    const std::string console = c["console"].value_or(std::string());
+    CHECK((console == "no" || console == "run" || console == "output"));
+    const auto* told = c["told"].as_array();
+    REQUIRE(told);
+    if (console == "no") CHECK(told->empty());
+    std::string takes = c["args"].value_or(std::string());
+    if (const auto* also = c["also"].as_array())
+      for (const auto& x : *also) takes += " " + x.value_or(std::string());
+    for (const auto& x : *told) {
+      const std::string what = x.value_or(std::string());
+      INFO(what);
+      CHECK((what == "*" || (!what.empty() && std::ranges::all_of(what, [](char ch) { return ch >= '0' && ch <= '9'; })) ||
+             (what.starts_with("--") && takes.find(what) != std::string::npos)));
+    }
+  }
+}
+
+TEST_CASE("a command's words, output and end reach a Console, and only a Console", "[cli][console]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("tools", kKit);
+  // with no daemon running nothing is started for it
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  CHECK_FALSE(fs::exists(kHome / "run" / "control.sock"));
+  REQUIRE(cli({"package", "remove", "tools"}).ok());
+
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());  // starts it
+  const fs::path socket = kHome / "run" / "control.sock";
+  const ConsoleListener console(socket);
+  const ConsoleListener before(socket, json::object());  // a Launcher from before there was a Console
+
+  const std::vector<std::pair<std::string, std::string>> mine = {{"HOME", kHome.string()}};
+  auto launcher = mine;
+  launcher.insert(launcher.end(), {{"PAPERBOAT_FROM", "launcher"}, {"PAPERBOAT_RUN", "tok-1"}});
+  const auto installed = cli({"package", "install", "--from", dir.string()}, {}, launcher);
+  INFO(installed.stderr_text);
+  REQUIRE(installed.ok());
+  auto run = console.run("package install --from ~/pkgs/tools");
+  REQUIRE(run.size() >= 3);
+  for (const auto& e : run) {
+    CHECK(e["event"] == "console.line");
+    CHECK(e["from"] == "launcher");
+    CHECK(e["of"] == "tok-1");
+    CHECK(e["at"].get<long long>() > 0);
+    CHECK_THAT(e["text"].get<std::string>(), !ContainsSubstring(kHome.string()));  // the home folder reads ~
+  }
+  CHECK_THAT(texts(run), ContainsSubstring("kit-a"));  // what it printed
+  CHECK(run.back()["kind"] == "ok");
+  CHECK(run.back()["text"] == "");
+  CHECK(run.back()["change"]["kinds"] == json{"demo-kit"});
+  CHECK(run.back()["change"]["packages"][0]["name"] == "tools");
+
+  // refused: why on the end line, once, and what was asked of which package
+  CHECK(cli({"package", "install", "--from", dir.string()}, {}, {{"HOME", kHome.string()}, {"PAPERBOAT_FROM", "julix"}}).exit_code == 2);
+  for (int i = 0; i < 100 && texts(console.all(), "failed").empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const auto all = console.all();
+  const auto last = all.back();
+  CHECK(last["kind"] == "failed");
+  CHECK(last["from"] == "julix");
+  CHECK_FALSE(last.contains("of"));  // not the Launcher's own run
+  CHECK_THAT(last["text"].get<std::string>(), ContainsSubstring("tools 1.0.0 is installed"));
+  CHECK(last["change"]["package"] == "tools");
+  CHECK_THAT(texts(all), !ContainsSubstring("tools 1.0.0 is installed"));
+
+  // a run that only looks says nothing; --json's document is not a line of it
+  const auto seen = console.all().size();
+  cli({"package", "install", "--from", dir.string(), "--dry-run"}, {}, mine);
+  CHECK(cli({"package", "list"}, {}, mine).ok());
+  CHECK(cli({"hub", "list"}, {}, mine).ok());
+  REQUIRE(cli({"package", "remove", "tools", "--json"}, {}, mine).ok());
+  run = console.run("package remove tools");
+  CHECK(run.front()["seq"] == console.all()[seen]["seq"]);  // nothing came between
+  CHECK(run.front()["from"] == "terminal");
+  CHECK_THAT(texts(run), !ContainsSubstring("\"removed\""));
+  CHECK(run.back()["change"]["removed"].size() == 1);
+
+  // a link as it is told: who signs in and what follows ? and # are left out
+  CHECK_FALSE(cli({"hub", "add", "https://someone:not-a-password@example.invalid/join?key=not-a-key#not-a-code"}, {}, mine).ok());
+  run = console.run("hub add https://…@example.invalid/join?…");
+  CHECK_THAT(json(run).dump(), !ContainsSubstring("not-a-"));
+
+  // a Console opened later has them all, in the same order; a subscriber from before has its events and no line
+  const auto then = kept(socket);
+  CHECK(then == console.all());
+  bool told = false;
+  for (const auto& e : before.all()) {
+    CHECK(e["event"] != "console.line");
+    told = told || e["event"] == "packages.changed";
+  }
+  CHECK(told);
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("the daemon keeps 500 lines, cuts long ones, and a progress line takes the place of the one before", "[cli][console]") {
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());
+  const fs::path socket = kHome / "run" / "control.sock";
+  const ConsoleListener console(socket);
+  Sayer s(socket);
+
+  // not of its form: left out, and nothing is answered
+  s.say({{"run", "a"}, {"kind", "out"}});
+  s.say({{"kind", "out"}, {"text", "no run"}});
+  s.say({{"run", "a"}, {"kind", "shout"}, {"text", "no such kind"}});
+  s.say("not an object");
+  s.heard();
+  CHECK(kept(socket).empty());
+
+  for (int i = 0; i < 3; ++i) s.line("a", "progress", "downloading x: " + std::to_string(i), {{"key", "download x"}});
+  s.line("a", "progress", "downloading y", {{"key", "download y"}});
+  s.line("b", "progress", "another run's", {{"key", "download x"}});
+  s.line("a", "progress", "downloading x: 3", {{"key", "download x"}});
+  s.heard();
+  auto lines = kept(socket);
+  REQUIRE(lines.size() == 3);
+  CHECK(texts(lines, "progress") == "downloading x: 3\ndownloading y\nanother run's\n");
+  CHECK(lines[0]["seq"].get<long long>() < lines[1]["seq"].get<long long>());  // it keeps its place and number
+  CHECK_FALSE(lines[0].contains("key"));
+
+  // a line is cut between two characters, a change too big is left out
+  std::string long_line;
+  for (int i = 0; i < 3000; ++i) long_line += "é";
+  s.line("a", "out", long_line, {{"change", {{"why", std::string(20000, 'x')}}}});
+  s.heard();
+  lines = kept(socket);
+  CHECK(lines.back()["text"].get<std::string>().size() == 1000);
+  CHECK_NOTHROW(lines.back().dump());  // still UTF-8
+  CHECK_FALSE(lines.back().contains("change"));
+
+  for (int i = 0; i < 700; ++i) s.line("a", "out", "line " + std::to_string(i));
+  s.heard();
+  lines = kept(socket);
+  REQUIRE(lines.size() == 500);
+  CHECK(lines.front()["text"] == "line 200");
+  CHECK(lines.back()["text"] == "line 699");
+
+  for (int i = 0; i < 100; ++i) s.line("a", "ok", "", {{"change", {{"why", std::string(15000, 'x')}}}});
+  s.heard();
+  lines = kept(socket);
+  std::size_t bytes = 0;
+  for (const auto& e : lines) bytes += e.dump().size();
+  CHECK(bytes <= 512 * 1024);
+  CHECK(lines.size() < 500);
+
+  // a command that goes without saying how it ended (Ctrl C) has failed, with no words
+  Sayer gone(socket);
+  gone.line("cut-off", "cmd", "app install demo");
+  gone.heard();
+  gone.close();
+  const auto run = console.run("app install demo");
+  CHECK(run.back()["kind"] == "failed");
+  CHECK(run.back()["text"] == "");
+  CHECK(run.back()["from"] == "test");
+  CHECK(cli({"daemon", "stop"}).ok());
+}
+
+TEST_CASE("a flood of output is limited, its last lines told, and the command prints every one", "[cli][console]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo")
+      << "#!/bin/sh\n[ \"$2\" = install ] || exit 0\ni=0\nwhile [ $i -lt 4000 ]; do echo \"compiling part $i\"; i=$((i+1)); done\n"
+         "echo 'error: the last words'\nexit 3\n";  // in the same pipe: another one could be read before it is empty
+  const fs::path dir = package_folder("tools", kKit);
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());
+  const ConsoleListener console(kHome / "run" / "control.sock");
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto r = cli({"package", "install", "--from", dir.string()}, {}, {{"HOME", kHome.string()}});
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("compiling part 0\n"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("compiling part 3999\n"));  // the command's own output is whole
+
+  const auto run = console.run("package install --from ~/pkgs/tools");
+  CHECK(run.back()["kind"] == "failed");
+  CHECK(static_cast<double>(run.size()) <= 500 + 100 * seconds + 100);
+  CHECK_THAT(texts(run), ContainsSubstring("compiling part 0\n"));
+  CHECK_THAT(texts(run), ContainsSubstring("lines left out\n"));
+  CHECK_THAT(texts(run), ContainsSubstring("compiling part 3999\n"));
+  CHECK_THAT(texts(run), ContainsSubstring("error: the last words\n"));
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("a paperboatd that hangs neither fails a command nor holds it", "[cli][console]") {
+  handler_app("demo-kit");
+  std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\n[ \"$2\" = install ] || exit 0\n"
+                                                             "i=0\nwhile [ $i -lt 4000 ]; do echo \"a line of some length, number $i\"; i=$((i+1)); done\n";
+  const fs::path dir = package_folder("tools", kKit);
+  // a socket that is listened on and never read
+  fs::create_directories(kHome / "run");
+  const int hung = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  sockaddr_un sa{};
+  sa.sun_family = AF_UNIX;
+  std::strncpy(sa.sun_path, (kHome / "run" / "control.sock").c_str(), sizeof sa.sun_path - 1);
+  REQUIRE(::bind(hung, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+  REQUIRE(::listen(hung, 64) == 0);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto made = cli({"hub", "new", "Furuta Lab", "--in", (kHome / "furuta").string()});
+  INFO(made.stderr_text);
+  CHECK(made.ok());
+  const auto r = cli({"package", "install", "--from", dir.string()});
+  INFO(r.stderr_text);
+  CHECK(r.ok());
+  // paperboatd's other reports wait 2 s for an answer (tell_daemon); the Console's lines wait for none
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(15));
+  ::close(hung);
+  remove_app("demo");
+}
+
+namespace {
+
+// Stands in for paperboatd and keeps all it is told; every request is refused.
+class Recorder {
+ public:
+  explicit Recorder(const fs::path& socket) {
+    fs::create_directories(socket.parent_path());
+    fd_ = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un sa{};
+    sa.sun_family = AF_UNIX;
+    std::strncpy(sa.sun_path, socket.c_str(), sizeof sa.sun_path - 1);
+    REQUIRE(::bind(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) == 0);
+    REQUIRE(::listen(fd_, 64) == 0);
+    accepting_ = std::thread([this] {
+      std::vector<std::thread> clients;
+      while (!stop_) {
+        pollfd ready{fd_, POLLIN, 0};
+        if (::poll(&ready, 1, 50) <= 0) continue;
+        const int c = ::accept(fd_, nullptr, nullptr);
+        if (c >= 0) clients.emplace_back([this, c] { hear(c); });
+      }
+      for (auto& c : clients) c.join();
+    });
+  }
+  ~Recorder() {
+    stop_ = true;
+    accepting_.join();
+    ::close(fd_);
+  }
+  std::string told() {
+    const std::lock_guard lock(m_);
+    return told_;
+  }
+
+ private:
+  void hear(int c) {
+    std::string buf;
+    char chunk[4096];
+    while (!stop_) {
+      pollfd ready{c, POLLIN, 0};
+      if (::poll(&ready, 1, 50) <= 0) continue;
+      const ssize_t n = ::read(c, chunk, sizeof chunk);
+      if (n <= 0) break;
+      buf.append(chunk, static_cast<std::size_t>(n));
+      for (auto end = buf.find('\n'); end != std::string::npos; end = buf.find('\n')) {
+        const std::string line = buf.substr(0, end);
+        buf.erase(0, end + 1);
+        {
+          const std::lock_guard lock(m_);
+          told_ += line + "\n";
+        }
+        const json req = json::parse(line, nullptr, false);
+        if (req.is_object() && req.contains("id")) write_json_line(c, {{"id", req["id"]}, {"ok", false}, {"error", "a stand-in"}});
+      }
+    }
+    ::close(c);
+  }
+  int fd_ = -1;
+  std::atomic<bool> stop_{false};
+  std::mutex m_;
+  std::string told_;
+  std::thread accepting_;
+};
+
+}  // namespace
+
+// Every command of the registry, with words that sign in, keys and arguments it doesn't show: none of them is in anything
+// the daemon is told. Nothing here can reach the network, open a window or touch systemd: a home, a PATH of stand-ins and
+// a proxy that refuses.
+TEST_CASE("no password, token or untold word of any command reaches the daemon", "[cli][console]") {
+  const fs::path home = kHome / "their-home", stubs = kHome / "stubs", cwd = kHome / "cwd", data = kHome / "sweep-data";
+  fs::create_directories(home);
+  fs::create_directories(stubs);
+  fs::create_directories(cwd);
+  for (const char* name : {"xdg-open", "open", "systemctl", "loginctl", "node", "podman", "docker", "ssh", "python3"}) {
+    std::ofstream(stubs / name) << "#!/bin/sh\nexit 1\n";
+    fs::permissions(stubs / name, fs::perms::owner_all);
+  }
+  if (const std::string git = which("git"); !git.empty()) fs::create_symlink(git, stubs / "git");
+
+  const std::string link = "https://canaryuser1:canarypass2@canary.invalid/repo.git?canarykey3=canaryval4#canaryfrag5";
+  const std::string token = "ghp_canary6canary6canary6canary6canary6c";
+  const std::string folder = (home / "canary-folder").string();
+  const std::vector<std::string> kValuedFlags = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--tail", "--source",
+                                                 "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package",
+                                                 "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until",
+                                                 "--state", "--as", "--signals", "--out", "--init", "--guest"};
+  const toml::table reg = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/src/cli/commands.toml");
+
+  Recorder daemon(kHome / "run" / "control.sock");
+  std::vector<std::string> shown;  // the commands that are to be said
+  for (const auto& node : *reg["command"].as_array()) {
+    const auto& c = *node.as_table();
+    if (c["tui"].value_or(false)) continue;
+    const std::string id = c["id"].value_or(std::string()), name = c["name"].value_or(std::string()), usage = c["args"].value_or(std::string());
+    std::vector<std::string> told;
+    for (const auto& x : *c["told"].as_array()) told.push_back(x.value_or(std::string()));
+    const auto may = [&](const std::string& what) { return std::ranges::find(told, what) != told.end(); };
+    std::set<std::string> flags;
+    for (auto i = usage.find("--"); i != std::string::npos; i = usage.find("--", i + 2)) {
+      const auto end = usage.find_first_not_of("abcdefghijklmnopqrstuvwxyz-", i + 2);
+      flags.insert(usage.substr(i, end - i));
+    }
+    if (const auto* also = c["also"].as_array())
+      for (const auto& x : *also) flags.insert(x.value_or(std::string()));
+    // what would make it no run at all, or a service of its own
+    for (const char* f : {"--", "--json", "--socket", "--dry-run", "--serve", "--stop", "--run-code"}) flags.erase(f);
+    if (c["console"].value_or(std::string()) != "no") shown.push_back(name);
+
+    for (const std::string& secret : {link, token, folder}) {
+      std::vector<std::string> args;
+      std::istringstream words(name);
+      for (std::string w; words >> w;) args.push_back(w);
+      int place = 0;
+      const auto put = [&] {
+        ++place;
+        args.push_back(may(std::to_string(place)) || may("*") ? secret : "untold-canary8-" + std::to_string(place));
+      };
+      if (id == "paperboat.settings") args.push_back("set"), ++place;
+      else if (id == "runtime.machine") args.push_back("init"), ++place;
+      else put();
+      if (id == "paperboat.settings") args.push_back(R"({"token": "untold-canary8"})");
+      else put(), put();
+      for (const auto& f : flags) {
+        args.push_back(f);
+        if (std::ranges::find(kValuedFlags, f) != kValuedFlags.end() || (f == "--open" && id == "paperboat.share"))
+          args.push_back(may(f) ? secret : "untold-canary8" + f);
+      }
+      std::vector<std::pair<std::string, std::string>> env = {{"HOME", home.string()}, {"PATH", stubs.string()}, {"PAPERBOAT_LAUNCHER", "browser"}, {"DISPLAY", ""}, {"WAYLAND_DISPLAY", ""}, {"XDG_RUNTIME_DIR", (kHome / "xr").string()}, {"XDG_CONFIG_HOME", (home / ".config").string()}, {"GIT_TERMINAL_PROMPT", "0"}, {"GIT_CONFIG_NOSYSTEM", "1"}, {"no_proxy", ""}, {"NO_PROXY", ""}};
+      for (const char* proxy : {"http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"}) env.emplace_back(proxy, "http://127.0.0.1:9");
+      const auto r = cli(args, data, env, cwd);
+      CHECK_FALSE(r.timed_out);
+    }
+  }
+
+  // What the daemon is told about commands: the Console's lines and the reports. A command's own requests carry what it
+  // was asked to do (`runtime interrupt <lease>`), as they did before.
+  std::string all;
+  // what signs in reaches it in no form; the Console's lines also leave out the words not told and the home folder
+  const std::vector<std::string> signs_in = {"canaryuser1", "canarypass2", "canaryval4", "canaryfrag5", "canary6canary6"};
+  std::vector<std::string> unsaid = signs_in;
+  unsaid.insert(unsaid.end(), {"untold-canary8", home.string()});
+  std::istringstream heard(daemon.told());
+  for (std::string line; std::getline(heard, line);) {
+    const json req = json::parse(line, nullptr, false);
+    const std::string op = req.is_object() ? req.value("op", std::string()) : std::string();
+    if (op != "console.say" && op != "packages.changed" && op != "packages.failed" && op != "list.changed") continue;
+    all += line + "\n";
+    for (const auto& secret : op == "console.say" ? unsaid : signs_in) {
+      INFO(secret << " in: " << line);
+      CHECK(line.find(secret) == std::string::npos);
+    }
+  }
+  CHECK_THAT(all, ContainsSubstring("canary.invalid"));  // the words that are shown were said
+  CHECK_THAT(all, ContainsSubstring("~/canary-folder"));
+  for (const auto& name : shown) {
+    INFO(name);
+    CHECK_THAT(all, ContainsSubstring("\"kind\":\"cmd\"") && ContainsSubstring("\"text\":\"" + name));
+  }
 }
