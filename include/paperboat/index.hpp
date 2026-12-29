@@ -39,6 +39,11 @@ struct IndexEntry {
   const std::string& version() const { return manifest.version; }
 };
 
+// Whether `a` is taken before `b`, two versions of a package: one this computer can install (a build of every part it can't
+// go without) before one it can't, then the newer. A version that is out for another system first isn't offered here until
+// there is a build of it; when none has one, the newest, which says so.
+bool preferred(const PackageManifest& a, const PackageManifest& b);
+
 struct Index {
   std::string name, description;
   std::filesystem::path root;
@@ -48,7 +53,8 @@ struct Index {
   std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
   std::int64_t serial = 0;            // index.toml's `serial`: a signed index's goes up with every signing, so an older one is refused
 
-  // The highest version of `package` in `range` (the version rule), or none. Pre-releases only when the range names one.
+  // The version of `package` in `range` (the version rule) that is taken (preferred()), or none. Pre-releases only when the
+  // range names one.
   const PackageManifest* newest(const std::string& package, const std::string& range) const;
 };
 

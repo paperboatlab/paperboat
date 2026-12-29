@@ -26,12 +26,17 @@ bool newer_format(const fs::path& entry) {
 }
 }  // namespace
 
+bool preferred(const PackageManifest& a, const PackageManifest& b) {
+  const auto here = [](const PackageManifest& m) { return std::ranges::all_of(m.addons, [](const Addon& x) { return x.optional || x.built_here; }); };
+  return here(a) != here(b) ? here(a) : compare_versions(a.version, b.version) > 0;
+}
+
 const PackageManifest* Index::newest(const std::string& package, const std::string& range) const {
   const bool pre = range.find('-') != std::string::npos;  // 1.2.0-beta.1 in the range: pre-releases may fit
   const PackageManifest* best = nullptr;
   for (const auto& e : entries)
     if (e.name() == package && fits(e.version(), range) && (pre || e.version().find('-') == std::string::npos) &&
-        (!best || compare_versions(e.version(), best->version) > 0))
+        (!best || preferred(e.manifest, *best)))
       best = &e.manifest;
   return best;
 }
