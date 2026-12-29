@@ -17,6 +17,7 @@ import {
   usePanelFit,
   type Ask,
   type PanelsHidden,
+  composing,
 } from '@paperboatlab/ui';
 import {
   HubGone,
@@ -1143,7 +1144,7 @@ function ConnectRemoteDialog({
           placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && canSubmit && void submit()}
         />
       </label>
       {urlInvalid && (
