@@ -7812,7 +7812,7 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
                              "user_start = 'L=\"$PAPERBOAT_DEPS/hangs\"; mkdir -p \"$L\"; '\n"
                              "user_change = 'true; '\nuser_change_end = 'true; '\n"
                              "add = 'touch \"$L/{name}\"; '\nremove = 'rm -f \"$L/{name}\"; '\n"
-                             "list = 'if [ -e \"$L/.hang\" ]; then echo $$ > \"$L/.pid\"; exec sleep 300; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+                             "list = 'if [ -e \"$L/.hang\" ]; then echo >> \"$L/.asked\"; echo $$ > \"$L/.pid\"; exec sleep 300; fi; for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
   const auto run = [&](const std::vector<std::string>& args) {
     auto r = cli(args, {}, {{"PAPERBOAT_BACKENDS", "native"}, {"PAPERBOAT_TEST_ANSWER_MS", "5000"}});
     UNSCOPED_INFO(r.stdout_text << r.stderr_text);
@@ -7825,15 +7825,20 @@ TEST_CASE("doctor: a runtime that doesn't answer is waited for once, said, and e
     if (x.path().filename() == "Thing") hangs = x.path().parent_path();
   REQUIRE_FALSE(hangs.empty());
   std::ofstream(hangs / ".hang") << "";
-  // asked for what a change left half in, and for what a record names: waited for once
-  const auto from = std::chrono::steady_clock::now();
+  // asked for what a change left half in, and for what a record names: waited for once. Counted, not timed: before it
+  // asks, doctor has every installed program say its version, which for Julia takes seconds the first time on a machine.
+  const auto asked = [&] {
+    const std::string lines = slurp(hangs / ".asked");
+    return std::count(lines.begin(), lines.end(), '\n');
+  };
   const auto r = run({"package", "doctor"});
-  CHECK(std::chrono::steady_clock::now() - from < std::chrono::seconds(10));
+  CHECK(asked() == 1);
   CHECK_THAT(r.stdout_text, ContainsSubstring("hangrt's packages weren't checked: it didn't answer in 5 seconds"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("run paperboat package doctor again once it answers"));
   CHECK_THAT(r.stdout_text, !ContainsSubstring("Nothing to fix"));
   // the apps list this one beside the problems, so the note says which runtime wasn't looked at (news notes don't)
   const json said = json::parse(run({"package", "doctor", "--json"}).stdout_text);
+  CHECK(asked() == 2);  // once more, in this run
   REQUIRE(said["notes"].size() == 1);
   CHECK(said["notes"][0].value("unchecked", "") == "hangrt");
   pid_t pid = 0;
