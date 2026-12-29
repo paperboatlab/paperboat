@@ -67,10 +67,10 @@ export function LauncherSearch({
     openApp: name => void openApp(apps.find(a => a.name === name) ?? {name, label: name}, {client, scope, localHubMissing, show}),
     showApps: onApps,
     openExample: id => void start(client, show, opened(id), id),
-    offerExample: e => {
-      setExample(e);
-      const said = (p: unknown) => setExample(x => (x?.id === e.id ? {...x, version: offeredVersion(p), adds: offeredAddons(p)} : x));
-      plan(e.pkg).then(said, () => said(undefined));
+    offerExample: ({id, name, package: pkg}) => {
+      setExample({id, name, pkg});
+      const said = (p: unknown) => setExample(x => (x?.id === id ? {...x, version: offeredVersion(p), adds: offeredAddons(p)} : x));
+      plan(pkg).then(said, () => said(undefined));
     },
   });
 
