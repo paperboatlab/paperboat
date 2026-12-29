@@ -17,8 +17,10 @@ import {
   usePanelFit,
   type Ask,
   type PanelsHidden,
+  composing,
 } from '@paperboatlab/ui';
 import {
+  HubGone,
   HubHead,
   HubInvite,
   HubList,
@@ -54,7 +56,7 @@ import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} fro
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
 import {NewHub} from './NewHub.tsx';
-import {RemoveFromList, TakenOut, useListedHubs, useServers, type Server} from './serverHubs.tsx';
+import {RemoveFromList, useListedHubs, useServers, type Server} from './serverHubs.tsx';
 import {pageLink} from '../electron/joinLink.ts';
 import {localDay, localMinute} from './when.ts';
 
@@ -893,7 +895,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <div className="dbody">
                         <div className="detail-card">
                           <div className="pb-people-gone" role="status">
-                            <TakenOut by={goneBy} />
+                            <HubGone by={goneBy} />
                           </div>
                           <div className="detail-card-foot">
                             <RemoveFromList onRemove={forget} />
@@ -1143,7 +1145,7 @@ function ConnectRemoteDialog({
           placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && canSubmit && void submit()}
         />
       </label>
       {urlInvalid && (

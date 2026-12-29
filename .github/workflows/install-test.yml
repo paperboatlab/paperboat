@@ -1,6 +1,7 @@
 # A release's packages installed on fresh systems by docs/guides/install/linux.md, then a first run (pb#82):
 # scripts/install-test.sh, runnable locally (scripts/README.md). After every release tag's package run, and by hand
 # for any tag, and on a pull request that changes the test or the guide. It never gates a release: it runs once the release is published.
+# Linux's files are out before macOS's are added to the release, so each system's test waits for its own.
 name: install-test
 on:
   workflow_dispatch:
@@ -16,9 +17,26 @@ permissions:
   contents: read
 
 jobs:
+  # what a tag's package run (head_branch is the tag) has published by now, whatever its conclusion: Linux's files by its
+  # job release, macOS's by release-macos
+  published:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: read }
+    outputs: { linux: "${{ steps.jobs.outputs.linux }}", macos: "${{ steps.jobs.outputs.macos }}" }
+    steps:
+      - id: jobs
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ github.event.workflow_run.id }}" }
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name')
+          for job in linux=release macos=release-macos; do
+            grep -qxF "${job#*=}" <<< "$passed" && echo "${job%=*}=true" >> "$GITHUB_OUTPUT" || echo "${job%=*}=false" >> "$GITHUB_OUTPUT"
+          done
+
   install-linux:
-    # a tag's package run that published its release (head_branch is the tag)
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    needs: published
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.published.outputs.linux == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -38,7 +56,8 @@ jobs:
 
   install-macos:
     # never on a pull request (macOS runners are few): Run workflow on the branch tries a change to the test
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'v'))
+    needs: published
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.published.outputs.macos == 'true') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:

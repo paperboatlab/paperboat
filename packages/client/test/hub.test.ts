@@ -226,6 +226,16 @@ test('createScopedClient injects --hub locally, filters leases/sessions, support
 
   await client.getPackages();
   assert.equal(local.calls[0], 'package status --hub /hubs/a');
+  // an install takes the hub by name, or from the hub's own packages/; from anywhere else it is as with no hub
+  for (const [line, ran] of [
+    ['package install kit', 'package install kit --hub /hubs/a'],
+    ['package install --from /hubs/a/packages/own', 'package install --from /hubs/a/packages/own --hub /hubs/a'],
+    ['package install --from /home/me/own', 'package install --from /home/me/own'],
+    ['package install --from https://example.org/x.git@v1', 'package install --from https://example.org/x.git@v1'],
+  ]) {
+    await client.transport.call(line.split(' ')).catch(() => {}); // the fake answers none of these
+    assert.equal(local.calls.at(-1), ran);
+  }
   const sessions = await client.listSessions();
   assert.deepEqual(
     sessions.map(s => s.id),

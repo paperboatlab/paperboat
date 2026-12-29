@@ -163,7 +163,14 @@ struct ZipEntry {
 std::vector<ZipEntry> read_zip_directory(const Beneath& zip);
 // An entry's bytes, inflated when deflated, its CRC checked at the end.
 std::unique_ptr<Stream> open_zip_entry(const Beneath& zip, const ZipEntry& e);
-void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types);
+// An entry of another zip, put into a zip as it is: the file it is in, and what that file's directory says of it.
+struct Copied {
+  Beneath zip;
+  ZipEntry entry;
+};
+// The zip of `folder`'s files and of `copied`'s entries, by path, in the order zip_folder of pbr.hpp has them.
+void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types,
+                const std::map<std::string, std::shared_ptr<const Copied>>& copied = {});
 // A file's bytes, from `offset`, `length` of them (all when nullopt).
 std::unique_ptr<Stream> open_file(const std::filesystem::path& file, std::uint64_t offset = 0,
                                   std::optional<std::uint64_t> length = std::nullopt);

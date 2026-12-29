@@ -2,7 +2,7 @@
 import {cpSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {ElectronApplication, Page} from '@playwright/test';
-import {examples, expect, openFolder, root, shot, test} from './lib.ts';
+import {examples, expect, heardSaved, openFolder, root, shot, test} from './lib.ts';
 
 const NOTE = `# Cells
 
@@ -108,6 +108,7 @@ test('a note: a table cell edits in place, a diagram gets a box; both are kept a
   await expect.poll(() => readFileSync(svg, 'utf8'), {message: 'the box saved in the diagram'}).toContain('"text":"Drain"');
 
   // after a reload: the cell and the box are there
+  await heardSaved(page);
   await page.reload();
   await page.getByRole('treeitem', {name: /tools\.md/}).click();
   await expect(page.locator('.cm-table td, .pm-grid td').first()).toHaveText('Fill to the line');
