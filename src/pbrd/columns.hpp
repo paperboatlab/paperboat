@@ -37,6 +37,9 @@ class Columns {
 
   std::uint64_t rows() const;
   double t(std::uint64_t row) const;
+  // A reader that goes forward with t() and value() is done with the rows before `row`: their pages are let go, so a
+  // long run is never all in memory. Only for the one reader of this object; thin() sees to its own.
+  void passed(std::uint64_t row) const;
   // Where the column `id`, one of those asked, is for value(), which is asked for every row of a long run.
   std::size_t place(const std::string& id) const;
   paperboat::pbr::Datum value(std::size_t column, std::uint64_t row) const;

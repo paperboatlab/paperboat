@@ -41,6 +41,8 @@ constexpr std::uint32_t kNone = 0xFFFFFFFF;  // a block with no sample to compar
 // takes few pages.
 constexpr std::uint64_t kGroup = std::uint64_t{4} << 20;
 constexpr std::size_t kHeld = std::size_t{32} << 20;  // the blocks' bytes held before they are written out
+// What a reader going forward has passed is let go this much at a time: it holds about this and a group of the cache.
+constexpr std::uint64_t kBehind = std::uint64_t{2} << 20;
 
 // A file of the cache, mapped to be read.
 class Map {
@@ -50,30 +52,56 @@ class Map {
   Map& operator=(const Map&) = delete;
   ~Map() {
     if (data_) ::munmap(data_, size_);
+    if (fd_ >= 0) ::close(fd_);
   }
   bool open(const fs::path& p, std::uint64_t size) {
     if (size == 0) return true;
-    const int fd = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) return false;
+    fd_ = ::open(p.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     struct stat st{};
-    void* m = MAP_FAILED;
-    if (::fstat(fd, &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size)
-      m = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-    ::close(fd);
+    return fd_ >= 0 && ::fstat(fd_, &st) == 0 && static_cast<std::uint64_t>(st.st_size) == size && map(size);
+  }
+  // The file of `of` mapped once more, for a reader that lets go of what it has passed while others read that one.
+  bool again(const Map& of) {
+    if (!of.data_) return true;
+    fd_ = ::fcntl(of.fd_, F_DUPFD_CLOEXEC, 0);
+    return fd_ >= 0 && map(of.size_);
+  }
+  const char* data() const { return static_cast<const char*>(data_); }
+  // For a reader going forward: the pages before `to` are let go, kBehind or more at a time.
+  void passed(std::uint64_t to) {
+    if (to < gone_ + kBehind) return;
+    static const auto page = static_cast<std::uint64_t>(::sysconf(_SC_PAGESIZE));
+    const std::uint64_t end = std::min<std::uint64_t>(to, size_) / page * page;
+    if (end <= gone_) return;
+    afresh(gone_, end);
+    gone_ = end;
+  }
+  // Lets every page go, for a reader that starts at the front again.
+  void forget() {
+    if (data_) afresh(0, size_);
+    gone_ = 0;
+  }
+
+ private:
+  bool map(std::uint64_t size) {
+    void* m = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd_, 0);
     if (m == MAP_FAILED) return false;
     data_ = m;
     size_ = size;
     return true;
   }
-  const char* data() const { return static_cast<const char*>(data_); }
-  // Lets the pages read so far go: they are read from the file again if asked for.
-  void forget() const {
-    if (data_) ::madvise(data_, size_, MADV_DONTNEED);
+  // Maps the file over these bytes again, which takes their pages out of the process on Linux and on a Mac alike; a
+  // Mac's madvise would be no more than a hint. They are read from the file again if asked for.
+  void afresh(std::uint64_t from, std::uint64_t to) {
+    if (::mmap(static_cast<char*>(data_) + from, to - from, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd_,
+               static_cast<off_t>(from)) == MAP_FAILED)
+      throw std::runtime_error("cannot map the column cache again");
   }
 
- private:
   void* data_ = nullptr;
   std::size_t size_ = 0;
+  std::uint64_t gone_ = 0;  // the bytes before it have been let go
+  int fd_ = -1;
 };
 
 // A numeric column's type, asked of every row it looks at: never by its name there.
@@ -91,6 +119,7 @@ struct Layout {
   static std::uint64_t mask_bytes(std::uint64_t n) { return (n + 7) / 8; }
   std::uint64_t group_bytes(std::uint64_t n) const { return width * n + columns * mask_bytes(n); }
   std::uint64_t in(std::uint64_t g) const { return std::min(group, rows - g * group); }  // the rows of group g
+  std::uint64_t group_start(std::uint64_t row) const { return row / group * group_bytes(group); }  // of the row's group
   // where column `index`, with `before` bytes of the other columns before it in a row, starts in a group of n rows
   static std::uint64_t start(std::uint64_t index, std::uint64_t before, std::uint64_t n) {
     return before * n + index * mask_bytes(n);
@@ -292,6 +321,11 @@ struct Columns::Data {
     std::memcpy(&x, t.data() + row * 8, 8);
     return x;
   }
+  // A reader going forward is done with the rows before `row`: their times and values are let go.
+  void passed(std::uint64_t row) {
+    t.passed(row * 8);
+    values.passed(layout.group_start(row));
+  }
 
   // The cache in `dir`, if it is whole and has every column of `wanted`.
   static std::unique_ptr<Data> open(const fs::path& dir,
@@ -437,8 +471,10 @@ struct Columns::Data {
       c.values = values.data();
       std::vector<Extremes> below, level;
       for (std::uint64_t size = kBlock; size <= n; size *= kFan) {
+        if (together == 1) values.forget();  // a column this long is let go as it is read, each time it is
         level.assign(static_cast<std::size_t>(n / size), {});
         for (std::size_t b = 0; b < level.size(); ++b) {
+          if (together == 1) values.passed(layout.group_start(b * size));
           if (size == kBlock)
             for (std::uint64_t r = b * kBlock; r < (b + 1) * kBlock; ++r) level[b].row(c, r);
           else
@@ -695,6 +731,7 @@ std::shared_ptr<const Columns> Columns::of(const fs::path& dir, const pbr::Conta
 
 std::uint64_t Columns::rows() const { return data_->layout.rows; }
 double Columns::t(std::uint64_t row) const { return data_->time(row); }
+void Columns::passed(std::uint64_t row) const { data_->passed(row); }
 std::size_t Columns::place(const std::string& id) const { return data_->places.at(id); }
 pbr::Datum Columns::value(std::size_t column, std::uint64_t row) const {
   const Column& c = data_->columns[column];
@@ -703,13 +740,20 @@ pbr::Datum Columns::value(std::size_t column, std::uint64_t row) const {
 
 bool Columns::thin(const std::string& id, double from, double to, std::uint64_t buckets,
                    const std::function<bool(double, const pbr::Datum&)>& take) const {
-  const Column& c = data_->columns[place(id)];
-  const std::uint64_t n = data_->layout.rows;
+  // t and the values mapped once more, for this call alone: it lets go of what it has passed while other threads thin
+  // this cache's other columns
+  Data own;
+  own.layout = data_->layout;
+  if (!own.t.again(data_->t) || !own.values.again(data_->values))
+    throw std::runtime_error("cannot map the column cache again");
+  Column c = data_->columns[place(id)];
+  c.values = own.values.data();
+  const std::uint64_t n = own.layout.rows;
   // the first row of [lo, hi) for which `past` holds, t never falling
   auto first_row = [&](std::uint64_t lo, std::uint64_t hi, const auto& past) {
     while (lo < hi) {
       const std::uint64_t mid = lo + (hi - lo) / 2;
-      if (past(data_->time(mid))) hi = mid;
+      if (past(own.time(mid))) hi = mid;
       else lo = mid + 1;
     }
     return lo;
@@ -723,10 +767,11 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
 
   std::optional<std::uint64_t> previous;  // the last row handed on
   while (a < end) {
-    const std::uint64_t k = cut.of(data_->time(a));
+    own.passed(a);
+    const std::uint64_t k = cut.of(own.time(a));
     auto later = [&](double x) { return cut.of(x) > k; };
     std::uint64_t step = 1;  // the next bucket's first row is near: looked for outwards from this one's
-    while (a + step < end && !later(data_->time(a + step))) step *= 2;
+    while (a + step < end && !later(own.time(a + step))) step *= 2;
     const std::uint64_t b = first_row(a + step / 2, std::min(end, a + step), later);
     std::uint64_t first = a, last = b;
     while (first < b && !c.there(first)) ++first;
@@ -754,9 +799,9 @@ bool Columns::thin(const std::string& id, double from, double to, std::uint64_t 
         if (i > 0 && kept[i] == kept[i - 1]) continue;
         if (previous) {
           const std::uint64_t gap = c.first_missing(*previous + 1, kept[i]);
-          if (gap < kept[i] && !take(data_->time(gap), std::monostate{})) return false;
+          if (gap < kept[i] && !take(own.time(gap), std::monostate{})) return false;
         }
-        if (!take(data_->time(kept[i]), c.datum(kept[i]))) return false;
+        if (!take(own.time(kept[i]), c.datum(kept[i]))) return false;
         previous = kept[i];
       }
     }
