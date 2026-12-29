@@ -234,6 +234,11 @@
       "title": "could not unpack {file}: {error}"
     },
     {
+      "id": "paperboat.msg.disk-full",
+      "kind": "message",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}"
+    },
+    {
       "id": "paperboat.msg.not-a-folder",
       "kind": "message",
       "title": "{path} is not a folder"

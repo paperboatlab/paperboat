@@ -55,6 +55,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -2296,11 +2297,46 @@ std::vector<update::Asset> release_files(const json& rel) {
 }
 std::vector<std::string> release_curl(std::initializer_list<std::string> args);
 std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
+std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, std::uint64_t cap, bool& over);
+
+// A disk with no room left: an install says that, and how much it needs, not tar's or curl's words. A write that failed
+// there leaves next to nothing free; tar's own words tell a quota too, where the disk itself has room.
+bool out_of_room(const fs::path& where, const std::string& said = "") {
+  if (said.find("No space left on device") != std::string::npos || said.find("Disk quota exceeded") != std::string::npos) return true;
+  std::error_code ec;
+  const auto space = fs::space(where, ec);
+  return !ec && space.available < (1U << 20);
+}
+
+Failure no_room(const std::string& file, std::uintmax_t bytes, const std::string& about = "about ") {
+  return say("paperboat.msg.disk-full", {{"file", file}, {"size", about + std::to_string(bytes / 1000000 + 1) + " MB"}, {"folder", paths::home().string()}});
+}
+
+// what the files of a .tar.gz take, streamed out of it and counted
+std::uintmax_t unpacked_bytes(const std::string& tgz) {
+  bool over = false;
+  return stdout_bytes({"tar", "-xzOf", tgz}, std::numeric_limits<std::uint64_t>::max(), over).value_or(0);
+}
+
+// The same for one there is no room to download: the last four bytes of its gzip say it, and are asked for alone. 0: not said.
+std::uintmax_t unpacked_bytes(const update::Asset& f) {
+  if (f.size < 4) return 0;
+  const auto r = network::curl(release_curl({"-r", std::to_string(f.size - 4) + "-" + std::to_string(f.size - 1), f.url}), network::kInstallSums);
+  if (!r.ok() || r.stdout_text.size() != 4) return 0;
+  std::uintmax_t n = 0;
+  for (int i = 3; i >= 0; --i) n = n << 8 | static_cast<unsigned char>(r.stdout_text[static_cast<std::size_t>(i)]);
+  return n;
+}
 
 // A downloaded .tar.gz unpacked into `into` without its one top folder, and removed; `file` is what a person calls it.
 void unpack(const fs::path& tgz, const fs::path& into, const std::string& file) {
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", tgz.string(), "-C", into.string(), "--strip-components=1"});
   std::error_code ec;
+  if (!x.ok() && out_of_room(into, x.stderr_text)) {
+    const std::uintmax_t need = fs::file_size(tgz, ec) + unpacked_bytes(tgz.string());  // both are there at once
+    fs::remove(tgz, ec);
+    throw no_room(file, need);
+  }
   fs::remove(tgz, ec);
   if (!x.ok()) throw say("paperboat.msg.unpack-failed", {{"file", file}, {"error", paperboat::text::one_line(x.stderr_text)}});
 }
@@ -2331,8 +2367,14 @@ void install_release(const std::string& app, const json& rel) {
   } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (!network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall).ok())
+  if (const auto got = network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall); !got.ok()) {
+    // curl's 23: a write that failed
+    if (got.exit_code == 23 && out_of_room(tgz.parent_path())) {
+      const std::uintmax_t unpacked = unpacked_bytes(*it);
+      throw no_room(asset, static_cast<std::uintmax_t>(it->size) + unpacked, unpacked ? "about " : "more than ");
+    }
     throw say("paperboat.msg.download-failed", {{"file", asset}});
+  }
   if (update::sha256_file(tgz) != sha) {
     fs::remove(tgz, ec);
     fs::remove_all(fresh, ec);
@@ -7536,6 +7578,8 @@ void unpack(const std::string& file, const fs::path& dir, const std::string& sho
   fs::remove_all(dir, ec);
   fs::create_directories(dir);
   const auto x = ProcessRunner::run_sync({"tar", "-xzf", file, "-C", dir.string(), "--no-same-owner"}, {}, {}, std::chrono::minutes(5));
+  if (!x.ok() && out_of_room(dir, x.stderr_text))  // an archive fetched into the home is there at the same time as its files
+    throw no_room(named, *total + (file.starts_with((paths::home() / "cache").string()) ? packed : 0));
   if (!x.ok()) throw say("paperboat.msg.tar-failed", {{"file", named}, {"error", x.stderr_text}}, 2);
   open_up(dir);  // a folder member of mode 0644 would be neither readable nor removable
   refuse_links_out(dir, what);
