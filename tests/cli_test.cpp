@@ -15831,6 +15831,27 @@ struct Listener {
 
 }  // namespace
 
+TEST_CASE("packages.changed and packages.failed call a package by its label", "[cli][package-events]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("levelview", kKit, "label = \"Level view\"\n");
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  json e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Level view");
+  CHECK(cli({"package", "install", "--from", dir.string()}).exit_code == 2);  // installed already
+  e = l.next("levelview");
+  REQUIRE(e.is_object());
+  CHECK(e["label"] == "Level view");
+  REQUIRE(cli({"package", "remove", "levelview"}).ok());
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Level view");  // gone, and still called so
+  remove_app("demo");
+}
+
 TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI, whoever ran it", "[cli][package-events]") {
   const std::vector<std::pair<std::string, std::string>> native = {{"PAPERBOAT_BACKENDS", "native"}};
   // no daemon running: a change starts none
