@@ -8252,6 +8252,13 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
   for (const char* f : {"SHA256SUMS", "SHA256SUMS.sig"})
     if (!fs::is_regular_file(dir / f, ec) || fs::is_symlink(dir / f, ec))
       throw say("paperboat.msg.index-unsigned", {{"index", s.name}, {"file", f}}, 2);
+  // without it nothing can be checked, which says nothing about the index (pb#1118). macOS has it
+  if (which("ssh-keygen").empty()) {
+    const std::string install = !which("dnf").empty()       ? "sudo dnf install openssh"
+                                : !which("apt-get").empty() ? "sudo apt install openssh-client"
+                                                            : "install OpenSSH";
+    throw say("paperboat.msg.index-no-ssh-keygen", {{"index", s.name}, {"install", install}}, 2);
+  }
   const fs::path allowed = paths::home() / "cache" / ("allowed-signers-" + std::to_string(::getpid()));
   fs::create_directories(allowed.parent_path());
   std::ofstream(allowed) << "paperboat-index namespaces=\"paperboat-index\" " << bare_key(s.key) << "\n";

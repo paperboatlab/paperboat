@@ -14946,6 +14946,23 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
   CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
 }
 
+// pb#1118: with no ssh-keygen the signature can't be checked, which is not the signature being wrong
+TEST_CASE("a signed index on a system without ssh-keygen: said, with what to install", "[cli][index]") {
+  const fs::path idx = index_folder("no-keygen"), key = kHome / "keys" / "no-keygen", bin = kHome / "no-keygen-bin";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "no-keygen", idx.string(), "--key", pub}).ok());
+  fs::create_directories(bin);  // all that is on PATH: a shell
+  if (!fs::exists(bin / "sh")) fs::create_symlink("/bin/sh", bin / "sh");
+  const auto r = cli({"package", "search", "control", "--json"}, {}, {{"PATH", bin.string()}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index no-keygen: checking its signature needs ssh-keygen, which isn't on PATH: install OpenSSH"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("signature doesn't verify"));
+  REQUIRE(cli({"index", "remove", "no-keygen"}).ok());
+}
+
 TEST_CASE("a package offer comes only from an entry its index's signature covers", "[cli][index][package-offer]") {
   direct_component_app();
   const fs::path idx = index_folder("offers-signed"), key = kHome / "keys" / "offers-signed";
