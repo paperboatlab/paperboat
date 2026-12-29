@@ -45,11 +45,4 @@ std::optional<Release> newest(std::string_view channel, const std::vector<Releas
 // What `channel` offers to replace `installed` (a version): its newest, when that is newer; nothing otherwise.
 std::optional<Release> offer(std::string_view channel, std::string_view installed, const std::vector<Release>& releases);
 
-// The version a nightly of main takes, numbered from `last`, the newest tag (a beta and rc included; `0.5.1` or
-// `v0.5.1`; none: 0.0.0): the patch after it when it is a release; its own X.Y.Z when it is a pre-release X.Y.Z-...,
-// so that it sorts above every beta and rc of X.Y.Z and dev follows main. Then `-nightly.<when>.g<commit>`, `when` as
-// yyyymmddhhmm (UTC) and `commit` cut to 7: it sorts above `last`, below the next release, and each night above the
-// last. The apps' nightly.yml does the same in shell.
-std::string nightly_version(std::string_view last, std::string_view when, std::string_view commit);
-
 }  // namespace paperboat::channels

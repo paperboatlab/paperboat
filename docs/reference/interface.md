@@ -1,151 +1,162 @@
-# The window
+# Interface
 
-What every Paperboat app's window has in common: the bar, the Start page, the files, the trash, going from one app to another, and preview tabs. Each section says what is the same in Julix, Malachite, Articula and Simplicial, and links the app's own page for the rest.
+What the windows of Simplicial, Articula, Julix and Malachite have in common: the bar at the top, the page an app starts on, the files, the trash, the search, and the way from one app to another. What an app has of its own is in its guide.
 
-> [!note]
-> **On a Mac**, press {kbd}`⌘` where a key here says {kbd}`Ctrl`, and {kbd}`Option` where it says {kbd}`Alt`. One key keeps Control: {kbd}`` Ctrl ` ``, which shows the Console.
+On a Mac, press {kbd}`⌘` where this page says {kbd}`Ctrl`, and {kbd}`Option` for {kbd}`Alt`. The one exception is {kbd}`` Ctrl ` ``, which shows the Console.
 
 ## The bar
 
-The bar is the top of the window. From left to right it has:
+![The bar of Julix: its name, the menus, the hub Furuta Lab, and the keys for runtimes, notifications, the Board and the panels.](../shots/paperboat-interface-bar-light.webp)
 
-- **The app**: its mark and its name.
-- **The menus**: **File**, **Edit** and **View**, the app's own menu (**Kernel** in Julix, **Note** in Malachite, **Model** in Articula, **Run** in Simplicial), and **Help**. An item you can't use now stays in its menu, greyed, and says why.
-- **The well**: the folder or the hub you work in. It shows only while one is open.
-- **The app's keys**, such as **Board** in Julix, **New note** in Malachite, **Check** in Articula and the view modes in Simplicial.
-- **The notifications**, and **the panels key**.
-- **The window's keys**, in a Paperboat window: minimize, maximize and close. On a Mac the system's own are at the left instead; in a browser tab there are none.
+*The bar of Julix (1) in a browser tab, with the hub Furuta Lab open.*
 
-In a Paperboat window the bar is also the title bar: drag an empty part of it to move the window, double-click one to maximize it.
+| Part | What it does |
+| --- | --- |
+| **Menus** (2) | **File**, **Edit**, **View**, a menu of the app's own, and **Help**. An item that you can't use now is grey and says why |
+| **Folder or hub**, the mark (3) | For a folder, a menu: **Open folder…**, **Open recent**, **Connect to a hub…**, **Reveal in file manager** and **Close folder**. For a hub, the window [[reference/launcher#hubs\|Hubs]] |
+| **Folder or hub**, the name | Shows the files, as {kbd}`Ctrl Shift E` does |
+| **Runtimes** (4) | In Julix, Malachite and Articula: what runs for this window, with keys to interrupt or restart it |
+| **Notifications** (5) | What happened, the newest first, with the keys each message had. A red dot means that something failed |
+| The app's own keys (6) | **Board** in Julix, **New note** in Malachite, **Check** in Articula, the three views in Simplicial |
+| **Panels** (7) | Shows and hides the panels of the app |
+| **Window keys** | Minimise, maximise and close. A browser tab has none |
 
-**The menus from the keyboard.** {kbd}`←` {kbd}`→` go from one menu to the next, {kbd}`↓` or {kbd}`Enter` opens one, {kbd}`↑` {kbd}`↓` choose in it and {kbd}`Esc` closes it.
+In a shared hub, the bar also has a disc for each person who is in it. A click lists them with the file that each has open, and says since when somebody is disconnected.
 
-**The well.** Its picture at the left shows the files ({kbd}`Ctrl Shift E`); its name opens a menu:
+An empty part of the bar moves the window when you drag it, and a double-click there maximises it.
 
-- in a folder: **Open folder…** ({kbd}`Ctrl Shift O`), the folders and hubs you opened lately, **Connect to a hub…** (when you have hubs) and **Close folder**;
-- in a hub: your other hubs, to switch to one, **New hub…** and **Close hub**; outside Malachite, also **Open in Malachite** and **Use a local folder instead…**. Simplicial doesn't make hubs: its **New hub…** says to make one in Malachite. A hub whose folder can't be found is greyed. See [Hubs](../concepts/hubs.md).
+![A list of the panels of Julix, each with a small picture, its name and its key.](../shots/paperboat-interface-panels-light.webp)
 
-In a Paperboat window the menu also has **Reveal in file manager**. While a folder opens, the well says so.
+*Click a panel in the list to show or hide it.*
 
-**The notifications.** The bell lists what the app told you, newest first, with the actions each one had; **Clear** empties the list. A dot on the bell says there is one you haven't seen, and a red dot that something failed.
+{kbd}`Ctrl Shift F` is the *focus mode*: it hides all panels, so that only your work is left, and brings them back.
 
-**The panels key.** It shows a small picture of each panel with its name and its keys. Click one to show or hide that panel; the list stays open, so you can arrange several. A panel's own head also has a key that hides it. In Malachite the panels key is on the Notes page only.
-
-**The runtimes key**, in Julix, Malachite and Articula: how many sessions run, or `!` when one failed. It lists them, with the keys to interrupt, restart, stop or start one where the app has them.
-
-**In a narrow window** the keys shrink to their pictures, and the menus fold into one **Menu** key, which {kbd}`Alt` alone or {kbd}`F10` opens. Point at a key to read its name.
-
-The rest is the app's: [Julix](pb:julix/reference/interface#the-bar), [Malachite](pb:malachite/getting_started#the-window), [Articula](pb:articula/workbench#the-window), [Simplicial](pb:simplicial/user_manual).
+In a narrow window the keys lose their words, and the menus fold into one **Menu** key. {kbd}`F10`, or {kbd}`Alt` alone, opens it. From there, {kbd}`←` {kbd}`→` go from menu to menu and {kbd}`↓` into one.
 
 ## Start
 
-What the window shows with no folder or hub open: what you can open at the left, what you opened lately at the right.
+What the window shows while nothing is open.
 
-At the left:
+![The Start page of Julix: what you can open at the left, recent folders, hubs and scripts at the right.](../shots/paperboat-open-work-start-light.webp)
 
-- **Open folder…** ({kbd}`Ctrl Shift O`) and **Open file…** ({kbd}`Ctrl O`). In a Paperboat window they open the system's dialogs; in a browser tab you type the path.
-- **New script**, **New note**, **New model** or **New flow** ({kbd}`Ctrl N`), by the app.
-- **Connect to a hub…**, when you have hubs.
+*Every app opens on this page.*
 
-At the right, the folders, the hubs and the files you opened, newest first. The folders and hubs are those you opened in any app; the files are this app's own. An entry that can't be opened says why on its row.
+| At the left | What you get |
+| --- | --- |
+| **Open folder…** {kbd}`Ctrl Shift O` | A folder with everything in it |
+| **Open file…** {kbd}`Ctrl O` | A file, and the folder or hub it lies in |
+| **New script**, **New note**, **New model**, **New flow** {kbd}`Ctrl N` | An empty file, by the app |
+| **Connect to a hub…** | One of your hubs. In Malachite it is **Open a hub…**, beside **New hub…** |
 
-A file you open from here brings what holds it: its hub when it is in one, else its folder. {menu}`File > Close folder` (or **Close hub**) brings you back to Start.
+At the right are the folders and hubs you had open in any app, and the files you had open in this one, the newest first. One that can't be opened says why.
 
-What differs:
+In Julix you can also drop a folder or a script on the page, and in Articula a `.mo` file.
 
-- **Malachite works in hubs**, so its Start has **Open a hub…** and **New hub…**, and lists hubs and notes. A plain folder you open there can be made a hub: your files stay as they are. See [Start in Malachite](pb:malachite/getting_started#start).
-- **Dropping on the page** works in Julix, for a folder or a script ([Start in Julix](pb:julix/reference/interface#start)), and in Articula, for a `.mo` file.
+Task: [[guides/organise/open-work|Open your work]].
 
 ## Files
 
-The files of the folder or the hub, as a tree, in a panel at the left of Julix, Malachite and Articula. {kbd}`Ctrl B` hides and shows it; {kbd}`Ctrl Shift E` shows it and puts the keyboard in it. Simplicial has a card instead (below).
+The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and hides the panel. In Simplicial, {kbd}`Ctrl Shift E` shows the same tree in a card over the diagram. There you can open files, make a package of them and move them to the trash, but not make, rename or move any.
 
-**The head** has the number of files and these keys:
-
-- **New script** in Julix, **New note** in Malachite, **New class…** in Articula;
-- **New folder** in Julix and Malachite, **New package…** in Articula;
-- **⋯**, the menu that holds the rest: **Collapse all**, which closes every folder, and what the app adds. In Julix and Articula that is **Undo**, **Redo** and **Trash (n)…**; in Malachite, **Important files only**, the **Order** of the files and **Trash**;
-- the key that hides the panel.
-
-**Opening.** A click on a folder opens or closes it. A click on a file opens it in a [preview tab](#preview-tabs), and a double click keeps it open. A file that belongs to another app opens in that app ([Switch app](#switch-app)). The folders you leave open are open again next time.
-
-**With the keyboard**, while the tree has the focus:
-
-| Key | What it does |
+| At the top of the panel | What it has |
 | --- | --- |
-| {kbd}`↑` {kbd}`↓` | The row above, the row below |
-| {kbd}`→` | Opens the folder |
-| {kbd}`←` | Closes the folder, then goes up to the one that holds it |
-| {kbd}`Backspace` | Goes up to the folder that holds the row; it never deletes |
-| {kbd}`Enter` | Opens the file |
-| {kbd}`F2` | Renames |
-| {kbd}`Del` | Moves to the trash |
-| {kbd}`Ctrl Z`, {kbd}`Ctrl Shift Z` | Undoes the last step on the files, does it again |
+| New file | **New script**, **New note** or **New class…** |
+| New folder | In Articula, **New package…** |
+| **⋮** | **Collapse all**, **Undo**, **Redo** and [**Trash**](#trash), and what the app adds |
 
-**The row's menu** (right click) has what you can do with that file or folder: in all three panels **Open**, **Rename…**, **Copy path** and, last, **Move to trash**. **Make a package from these…** makes a Paperboat package of files an app can put in one. The app adds its own, such as **Run** in Julix, **Copy link** in Malachite and **Check all** in Articula.
+![The tree of files in Julix with the menu of one file, and a notification that says where a file went.](../shots/paperboat-files-tree-light.webp)
 
-**Moving.** Drag a row onto a folder to move it there. In Julix and Malachite, a folder that holds more than 100 files asks first.
+*Right-click a row for what you can do with it. The notification takes the last step back.*
 
-**Choosing several**, in Julix, Articula and Simplicial, for **Make a package from these…**: {kbd}`Ctrl` click adds a file or takes it away, {kbd}`Shift` click takes all the files up to it; {kbd}`Shift ↑`, {kbd}`Shift ↓` and {kbd}`Ctrl A` do the same from the keyboard, and {kbd}`Esc` lets them go.
+| In the menu of a row | What it does |
+| --- | --- |
+| **Open** | Also {kbd}`Enter`, or a click |
+| **Open in …** | For another app's file, that app |
+| **Rename…** | {kbd}`F2` |
+| **Copy path** | Its whole path, for a terminal |
+| **Make a package from these…** | For the files you chose. [[guides/packages/make\|Make a package]] |
+| **Move to trash** | {kbd}`Del` |
 
-**Undo.** What you do to the files can be taken back, up to the last 50 steps, with {kbd}`Ctrl Z` in the tree or **Undo** in the notification that follows each step. In Julix and Malachite the steps are new, rename, move and to the trash, and Julix's **Duplicate**; in Articula, renaming or moving a class, and to the trash. Undo looks at the disk first: when something is in the way it says what, and changes nothing. In the editor, {kbd}`Ctrl Z` is the editor's own undo. Opening another folder or hub starts the steps afresh.
+The app adds its own, such as **Run** in Julix or **Check all** in Articula. On a folder there are **New … here** items instead. In an example, which can't be changed, only **Open** and **Copy path** are left.
 
-**In an example**, which is read-only, the tree opens files and copies paths, and changes nothing.
+| Key in the tree | What it does |
+| --- | --- |
+| {kbd}`↑` {kbd}`↓` | Go to the row above or below. With {kbd}`Shift`, choose them too |
+| {kbd}`→` {kbd}`←` | Open a folder, close it. In a closed one, {kbd}`←` goes to the folder around it |
+| {kbd}`Space`, {kbd}`Ctrl` click | Choose the row too, or let it go |
+| {kbd}`Ctrl A`, {kbd}`Esc` | Choose all, choose none |
+| {kbd}`Ctrl Z`, {kbd}`Ctrl Shift Z` | Take back the last step, do it again, up to 50 steps |
 
-**In Simplicial**, {kbd}`Ctrl Shift E` (or the well's picture) opens the files in a card over the canvas, and choosing a file or {kbd}`Esc` closes it. There you open files and make a package from several; **⋯** has **Collapse all**. You create, rename, move and delete files in another app or in your file manager.
+Undo knows new files, renames, moves, copies and what went to the trash. It looks at the disk first. If something is in the way, it says what and changes nothing.
 
-Each app's own: [Julix](pb:julix/reference/interface#files), [Malachite](pb:malachite/getting_started#the-files-panel), [Articula](pb:articula/workbench#files-and-library), [Simplicial](pb:simplicial/getting_started#files).
+Task: [[guides/organise/files|Manage files]].
 
 ## Trash
 
-Where **Move to trash** puts a file or a folder, so that you can have it back. Nothing is asked when you move something there, because undo or the trash brings it back.
+What was deleted in **Files**, the newest first, each with the folder it was in, the time, and the app that deleted it. It opens from the menu **⋮** of **Files**.
 
-Open it from {menu}`Files > ⋯ > Trash`. It lists what is in it, newest first, with where each thing was, when it went and which app moved it.
+| Key | What it does |
+| --- | --- |
+| **Restore** | Puts it back where it was, or beside a newer file of that name as *name (restored)* |
+| **Delete forever** | Deletes this one, after a question |
+| **Empty trash…** | Deletes all, after a question |
 
-- **Restore** puts it back where it was, and makes its folder again if that is gone. If another file has the name now, it comes back as *name (restored)*.
-- **Delete forever** removes one thing, and **Empty trash…** everything. Both ask first: there is no way back from them.
+![The Trash dialog with two files, where each was, and the keys Restore and Delete forever.](../shots/paperboat-trash-dialog-light.webp)
 
-How long things stay depends on what is open:
+*Each row says where the file was, when it went and which app moved it.*
 
-- **In a folder**, each app has its own trash and keeps things 30 days: Julix in `.julix/trash/`, Articula in `.articula/trash/`.
-- **In a hub**, the apps share one trash, `.paperboat/trash/`, so Malachite shows what you moved there from Julix. It keeps things as long as the hub is set to: 90 days, a year, or until you empty it ([the hub's settings](pb:malachite/hubs#the-hub-s-settings)).
+A folder keeps what you delete for 30 days, for each app in a trash of its own: `.simplicial/trash`, `.julix/trash` or `.articula/trash`. A hub has one trash for all apps, `.paperboat/trash`, and keeps it as long as its setting **Keep in Trash** says.
 
-What is older goes when the folder or the hub opens. An example has no trash.
+Task: [[guides/organise/trash|Get back what you deleted]].
 
-Malachite shows the trash in the Files panel itself, where **Back to the hub** returns to the files ([the trash in Malachite](pb:malachite/notes#the-trash)); Julix and Articula open a dialog ([the trash in Julix](pb:julix/reference/interface#trash)). Simplicial moves nothing to the trash and has no list of it.
+## Search
+
+{kbd}`Ctrl K` opens one search for everything the app can do: its commands, the files, the examples, and in Simplicial the blocks. You type what you want in your own words. *remove* also finds **Delete**, and a typo is forgiven.
+
+| Part | What it does |
+| --- | --- |
+| The headings | What kind of thing the rows below are. {kbd}`Tab` shows only those under the heading of the chosen row, and once more shows all |
+| The line below the list | What the chosen row does, or why it can't be used now |
+| The line at the foot | What {kbd}`Enter` does with it: *run*, *open*, *add*, *install and open* |
+
+Before you type, the list offers **First steps**, and later what you used **Lately**.
 
 ## Switch app
 
-{menu}`View > Switch app…` ({kbd}`Alt A`, also in the command search, {kbd}`Ctrl K`) takes you from one app to another in the same folder or hub. It needs one open. It lists:
+{kbd}`Alt A` lists the other apps that run on this folder or hub, and the last files opened in it. An app comes to this window. A file opens in the app it belongs to.
 
-- **Running**: the other apps that run on this folder or hub, each with its last file;
-- **Recent**: the last files opened here, in any app.
+A click on another app's file in **Files** shows it here first, with **Open in …** above it. A setting makes the click go straight to the other app: [[reference/settings#other-apps|Other apps]]. {kbd}`Alt ←` leads back.
 
-Choose an app to go to it, or a file to open it in the app it belongs to.
+![The Switch app dialog with three running apps and the last files opened.](../shots/paperboat-switch-app-list-light.webp)
 
-You also change app when you click another app's file in [Files](#files), or choose **Open in Malachite** in the bar's well. In each case {menu}`Settings > General` says what happens:
+*Choose a running app, or a file, which opens in the app it belongs to.*
 
-- **Open other apps' files**: **Morph in this window**, where this window turns into the other app, or **New window**;
-- **Keep the previous app running**: how many minutes the app you left keeps running, so that going back is quick.
-
-After a morph, {kbd}`Alt ←` or the mouse's back button returns to the app you came from. What you haven't saved is settled before the window changes.
-
-This is the same in every app. The two settings are for all of them at once ([settings.json](formats.md#settings-json)).
+Task: [[guides/organise/switch-app|Switch to another app]].
 
 ## Preview tabs
 
-A preview tab shows a file you only look at. Its name is in italic, and there is one at a time: the next file you look at takes its place, so looking through ten files doesn't leave ten tabs. Julix, Malachite and Articula have them; Simplicial has no file tabs.
+A file that you only look at opens in a preview tab, with its name in italics. There is one such tab, and the next file you look at takes its place. Julix, Malachite and Articula have them. Simplicial has no tabs for files.
 
-A file opens in the preview tab when you click it in [Files](#files), choose it in the command search or follow a link to it. It becomes an ordinary tab when you:
+![Two tabs, the second in italic.](../shots/paperboat-interface-preview-tab-light.webp)
 
-- change it, or run it;
-- double-click its tab, or the file in the tree;
-- choose **Keep open** or **Pin** in the tab's menu (right click).
+*The tab in italic is the preview. The next file you click takes its place.*
 
-A file you make or open with {menu}`File > Open file…` is kept from the start. A preview tab never holds a change you haven't saved, so nothing is lost when another file takes its place.
+The tab becomes an ordinary one when you change the file, run it, double-click it, or choose **Keep open** or **Pin** in the tab's menu. Nothing unsaved can get lost, because a preview tab never holds a change.
 
-The tab's menu also closes tabs (**Close**, **Close others**, **Close to the right**, **Close saved**, **Close all**) and shows the file in the tree (**Reveal in Files**). A pinned tab stays first in the row, and only its own **Close** closes it.
+The menu of a tab also has **Close**, **Close others**, **Close to the right**, **Close saved**, **Close all** and **Reveal in Files**. A pinned tab stays first in the row, and only its own **Close** closes it.
 
-To open every file in a tab of its own, turn off {menu}`Settings > Editor > Preview tabs`; it applies to the three apps. Julix and Malachite keep at most 12 tabs, and close the leftmost one that is saved and not pinned to make room; Articula has no limit.
+{menu}`Settings > Editor > Preview tabs` turns them off, and every file gets a tab of its own.
 
-Each app's own: [Julix](pb:julix/reference/interface#script), [Malachite](pb:malachite/notes#tabs-and-previews), [Articula](pb:articula/workbench#files-and-library).
+## What each app adds
+
+| App | Its interface |
+| --- | --- |
+| Julix | [The script, the REPL, the Workspace, figures and the Board](pb:julix/reference/interface) |
+| Malachite | [The note, the rail, links and the graph](pb:malachite/reference/interface) |
+| Articula | [The diagram, the plots and the variables](pb:articula/reference/interface) |
+| Simplicial | [The station, the flow and the Board](pb:simplicial/reference/interface) |
+
+## See also
+
+- **Topics:** [[guides/organise/index|Organise your work]]
+- **Reference:** [[reference/shortcuts|Keyboard shortcuts]], [[reference/settings|Settings]], [[reference/launcher|The Launcher]]

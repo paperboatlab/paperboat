@@ -354,7 +354,11 @@ export function Packages({
                   </Key>
                 )
               }
-              empty={isRemote ? 'Index browsing is available for local hubs and this machine.' : availableEmpty(indexes, query, reading)}
+              empty={
+                isRemote
+                  ? 'Packages can’t be added from here. Install them on the computer that has this hub, in Paperboat or with paperboat package install.'
+                  : availableEmpty(indexes, query, reading)
+              }
             />
           )}
           {tab === 'waiting' && <Waiting waiting={waiting} />}
@@ -684,7 +688,12 @@ function Developer({
   };
   const epochRef = useRef(scopeEpoch);
   epochRef.current = scopeEpoch;
-  const [doctor, setDoctor] = useState<{problems: DoctorFinding[]; fixed: string[]} | null>(null);
+  // `unchecked`: the runtime a note says wasn't looked at
+  const [doctor, setDoctor] = useState<{
+    problems: DoctorFinding[];
+    fixed: string[];
+    notes?: (DoctorFinding & {unchecked?: string})[];
+  } | null>(null);
   const check = () => {
     if (remote) {
       setDoctor({problems: [], fixed: []});
@@ -701,7 +710,7 @@ function Developer({
         if (ac.signal.aborted || epochRef.current !== myEpoch) return;
         setDoctor(
           e instanceof CliError && Array.isArray(e.extra.problems)
-            ? (e.extra as {problems: DoctorFinding[]; fixed: string[]})
+            ? (e.extra as NonNullable<typeof doctor>)
             : {problems: [{what: (e as Error).message, fix: ''}], fixed: []},
         );
       },
@@ -735,7 +744,12 @@ function Developer({
             {remote ? (
               <p className="pp-empty">Doctor runs locally on the server.</p>
             ) : (
-              <DoctorList findings={doctor?.problems ?? []} fixed={doctor?.fixed} checking={!doctor} />
+              // what couldn't be looked at stands with what is wrong, so nothing says all is well of it
+              <DoctorList
+                findings={[...(doctor?.problems ?? []), ...(doctor?.notes?.filter(n => n.unchecked) ?? [])]}
+                fixed={doctor?.fixed}
+                checking={!doctor}
+              />
             )}
           </div>
           <div className="detail-card">

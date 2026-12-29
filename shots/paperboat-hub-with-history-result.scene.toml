@@ -1,0 +1,42 @@
+# paperboat-hub-with-history-result: take it with shots/take.sh paperboat-hub-with-history-result
+version = 1
+app = "paperboat"
+name = "paperboat-hub-with-history-result"
+
+[open]
+launch = "launcher"
+folder = "sets/tank-study/Tank study"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { text = "Tank study", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Use this hub" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { css = "[data-help='launcher.dialog.hubs'] [role=tab]:nth-of-type(2)" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { css = "[data-help='launcher.dialog.hubs'] input[placeholder]" }
+
+[[step]]
+type = "levels.md"
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 4
+
+[[step]]
+eval = "document.activeElement.blur()"

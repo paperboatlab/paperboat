@@ -27,17 +27,27 @@ target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catc
 add_executable(paperboat_local_tests local_test.cpp)
 target_link_libraries(paperboat_local_tests PRIVATE paperboat_local Catch2::Catch2WithMain paperboat_warnings)
 
+# The running share of a folder (src/shares), with a stand-in share on a socket of its own.
+add_executable(paperboat_shares_tests shares_test.cpp)
+target_include_directories(paperboat_shares_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)  # sha256.hpp, for a socket's name
+target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_httplib nlohmann_json::nlohmann_json
+  Catch2::Catch2WithMain paperboat_warnings)
+
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
 add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
 target_link_libraries(paperboat_pbr_tests PRIVATE paperboat_pbr nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
+# miniz's header, to compare what the zip writer packs with what a level gives (its code is in paperboat_pbr)
+FetchContent_GetProperties(paperboat_miniz SOURCE_DIR paperboat_miniz_dir)
+target_include_directories(paperboat_pbr_tests SYSTEM PRIVATE "${paperboat_miniz_dir}")
+target_compile_definitions(paperboat_pbr_tests PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 target_compile_definitions(paperboat_pbr_tests PRIVATE PBR_FIXTURES="${PROJECT_SOURCE_DIR}/docs/pbr/conformance"
   PBR_KINDS="${PROJECT_SOURCE_DIR}/docs/pbr/kinds" PBR_REGRESSIONS="${PROJECT_SOURCE_DIR}/tests/fuzz/regressions"
   PBR_IMPORT="${PROJECT_SOURCE_DIR}/tests/pbr-import")
 
 # The trash every app writes (src/trash), on folders of its own; remove.hpp is the library's own.
 add_executable(paperboat_trash_tests trash_test.cpp)
-target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash Catch2::Catch2WithMain paperboat_warnings)
+target_link_libraries(paperboat_trash_tests PRIVATE paperboat_trash paperboat_files Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_trash_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/trash)
 
 # The pbr service (src/pbrd) against the API cases, docs/pbr/conformance/api, in this process and over the socket of a
@@ -65,13 +75,14 @@ include(Catch)
 catch_discover_tests(paperboat_tests)
 catch_discover_tests(paperboat_files_tests)
 catch_discover_tests(paperboat_local_tests)
+catch_discover_tests(paperboat_shares_tests)
 catch_discover_tests(paperboat_pbr_tests)
 catch_discover_tests(paperboat_trash_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
 catch_discover_tests(paperboat_container_tests PROPERTIES LABELS container)
 
 # The CLI's binary against its registry (no daemon).
-add_executable(paperboat_cli_tests cli_test.cpp update_test.cpp channel_test.cpp ${PROJECT_SOURCE_DIR}/src/cli/update.cpp ${PROJECT_SOURCE_DIR}/src/cli/channel.cpp ${PROJECT_BINARY_DIR}/messages.cpp)
+add_executable(paperboat_cli_tests cli_test.cpp update_test.cpp channel_test.cpp module_builds_test.cpp ${PROJECT_SOURCE_DIR}/src/cli/update.cpp ${PROJECT_SOURCE_DIR}/src/cli/channel.cpp ${PROJECT_SOURCE_DIR}/src/cli/module_builds.cpp ${PROJECT_BINARY_DIR}/messages.cpp)
 target_link_libraries(paperboat_cli_tests PRIVATE paperboat::runtime paperboat_trash tomlplusplus::tomlplusplus Catch2::Catch2WithMain paperboat_warnings)
 target_include_directories(paperboat_cli_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/cli)
 target_compile_definitions(paperboat_cli_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboat>" PAPERBOAT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

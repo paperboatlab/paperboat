@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 720 180" width="720" height="180">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"W","kind":"box","x":0,"y":0,"w":152,"h":44,"text":"Julix's window"},
+{"id":"S","kind":"box","x":256,"y":0,"w":176,"h":44,"text":"Session julix-30473"},
+{"id":"K","kind":"box","x":536,"y":0,"w":152,"h":44,"text":"Julia"},
+{"id":"F","kind":"box","x":256,"y":104,"w":176,"h":44,"text":"Folder pendulum"}
+],"arrows":[
+{"from":"W","to":"S","text":""},
+{"from":"S","to":"K","text":"runs code"},
+{"from":"S","to":"F","text":""}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 22H256" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M432 22H536" marker-end="url(#ah)"/><text class="wl" x="484" y="16">runs code</text></g>
+<g><path class="w" d="M344 44V104" marker-end="url(#ah)"/></g>
+<g class="box"><rect class="s" x="0" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="76">Julix's window</tspan></text></g>
+<g class="box"><rect class="s" x="256" y="0" width="176" height="44" rx="6"/><text y="26.5"><tspan x="344">Session julix-30473</tspan></text></g>
+<g class="box"><rect class="s" x="536" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="612">Julia</tspan></text></g>
+<g class="box"><rect class="s" x="256" y="104" width="176" height="44" rx="6"/><text y="130.5"><tspan x="344">Folder pendulum</tspan></text></g>
+</svg>

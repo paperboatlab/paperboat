@@ -1,0 +1,34 @@
+# paperboat-examples-my-hub: take it with shots/take.sh paperboat-examples-my-hub
+version = 1
+app = "malachite"
+name = "paperboat-examples-my-hub"
+
+[open]
+launch = "malachite"
+folder = "sets/ex/my-hub"
+wait = { text = "start-here.md" }
+
+[[step]]
+press = "Control+k"
+
+[[step]]
+sleep = 1
+
+[[step]]
+type = "pedal/pedal"
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "Enter"
+
+[[step]]
+sleep = 10
+
+# the drawing of the signal chain and the model below it
+[[step]]
+eval = "[...document.querySelectorAll('h1, h2, h3, p, div')].reverse().find(e => e.textContent.trim().startsWith('This is the signal chain')).scrollIntoView({block: 'start'})"
+
+[[step]]
+sleep = 4

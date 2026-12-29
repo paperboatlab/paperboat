@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 984 172" width="984" height="172">
+<style>
+.s{fill:#ffffff;stroke:#45524d;stroke-width:1.5}
+.label .s{fill:none;stroke:none}
+.w{fill:none;stroke:#5f6d68;stroke-width:1.5}
+.ah{fill:#5f6d68}
+text{fill:#1c2321;font:13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-anchor:middle}
+.wl{font-size:12px;fill:#4d5a55}
+@media (prefers-color-scheme: dark){.s{fill:#1e2422;stroke:#a3b1ac}.w{stroke:#8e9c97}.ah{fill:#8e9c97}text{fill:#e4ebe8}.wl{fill:#a3b1ac}}
+</style>
+<metadata id="malachite-diagram">
+{"malachite-diagram":1,"shapes":[
+{"id":"I","kind":"box","x":0,"y":48,"w":152,"h":44,"text":"Index"},
+{"id":"P","kind":"box","x":256,"y":48,"w":168,"h":44,"text":"Package julixplot"},
+{"id":"J","kind":"box","x":536,"y":0,"w":152,"h":44,"text":"Julia package"},
+{"id":"E","kind":"box","x":536,"y":96,"w":152,"h":44,"text":"Example"},
+{"id":"R","kind":"box","x":784,"y":0,"w":152,"h":44,"text":"Julia"},
+{"id":"L","kind":"box","x":784,"y":96,"w":168,"h":44,"text":"Examples of Julix"}
+],"arrows":[
+{"from":"I","to":"P","text":"install"},
+{"from":"P","to":"J","text":""},
+{"from":"P","to":"E","text":""},
+{"from":"J","to":"R","text":""},
+{"from":"E","to":"L","text":""}
+]}
+</metadata>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 1 9 5 0 9z"/></marker></defs>
+<g><path class="w" d="M152 70H256" marker-end="url(#ah)"/><text class="wl" x="204" y="64">install</text></g>
+<g><path class="w" d="M424 70H480V22H536" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M424 70H480V118H536" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M688 22H784" marker-end="url(#ah)"/></g>
+<g><path class="w" d="M688 118H784" marker-end="url(#ah)"/></g>
+<g class="box"><rect class="s" x="0" y="48" width="152" height="44" rx="6"/><text y="74.5"><tspan x="76">Index</tspan></text></g>
+<g class="box"><rect class="s" x="256" y="48" width="168" height="44" rx="6"/><text y="74.5"><tspan x="340">Package julixplot</tspan></text></g>
+<g class="box"><rect class="s" x="536" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="612">Julia package</tspan></text></g>
+<g class="box"><rect class="s" x="536" y="96" width="152" height="44" rx="6"/><text y="122.5"><tspan x="612">Example</tspan></text></g>
+<g class="box"><rect class="s" x="784" y="0" width="152" height="44" rx="6"/><text y="26.5"><tspan x="860">Julia</tspan></text></g>
+<g class="box"><rect class="s" x="784" y="96" width="168" height="44" rx="6"/><text y="122.5"><tspan x="868">Examples of Julix</tspan></text></g>
+</svg>

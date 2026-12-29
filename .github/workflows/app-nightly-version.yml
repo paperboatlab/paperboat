@@ -1,0 +1,73 @@
+name: app-nightly-version
+
+# The first job of an app's nightly.yml (the app's own tarball job follows, then app-nightly-publish.yml): the version
+# main is built as tonight, <X.Y.Z>-nightly.<yyyymmddhhmm>.g<commit>, or that tonight's build is skipped. X.Y.Z is
+# numbered from the newest tag: the patch after it when it is a release, its own X.Y.Z when it is a beta or rc of X.Y.Z,
+# so that dev follows main (a nightly sorts above every beta and rc of X.Y.Z and below X.Y.Z itself, as paperboat's
+# channel.cpp orders versions). A night when main hasn't changed since the nightly is skipped, unless forced; so is a
+# scheduled run, the backup of the midnight start, when the nightly is under 20 hours old.
+
+on:
+  workflow_call:
+    inputs:
+      force:
+        description: "build even if main hasn't changed (a pull request's run always builds)"
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "the nightly's version"
+        value: ${{ jobs.version.outputs.version }}
+      commit:
+        description: "the commit it is built from"
+        value: ${{ jobs.version.outputs.commit }}
+      skip:
+        description: "'true': nothing to build tonight"
+        value: ${{ jobs.version.outputs.skip }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      commit: ${{ steps.v.outputs.commit }}
+      skip: ${{ steps.v.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 0 }  # the caller's repository, with the tags: the newest one
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || github.event_name == 'pull_request' }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          # a late scheduled run, the backup of the midnight dispatch, never replaces that night's nightly
+          if [ "$EVENT" = schedule ]; then
+            at=$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json publishedAt -q .publishedAt 2>/dev/null || true)
+            if [ -n "$at" ] && [ $(( $(date -u +%s) - $(date -u -d "$at" +%s) )) -lt 72000 ]; then
+              echo "nightly was published at $at, under 20 hours ago: skipped"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          last=$(gh release view nightly --repo "$GITHUB_REPOSITORY" --json name -q .name 2>/dev/null || true)
+          if [ "${last##*.g}" = "${commit:0:7}" ] && [ "$FORCE" != true ]; then
+            echo "main is still at ${commit:0:7}, as nightly $last: skipped"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # the newest tag, betas and rcs included (versionsort.suffix puts X.Y.Z-beta.N below X.Y.Z): a release is
+          # followed by the patch after it, a beta or rc of X.Y.Z by X.Y.Z itself, so dev follows main
+          tag=$(git -c versionsort.suffix=- tag --list 'v[0-9]*' --sort=-v:refname | head -1)
+          core=${tag#v}; core=${core%%+*}
+          IFS=. read -r major minor patch <<< "${core%%-*}"
+          patch=${patch:-0}
+          [[ $core == *-* ]] || patch=$(( patch + 1 ))
+          version="${major:-0}.${minor:-0}.${patch}-nightly.$(date -u +%Y%m%d%H%M).g${commit:0:7}"
+          echo "nightly $version, of main at $commit (the newest tag: ${tag:-none})"
+          { echo "version=$version"; echo "commit=$commit"; echo "skip=false"; } >> "$GITHUB_OUTPUT"

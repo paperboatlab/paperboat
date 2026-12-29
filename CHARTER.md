@@ -23,7 +23,7 @@ every version of Paperboat that ships it.
    - Anyone can run their own index, a git repository or a folder, and Paperboat uses it like the default one.
    - Paid packages come only from paperboatlab. No one else publishes or sells paid packages through Paperboat.
 5. **The formats are open.** Each is documented when it ships, and anyone may implement it:
-   - the package format, in the technical manual's Packages page (pb#253);
+   - the package format, in the guide's page [The package file](docs/develop/packages.md) (pb#253);
    - the index format, with the index (pb#256);
    - the licence token, with paid packages (pb#262).
 6. **The low-level way stays.** Adding one toolkit, runtime package or Modelica library directly, from a folder, git

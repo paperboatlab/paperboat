@@ -2,7 +2,9 @@
 // an app's page in a Paperboat window through window.paperboatShell (app-preload.ts), and every page its own
 // window's keys through window.paperboatWindow (both). The kit mirrors Shell and WindowControls.
 
+import type {Invitation, Made} from './join.ts';
 import type {Answer, Question} from './unsaved.ts';
+import type {RemoteHubConnection} from '@paperboat/client';
 
 export interface CallResult {
   ok: boolean;
@@ -26,6 +28,8 @@ export interface RemoteFetchResult {
 }
 
 export interface Bridge {
+  /** Set where the page is a shared hub's page in a browser (src/webBridge.ts): this hub only, and nothing of a computer. */
+  browser?: true;
   /** The person's home folder: the page writes a path in it from `~`. */
   home?: string;
   /** `paperboat <argv> [--json]`; progress lines come to onLine. */
@@ -34,6 +38,9 @@ export interface Bridge {
   stream(argv: string[], onItem: (item: unknown) => void): () => void;
   /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
+  /** Before a Stop (an `app`'s sessions, the one `id`, or all): closes their windows in turn, each as its own × does.
+   *  Every session asked about, `kept` when a window of it stays. */
+  closeForStop(of: {app?: string; id?: string}): Promise<{id: string; app: string; kept: boolean}[]>;
   /** Open a validated hub folder itself in the system file manager (never a parent or unrelated folder). */
   openFolder(hubPath: string): Promise<OpenFolderResult>;
   /** A folder the user picks, or null. */
@@ -62,6 +69,8 @@ export interface Bridge {
   hubStateGet(): Promise<unknown>;
   hubStateSetActive(scope: unknown): Promise<unknown>;
   hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  /** New hub… on the server of the saved hub `through`: made there, signed in to and saved. */
+  hubRemoteMake(through: string, name: string): Promise<Made>;
   hubRemoteRemove(idOrUrl: string): Promise<unknown>;
   /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
   hubRemoteFetch(
@@ -90,6 +99,17 @@ export interface Bridge {
   settingsGet(): Promise<unknown>;
   settingsSet(patch: Record<string, unknown>): Promise<unknown>;
   settingsFlush(patch: Record<string, unknown>): void;
+  /** The invitation of a link being asked about (electron/join.ts), and each change of it; null: none. */
+  invitationCurrent(): Promise<Invitation | null>;
+  onInvitation(fn: (invitation: Invitation | null) => void): () => void;
+  /** An invitation's own address put into the field of Connect…; false: not one. */
+  invitationFollow(address: string): Promise<boolean>;
+  /** The press on Join, on Try again, and on Cancel. */
+  invitationJoin(id: number, name: string): void;
+  invitationRetry(id: number): void;
+  invitationCancel(id: number): void;
+  /** `fn` with the hub a link led to: it is the one in use now; returns stop. */
+  onJoined(fn: (hub: RemoteHubConnection) => void): () => void;
 }
 
 /** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`, or `--hubs`). */

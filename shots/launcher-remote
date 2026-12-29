@@ -1,0 +1,4 @@
+#!/bin/sh
+# The Launcher of the test copy, with hub.example.org on this computer (hub-server.mjs).
+exec "${PBD_LAUNCHER:-$PBD_ENV/base/launcher/opt/paperboat-launcher/paperboat-launcher}" "$@" \
+  "--host-resolver-rules=MAP hub.example.org 127.0.0.1:8443" --ignore-certificate-errors

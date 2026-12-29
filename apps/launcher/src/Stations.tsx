@@ -13,6 +13,7 @@ import {useHubScope} from './hubScope.tsx';
 import {stationLanguage} from './languages.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {useReveal} from './reveal.ts';
+import {stationQuery} from './stationLink.ts';
 import {localMinute} from './when.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -58,17 +59,20 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     const myEpoch = scopeEpoch;
     const myReq = ++reqIdRef.current;
     const ac = new AbortController();
-    void scopedClient.listStations(ac.signal).then(
-      rows => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setList(rows);
-        setError('');
-      },
-      err => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setError(err instanceof Error ? err.message : 'failed');
-      },
-    );
+    let missing = ''; // what a remote hub's server didn't answer with: said above what it did
+    void scopedClient
+      .listStations(ac.signal, words => (missing = words))
+      .then(
+        rows => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setList(rows);
+          setError(missing);
+        },
+        err => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setError(err instanceof Error ? err.message : 'failed');
+        },
+      );
     return () => ac.abort();
   }, [scopedClient, scopeKey, scopeEpoch, isRemote, connectivity]);
 
@@ -139,8 +143,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
         return;
       }
       const base = new URL(simplicialApp.launchUrl, new URL(scope.hub.url).origin).href;
-      const openUrl = `${base}?open=${encodeURIComponent(target.relPath ?? target.path)}`;
-      bridge().openWindow(openUrl, `Simplicial · ${target.name}`);
+      bridge().openWindow(base + (stationQuery(target) ?? ''), `Simplicial · ${target.name}`);
       return;
     }
     const existing = session(target);
@@ -259,7 +262,17 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   </>
                 )}
                 {(simplicialApp || session(st)) && (
-                  <Key kind="primary" icon="link-external" onClick={() => void openInSimplicial(st)}>
+                  <Key
+                    kind="primary"
+                    icon="link-external"
+                    disabled={isRemote && stationQuery(st) === undefined}
+                    title={
+                      isRemote && stationQuery(st) === undefined
+                        ? 'From here only the hub’s own stations open. Open this one on the computer that has the hub.'
+                        : undefined
+                    }
+                    onClick={() => void openInSimplicial(st)}
+                  >
                     Open in Simplicial
                   </Key>
                 )}

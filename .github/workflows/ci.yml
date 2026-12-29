@@ -38,10 +38,10 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run check
-  # the docs (docs/, a Malachite hub read in Malachite reader): exported with Malachite's hub-site action at its
-  # release, failing on what `--check` finds (a broken link, a toctree line to nothing, a help id with no heading),
-  # then the export a release ships for the Launcher's and the CLI's F1 read with no connection, every help id of
-  # docs/export/*/help-ids.json with its page (scripts/docs-offline.ts)
+  # the docs (docs/, a Malachite hub read in Malachite reader): exported with the Malachite release the kit pins for every
+  # app (scripts/docs-site.ts), failing on what `--check` finds (a broken link, a toctree line to nothing, a help id with
+  # no heading), then the export read with no connection, every help id of docs/export/*/help-ids.json with its page
+  # (scripts/docs-offline.ts, the kit's check)
   docs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -49,19 +49,19 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1  # playwright-core drives the runner's Chrome; Electron isn't needed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - id: hub
-        uses: paperboatlab/malachite/.github/actions/hub-site@5f179b068ec7a0fff72c6d076af111bbb42ad9d1  # v0.14.0
-        with:
-          malachite: v0.14.0  # with the action's tag above: a bump changes both
-          hub: docs
-          check: true
-          artifact: docs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: node scripts/docs-offline.ts "${{ steps.hub.outputs.folder }}" docs
+      - run: node scripts/docs-site.ts "$RUNNER_TEMP/docs"
+      - run: node scripts/docs-offline.ts "$RUNNER_TEMP/docs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: docs
+          path: ${{ runner.temp }}/docs
+          if-no-files-found: error
+          include-hidden-files: true  # .malachite-site: the export's mark
   toolkits:  # the index's toolkit blocks are what each toolkit ships, less Simplicial's built-ins
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -225,7 +225,8 @@ jobs:
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
-            mkdir -p "out-$arch" && chmod 777 "out-$arch"
+            mkdir -p "out-$arch"
+            chmod 777 "out-$arch"
             docker pull -q --platform "linux/$arch" "$IMAGE"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
@@ -249,7 +250,8 @@ jobs:
           set -euo pipefail
           git -C simplicial-main log -1 --format='simplicial main: %H %s'
           ls simplicial-main/engine/tests/module-station/domain
-          mkdir -p out-main && chmod 777 out-main
+          mkdir -p out-main
+          chmod 777 out-main
           docker pull -q --platform linux/amd64 "$IMAGE"
           docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp:rw,size=512m \
             -v "$PWD/simplicial-main/engine/tests/module-station:/work/project:ro" -v "$PWD/out-main:/work/out" \
@@ -313,7 +315,7 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
-  # install.md's macOS quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
+  # macos.md's quarantine lines run without an error, on a quarantined and an unquarantined download. macOS
   # runners are few: no macOS job runs on a pull request, in the merge queue or on a push to main
   docs-macos:
     if: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
@@ -400,7 +402,9 @@ jobs:
           restore-keys: ccache-linux-
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
-      - run: scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}
+      # with TMPDIR behind a link, as a Mac's sandbox has it: a test that compares a path as it gave it with the resolved
+      # one fails here too
+      - run: scripts/sandbox.sh -- bash -c 'mkdir -p "$TMPDIR/r" && ln -sfn r "$TMPDIR/l" && TMPDIR="$TMPDIR/l" exec scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}'
       # scipy reads the MAT export back (pb#589): installed in one shard alone, which runs that case whether or not its
       # share of the cases had it, and fails there without scipy
       - if: matrix.shard == 1
@@ -467,6 +471,7 @@ jobs:
           npm run docs:export -w @paperboat/launcher -- --check  # docs/export/launcher is as the code makes it
       - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
         run: |
+          npm run build -w @paperboat/share  # what `paperboat share` runs, for shareServe.spec.ts
           npm run build -w @paperboat/launcher
           npm run e2e -w @paperboat/launcher -- --shard=${{ matrix.shard }}/2  # its own Xvfb, in the sandbox
   # the container tests in two halves of about the same time (20 minutes together)

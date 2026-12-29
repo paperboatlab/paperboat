@@ -1,69 +1,97 @@
-# Files the apps share
+# File formats
 
-Two files that every Paperboat app reads and writes: your settings, and what you opened lately. Both are in Paperboat's folder, `~/.local/share/paperboat` (`%LOCALAPPDATA%\paperboat` on Windows), or the one `PAPERBOAT_HOME` names. Paperboat's own configuration files are in [Configuration files](../technical/config.md), and each app's files on that app's pages.
+The files that Paperboat itself reads and writes. What an app saves, such as a flow or a note, is in the guide of that app.
+
+| File | What it is |
+| --- | --- |
+| [`settings.json`](#settings-json) | Your settings, for all apps |
+| [`recent.json`](#recent-json) | What you opened lately |
+| [`config.toml`](#config-toml) | Your channel |
+| [`hub.toml`](#hub-toml) | What makes a folder a hub |
+| [`paperboat-package.toml`, `.pbpkg`](#paperboat-package-toml-and-pbpkg) | A package |
+| [`.pbr`](#pbr) | The results of a run |
+| [`.pst`](#pst) | A station in one file |
+
+## Folders
+
+| Folder | What is in it |
+| --- | --- |
+| `~/.local/share/paperboat` | Your settings, the apps, packages, and copies of what was downloaded |
+| `$XDG_RUNTIME_DIR/paperboat` | The logs of running sessions, and the socket of `paperboatd` |
+| `~/Documents/paperboat` | New hubs, unless you choose another place |
+
+The variables `PAPERBOAT_HOME` and `PAPERBOAT_RUNTIME_DIR` move the first and the second.
 
 ## settings.json
 
-Your settings, for every app and the Launcher, in `settings.json` in Paperboat's folder (`~/.local/share/paperboat`). It holds what you choose in {menu}`File > Settings…` ([Settings](../user/settings.md)). You don't need to edit it, but you can: a change shows at once in every open window, whether an app, the Launcher or you made it.
+One JSON object with a key for each setting that you changed:
 
-It is one JSON object, with a key for each setting you changed:
+```json
+{ "version": 1, "rev": 12, "theme": "dark", "scale": 1.25, "editor.fontSize": 14 }
+```
+
+What isn't in the file has its first value. So does a key with a value that Paperboat doesn't know. `version`, `rev` and keys that begin with `moved.` belong to Paperboat. The other keys are in [[reference/settings|Settings]]. Malachite and Simplicial add their own, which are in their guides: `malachite.noteSize`, `malachite.margin`, `malachite.files`, `malachite.files.order` and `simplicial.minimap`.
+
+Change the file with `paperboat settings set` rather than by hand, because an open window may write at the same moment. A file that isn't valid JSON is put aside as `settings.json.bad-<time>`, and nothing in it is lost.
+
+## recent.json
+
+The folders, hubs and files you opened, the newest first, 40 at most:
 
 ```json
 {
   "version": 1,
-  "rev": 12,
-  "theme": "dark",
-  "scale": 1.25,
-  "editor.fontSize": 14,
-  "editor.previewTabs": false
+  "recent": [
+    { "kind": "folder", "path": "/home/mei/tank-test", "app": "julix", "at": 1798147095 }
+  ]
 }
 ```
 
-A key that isn't there, or whose value isn't one of those below, has its default. `version`, `rev` and any key that starts with `moved.` are Paperboat's own; leave them as they are.
+`kind` is `folder`, `hub` or `file`, and `at` the time in seconds since 1970. {menu}`File > Open recent > Clear recent` empties it for all apps. In Malachite, it clears the hubs and Malachite's notes only.
 
-**Every app** ({menu}`Settings > General`):
+## config.toml
 
-- `theme`: `"light"`, `"dark"`, or `"system"`, which follows your computer's. Default `"system"`.
-- `scale`: the size of the interface: `0.75`, `1` or `1.25`. Default `1`.
-- `open`: another app's file: `"morph"` turns this window into that app, `"window"` opens a new one ([Switch app](interface.md#switch-app)). Default `"morph"`.
-- `keepMinutes`: how many minutes the app you left keeps running: `0` to `1440`. Default `10`.
+One setting of Paperboat itself, `channel`: which releases you get. `paperboat channel` changes it, and [[guides/install/channel|Change the update channel]] explains the three.
 
-**The editor** of Julix, Malachite and Articula ({menu}`Settings > Editor`):
+## hub.toml
 
-- `editor.theme`: the colours: `"fleet"`, `"paperboat"`, or the name of a theme of yours. Default `"fleet"`.
-- `editor.font`: `"mono"`, `"system"` or `"serif"`. Default `"mono"`.
-- `editor.fontSize`: `11`, `12`, `12.5`, `13`, `14`, `15` or `16`. Default `12.5`.
-- `editor.lineHeight`: `20`, `22`, `24`, `26` or `28`. Default `20`.
-- `editor.keymap`: `"standard"`, `"vim"` or `"helix"`. Default `"standard"`.
-- `editor.tabSize`: `2`, `4` or `8`. Default `4`.
-- `editor.wrap`: long lines wrap: `true` or `false`. Default `false`.
-- `editor.autocomplete`: completion as you type, `true` or `false`. Default `true`.
-- `editor.brackets`: brackets close themselves, `true` or `false`. Default `true`.
-- `editor.lint`: problems marked in the text, `true` or `false`. Default `true`.
-- `editor.previewTabs`: [Preview tabs](interface.md#preview-tabs), `true` or `false`. Default `true`.
-- `editor.themes`: your own themes, by name: each with the theme it starts from (`base`), a `label` if you like, and the colours it changes. Default `{}`.
+The file `.paperboat/hub.toml` makes a folder a [[concepts/hubs|hub]]:
 
-**One app's own**:
-
-- `malachite.noteSize`: the size of a note's text: `0.8`, `0.9`, `1`, `1.1`, `1.25`, `1.4` or `1.6`. Default `1`.
-- `malachite.margin`: the width of a note: `"zen"`, `"normal"` or `"fill"`. Default `"normal"`.
-- `malachite.files`: the files the tree shows: `"all"` or `"important"`. Default `"all"`.
-- `malachite.files.order`: their order: `"contents"` or `"name"`. Default `"contents"`.
-- `simplicial.minimap`: the flow's minimap, `true` or `false`. Default `true`.
-- `launcher.updates`: automatic updates: `"off"`, or `"ask"`, which looks for one and asks before it installs. Default `"off"`.
-
-In a terminal, `paperboat settings` prints the file, and `paperboat settings set` changes the keys you give and keeps the others; `null` puts one back to its default:
-
-```bash
-paperboat settings set '{"scale": 1}'
+```toml
+id = "h_my0oqxwg53b78606"
+name = "Furuta Lab"
+schema = 3
+author = "Mei"
+created = "2026-12-23T22:09:37Z"
+keep = "always"
+ignore = ".paperboat/out/ out/ *.tmp"
 ```
 
-If the file can't be read as JSON, `paperboat settings set` doesn't make the change and says so: it renames the file to `settings.json.bad-` and the time, and the next change starts a new one.
+| Key | What it means |
+| --- | --- |
+| `id` | How Paperboat recognises the hub. It stays when you rename or move the folder |
+| `name` | The name that the apps show |
+| `schema` | The version of this format |
+| `author`, `created` | Who made the hub, and when |
+| `keep` | How long the hub keeps what you delete: `90d`, `1y` or `always` |
+| `ignore` | What gets no versions, as patterns with spaces between them |
+| `[packages]` | Packages that the hub needs, each with where it comes from |
 
-What each setting does in an app is on that app's page: [Julix](pb:julix/reference/settings), [Articula](pb:articula/settings), [Malachite](pb:malachite/getting_started#settings), [Simplicial](pb:simplicial/user_manual#settings). A hub's own settings are not here: they travel with the hub, in its `.paperboat/hub.toml` ([Hubs](../concepts/hubs.md)).
+Beside it, `.paperboat` holds the versions in `history` and what you deleted in `trash`. Change the settings in the window **Hubs** or with `paperboat hub config`: [[guides/hubs/settings|Change a hub's settings]].
 
-## recent.json
+## paperboat-package.toml and .pbpkg
 
-The folders, hubs and files you opened, newest first, 40 at most, for every app's [Start page](interface.md#start) and {menu}`File > Open recent`. Each entry has its `kind` (`folder`, `hub` or `file`), its `path`, the `hub` and the `app` where there is one, and when it was opened (`at`, in seconds since 1970).
+A folder or repository with a `paperboat-package.toml` is a [[concepts/packages|package]]. A `.pbpkg` file is one packed into a single file to send. [[develop/packages|The package file]] describes every key.
 
-**Clear recent** in Julix and Articula empties the list for every app; in Malachite it takes away the hubs and Malachite's own notes, and leaves the rest. Your files are not touched.
+## .pbr
+
+The [[concepts/results|results]] of a run: a zip archive of plain text. [[guides/terminal/check-results|Work with results files]] shows how to look into one, and the [specification](https://github.com/paperboatlab/paperboat/tree/main/docs/pbr) has every detail.
+
+## .pst
+
+A station packed into one file, with its program. The Launcher, Simplicial and Articula write it. [Station files](pb:simplicial/reference/station-files) describes what is in it.
+
+## See also
+
+- **Reference:** [[reference/settings|Settings]]
+- **For developers:** [[develop/config|Configuration files]]

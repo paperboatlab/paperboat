@@ -1,0 +1,31 @@
+# paperboat-sessions-table: take it with shots/take.sh paperboat-sessions-table
+version = 1
+app = "paperboat"
+name = "paperboat-sessions-table"
+
+[shots.crop]
+on = { css = "[data-help='launcher.page.apps'] .detail-card" }
+pad = 4
+
+[open]
+launch = "launcher"
+folder = "sets/sessions/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Use this hub" }
+
+[[step]]
+press = "Escape"
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"

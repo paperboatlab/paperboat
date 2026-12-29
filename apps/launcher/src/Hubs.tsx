@@ -1,13 +1,12 @@
-// Hub Manager (paperboat#16, paperboat#732): manages local hubs (`paperboat hub …`) and saved remote
-// hub connections, sets the Launcher's global active `HubScope`, and renders the Hub Overview
-// (`Location` + `Reveal folder` + `HubOverview` 5-category pie chart and recent modifications).
+// Hub Manager (paperboat#16, paperboat#732): manages local hubs (`paperboat hub …`) and saved hubs on a server,
+// sets the Launcher's global active `HubScope`, and renders the Hub Overview
+// (`Location` + `Reveal folder` + `HubOverview` 5-category pie chart and recent modifications). A hub on a server has
+// People too, and for its host Invite….
 
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import {
   AskDialog,
   Dialog,
-  Icon,
-  ItemList,
   Key,
   Panel,
   Pill,
@@ -20,14 +19,21 @@ import {
   type PanelsHidden,
 } from '@paperboatlab/ui';
 import {
+  HubGone,
   HubHead,
+  HubInvite,
+  HubList,
   HubOverview,
+  HubPeopleTab,
   HubSettings,
   PLACE_NAMES,
   hubStatus,
   hubTrouble,
+  isHost,
+  useHubPeople,
   type Hub as KitHub,
   type HubFileTypeCounts,
+  type HubListRow,
   type HubPlace,
 } from '@paperboatlab/ui/hub';
 import {
@@ -47,6 +53,9 @@ import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
+import {NewHub} from './NewHub.tsx';
+import {RemoveFromList, useListedHubs, useServers, type Server} from './serverHubs.tsx';
+import {pageLink} from '../electron/joinLink.ts';
 import {localDay, localMinute} from './when.ts';
 
 /** `hub list --no-counts --json` */
@@ -54,8 +63,8 @@ interface HubInfo {
   id: string;
   path: string;
   shown: string;
-  /** On this computer, a cloud folder's too: a remote hub is never in the list. */
-  place: Exclude<HubPlace, 'remote'>;
+  /** On this computer, a cloud folder's too: a hub reached over the network is never in the list. */
+  place: Exclude<HubPlace, 'remote' | 'server'>;
   name: string;
   /** The hub can't be used (what every app reads): its folder is gone, or it is there and `notHub` or `problem` say why. */
   missing?: boolean;
@@ -134,6 +143,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     connectRemote,
     disconnect,
     forgetRemoteHub,
+    makeRemoteHub,
     checkRemoteHealth,
     signInRemote,
     remoteFetchFor,
@@ -151,7 +161,8 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     if (scope.kind === 'remote') return {kind: 'remote', url: scope.hub.url};
     return null;
   });
-  const [tab, setTab] = useState<'overview' | 'history' | 'settings'>('overview');
+  // a window opened on a hub on a server starts with who is in it
+  const [tab, setTab] = useState<'overview' | 'people' | 'history' | 'settings'>(scope.kind === 'remote' ? 'people' : 'overview');
   const [shown, setShown] = useState<Shown | null>(null);
   const [overviewError, setOverviewError] = useState('');
   const [remoteOverview, setRemoteOverview] = useState<HubOverviewData | null>(null);
@@ -160,6 +171,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [only, setOnly] = useState('');
   const [cli, setCli] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [making, setMaking] = useState(false);
   const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [revealing, reveal] = useReveal();
@@ -229,8 +241,28 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   selectedKeyRef.current = activeSelKey;
 
   useEffect(() => {
-    if (selectedRemote && tab !== 'overview') setTab('overview');
+    if (selectedRemote ? tab !== 'overview' && tab !== 'people' : tab === 'people') setTab('overview');
   }, [selectedRemote, tab]);
+
+  // a link led to a hub on a server: it is the chosen one, if this window was open meanwhile
+  useEffect(() => bridge().onJoined(hub => setPick({kind: 'remote', url: hub.url})), []);
+
+  // the chosen hub on a server: who is in it, kept up to date while it is shown
+  const people = useHubPeople(selectedRemote && `${selectedRemote.url}/`, {
+    fetch: selectedRemote && (remoteFetchFor(selectedRemote.id) as typeof fetch),
+    show,
+  });
+  const listed = useListedHubs(
+    savedRemoteHubs,
+    remoteFetchFor,
+    rev,
+    selectedRemote && people?.data && {url: selectedRemote.url, people: people.data.people.length},
+  );
+  const servers = useServers(savedRemoteHubs, remoteFetchFor, rev);
+  const goneBy = selectedRemote && (people?.gone?.by ?? listed[selectedRemote.url]?.goneBy);
+  // one that doesn't answer yet, or has no People to give, keeps to its overview
+  const hasPeople = Boolean(people && !goneBy && (people.data || !people.error));
+  const remoteTab = hasPeople && tab === 'people' ? 'people' : 'overview';
 
   // Load local hub overview (`hub show`) with strict requestId + hubId + AbortController race guards.
   useEffect(() => {
@@ -345,21 +377,26 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     return j;
   };
 
-  async function newHub() {
-    setAsk({
-      help: HELP['new-hub'],
-      title: 'New hub',
-      label: 'Name',
-      ok: 'Create',
-      note: 'It goes in ~/Documents/paperboat.',
-      run: async n => {
-        const j = await run(`hub new ${q(n)}`, `Making ${n}`);
-        if (j.state === 'done' && j.result && typeof j.result === 'object') {
-          const created = j.result as {id?: string};
-          if (created.id) setPick({kind: 'local', id: created.id});
-        }
-      },
-    });
+  async function newHub(n: string, on?: Server) {
+    if (!on) {
+      const j = await run(`hub new ${q(n)}`, `Making ${n}`);
+      if (j.state === 'done' && j.result && typeof j.result === 'object') {
+        const created = j.result as {id?: string};
+        if (created.id) setPick({kind: 'local', id: created.id});
+      }
+      return;
+    }
+    const id = show({...toast('launcher.msg.hub-making', {name: n}), state: 'working'});
+    const made = await makeRemoteHub(on.through.id, n).catch((e: Error) => ({error: e.message}));
+    if ('error' in made) {
+      show({...toast('launcher.msg.hub-not-made', {name: n, why: made.error}), id});
+      return;
+    }
+    // chosen in the list, under Server; the hub in use stays
+    show({...toast('launcher.msg.command-done', {title: `Making ${n}`, said: 'done'}), id});
+    setPick({kind: 'remote', url: made.hub.url});
+    setTab('overview');
+    setRev(r => r + 1);
   }
 
   async function addHub() {
@@ -464,13 +501,28 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     };
   };
 
-  // the press chooses a remote hub, not the click: this computer's hubs come in above those rows and move them, and a
-  // click let go over another row than it was pressed on is no row's
+  // a row is a folder of this computer or the address of a hub on a server
+  const rowOf = (id: string): Selection =>
+    id.startsWith('local:') ? {kind: 'local', id: id.slice('local:'.length)} : {kind: 'remote', url: id.slice('remote:'.length)};
+  // the press chooses a hub on a server, not the click: this computer's hubs come in above those rows and move them, and
+  // a click let go over another row than it was pressed on is no row's
   const pressing = {
     onMouseDown: (e: MouseEvent) => {
       const at = row(e.target);
-      if (at && e.button === 0) setPick({kind: 'remote', url: at.dataset.item!});
+      if (at && e.button === 0 && rowOf(at.dataset.item!).kind === 'remote') setPick(rowOf(at.dataset.item!));
     },
+  };
+  const use = (id: string) => {
+    const at = rowOf(id);
+    if (at.kind === 'local') {
+      const x = list?.find(x => x.id === at.id);
+      if (x && isLocalActive(x)) bridge().closeView();
+      else if (x && !unusable(x) && !notHere) void takeLocal(x);
+    } else {
+      const r = savedRemoteHubs.find(r => r.url === at.url);
+      if (r && isRemoteActive(r)) bridge().closeView();
+      else if (r && r.url !== unshared && !listed[r.url]?.goneBy) void takeRemote(r);
+    }
   };
 
   const isLocalActive = (x: HubInfo) => scope.kind === 'local' && scope.hub.id === x.id;
@@ -481,7 +533,33 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       : (remoteProbes[r.url] ?? {connectivity: 'available', authRequired: false});
 
   const totalCount = (list?.length ?? 0) + savedRemoteHubs.length;
-  const mark = <Icon name="hub" />;
+  const rows: HubListRow[] = [
+    ...(list ?? []).map(x => ({
+      id: `local:${x.id}`,
+      name: x.name,
+      place: x.place,
+      sub: (
+        <>
+          {PLACE_NAMES[x.place]} · {st(x)}
+        </>
+      ),
+      active: isLocalActive(x),
+    })),
+    ...savedRemoteHubs.map(r => {
+      const out = Boolean(listed[r.url]?.goneBy);
+      const trouble = out ? null : remotePill(remoteStatusFor(r));
+      const count = listed[r.url]?.people;
+      return {
+        id: `remote:${r.url}`,
+        name: r.name,
+        place: 'server' as const,
+        people: count,
+        sub: count === undefined ? remoteHostLabel(r.url) : undefined,
+        active: !out && isRemoteActive(r),
+        end: trouble && <Pill {...trouble} />,
+      };
+    }),
+  ];
 
   return (
     <div className="hubs-ws" ref={frame}>
@@ -494,92 +572,36 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         count={list ? `${totalCount} hub${totalCount === 1 ? '' : 's'}` : ''}
         tools={
           <>
-            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
+            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={() => setMaking(true)} />
             <Key size="sm" kind="quiet" round icon="folder-opened" label="Add a hub folder…" onClick={addHub} />
             <Key size="sm" kind="quiet" round icon="hub" label="Connect to remote hub…" onClick={() => setConnectOpen(true)} />
           </>
         }
         {...fit.panel('hubs')}
       >
-        <div className="item-list">
-          {over && !list && (
-            <p className="empty-note">
-              {listError ? (
-                `Couldn't read the hubs: ${listError}`
-              ) : (
-                <>
-                  <Spinner size={12} /> reading the hubs
-                </>
-              )}
-            </p>
-          )}
-          {list?.length === 0 && savedRemoteHubs.length === 0 && (
-            <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
-          )}
-          {list && list.length > 0 && (
-            <>
-              {savedRemoteHubs.length > 0 && <div className="item-group">Local hubs</div>}
-              <div
-                {...opening(id => {
-                  const x = list.find(x => x.id === id);
-                  if (x && isLocalActive(x)) bridge().closeView();
-                  else if (x && !unusable(x) && !notHere) void takeLocal(x);
-                })}
-              >
-                <ItemList
-                  label={savedRemoteHubs.length > 0 ? 'Local hubs' : 'Hubs'}
-                  flush
-                  single
-                  chosen={selectedLocal ? [selectedLocal.id] : []}
-                  onChoose={(_, id) => setPick({kind: 'local', id})}
-                  items={list.map(x => ({
-                    id: x.id,
-                    mark,
-                    name: x.name,
-                    sub: (
-                      <>
-                        {PLACE_NAMES[x.place]} · {st(x)}
-                      </>
-                    ),
-                    end: isLocalActive(x) && <Pill state="live" label="active" />,
-                  }))}
-                />
-              </div>
-            </>
-          )}
-          {savedRemoteHubs.length > 0 && (
-            <>
-              <div className="item-group">Remote hubs</div>
-              <div
-                {...pressing}
-                {...opening(url => {
-                  const r = savedRemoteHubs.find(r => r.url === url);
-                  if (r && isRemoteActive(r)) bridge().closeView();
-                  else if (r && r.url !== unshared) void takeRemote(r);
-                })}
-              >
-                <ItemList
-                  label="Remote hubs"
-                  flush
-                  single
-                  chosen={selectedRemote ? [selectedRemote.url] : []}
-                  onChoose={(_, url) => setPick({kind: 'remote', url})}
-                  items={savedRemoteHubs.map(r => {
-                    const active = isRemoteActive(r);
-                    const usable = active ? ({state: 'live', label: 'active'} as const) : ({state: 'idle', label: 'saved'} as const);
-                    return {
-                      id: r.url,
-                      mark,
-                      name: r.name,
-                      sub: `remote · ${remoteHostLabel(r.url)}`,
-                      end: <Pill {...(remotePill(remoteStatusFor(r)) ?? usable)} />,
-                    };
-                  })}
-                />
-              </div>
-            </>
-          )}
-        </div>
+        {over && !list && (
+          <p className="empty-note">
+            {listError ? (
+              `Couldn't read the hubs: ${listError}`
+            ) : (
+              <>
+                <Spinner size={12} /> reading the hubs
+              </>
+            )}
+          </p>
+        )}
+        {list?.length === 0 && savedRemoteHubs.length === 0 && (
+          <p className="empty-note">No hubs yet. Make one, add a folder, or connect to a remote hub.</p>
+        )}
+        {rows.length > 0 && (
+          <div {...pressing} {...opening(use)}>
+            <HubList
+              rows={rows}
+              chosen={selectedLocal ? `local:${selectedLocal.id}` : selectedRemote ? `remote:${selectedRemote.url}` : undefined}
+              onChoose={id => setPick(rowOf(id))}
+            />
+          </div>
+        )}
       </Panel>
 
       <div className="bay" data-main>
@@ -845,8 +867,42 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         )}
 
         {!selectedLocal && selectedRemote && (
-          <section className="panel" aria-label={selectedRemote.name}>
+          <Panel
+            name={selectedRemote.name}
+            showName={false}
+            fill
+            head={
+              <Tabs
+                label="Hub"
+                value={remoteTab}
+                onChange={setTab}
+                tabs={[
+                  {value: 'overview', label: 'Overview'},
+                  ...(hasPeople ? [{value: 'people' as const, label: 'People', count: people?.data?.people.length}] : []),
+                ]}
+              />
+            }
+          >
             {(() => {
+              const forget = () => void forgetRemoteHub(selectedRemote.url);
+              if (goneBy)
+                return (
+                  <>
+                    <HubHead name={selectedRemote.name} />
+                    <div className="scroll">
+                      <div className="dbody">
+                        <div className="detail-card">
+                          <div className="pb-people-gone" role="status">
+                            <HubGone by={goneBy} />
+                          </div>
+                          <div className="detail-card-foot">
+                            <RemoveFromList onRemove={forget} />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
               const probe = remoteStatusFor(selectedRemote);
               const host = remoteHostLabel(selectedRemote.url);
               const active = isRemoteActive(selectedRemote);
@@ -857,6 +913,23 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                 (probe.connectivity === 'available' && !remoteOverview && remoteProbes[selectedRemote.url]
                   ? remoteTrouble(remoteProbes[selectedRemote.url]!)
                   : null);
+              const troubleCard = trouble && (
+                <div className="detail-card remote-trouble">
+                  {/* the code is on the words, not on the status itself, where it would be read out as its name */}
+                  <p role="status">
+                    <span title={trouble.code}>{trouble.words}</span>
+                  </p>
+                  {trouble.signIn ? (
+                    <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
+                      Sign in…
+                    </Key>
+                  ) : (
+                    <Key size="sm" icon="debug-restart" onClick={() => setRev(v => v + 1)}>
+                      Try again
+                    </Key>
+                  )}
+                </div>
+              );
               return (
                 <>
                   <HubHead
@@ -864,6 +937,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                     status={remotePill(probe) ?? {state: 'live', label: over && active ? 'active' : 'available'}}
                     facts={notShared ? [notShared] : []}
                   >
+                    {people && <HubInvite people={people} />}
                     {active ? (
                       <Key size="sm" onClick={() => void (over ? goThere(selectedRemote.name, {kind: 'none'}) : disconnect())}>
                         Close hub
@@ -871,7 +945,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                     ) : (
                       <Key
                         size="sm"
-                        kind="primary"
+                        kind={people?.data && isHost(people.data) ? undefined : 'primary'}
                         disabled={Boolean(notShared)}
                         title={notShared || undefined}
                         onClick={() => void takeRemote(selectedRemote)}
@@ -889,7 +963,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                           note: `${selectedRemote.name}: removes this saved remote URL from your computer; nothing on the remote server is changed.`,
                           ok: 'Forget',
                           danger: true,
-                          run: () => void forgetRemoteHub(selectedRemote.url),
+                          run: forget,
                         })
                       }
                     >
@@ -898,53 +972,48 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                   </HubHead>
                   <div className="scroll">
                     <div className="dbody">
-                      <div className="detail-card">
-                        <div className="detail-card-head">
-                          <b>Location</b>
-                        </div>
-                        <dl className="facts2">
-                          <dt>Address</dt>
-                          <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
-                          {remoteOverview && (
-                            <>
-                              <dt>On disk</dt>
-                              <dd>{formatBytes(remoteOverview.holds.bytes)}</dd>
-                            </>
+                      {remoteTab === 'people' && people ? (
+                        <>
+                          {/* what is wrong with the hub as a whole is said on whichever tab it opened on */}
+                          {troubleCard}
+                          <HubPeopleTab hub={selectedRemote.name} people={people} />
+                        </>
+                      ) : (
+                        <>
+                          <div className="detail-card">
+                            <div className="detail-card-head">
+                              <b>Location</b>
+                            </div>
+                            <dl className="facts2">
+                              <dt>On</dt>
+                              <dd>Server</dd>
+                              <dt>Address</dt>
+                              <dd title={selectedRemote.url}>{selectedRemote.url}</dd>
+                              {remoteOverview && (
+                                <>
+                                  <dt>On disk</dt>
+                                  <dd>{formatBytes(remoteOverview.holds.bytes)}</dd>
+                                </>
+                              )}
+                            </dl>
+                          </div>
+                          {probe.connectivity === 'connecting' && !remoteOverview && (
+                            <div className="empty-state">
+                              <Spinner /> connecting to {host}
+                            </div>
                           )}
-                        </dl>
-                        <div className="detail-card-foot">Remote hubs live on the server.</div>
-                      </div>
-                      {probe.connectivity === 'connecting' && !remoteOverview && (
-                        <div className="empty-state">
-                          <Spinner /> connecting to {host}
-                        </div>
-                      )}
-                      {probe.connectivity !== 'connecting' && !trouble && remoteOverview && (
-                        <HubOverview counts={remoteOverview.fileTypes} recent={remoteOverview.recent} />
-                      )}
-                      {trouble && (
-                        <div className="detail-card remote-trouble">
-                          {/* the code is on the words, not on the status itself, where it would be read out as its name */}
-                          <p role="status">
-                            <span title={trouble.code}>{trouble.words}</span>
-                          </p>
-                          {trouble.signIn ? (
-                            <Key size="sm" onClick={() => void signInRemoteHub(selectedRemote)}>
-                              Sign in…
-                            </Key>
-                          ) : (
-                            <Key size="sm" icon="debug-restart" onClick={() => setRev(v => v + 1)}>
-                              Try again
-                            </Key>
+                          {probe.connectivity !== 'connecting' && !trouble && remoteOverview && (
+                            <HubOverview counts={remoteOverview.fileTypes} recent={remoteOverview.recent} />
                           )}
-                        </div>
+                          {troubleCard}
+                        </>
                       )}
                     </div>
                   </div>
                 </>
               );
             })()}
-          </section>
+          </Panel>
         )}
 
         {!selectedLocal && !selectedRemote && (
@@ -957,6 +1026,9 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       </div>
 
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+      {making && (
+        <NewHub servers={servers} help={HELP['new-hub']} onMake={(n, on) => void newHub(n, on)} onClose={() => setMaking(false)} />
+      )}
       {removing && (
         <RemoveHubDialog
           name={removing.hub.name}
@@ -1025,12 +1097,17 @@ function ConnectRemoteDialog({
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
 
+  // an invitation's own address asks in the window of a link, and nothing below is asked of it
+  const invitation = pageLink(url) !== null;
   const parsed = url.trim() ? parseRemoteHubUrl(url) : null;
-  const urlInvalid = Boolean(url.trim()) && !parsed;
-  const canSubmit = Boolean(parsed) && !busy;
+  const urlInvalid = Boolean(url.trim()) && !parsed && !invitation;
+  const canSubmit = Boolean(parsed || invitation) && !busy;
 
   const submit = async () => {
-    if (!parsed || busy) return;
+    if (!canSubmit) return;
+    // closed before the question is there: what this window gives the focus back to would take it from the question
+    if (invitation) return void (onClose(), await bridge().invitationFollow(url));
+    if (!parsed) return;
     setBusy(true);
     setSubmitErr('');
     try {
@@ -1074,32 +1151,36 @@ function ConnectRemoteDialog({
           Use https://host/h/&lt;hubId&gt; (or http://127.0.0.1:port/h/&lt;hubId&gt; for local dev).
         </p>
       )}
-      <label className="well">
-        <input
-          aria-label="Label (optional)"
-          placeholder={parsed ? `Name (default: ${parsed.hubId})` : 'Label (optional)'}
-          value={name}
-          onChange={e => setName(e.target.value)}
-        />
-      </label>
-      <label className="well">
-        <input
-          type="password"
-          aria-label="Developer code (optional)"
-          placeholder="Developer code (if required)"
-          value={code}
-          onChange={e => setCode(e.target.value)}
-        />
-      </label>
-      {code.trim() && (
-        <label className="well">
-          <input
-            aria-label="Your name"
-            placeholder="Your name (shown to collaborators)"
-            value={displayName}
-            onChange={e => setDisplayName(e.target.value)}
-          />
-        </label>
+      {!invitation && (
+        <>
+          <label className="well">
+            <input
+              aria-label="Label (optional)"
+              placeholder={parsed ? `Name (default: ${parsed.hubId})` : 'Label (optional)'}
+              value={name}
+              onChange={e => setName(e.target.value)}
+            />
+          </label>
+          <label className="well">
+            <input
+              type="password"
+              aria-label="Developer code (optional)"
+              placeholder="Developer code (if required)"
+              value={code}
+              onChange={e => setCode(e.target.value)}
+            />
+          </label>
+          {code.trim() && (
+            <label className="well">
+              <input
+                aria-label="Your name"
+                placeholder="Your name (shown to collaborators)"
+                value={displayName}
+                onChange={e => setDisplayName(e.target.value)}
+              />
+            </label>
+          )}
+        </>
       )}
       {submitErr && (
         <p className="field-error" role="alert">

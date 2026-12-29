@@ -1,0 +1,60 @@
+# paperboat-getting-started-launcher: take it with shots/take.sh paperboat-getting-started-launcher
+version = 1
+app = "paperboat"
+name = "paperboat-getting-started-launcher"
+
+[open]
+launch = "launcher"
+folder = "sets/bare/Furuta Lab"
+wait = { text = "Julix" }
+
+[[step]]
+wait = { text = "Julix" }
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { label = "Apps", in = { help = "launcher.panel.rail" } }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "connect" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { css = "[aria-label^='Version']" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { label = "Running runtimes" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { css = ".app-julix" }
+place = "top-right"
+
+[[mark]]
+kind = "number"
+n = 6
+on = { text = "Install", in = { css = ".app-julix" } }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 7
+on = { label = "About" }
+place = "right"

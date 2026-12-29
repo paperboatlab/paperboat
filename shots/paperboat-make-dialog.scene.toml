@@ -1,0 +1,83 @@
+# paperboat-make-dialog: take it with shots/take.sh paperboat-make-dialog
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-make-dialog"
+
+[shots.crop]
+on = { help = "launcher.dialog.make-package" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/make/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+3"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { label = "Add a package" }
+
+[[step]]
+click = { text = "Make a package…" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "A hub…", in = { help = "launcher.dialog.make-package" } }
+
+[[step]]
+click = { text = "Furuta Lab" }
+
+[[step]]
+sleep = 4
+
+[[step]]
+click = { css = "[data-help='launcher.dialog.make-package'] input", nth = 1 }
+
+[[step]]
+type = "lab-tools"
+
+[[step]]
+sleep = 3
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "Name", in = { help = "launcher.dialog.make-package" }, nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Files", in = { help = "launcher.dialog.make-package" }, nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "It becomes", in = { help = "launcher.dialog.make-package" }, nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Licence", in = { help = "launcher.dialog.make-package" }, nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "Where", in = { help = "launcher.dialog.make-package" }, nth = 1 }
+place = "right"

@@ -1,6 +1,7 @@
 // The Station page over a station's module (module_page.hpp, pb#301).
 #include "module_page.hpp"
 
+#include <paperboat/core/run.hpp>
 #include <paperboat/core/sample.hpp>
 #include <paperboat/paths.hpp>
 #include <paperboat/sha256.hpp>
@@ -432,8 +433,10 @@ class Instance {
       const int32_t at = args[1].of.i32, n = args[2].of.i32;
       self.bounds(at, static_cast<size_t>(n));
       json m = json::parse(std::string_view(reinterpret_cast<const char*>(self.data() + at), static_cast<size_t>(n)));
-      // the C++ library's word for memory the module couldn't have: in a module, its 1 GiB
-      if (m.value("type", "") == "log" && m.value("level", "") == "error" && m.value("text", "").find("bad_alloc") != std::string::npos) {
+      // memory the module couldn't have, in a module its 1 GiB: the engine's words for it, or the C++ library's in a module
+      // built with an older SDK
+      const std::string text = m.value("type", "") == "log" && m.value("level", "") == "error" ? m.value("text", "") : "";
+      if (text == core::kOutOfMemory || text.find("bad_alloc") != std::string::npos) {
         m["text"] = out_of_memory();
         self.hooks_->out_of_memory = true;
       }

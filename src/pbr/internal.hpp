@@ -4,8 +4,20 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace paperboat::pbr {
+
+// Where each of a table's columns is, to find many by name: a table may have 100 000 (#1157).
+inline std::unordered_map<std::string_view, std::size_t> places(const std::vector<std::string>& names) {
+  std::unordered_map<std::string_view, std::size_t> out;
+  out.reserve(names.size());
+  for (std::size_t i = 0; i < names.size(); ++i) out.try_emplace(names[i], i);
+  return out;
+}
 
 // The keys the container names, in its order: a writer writes them so, a reader counts the others as unknown.
 const std::map<KeyPath, std::vector<std::string>>& container_keys();
@@ -151,7 +163,14 @@ struct ZipEntry {
 std::vector<ZipEntry> read_zip_directory(const Beneath& zip);
 // An entry's bytes, inflated when deflated, its CRC checked at the end.
 std::unique_ptr<Stream> open_zip_entry(const Beneath& zip, const ZipEntry& e);
-void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types);
+// An entry of another zip, put into a zip as it is: the file it is in, and what that file's directory says of it.
+struct Copied {
+  Beneath zip;
+  ZipEntry entry;
+};
+// The zip of `folder`'s files and of `copied`'s entries, by path, in the order zip_folder of pbr.hpp has them.
+void zip_folder(const Beneath& folder, const Beneath& target, const std::map<std::string, std::string>& types,
+                const std::map<std::string, std::shared_ptr<const Copied>>& copied = {});
 // A file's bytes, from `offset`, `length` of them (all when nullopt).
 std::unique_ptr<Stream> open_file(const std::filesystem::path& file, std::uint64_t offset = 0,
                                   std::optional<std::uint64_t> length = std::nullopt);

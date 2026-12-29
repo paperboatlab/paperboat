@@ -1,0 +1,22 @@
+{
+  "paperboat": 1,
+  "station": { "name": "arm-motor", "version": "0.1.0", "path": "stations/arm-motor.pst" },
+  "flow": {
+    "nodes": [
+      { "id": "step-1", "type": "step", "pos": [0, -70], "params": { "value": 10, "at": 1 } },
+      { "id": "sum-1", "type": "sum", "pos": [220, 40], "params": { "signs": "+-" } },
+      { "id": "pid-1", "type": "pid", "pos": [420, 40], "params": { "kp": 0.1, "ki": 0.1 } },
+      { "id": "arm-motor-1", "type": "arm-motor", "pos": [640, 40] },
+      { "id": "scope-1", "type": "scope", "pos": [900, -62] }
+    ],
+    "edges": [
+      { "from": ["step-1", "y"], "to": ["sum-1", "a"] },
+      { "from": ["sum-1", "y"], "to": ["pid-1", "e"] },
+      { "from": ["pid-1", "u"], "to": ["arm-motor-1", "u"] },
+      { "from": ["arm-motor-1", "w"], "to": ["sum-1", "b"] },
+      { "from": ["step-1", "y"], "to": ["scope-1", "a"] },
+      { "from": ["arm-motor-1", "w"], "to": ["scope-1", "b"] }
+    ]
+  },
+  "run": { "duration": 6 }
+}

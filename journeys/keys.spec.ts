@@ -8,19 +8,16 @@ import {expect, heardSaved, noteSource, openFolder, root, shot, test, type App} 
 // longer than the window: a mode line that floats over the code has code under it
 const more = Array.from({length: 60}, (_, i) => `y${i} = ${i}`);
 /** A file of the user's, and how its code editor is reached. */
-const FILE: Partial<Record<App, {name: string; text: string; note: string; edit: (page: Page) => Promise<unknown>; pane?: boolean}>> = {
+const FILE: Partial<Record<App, {name: string; text: string; note: string; edit: (page: Page) => Promise<unknown>}>> = {
   julix: {name: 'a.jl', note: '# Q', text: `x = 1\n${more.join('\n')}\n`, edit: p => p.getByRole('treeitem', {name: 'a.jl'}).click()},
-  // a note in Live, as it opens: the note is as tall as its text and its pane scrolls (the case paperboat-ui#96 is
-  // about is a cell's own editor; Vim's motions inside a Live cell hand the cursor back to the note, so it isn't here).
-  // In one mode (malachite#141) the Markdown is the note's source (Ctrl K › Edit source), its editor scrolling itself
+  // a note's Markdown is its source (Ctrl K › Edit source)
   malachite: {
     name: 'note.md',
     note: 'Q',
     text: `# A note\n\nx = 1\n\n${more.join('\n\n')}\n`,
-    pane: true,
     edit: async p => {
       await p.getByRole('treeitem', {name: /note\.md/}).click();
-      return !(await noteSource(p));
+      await noteSource(p);
     },
   },
   articula: {
@@ -50,15 +47,14 @@ test('Vim from Settings: one mode row under the code, insert mode, :w saves; Edi
   launcher,
 }, info) => {
   const app = info.project.metadata.app as App,
-    {name, text, note, edit, pane} = FILE[app]!;
+    {name, text, note, edit} = FILE[app]!;
   const dir = join(root, 'work', `keys-${app}`),
     file = join(dir, name);
   rmSync(dir, {recursive: true, force: true}); // a new folder: no hub or editor settings of an earlier run
   mkdirSync(dir, {recursive: true});
   writeFileSync(file, text);
   const page = await openFolder(launcher, await open(app), dir);
-  const opened = await edit(page),
-    inPane = !!pane && opened !== false; // false: the editor scrolls itself, not its pane
+  await edit(page);
   const code = page
     .locator('.cm-editor')
     .filter({has: page.locator('.cm-content[contenteditable="true"]')})
@@ -111,22 +107,6 @@ test('Vim from Settings: one mode row under the code, insert mode, :w saves; Edi
   const box = (await mode.boundingBox())!,
     editor = (await code.boundingBox())!;
   expect(box.height, 'one row').toBeLessThanOrEqual(22);
-  if (inPane) {
-    // a note's mode line stays at its pane's foot (malachite#89), and the note's end scrolls clear above it
-    const at = await code.evaluate((ed, row) => {
-      let p = ed.parentElement!;
-      while (p && !/auto|scroll/.test(getComputedStyle(p).overflowY)) p = p.parentElement!;
-      const foot = p.getBoundingClientRect().bottom;
-      p.scrollTop = p.scrollHeight;
-      const last = [...ed.querySelectorAll('.cm-line')].at(-1)!.getBoundingClientRect();
-      const now = [...ed.querySelectorAll('.cm-vim-panel')].at(-1)!.getBoundingClientRect();
-      return {gap: foot - (row.y + row.height), lastBottom: last.bottom, modeTop: now.top};
-    }, box);
-    await shot(page, info, 'end-of-note');
-    expect(at.gap, "at the pane's foot").toBeLessThanOrEqual(4);
-    expect(at.lastBottom, 'the last line above the mode line, scrolled to the end').toBeLessThanOrEqual(at.modeTop + 1);
-    return;
-  }
   // under the code, inside its editor, over none of the code one can see
   const covered = await code.evaluate((ed, row) => {
     const view = ed.querySelector('.cm-scroller')!.getBoundingClientRect();

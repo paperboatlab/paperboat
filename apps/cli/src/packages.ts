@@ -31,7 +31,8 @@ export interface PackagesView {
   /** A line run from the view, while it runs. */
   working: string | null;
   index: IndexPackage[];
-  doctor: {problems: {what: string; fix: string}[]; fixed: string[]} | null;
+  /** `package doctor --json`. `unchecked`: the runtime a note says wasn't looked at. */
+  doctor: {problems: {what: string; fix: string}[]; fixed: string[]; notes?: {what: string; fix: string; unchecked?: string}[]} | null;
 }
 
 export const openView = (): PackagesView => ({
@@ -197,7 +198,7 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
   return out;
 }
 
-function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefined): Line[] {
+function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefined, w: number): Line[] {
   if (v.tab === 'waiting') {
     const w = s?.waiting ?? [];
     return w.length
@@ -212,12 +213,19 @@ function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefine
   }
   if (v.tab === 'developer') {
     const d = v.doctor;
+    // what couldn't be looked at stands with what is wrong, so nothing says all is well of it; wrapped, to be read whole
+    const unchecked: Line[] = (d?.notes ?? [])
+      .filter(n => n.unchecked)
+      .flatMap(n => [
+        ...wrap(n.what, w - 2, 4).map((t, i): Line => [seg(i ? '  ' : '· ', C.mu), seg(t)]),
+        ...wrap(n.fix, w - 2, 4).map((t): Line => [seg('  '), seg(t, C.mu)]),
+      ]);
     return [
       [seg('Doctor', C.fg, true), seg('  paperboat package doctor', C.mu)],
       ...(!d
         ? [[seg('checking…', C.mu)]]
-        : d.problems.length
-          ? d.problems.map(p => [seg('✗ ', C.bad), seg(p.what), seg(p.fix ? `  ${p.fix}` : '', C.mu)])
+        : d.problems.length || unchecked.length
+          ? [...d.problems.map(p => [seg('✗ ', C.bad), seg(p.what), seg(p.fix ? `  ${p.fix}` : '', C.mu)]), ...unchecked]
           : [[seg('✓ ', C.fg), seg('everything recorded is where it should be', C.mu)]]),
       ...(d?.fixed.length ? d.fixed.map(f => [seg('✓ ', C.fg), seg(f, C.mu)]) : []),
       [],
@@ -341,7 +349,7 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
         [],
         ...PACKAGES_KEYS.map(([k, x]): Line => [seg(k.padEnd(16), C.fg, true), seg(x, C.mu)]),
       ]
-    : detailLines(v, s, r);
+    : detailLines(v, s, r, right - 1);
   // the chosen row in sight
   const at = l.findIndex(x => x.some(sg => sg.bg === C.selbg));
   const from = at >= bodyH ? at - bodyH + 1 : 0;

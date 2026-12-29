@@ -1,0 +1,34 @@
+# paperboat-interface-panels: take it with shots/take.sh paperboat-interface-panels
+version = 1
+app = "julix"
+name = "paperboat-interface-panels"
+
+[shots.crop]
+on = [{ label = "Board (Alt B)" }, { label = "Panels: show or hide" }, { css = ".popover" }]
+pad = 14
+
+[open]
+launch = "julix"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { label = "Panels: show or hide" }
+
+[[step]]
+sleep = 2

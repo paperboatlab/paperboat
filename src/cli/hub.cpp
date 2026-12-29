@@ -2,6 +2,7 @@
 
 #include "../lib/text_util.hpp"
 #include "hub_history.hpp"
+#include "said.hpp"
 
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
@@ -1050,10 +1051,6 @@ std::string place_label(const std::string& place) {
   return "Local";
 }
 
-bool valid_hub_name(const std::string& name) {
-  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"\n") == std::string::npos && valid_utf8(name);
-}
-
 std::string default_hub_folder(const std::string& name) {
   if (!valid_hub_name(name))
     throw HubError("\"" + name + "\" is a hub's name, not a folder: paperboat hub new <name> --in <folder>", 2);
@@ -1097,6 +1094,7 @@ std::string set_setting(const HubInfo& h, const std::string& key, const std::str
   if ((key == "name" || key == "author") && (v.empty() || v.find_first_of("\n\"") != std::string::npos))
     throw HubError(key + " can't be empty or hold quotes", 2);
   if (!valid_utf8(v)) throw HubError(key + " must be text in UTF-8", 2);
+  refuse_linked(h.path);
   const HubConfig cfg = config_of(h);
   const std::string from = key == "name" ? cfg.name : key == "author" ? cfg.author
                                                   : key == "keep"     ? cfg.keep
@@ -1562,6 +1560,20 @@ bool settle_restore(const json& n) {
 
 }  // namespace
 
+std::string name_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->name : "";
+}
+
+std::string id_of(const fs::path& root) {
+  const auto config = peek_hub(root);
+  return config ? config->id : "";
+}
+
+bool valid_hub_name(const std::string& name) {
+  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\\"\n") == std::string::npos && valid_utf8(name);
+}
+
 std::string classify_category(const std::string& posix_rel) {
   const std::string lower = text::lower(posix_rel);
   // 1. runs: root or nested `runs/` folder, OR `.pbr` (runs wins over .md/media inside runs/)
@@ -1671,6 +1683,16 @@ std::optional<std::string> hub_text(const fs::path& root) {
   }
   if (trimmed(text).empty()) throw unread("the file is empty");
   return text;
+}
+
+void refuse_linked(const fs::path& root, bool packages) {
+  std::vector<fs::path> own = {root / kMetaDir, config_path(root)};
+  if (packages) own.push_back(root / "packages");
+  for (const auto& at : own) {
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(at, ec)))
+      throw HubError(said::words("paperboat.msg.hub-link", {{"path", at.string()}}), 2, {{"msg", "paperboat.msg.hub-link"}});
+  }
 }
 
 bool valid_hub_id(const std::string& id) {
@@ -1951,6 +1973,7 @@ int run_command(const std::string& id, const std::vector<std::string>& pos, cons
     const bool root = fs::equivalent(dir, dir.root_path(), other);
     if (!in_dir.empty() && (root || fs::equivalent(dir, home_dir(), other)))
       throw HubError(tilde(dir.string()) + " is " + (root ? "a disk's root" : "your home folder") + ", which is never a hub itself · without --in, paperboat hub new makes it in ~/Documents/paperboat", 2);
+    refuse_linked(dir);
     if (hub_text(dir)) throw HubError(tilde(dir.string()) + " is a hub already · paperboat hub add " + tilde(dir.string()), 2);
     not_example(dir);
     (void)read_trust(true);  // refused before anything is made

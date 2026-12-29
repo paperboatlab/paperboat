@@ -29,6 +29,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `ps` | – | `[lease]` |
 | `stats` | `lease` | `{lease, stats: {cpu_percent, memory_bytes, pids}}` (−1 = unavailable) |
 | `interrupt` | `lease` | `{delivered}`: SIGINT to the runtime process (podman/docker `kill`, or `kill(2)` natively; on the exec transport, from an `exec` in the container) |
+| `runtime.cancel` | `lease` | only a holder of the lease may call it: ends what a run started in the lease's work folder and keeps the session |
 | `logs` | `lease`, `tail?` | `{text}`; an ended lease keeps its last output |
 | `volumes` | – | `[{runtime, project, path, exists}]`: the package volumes (`<runtime>-<major.minor>`) and the project each is for |
 | `prune` | `dry_run?` | `{removed: [{path, project}], dry_run}` |
@@ -51,11 +52,11 @@ pull, a stopped podman machine first in the order is started (`engine.starting`,
 `engine.start_failed`); one with no machine yet is offered (`engine.machine_missing`, `machine.init`). Docker Desktop and
 Colima are never started: the refusal says how to start them ("open Docker Desktop", "run `colima start`"), and a lease
 that runs natively says why in `why_native`. A `backend` in the request, or the order `PAPERBOAT_BACKENDS` gives, is
-obeyed as it is. The refusal still names what the manifest's `[native] cannot` says for that system ("omc 1.27.1 can't
-run here, as OpenModelica can't run on a Mac yet").
+obeyed as it is. The refusal still names what the manifest's `[native] cannot` says for that system (for omc on a Mac:
+that OpenModelica has no Mac release to install, and what to do instead).
 
-A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `idle`,
-`exited`, `failed`), `error`, `instance`, `project`, `readonly`, `readonly_paths` (those kept read-only), `work`, `deps`, `user` (the host folder of the
+A **lease**: `id`, `runtime`, `mode`, `owner`, `backend`, `state` (`starting`, `running`, `building`
+(a precompile image being built), `idle`, `exited`, `failed`), `error`, `instance`, `project`, `readonly`, `readonly_paths` (those kept read-only), `work`, `deps`, `user` (the host folder of the
 runtime's user volume, which the lease reads at the manifest's `mounts.user`: where a file the runtime names under it
 is on the host; `""` for a `[deps] shared` runtime, whose `deps` is it), `ipc` (the host folder mounted at
 the manifest's `mounts.ipc`, `<control socket>.ipc/<lease>`, the daemon's own: short enough for a socket however long
@@ -144,6 +145,8 @@ runtime gets `PAPERBOAT_READONLY=1`.
 ## Events
 
 `lease.acquired` (`reused`), `lease.released`, `runtime.pulling`, `runtime.pulled`,
+`precompile.started`, `precompile.done`, `precompile.failed`, `precompile.skipped` (`runtime`, `backend`, and
+`lease`, `seconds` or `reason`): `paperboatd` building a runtime's precompiled image,
 `runtime.pull_failed` (`error`: the engine's last line; a lease whose pull failed fails, never runs natively instead),
 `runtime.started` (with `why_native` and `emulated`), `runtime.emulated` (`emulated`, `message`, once per runtime),
 `packages.native_only` (`runtime`, `project`, `packages`, `message`: what the host's venv has and the container's lacks,

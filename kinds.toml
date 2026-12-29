@@ -8,8 +8,9 @@
 #   scope  user: one install for every folder (the only scope: the owner, 2026-12-06)
 #   make   the file name endings `paperboat package make` turns into this kind's add-ons (an app's addons.toml has it too)
 #   via    the platform's own install: app (a folder, linked as `app install --from` does), runtime (a runtime.toml,
-#          copied into <PAPERBOAT_HOME>/runtimes/<name>/ where the catalog finds it) or example (an example folder,
+#          copied into <PAPERBOAT_HOME>/runtimes/<name>/ where the catalog finds it), example (an example folder,
 #          copied read-only into <PAPERBOAT_HOME>/examples/<package>/<example>/; its id is <package>/<example>, pb#296)
+#          or tool (a folder of programs that apps run, put read-only at <PAPERBOAT_HOME>/tools/<name>/)
 
 [[handles]]
 kind  = "app"
@@ -29,3 +30,9 @@ kind  = "example"
 label = "Paperboat examples"
 scope = "user"
 via   = "example"
+
+[[handles]]
+kind  = "tool"
+label = "Paperboat tools"
+scope = "user"
+via   = "tool"

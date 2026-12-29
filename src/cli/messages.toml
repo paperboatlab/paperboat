@@ -335,6 +335,13 @@ meaning = "The downloaded archive couldn't be unpacked."
 fix = "Try again; check there is room on the disk."
 
 [[message]]
+id = "paperboat.msg.disk-full"
+title = "not enough disk space to install {file}: it needs {size} free in {folder}"
+params = { file = "the archive", size = "how much, as about 135 MB", folder = "where Paperboat installs" }
+meaning = "The disk ran out of room while the archive was downloaded or unpacked, and nothing of it was kept."
+fix = "Free that much on the folder's disk, and install again."
+
+[[message]]
 id = "paperboat.msg.not-a-folder"
 title = "{path} is not a folder"
 params = { path = "the path given" }
@@ -897,6 +904,151 @@ title = "Paperboat has no package of main to install: on dev, build main from a 
 meaning = "On the dev channel Paperboat's offer is main's newest commit, which has no package (its CI is too long for a nightly)."
 fix = "Build main from a checkout, or switch to beta or release for packages (paperboat channel beta)."
 
+# ── sharing a hub ──
+
+[[message]]
+id = "paperboat.msg.share-open"
+title = "--open takes anywhere or tailscale, not {open}"
+params = { open = "what was typed after --open" }
+meaning = "Who may reach a shared hub is one of the two: people you invite, from anywhere, or people in your Tailscale network."
+fix = "Give anywhere or tailscale."
+
+[[message]]
+id = "paperboat.msg.share-name"
+title = "\"{name}\" can't be a hub's name"
+params = { name = "what --name was given" }
+meaning = "A hub's name is a word for people: it has no slash, backslash, quote or line break."
+fix = "Give a name such as --name \"Furuta Lab\"."
+
+[[message]]
+id = "paperboat.msg.share-say-name"
+title = "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+meaning = "paperboat share asks for the hub and who may reach it, which it can only do on a terminal."
+fix = "Give --name and --open, or run paperboat share in a terminal."
+
+[[message]]
+id = "paperboat.msg.share-say-open"
+title = "say who may reach the hub: --open anywhere|tailscale"
+meaning = "paperboat share asks who may reach the hub, which it can only do on a terminal."
+fix = "Give --open anywhere or --open tailscale."
+
+[[message]]
+id = "paperboat.msg.share-not-a-hub"
+title = "{folder} is not a hub"
+params = { folder = "the folder" }
+meaning = "Only a hub can be shared."
+fix = "paperboat share asks for a hub's name and makes the hub; paperboat hub new <name> --in <folder> makes a folder one."
+
+[[message]]
+id = "paperboat.msg.share-not-started"
+title = "the share service didn't start: {why}"
+params = { why = "what stopped it, or where it says so" }
+meaning = "paperboat share runs a service that serves the shared hubs, and it didn't come up."
+fix = "Read its log (journalctl --user -u paperboat-share), or the lines above where it ran in this terminal."
+
+[[message]]
+id = "paperboat.msg.share-no-answer"
+title = "the share service doesn't answer on {socket}"
+params = { socket = "its socket" }
+meaning = "The service is on and doesn't answer, so nothing was changed."
+fix = "journalctl --user -u paperboat-share says why; systemctl --user restart paperboat-share starts it again."
+
+[[message]]
+id = "paperboat.msg.share-lost"
+title = "the share service stopped answering on {socket}"
+params = { socket = "its socket" }
+meaning = "It gave no answer to the request, so what it did of it isn't known."
+fix = "Run the command again. The log says what happened: journalctl --user -u paperboat-share, or the terminal the service runs in."
+
+[[message]]
+id = "paperboat.msg.share-not-put-back"
+title = "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
+params = { name = "the hub's name", now = "who may reach it now", before = "who could before", why = "what stopped it" }
+meaning = "A share that was stopped or failed had changed who may reach the hub already, and it couldn't be changed back."
+fix = "paperboat share --stop ends the share; sharing the hub again changes who may reach it."
+
+[[message]]
+id = "paperboat.msg.share-moves"
+level = "warning"
+title = "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
+params = { name = "the hub's name", from = "the address it has", to = "the address it gets" }
+meaning = "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another."
+fix = "Send new links, and save the hub again at its new address."
+
+[[message]]
+id = "paperboat.msg.share-not-moved"
+title = "{name} stays at its address; nothing was changed"
+params = { name = "the hub's name" }
+meaning = "The question about the new address was not answered with a yes."
+fix = "Run paperboat share again and answer y."
+
+[[message]]
+id = "paperboat.msg.share-not-shared"
+title = "{folder} is not shared"
+params = { folder = "the folder" }
+meaning = "No shared hub is in that folder."
+fix = "paperboat share --stop stops every shared hub."
+
+[[message]]
+id = "paperboat.msg.share-list-unreadable"
+title = "{file} isn't a list of shared hubs, so nothing was changed"
+params = { file = "the file" }
+meaning = "The list of the hubs this computer shares couldn't be read; it is left as it is."
+fix = "Repair it, or delete it and share the hubs again."
+
+[[message]]
+id = "paperboat.msg.share-old"
+level = "warning"
+title = "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
+params = { now = "the version installed now", was = "the version the share runs" }
+meaning = "An upgrade replaced Paperboat while your hubs were shared, and the service couldn't be started again for it: the share goes on with the version before."
+fix = "Run the command it names. The hubs keep their address, and the people in them stay signed in."
+
+[[message]]
+id = "paperboat.msg.share-old-terminal"
+level = "warning"
+title = "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again"
+params = { now = "the version installed now", was = "the version the share runs" }
+meaning = "A share that runs in a terminal was started by the version before an upgrade, and goes on with it."
+fix = "End that share with Ctrl C in its terminal, then run paperboat share again."
+
+[[message]]
+id = "paperboat.msg.share-apps-restarting"
+level = "warning"
+title = "Your shared hubs are starting again, to run {apps} as updated"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started, so the service starts again after one of them is updated. The hubs keep their address, and the people in them stay signed in."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.share-apps-not-restarted"
+level = "warning"
+title = "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started, and the service couldn't be started again."
+fix = "Run the command it names."
+
+[[message]]
+id = "paperboat.msg.share-apps-terminal"
+level = "warning"
+title = "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again"
+params = { apps = "the apps that were updated" }
+meaning = "A shared hub runs its apps as they were when the share started."
+fix = "End that share with Ctrl C in its terminal, then run paperboat share again."
+
+[[message]]
+id = "paperboat.msg.share-as-root"
+level = "warning"
+title = "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+meaning = "What a guest runs in a shared hub runs with the rights of whoever shares it."
+fix = "Start paperboat share as an ordinary user."
+
+[[message]]
+id = "paperboat.msg.share-root-no-address"
+title = "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+meaning = "paperboat share was started as the computer's own root, not as the root of a container. No address can be made for it, so nothing was started or shared."
+fix = "Start paperboat share as an ordinary user."
+
 # ── packages: a runtime's ──
 
 [[message]]
@@ -1132,6 +1284,19 @@ meaning = "An example is added from its folder or its repository."
 fix = "Give one of those."
 
 [[message]]
+id = "paperboat.msg.tool-addon-what"
+title = "a tool app package is a folder, or a repository URL"
+meaning = "A tool is added from its folder or its repository."
+fix = "Give one of those."
+
+[[message]]
+id = "paperboat.msg.tool-link-full-path"
+title = "the tool has a link by its full path ({link} → {to}), so nothing was installed"
+params = { link = "the link", to = "where it leads" }
+meaning = "A tool is put into Paperboat's folder of tools, links and all. A link that names a place by its full path would lead to where the tool came from, which may go when the install ends."
+fix = "Make the link relative to the folder it stands in. A package's tool is its publisher's to fix."
+
+[[message]]
 id = "paperboat.msg.bad-name"
 title = "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
 params = { name = "the name" }
@@ -1190,8 +1355,84 @@ fix = "Read what it said, and try again."
 id = "paperboat.msg.addon-gone"
 title = "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
 params = { package = "the package", kind = "the app package kind", name = "the app package" }
-meaning = "The app package came with this package and was taken out some other way, in its app for example. The package's own copy of it is still here."
+meaning = "The app package came with this package and was taken out some other way: in its app, with Julia's Pkg or pip, or its folder deleted. The package's own copy of it is still here."
 fix = "Run paperboat package doctor --fix, or remove the package if you don't want it."
+
+[[message]]
+id = "paperboat.msg.part-gone"
+level = "warning"
+title = "{kind} {name} came with package {package} but is not installed"
+params = { kind = "the app package kind", name = "the app package", package = "the package" }
+meaning = "package doctor: the package is installed, but this part of it was taken out some other way: in its app, with Julia's Pkg or pip, or its folder deleted."
+fix = "Run paperboat package doctor --fix to put it back, or remove the package if you don't want it."
+
+[[message]]
+id = "paperboat.msg.added-gone"
+level = "warning"
+title = "{kind} {name}, which you added, is not installed"
+params = { kind = "the app package kind", name = "the app package" }
+meaning = "package doctor: you added it, and it was deleted some other way since: with Julia's Pkg or pip, or its folder removed."
+fix = "Run paperboat package doctor --fix to put it back, or paperboat addon remove it if you don't want it."
+
+[[message]]
+id = "paperboat.msg.brought-gone"
+level = "warning"
+title = "{kind} {name} came with {with} but is not installed"
+params = { kind = "the app package kind", name = "the package that is gone, with its version", with = "what needed it" }
+meaning = "package doctor: adding a Modelica library puts in the libraries it needs, and one of those was deleted."
+fix = "Run paperboat package doctor --fix to put it back."
+
+[[message]]
+id = "paperboat.msg.put-back"
+level = "info"
+title = "put back {kind} {name}"
+params = { kind = "the app package kind", name = "the app package" }
+meaning = "package doctor --fix installed again what had been deleted."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.not-put-back"
+title = "{what}, and couldn't be put back: {error}"
+params = { what = "what is gone", error = "why it couldn't be installed again" }
+meaning = "package doctor --fix tried to install again what had been deleted, and that failed."
+fix = "Fix what it says, then run paperboat package doctor --fix again."
+
+[[message]]
+id = "paperboat.msg.none-installed"
+title = "no {name} {version} installed"
+params = { name = "the package", version = "the version named" }
+meaning = "The runtime has the package in another version than the one named, so there is nothing to remove."
+fix = "paperboat package list <runtime> says which versions it has."
+
+[[message]]
+id = "paperboat.msg.runtime-silent"
+title = "it didn't answer in {time}"
+params = { time = "how long it was waited for" }
+meaning = "package doctor asked a runtime for its packages, and its julia, omc or container gave no answer in time."
+fix = "Run paperboat package doctor again once the runtime answers."
+
+[[message]]
+id = "paperboat.msg.stands-elsewhere"
+title = "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+params = { name = "the package", version = "its version", folder = "the folder it is in", runtime = "the runtime", how = "natively or in a container" }
+meaning = "The runtime ran another way when this was installed (natively, or in a container), and keeps its packages elsewhere there. Nothing was removed."
+fix = "Delete the folder it names, then remove it again."
+
+[[message]]
+id = "paperboat.msg.environment-remade"
+level = "info"
+title = "{runtime}'s environment for every folder couldn't run any more, so it was made again"
+params = { runtime = "the runtime, as people write it" }
+meaning = "The packages you have for every folder live in an environment that runs on this computer's own program, and that program is gone: the system's was updated or moved. An add makes the environment again and puts back what Paperboat's record says was in it. What you put in it another way (pip by hand) isn't recorded, and is gone."
+fix = "Nothing to do. A package that couldn't be put back is said, with why: paperboat package doctor says what to do about it."
+
+[[message]]
+id = "paperboat.msg.packages-unchecked"
+level = "info"
+title = "{runtime}'s packages weren't checked: {why}"
+params = { runtime = "the runtime, as people write it", why = "why it couldn't be asked" }
+meaning = "package doctor asks each runtime what it has, and only one that can start at once: it pulls no image and starts no machine for this."
+fix = "Get the runtime ready (paperboat runtime list says what it lacks), then run paperboat package doctor again."
 
 [[message]]
 id = "paperboat.msg.addon-left-behind"
@@ -1482,6 +1723,13 @@ title = "{file} can't be read: {error}"
 params = { file = "the file", error = "where, and why" }
 meaning = "The hub's hub.toml isn't one Paperboat can read."
 fix = "Fix it where the error says."
+
+[[message]]
+id = "paperboat.msg.hub-link"
+title = "{path} is a link: nothing was written through it"
+params = { path = "the hub's folder or file that is a link" }
+meaning = "A hub's .paperboat folder, its hub.toml and its packages folder have to be in the hub itself, not links."
+fix = "Put the folder or file itself where the link is."
 
 [[message]]
 id = "paperboat.msg.hub-has-package"

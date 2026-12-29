@@ -1,0 +1,24 @@
+# paperboat-controller-in-julix-result: take it with shots/take.sh paperboat-controller-in-julix-result
+version = 1
+app = "julix"
+name = "paperboat-controller-in-julix-result"
+
+[open]
+launch = "julix"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "design.jl", nth = 1 }
+
+[[step]]
+click = { text = "design.jl", nth = 1 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+press = "F5"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(async () => { const rs = await (await fetch('/api/runs')).json(); if (rs.length && rs.every((r) => r.state === 'done' || r.state === 'failed')) { clearInterval(t); ok(1); } }, 1000); })"
+
+[[step]]
+sleep = 3

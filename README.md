@@ -28,15 +28,15 @@ and [scripts/README.md](scripts/README.md).
 
 ## Where to go next
 
-- **Using Paperboat:** the [user manual](https://paperboatlab.org/paperboat/user/) and how to
-  [install it](https://paperboatlab.org/paperboat/user/install.html).
+- **Using Paperboat:** the [guide](https://paperboatlab.org/docs/paperboat/) and how to
+  [install it](https://paperboatlab.org/docs/paperboat/next/guides/install/).
 - **Working on the code:** [ARCHITECTURE.md](ARCHITECTURE.md), the map of this repository and where
-  to make a change; then the [technical manual](https://paperboatlab.org/docs/paperboat/next/technical/)
+  to make a change; then the guide's [pages for developers](https://paperboatlab.org/docs/paperboat/next/develop/)
   (from [docs/](docs/index.md), a Malachite hub).
 - **The protocols:** [docs/control.md](docs/control.md) (apps and the daemon),
   [docs/runtime.md](docs/runtime.md) (apps and runtimes), [docs/apps.md](docs/apps.md) (Paperboat
   and app servers).
-- **Writing the docs:** [docs/technical/docs.md](docs/technical/docs.md); check them with
+- **Writing the docs:** [docs/develop/writing-docs.md](docs/develop/writing-docs.md); check them with
   `malachite hub site docs out --check` and `node scripts/docs-offline.ts out` (CI's `docs` job).
 
 ## License

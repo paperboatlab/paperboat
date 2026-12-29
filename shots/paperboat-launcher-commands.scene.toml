@@ -1,0 +1,26 @@
+# paperboat-launcher-commands: take it with shots/take.sh paperboat-launcher-commands
+# corners 16
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-commands"
+
+[shots.crop]
+on = { help = "launcher.dialog.search" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/bare-installed/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Control+k"
+
+[[step]]
+sleep = 1
+
+[[step]]
+type = "install julia"
+
+[[step]]
+sleep = 2

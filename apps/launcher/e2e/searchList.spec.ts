@@ -219,10 +219,10 @@ test('a single setting opens Settings at itself, a page of the manuals the site'
     g.opened = [];
     shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
   });
-  await search('capture dialog');
+  await search('mark a picture');
   await expect(heading('Guide')).toBeVisible();
-  await row('Take and annotate a screenshot').click();
+  await row('Take a screenshot').click();
   await expect
     .poll(() => app.evaluate(() => (globalThis as {opened?: string[]}).opened))
-    .toEqual([expect.stringMatching(/^https:\/\/paperboatlab\.org\/docs\/paperboat\/[\w.]+\/user\/screenshots\.html$/)]);
+    .toEqual([expect.stringMatching(/^https:\/\/paperboatlab\.org\/docs\/paperboat\/[\w.]+\/guides\/organise\/screenshot\.html$/)]);
 });

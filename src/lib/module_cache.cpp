@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 
 #include <cerrno>
 #include <cstring>
@@ -216,6 +217,18 @@ void write_new(const fs::path& p, std::string_view bytes) {
   }
 }
 
+std::vector<fs::path> over_limit(std::vector<Entry> entries) {
+  // each group in one run, the last used first
+  std::ranges::sort(entries, [](const Entry& a, const Entry& b) { return std::tie(a.group, b.used) < std::tie(b.group, a.used); });
+  const auto since = fs::file_time_type::clock::now() - std::chrono::duration_cast<fs::file_time_type::duration>(kUnused);
+  std::vector<fs::path> out;
+  for (std::size_t i = 0, rank = 0; i < entries.size(); ++i) {
+    rank = i && entries[i].group == entries[i - 1].group ? rank + 1 : 0;
+    if (rank >= kKept || entries[i].used < since) out.push_back(entries[i].path);
+  }
+  return out;
+}
+
 fs::path store(const fs::path& root, const Key& k, std::string_view cwasm) {
   const fs::path f = file(root, k);
   private_dirs(root, f.parent_path());
@@ -235,6 +248,18 @@ fs::path store(const fs::path& root, const Key& k, std::string_view cwasm) {
     ::close(dir);
   }
 #endif
+  // A new one is written, so the old ones go, each Wasmtime version's on its own. A station that loaded one has read it
+  // into its memory; on Windows one being read right now stays (the remove fails, which is no error)
+  std::vector<Entry> all;
+  std::error_code ec;
+  for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    const fs::path p = it->path();
+    if (it->is_symlink(ec) || !it->is_regular_file(ec) || p.extension() != ".cwasm" || p.filename().string().starts_with(".")) continue;
+    const auto used = it->last_write_time(ec);
+    if (!ec) all.push_back({p.lexically_relative(root).begin()->string(), used, p});
+  }
+  for (const auto& p : over_limit(std::move(all)))
+    if (p != f) fs::remove(p, ec);
   return f;
 }
 

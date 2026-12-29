@@ -17,10 +17,7 @@ export type StationDiscovery = {discover(rows: readonly unknown[]): Promise<Map<
 // Consume the operator's private bindings before child processes inherit the environment.
 export function takeBindings(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.PAPERBOAT_SHARE_STATIONS;
-  const legacy = env.PAPERBOAT_SHARE_STATION;
   delete env.PAPERBOAT_SHARE_STATIONS;
-  delete env.PAPERBOAT_SHARE_STATION;
-  if (legacy !== undefined) throw Error('PAPERBOAT_SHARE_STATION was replaced by PAPERBOAT_SHARE_STATIONS');
   return raw;
 }
 

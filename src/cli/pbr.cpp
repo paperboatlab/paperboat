@@ -6,6 +6,7 @@
 #include "paperboat/control.hpp"
 #include "service.hpp"
 
+#include "../lib/posix.hpp"
 #include "../pbr/internal.hpp"  // Sha256
 
 #include <httplib.h>
@@ -160,6 +161,7 @@ class Client {
   httplib::Client over_socket() const {
     httplib::Client http(*socket_);
     http.set_address_family(AF_UNIX);
+    http.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });  // a service that went: no SIGPIPE
     http.set_read_timeout(std::chrono::seconds(120));
     return http;
   }
@@ -211,6 +213,12 @@ std::pair<fs::path, std::string> place(const std::string& file) {
   return {abs.parent_path(), abs.filename().generic_string()};
 }
 
+// Whether `dir` is a hub: its .paperboat/ holds a hub.toml.
+bool is_hub(const fs::path& dir) {
+  std::error_code ec;
+  return fs::is_regular_file(dir / ".paperboat" / "hub.toml", ec);
+}
+
 // A file that is in a hub, from the hub's folder, which is what its source's path is from (container.md 2.3) wherever it is
 // asked from: the nearest folder above it with a hub.toml. Nothing for one in no hub.
 std::optional<std::pair<fs::path, std::string>> in_hub(const std::string& file) {
@@ -218,7 +226,7 @@ std::optional<std::pair<fs::path, std::string>> in_hub(const std::string& file) 
   std::error_code ec;
   if (!fs::exists(abs, ec)) return std::nullopt;  // said by the path as asked
   for (fs::path dir = abs.parent_path(); dir != dir.parent_path(); dir = dir.parent_path())
-    if (fs::is_regular_file(dir / ".paperboat" / "hub.toml", ec)) {
+    if (is_hub(dir)) {
       const fs::path rel = abs.lexically_relative(dir);
       for (const auto& name : rel.parent_path())
         if (name.string().starts_with(".")) return std::nullopt;
@@ -393,12 +401,15 @@ int find(Client& c, const std::string& dir, const Options& opt, const std::strin
   return 0;
 }
 
-// Paperboat never writes into a hub's own folder, and a change asked for by its path is no way round that.
+// Paperboat never writes into a hub's own folder, and a change asked for by its path is no way round that. A folder that
+// only has the name, such as one its home is in, is no hub's.
 void not_in_hub_folder(const std::string& file) {
   std::error_code ec;
   const fs::path real = fs::weakly_canonical(fs::absolute(file), ec);
-  for (const auto& name : (ec ? fs::absolute(file).lexically_normal() : real).parent_path())
-    if (name == ".paperboat") throw std::runtime_error(file + " is in .paperboat/, where nothing is changed by hand");
+  const fs::path at = ec ? fs::absolute(file).lexically_normal() : real;
+  for (fs::path dir = at.parent_path(); dir != dir.parent_path(); dir = dir.parent_path())
+    if (dir.filename() == ".paperboat" && is_hub(dir.parent_path()))
+      throw std::runtime_error(file + " is in .paperboat/, where nothing is changed by hand");
 }
 
 // The deepest folder that holds both.
@@ -442,6 +453,21 @@ void write_file(const fs::path& file, const std::function<void(std::ostream&)>& 
   }
 }
 
+// --signals as the route takes a list (api.md 1.3): each id's % and commas encoded. A comma inside brackets or
+// parentheses is the id's own, as in a matrix element's R[1,1] and in x(1,2).
+std::string listed_signals(std::string_view typed) {
+  std::string out;
+  int depth = 0;
+  for (const char c : typed) {
+    if (c == '[' || c == '(') ++depth;
+    else if ((c == ']' || c == ')') && depth > 0) --depth;
+    if (c == '%') out += "%25";
+    else if (c == ',' && depth > 0) out += "%2C";
+    else out += c;
+  }
+  return out;
+}
+
 // GET export: written where --out says, or a CSV to the output.
 int export_file(Client& c, const std::string& path, const std::string& file, const Options& opt, bool json_out) {
   const fs::path out = opt.contains("--out") ? fs::absolute(opt.at("--out")).lexically_normal() : fs::path();
@@ -455,6 +481,7 @@ int export_file(Client& c, const std::string& path, const std::string& file, con
   std::map<std::string, std::string> query = {{"path", path}, {"as", as}};
   for (const auto& [flag, key] : {std::pair{"--signals", "signals"}, std::pair{"--from", "from"}, std::pair{"--to", "to"}})
     if (opt.contains(flag)) query[key] = opt.at(flag);
+  if (query.contains("signals")) query["signals"] = listed_signals(query["signals"]);
   if (as == "pbr") query["app"] = "paperboat";
   auto into = [&](std::ostream& to) {
     return c.fetch("export", query, [&to](std::string_view s) {

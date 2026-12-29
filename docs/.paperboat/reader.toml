@@ -2,3 +2,20 @@
 title = "Paperboat docs"
 icon = "icon.png"
 margin = "fill"
+# the hub opens on Getting started, never on a contents page (owner)
+start = "getting-started.md"
+# this is the guide of the platform: its Messages page lists the messages that all apps share
+platform = true
+accent = "slate"
+# the pictures in shots/ are taken at double density
+shots_scale = 2
+
+[[links]]
+title = "Paperboat Lab"
+icon = "mark-paperboat"
+url = "https://paperboatlab.org/"
+
+[[links]]
+title = "Paperboat on GitHub"
+icon = "github"
+url = "https://github.com/paperboatlab/paperboat"

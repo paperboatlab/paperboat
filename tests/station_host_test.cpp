@@ -657,11 +657,12 @@ TEST_CASE("paperboat-station reports exact PBR source metadata into the run resu
     return source(read.front().first)->string_or("sha256");
   };
   const auto result_path = [](const json& message) {
-    return home() / "cache" / "simplicial" / "runs" / message.at("results").at("spool").get<std::string>();
+    const json& kept = message.at("results");
+    return home() / "cache" / "pbr" / "spool" / kept.at("spool").get<std::string>() / kept.at("run").get<std::string>();
   };
 
   const auto newest_result = [] {
-    const fs::path root = home() / "cache" / "simplicial" / "runs";
+    const fs::path root = home() / "cache" / "pbr" / "spool" / "simplicial";  // Simplicial's runs (docs/pbr/api.md)
     fs::path newest;
     fs::file_time_type newest_time = fs::file_time_type::min();
     for (const auto& entry : fs::directory_iterator(root)) {

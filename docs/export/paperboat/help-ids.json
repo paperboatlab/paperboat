@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.17.0",
+  "version": "0.19.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -232,6 +232,11 @@
       "id": "paperboat.msg.unpack-failed",
       "kind": "message",
       "title": "could not unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.disk-full",
+      "kind": "message",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}"
     },
     {
       "id": "paperboat.msg.not-a-folder",
@@ -629,6 +634,106 @@
       "title": "Paperboat has no package of main to install: on dev, build main from a checkout"
     },
     {
+      "id": "paperboat.msg.share-open",
+      "kind": "message",
+      "title": "--open takes anywhere or tailscale, not {open}"
+    },
+    {
+      "id": "paperboat.msg.share-name",
+      "kind": "message",
+      "title": "\"{name}\" can't be a hub's name"
+    },
+    {
+      "id": "paperboat.msg.share-say-name",
+      "kind": "message",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+    },
+    {
+      "id": "paperboat.msg.share-say-open",
+      "kind": "message",
+      "title": "say who may reach the hub: --open anywhere|tailscale"
+    },
+    {
+      "id": "paperboat.msg.share-not-a-hub",
+      "kind": "message",
+      "title": "{folder} is not a hub"
+    },
+    {
+      "id": "paperboat.msg.share-not-started",
+      "kind": "message",
+      "title": "the share service didn't start: {why}"
+    },
+    {
+      "id": "paperboat.msg.share-no-answer",
+      "kind": "message",
+      "title": "the share service doesn't answer on {socket}"
+    },
+    {
+      "id": "paperboat.msg.share-lost",
+      "kind": "message",
+      "title": "the share service stopped answering on {socket}"
+    },
+    {
+      "id": "paperboat.msg.share-not-put-back",
+      "kind": "message",
+      "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
+    },
+    {
+      "id": "paperboat.msg.share-moves",
+      "kind": "message",
+      "title": "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
+    },
+    {
+      "id": "paperboat.msg.share-not-moved",
+      "kind": "message",
+      "title": "{name} stays at its address; nothing was changed"
+    },
+    {
+      "id": "paperboat.msg.share-not-shared",
+      "kind": "message",
+      "title": "{folder} is not shared"
+    },
+    {
+      "id": "paperboat.msg.share-list-unreadable",
+      "kind": "message",
+      "title": "{file} isn't a list of shared hubs, so nothing was changed"
+    },
+    {
+      "id": "paperboat.msg.share-old",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-old-terminal",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again"
+    },
+    {
+      "id": "paperboat.msg.share-apps-restarting",
+      "kind": "message",
+      "title": "Your shared hubs are starting again, to run {apps} as updated"
+    },
+    {
+      "id": "paperboat.msg.share-apps-not-restarted",
+      "kind": "message",
+      "title": "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-apps-terminal",
+      "kind": "message",
+      "title": "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again"
+    },
+    {
+      "id": "paperboat.msg.share-as-root",
+      "kind": "message",
+      "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+    },
+    {
+      "id": "paperboat.msg.share-root-no-address",
+      "kind": "message",
+      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+    },
+    {
       "id": "paperboat.msg.packages-wrong-runtime",
       "kind": "message",
       "title": "packages are for the {runtimes} runtimes, not {runtime}"
@@ -794,6 +899,16 @@
       "title": "an example app package is a folder with an example.toml, or a repository URL"
     },
     {
+      "id": "paperboat.msg.tool-addon-what",
+      "kind": "message",
+      "title": "a tool app package is a folder, or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.tool-link-full-path",
+      "kind": "message",
+      "title": "the tool has a link by its full path ({link} → {to}), so nothing was installed"
+    },
+    {
       "id": "paperboat.msg.bad-name",
       "kind": "message",
       "title": "which name? '{name}' isn't one (letters, digits, . _ -): --name <name>"
@@ -837,6 +952,56 @@
       "id": "paperboat.msg.addon-gone",
       "kind": "message",
       "title": "{package} is installed, but its {kind} {name} is gone · paperboat package doctor --fix puts it back"
+    },
+    {
+      "id": "paperboat.msg.part-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with package {package} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.added-gone",
+      "kind": "message",
+      "title": "{kind} {name}, which you added, is not installed"
+    },
+    {
+      "id": "paperboat.msg.brought-gone",
+      "kind": "message",
+      "title": "{kind} {name} came with {with} but is not installed"
+    },
+    {
+      "id": "paperboat.msg.put-back",
+      "kind": "message",
+      "title": "put back {kind} {name}"
+    },
+    {
+      "id": "paperboat.msg.not-put-back",
+      "kind": "message",
+      "title": "{what}, and couldn't be put back: {error}"
+    },
+    {
+      "id": "paperboat.msg.none-installed",
+      "kind": "message",
+      "title": "no {name} {version} installed"
+    },
+    {
+      "id": "paperboat.msg.runtime-silent",
+      "kind": "message",
+      "title": "it didn't answer in {time}"
+    },
+    {
+      "id": "paperboat.msg.stands-elsewhere",
+      "kind": "message",
+      "title": "{name} {version} still stands in {folder}, where {runtime} put it {how}: delete that folder, then remove it again"
+    },
+    {
+      "id": "paperboat.msg.environment-remade",
+      "kind": "message",
+      "title": "{runtime}'s environment for every folder couldn't run any more, so it was made again"
+    },
+    {
+      "id": "paperboat.msg.packages-unchecked",
+      "kind": "message",
+      "title": "{runtime}'s packages weren't checked: {why}"
     },
     {
       "id": "paperboat.msg.addon-left-behind",
@@ -1042,6 +1207,11 @@
       "id": "paperboat.msg.hub-unreadable",
       "kind": "message",
       "title": "{file} can't be read: {error}"
+    },
+    {
+      "id": "paperboat.msg.hub-link",
+      "kind": "message",
+      "title": "{path} is a link: nothing was written through it"
     },
     {
       "id": "paperboat.msg.hub-has-package",

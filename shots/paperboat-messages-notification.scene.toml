@@ -1,0 +1,23 @@
+# paperboat-messages-notification: take it with shots/take.sh paperboat-messages-notification
+version = 1
+app = "paperboat"
+name = "paperboat-messages-notification"
+
+[shots.crop]
+on = { css = ".toast.failed" }
+pad = 16
+
+[open]
+launch = "launcher"
+folder = "sets/none/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { css = ".launcher-check" }
+
+# the check's answer: the toast says "Checking for updates" first
+[[step]]
+wait = { text = "Could not check for updates" }
+
+[[step]]
+eval = "{ const s = new CSSStyleSheet(); s.replaceSync('html .toasts.toasts{display:flex!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; document.activeElement.blur(); }"

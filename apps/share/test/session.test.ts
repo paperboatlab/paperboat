@@ -24,6 +24,7 @@ import {provision, runningStations, takeBindings, type PackageStation} from '../
 import {StationLifecycle} from '../src/station-lifecycle.ts';
 import {findShare, openDoor} from '@paperboatlab/collab/share';
 import {gateway} from '../src/gateway.ts';
+import {PeopleStore} from '../src/people.ts';
 import type {Julix} from '../src/julix.ts';
 
 /** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
@@ -40,7 +41,7 @@ function answersOnce() {
 async function start(
   t: import('node:test').TestContext,
   lifetime?: number,
-  mount = false,
+  mount: boolean | 'both' = false, // Julix's server, or Articula's too
   packages: PackageStation[] = [],
   stations?: StationLifecycle,
   hubFiles: () => {kind: string; path: string; station?: {name: string; version: string}}[] = () => [
@@ -105,6 +106,8 @@ async function start(
     return (server.address() as AddressInfo).port;
   }
   const code = 'j'.repeat(25);
+  const home = mkdtempSync(join(tmpdir(), 'share-home-'));
+  t.after(() => rmSync(home, {recursive: true, force: true}));
   const make = async (id: string) => ({
     id,
     name: 'Research <Lab>',
@@ -112,6 +115,7 @@ async function start(
     token: id.repeat(32),
     ports: {malachite: await backend(), simplicial: await backend()},
     readCode: () => code,
+    people: PeopleStore.open(home, id),
   });
   let lookup: Parameters<Julix['bind']>[0] = () => undefined;
   const julix: Julix | undefined = mount
@@ -119,20 +123,22 @@ async function start(
         scripts: () => ['one.jl'],
         port: await backend(),
         token: 'x'.repeat(64),
+        rights: true,
         bind: fn => {
           lookup = fn;
         },
         close() {},
       }
     : undefined;
-  const a = {...(await make('a')), julix, packages, stations, station: await backend()},
+  const articula: Julix | undefined = mount === 'both' ? {...julix!, port: await backend()} : undefined;
+  const a = {...(await make('a')), julix, articula, packages, stations, station: await backend()},
     b = await make('b');
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
   await once(held, 'listening');
   const {port} = held.address() as AddressInfo;
   const origin = 'http://' + host + ':' + port;
-  const server = gateway([a, b], origin, lifetime).listen(held);
+  const server = gateway([a, b], origin, {lifetime}).listen(held);
   await once(server, 'listening');
   t.after(() => {
     server.closeAllConnections();
@@ -230,7 +236,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('the windows of the user who shares are one more person, who comes in by a socket of the share', async t => {
-  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, true);
+  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, 'both');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
@@ -251,7 +257,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
   // each app hears the hub's author, whatever the request says
   const forged = {'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong', cookie: 'pb_a=1'};
   const heard = [];
-  for (const path of ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps']) {
+  const theirs = ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps'];
+  for (const path of [...theirs, '/articula/live/join', '/articula/live/moved']) {
     const {status, text} = await ask(path, 'POST', forged);
     assert.equal(status, 200, path);
     heard.push(JSON.parse(text) as Record<string, string>);
@@ -265,7 +272,7 @@ test('the windows of the user who shares are one more person, who comes in by a 
   assert.equal(heard[0]['x-paperboat-gateway'], a.token);
   assert.equal(heard[0]['x-paperboat-base'], '/h/a/malachite');
   const session = heard[0]['x-paperboat-session-id'];
-  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 5});
+  assert.deepEqual(lookup(session), {session, actor: 'host', name: 'Mara Lind', color: 1, role: 'host', may: 'edit'});
   // the live editing and nothing else
   for (const [path, method] of [
     ['/malachite/', 'GET'],
@@ -275,7 +282,11 @@ test('the windows of the user who shares are one more person, who comes in by a 
     ['/malachite/_paperboat/revoke', 'POST'],
     ['/simplicial/__paperboat/station/start?hub=a&path=one.pst', 'POST'],
     ['/julix/', 'GET'],
-    ['/articula/live/join', 'POST'],
+    ['/articula/live/moved', 'GET'],
+    ['/articula/live/access', 'GET'],
+    ['/articula/live/moved/..', 'POST'],
+    ['/julix/moved', 'POST'],
+    ['/malachite/api/live/moved', 'POST'],
     ['/auth/session', 'GET'],
     ['/h/a/malachite/api/live/join', 'POST'],
     ['/toString/', 'POST'],
@@ -314,8 +325,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
     [['Ada', 'guest.md']],
   );
   const [me, ...more] = (await guest()).people;
-  assert.deepEqual([me.actor, me.name, me.document, me.color, more], ['host', 'Mara Lind', 'mine.md', 5, []]);
-  assert.equal(mine.people[0].color, 1);
+  assert.deepEqual([me.actor, me.name, me.document, me.color, more], ['host', 'Mara Lind', 'mine.md', 1, []]);
+  assert.equal(mine.people[0].color, 2);
   // a new code signs the guests out, not them; and no guest is them
   const headers = {cookie, 'x-paperboat-person-id': 'host', 'x-paperboat-session-id': session};
   const seen = (await (await fetch(base + '/malachite/', {headers})).json()) as Record<string, string>;
@@ -605,9 +616,6 @@ test('operator bindings are consumed before child processes inherit the environm
   const env = {PAPERBOAT_SHARE_STATIONS: 'private configuration'} as NodeJS.ProcessEnv;
   assert.equal(takeBindings(env), 'private configuration');
   assert.equal(env.PAPERBOAT_SHARE_STATIONS, undefined);
-  const legacy = {PAPERBOAT_SHARE_STATION: 'old configuration'} as NodeJS.ProcessEnv;
-  assert.throws(() => takeBindings(legacy), /replaced/);
-  assert.equal(legacy.PAPERBOAT_SHARE_STATION, undefined);
 });
 
 test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
@@ -649,7 +657,7 @@ test('a station hears who opens its socket, and is told when they sign out, howe
   for (const headers of [scratchpad.headers, packaged]) {
     assert.equal(headers['x-paperboat-session-id'], id);
     assert.equal(decodeURIComponent(String(headers['x-paperboat-person-name'])), name);
-    assert.equal(headers['x-paperboat-person-color'], '1');
+    assert.equal(headers['x-paperboat-person-color'], '2');
     assert.equal(headers.cookie, undefined);
   }
   assert.equal(scratchpad.headers['x-paperboat-station-token'], a.token);

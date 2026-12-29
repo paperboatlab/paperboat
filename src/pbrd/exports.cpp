@@ -49,7 +49,7 @@ void check_range(const Chosen& what) {
 }
 
 Chosen chosen_in_query(const Request& r) {
-  Chosen what{format_of(required(r, "as")), split_columns(query(r, "signals"))};
+  Chosen what{format_of(required(r, "as")), listed_ids(query(r, "signals"))};
   for (const auto& [name, at] : {std::pair{"from", &what.from}, std::pair{"to", &what.to}})
     if (const std::string v = query(r, name); !v.empty()) {
       *at = number(v, name);
@@ -169,7 +169,7 @@ Body converted(const File& f, const Chosen& what, const Limits& limits, const st
   if (what.as == "mat" && f.c->has("parameters.csv") && f.c->size("parameters.csv") > limits.row_bytes)
     throw ApiError(413, "limit",
                    f.path + ": its parameters.csv is over " + std::to_string(limits.row_bytes) + " bytes");
-  auto res = std::make_shared<const pbr::Results>(pbr::Results::open(f.at));
+  const std::shared_ptr<const pbr::Results> res = f.results;
   check_signals(*res, what, f.path);
   pbr::Export e;
   e.signals = what.signals;
@@ -290,7 +290,7 @@ Response Exports::download(const Root& root, const Request& r, const Limits& lim
   if (what.as == "mat") return attached("application/x-matlab-data", stem + ".mat", converted(f, what, limits, now));
 
   check_not_written(root, path, writes);
-  check_signals(pbr::Results::open(f.at), what, path);
+  check_signals(*f.results, what, path);
   pbr::ResultsSubset subset;
   subset.change.app = query(r, "app", "paperboat");
   subset.change.via = "paperboatd " + version;

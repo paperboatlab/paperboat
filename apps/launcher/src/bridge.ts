@@ -10,6 +10,8 @@ declare global {
 }
 
 export const bridge = () => window.paperboat;
+/** A shared hub's page in a browser (src/webBridge.ts), not the Launcher's own window. */
+export const isBrowser = () => window.paperboat.browser === true;
 
 /** Remote fetch routed through the saved hub's isolated Electron session partition. */
 export function partitionRemoteFetch(hubId: string, b: Bridge = window.paperboat): RemoteFetchFn {
@@ -24,7 +26,9 @@ export function partitionRemoteFetch(hubId: string, b: Bridge = window.paperboat
       body: typeof init?.body === 'string' ? init.body : undefined,
     });
     if (res.status === 0) throw new TypeError(res.error ?? 'network error');
-    return new Response(res.body, {status: res.status, headers: {'content-type': 'application/json'}});
+    // a Response can have no body with these, not even an empty one
+    const body = [204, 205, 304].includes(res.status) ? null : res.body;
+    return new Response(body, {status: res.status, headers: {'content-type': 'application/json'}});
   };
 }
 

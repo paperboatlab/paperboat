@@ -1,0 +1,38 @@
+# paperboat-hub-remove-dialog: take it with shots/take.sh paperboat-hub-remove-dialog
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-hub-remove-dialog"
+
+[shots.crop]
+on = { help = "launcher.dialog.remove-hub" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/packages/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+
+[[step]]
+click = { text = "Settings", in = { help = "launcher.dialog.hubs" } }
+
+[[step]]
+sleep = 1
+
+[[step]]
+click = { text = "Remove from the list", nth = 2 }
+
+[[step]]
+sleep = 2
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"

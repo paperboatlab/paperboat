@@ -1,0 +1,69 @@
+# paperboat-launcher-packages: take it with shots/take.sh paperboat-launcher-packages
+version = 1
+app = "paperboat"
+name = "paperboat-launcher-packages"
+
+[open]
+launch = "launcher"
+folder = "sets/optimization/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+press = "Alt+3"
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { text = "optimization", in = { help = "launcher.page.packages" }, nth = 1 }
+
+[[step]]
+sleep = 3
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { text = "Developer" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { label = "Add a package" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { text = "optimization", nth = 1 }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 6
+on = { text = "Examples" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "App packages" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 7
+on = { text = "Update index" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Remove" }
+place = "left"

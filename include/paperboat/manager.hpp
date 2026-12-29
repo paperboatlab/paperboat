@@ -211,6 +211,9 @@ class Manager {
 
   // Housekeeping, called every few seconds: idle expiry, instances that exited on their own.
   void tick();
+  // The daemon's sleep between those: `for_`, or less when an exec runtime's instance ends meanwhile (true). Its holder
+  // waits for that end, so tick() is due at once.
+  bool wait_exit(std::chrono::milliseconds for_);
   // A backend whose listings fail this many times in a row is passed over until one works (pb#109).
   static constexpr int kUnlistedLimit = 3;
   // A VM engine's machine that this paperboatd (or an earlier one: the record is in the state folder) started, stopped
@@ -302,6 +305,14 @@ class Manager {
   // packages.native_only: what the host's venv has that the container's lacks, said once
   void tell_native_only(const Manifest& m, const LaunchSpec& spec, const std::string& lease);
   Backend* backend_named(const std::string& name);
+  // Wake wait_exit when an exec runtime's instance ends (Backend::waiter)
+  void watch(Backend& b, const std::string& instance);
+  struct Exits {  // shared with the waiting threads, which may outlive the manager
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool seen = false;
+  };
+  std::shared_ptr<Exits> exits_ = std::make_shared<Exits>();
   void stop_lease(Lease& l, const std::string& why);
   std::optional<bool> instance_running(const std::string& backend, const std::string& instance);  // listed as running; nullopt: can't say
   // "" when the backend can start runtimes, else why not: its probe failed, or its last kUnlistedLimit listings did

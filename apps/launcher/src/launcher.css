@@ -22,6 +22,15 @@ body { background: var(--surface-sunken); color: var(--text); font: var(--size-s
    that room instead, so both ends have the same half and the pill stands in the window's middle, not in what is left */
 html[data-window="darwin"] .win > .bar.launcher-bar { padding-left: var(--space-3); }
 html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space-3)); }
+/* a phone's width (a shared hub's page in a browser): the bar at the bottom has nine keys here, more than an app's, and
+   they share the room there is */
+@media (max-width: 480px) {
+  .win > .rail .rail-group, .win > .rail .rail-foot { min-width: 0; gap: 0; }
+  .win > .rail .rail-item { flex: 0 1 auto; min-width: 0; }
+  /* the hub's name stays whole beside the people: the wordmark gives way first */
+  .win > .bar.launcher-bar .launcher-logo img { display: none; }
+  .win > .bar.launcher-bar .launcher-logo .launcher-logo-small { display: block; }
+}
 .launcher-logo img { width: auto; height: 20px; }
 .launcher-logo .launcher-logo-small { display: none; width: 20px; height: 20px; }
 .launcher-bar > .pb-hub-pill-wrap { justify-self: center; }
@@ -117,12 +126,6 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .acard.absent > :not(.afoot), .acard.absent .afoot > .k { opacity: 0.55; }
 .acard.absent .app-mark { filter: grayscale(1); }
 .ahead { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-2); }
-/* a pill never leaves its box: it shrinks with it and ends its words with … (paperboat-ui's rule, here until the
-   Launcher takes a kit that has it). A table's column still takes the whole pill, or it would squeeze it first */
-.pill { min-width: 0; max-width: 100%; }
-:where(td, th) .pill { min-width: max-content; }
-.pill .pill-room { min-width: 0; }
-.pill .pill-room > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .an { font: 600 22px var(--font-brand); letter-spacing: -0.01em; }
 .acard p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--size-xs); min-height: 38px; }
 .af { display: grid; grid-template-columns: 64px 1fr; gap: 6px var(--space-2); margin: 0; align-items: center; }
@@ -166,7 +169,6 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .hub-ver:last-child { border-bottom: 0; }
 .hub-ver time { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 .hub-ver small { display: block; font-size: var(--size-2xs); color: var(--text-muted); }
-.hub-cmd { font: var(--size-2xs) var(--font-mono); color: var(--text-muted); }
 /* a hub's name has no tags under it; the row stays away unless it warns */
 .hubs-ws .detail-tags:empty { display: none; }
 /* a whole digest in a name's hint: it wraps, never cut */
@@ -235,4 +237,20 @@ body:has(.over-keys) { background: transparent; }
 /* a package's name over what it brings (PartOffer.tsx, several packages) */
 .package-offer .offer-group {
   margin: 10px 0 4px;
+}
+
+/* the window that asks before a link joins (JoinWindow.tsx) */
+.dialog.join-dialog { width: min(440px, calc(100% - 32px)); }
+.join-still { position: absolute; outline: none; }
+.join-by { display: flex; align-items: center; gap: 7px; margin: 0 0 18px; color: var(--text-muted); font-size: var(--size-sm); }
+.join-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 18px; align-items: center; font-size: var(--size-sm); }
+.join-form > span:not(.well), .join-form label { color: var(--text-muted); }
+.join-form .join-address { color: var(--text); font-family: var(--font-mono); font-size: var(--size-xs); overflow-wrap: anywhere; }
+.join-says { margin: 4px 0 0; font-size: var(--size-sm); }
+.join-says + .join-says { color: var(--text-muted); }
+/* a phone's width (a shared hub's page in a browser; the Launcher's window is never this narrow): what is picked stands
+   under its list, not beside it */
+@media (max-width: 640px) {
+  .pages > .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(55%) minmax(0, 1fr); }
+  .pages > .main > * { min-height: 0; }
 }

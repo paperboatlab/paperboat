@@ -1,0 +1,21 @@
+# paperboat-switch-app-file-preview: take it with shots/take.sh paperboat-switch-app-file-preview
+version = 1
+app = "articula"
+name = "paperboat-switch-app-file-preview"
+
+[open]
+launch = "articula"
+folder = "sets/furuta/Furuta Lab"
+wait = { text = "M ArmMotor" }
+
+[[step]]
+click = { text = "M ArmMotor" }
+
+[[step]]
+sleep = 10
+
+[[step]]
+click = { text = "speed.psf" }
+
+[[step]]
+sleep = 8

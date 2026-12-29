@@ -358,7 +358,25 @@ TEST_CASE("omc: a folder's library from before still loads first in that folder 
   // the folder's comes first on omc's library path, then the user's
   const auto [code2, out2] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", {"sh", "-c", "echo \"$OPENMODELICALIBRARY\""}}});
   CHECK(code2 == 0);
-  CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
+  CHECK_THAT(out2, ContainsSubstring("/work/deps/.openmodelica/libraries:/work/shared-deps/.openmodelica/libraries:/work/user/.openmodelica/libraries"));
+  // a read-only lease finds the folder's behind its own, can't change it, and keeps what it adds to itself
+  const auto readonly = [&](const std::string& script) {
+    return exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"readonly", true}, {"command", {"sh", "-c", script}}});
+  };
+  const auto [code3, out3] = readonly("echo more >> \"/work/shared-deps/.openmodelica/libraries/PbLib 1.0.0/package.mo\"");
+  INFO(out3);
+  CHECK(code3 != 0);
+  CHECK_THAT(out3, ContainsSubstring("Read-only file system"));
+  REQUIRE(readonly(lib("3.0.0")).first == 0);
+  const auto [code4, out4] = exec(*c, {{"runtime", "omc"}, {"project", project.string()}, {"command", package_command(*omc->packages, "list", "", "", false).first}});
+  CHECK(code4 == 0);
+  CHECK_THAT(out4, ContainsSubstring("PKG PbLib 1.0.0"));
+  CHECK_THAT(out4, !ContainsSubstring("3.0.0"));
+  const json lease = c->call("acquire", {{"runtime", "omc"}, {"mode", "session"}, {"project", project.string()}, {"readonly", true}, {"owner", "test"}});
+  RuntimeClient rt(lease["ipc"].get<std::string>(), 5min);
+  CHECK(rt.request("eval", {{"code", "loadModel(PbLib, {\"1.0.0\"})"}})["data"]["text/plain"] == "true");
+  CHECK_THAT(rt.request("eval", {{"code", "getSourceFile(PbLib)"}})["data"]["text/plain"].get<std::string>(), ContainsSubstring("/work/shared-deps/"));
+  c->call("release", {{"lease", lease["id"]}});
 }
 
 // A made package (paperboat#259, P7.3): a user-scope lease reads the package's folder read-only ($PAPERBOAT_SOURCE)
@@ -847,6 +865,7 @@ TEST_CASE("module build: a copy of the sources read-only, as the user; the modul
   // the station named by "." from its folder, or with a slash at the end, is said by its name (QA of P8, B8: "building
   // 's module")
   for (const std::string& given : {std::string("."), station.string() + "/"}) {
+    std::ofstream(station / "main.cpp", std::ios::app) << "// " << given.size() << "\n";  // or the module comes from the cache
     const auto here = ProcessRunner::run_sync({std::string(PAPERBOAT_BIN_DIR) + "/paperboat", "module", "build", given, "--to", (d.root / "here").string()}, station,
                                               {{"PAPERBOAT_RUNTIME_DIR", d.socket.parent_path().string()}, {"PAPERBOAT_HOME", (d.root / "home").string()}}, 300s);
     INFO(given << ": " << here.stderr_text);
@@ -920,6 +939,40 @@ TEST_CASE("module build: the linked toolkits' web parts in the paperboat home, b
   REQUIRE(none.exit_code == 0);
   CHECK(json::parse(none.stdout_text)["web_parts"] == json::array());
   CHECK_FALSE(fs::exists(d.root / "home" / "web-parts"));
+}
+
+TEST_CASE("module build: the same sources in the same image are built once: the module comes from the cache", "[podman]") {
+  NEED_PODMAN();
+  Daemon d;
+  fake_build_runtime(d.extra, stand_in_image());
+  d.start();
+  const fs::path station = a_station(d);
+  std::ofstream(station / "station.toml") << "[station]\nname = \"tracker\"\nlanguage = \"cpp\"\ntoolkits = [\"opencv\"]\n";
+  const auto build = [&](const std::string& to) {  // what it said
+    const auto r = module_build(d, {station.string(), "--to", (d.root / to).string()});
+    INFO(r.stderr_text << d.log());
+    REQUIRE(r.exit_code == 0);
+    return r.stderr_text;
+  };
+  const auto ran = [](const std::string& said) { return said.find("building station's module") != std::string::npos; };
+  const auto module_of = [&](const std::string& to) {
+    std::ifstream m(d.root / to / "station.wasm");
+    return std::string(std::istreambuf_iterator<char>(m), {});
+  };
+  CHECK(ran(build("first")));
+  // a file that is no source changed, and the web part gone: nothing runs, and the module and its part are there again
+  std::ofstream(station / "notes.txt") << "changed\n";
+  fs::remove_all(d.root / "home" / "web-parts");
+  const std::string again = build("again");
+  CHECK_FALSE(ran(again));
+  CHECK_THAT(again, ContainsSubstring("web part opencv 0.2.2 in "));
+  CHECK(fs::is_regular_file(d.root / "home" / "web-parts" / "opencv@0.2.2" / "index.js"));
+  CHECK(module_of("again") == module_of("first"));
+  CHECK(json::parse(std::ifstream(d.root / "again" / "station.wasm.json"))["build_digest"] == stand_in_image().second);
+  // a source changed: built again
+  std::ofstream(station / "main.cpp", std::ios::app) << "// changed\n";
+  CHECK(ran(build("changed")));
+  CHECK(module_of("changed") != module_of("first"));
 }
 
 // W3's "done when" (pb#300): a station's module from the build image runtimes/wasm-build pins, through `paperboat module

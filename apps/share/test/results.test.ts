@@ -13,6 +13,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {PBR_ROUTE, pbrRelay} from '@paperboatlab/ui/app-server';
 import {gateway} from '../src/gateway.ts';
+import {PeopleStore} from '../src/people.ts';
 
 const service = process.env.PAPERBOAT_PBR_BIN || new URL('../../../build/paperboat-pbr', import.meta.url).pathname;
 const skip = !existsSync(service) && !process.env.CI; // CI builds it, so there it is never left out
@@ -88,6 +89,7 @@ async function shared(t: TestContext) {
       token,
       ports: {malachite: await listen(app), simplicial: await listen(other)},
       readCode: () => code,
+      people: PeopleStore.open(join(tmp, 'data'), id),
     };
   };
   const a = await hub('a'),

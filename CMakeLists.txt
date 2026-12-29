@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(paperboat VERSION 0.17.0 LANGUAGES CXX)
+project(paperboat VERSION 0.19.0 LANGUAGES CXX)
 set(PAPERBOAT_PRERELEASE "dev" CACHE STRING "After the -: dev on main; a tag sets it (beta.1 for v0.2.0-beta.1, empty for v0.2.0)")
 set(PAPERBOAT_VERSION "${PROJECT_VERSION}")
 if(PAPERBOAT_PRERELEASE)
@@ -84,6 +84,7 @@ add_library(paperboat_runtime STATIC
   src/lib/network.cpp
   src/lib/index.cpp
   src/lib/sha256.cpp
+  src/pbr/sha256.cpp  # the Sha256 that sha256.cpp uses: compiled in, so there is nothing more to link
   src/lib/module_cache.cpp
   ${PAPERBOAT_PROCESS_SOURCE})
 add_library(paperboat::runtime ALIAS paperboat_runtime)
@@ -167,6 +168,9 @@ add_subdirectory(src/local)
 add_subdirectory(src/pbr)
 # The trash every app writes, for the apps whose server is C++ (src/trash; paperboat::trash in paperboat-devel).
 add_subdirectory(src/trash)
+# The running share of a hub, for those servers to pass a page's live requests on to (src/shares; paperboat::shares in
+# paperboat-devel).
+add_subdirectory(src/shares)
 # nlohmann_json puts its release in the name of its namespace, so a library built with one doesn't link into a program that
 # has another, though paperboat-devel takes 3.11 or newer (built with 3.11.3, linked on Fedora 45 with 3.12.0). The two
 # libraries with its json in their headers leave the release out of the name, and their targets tell who links them to.
@@ -175,19 +179,9 @@ foreach(target paperboat_runtime paperboat_trash)
 endforeach()
 
 # The pbr service (src/pbrd, docs/pbr/api.md): its routes as a library, which `paperboat pbr …` also calls when no
-# service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's
-# (MIT), header-only and pinned like toml++: the service's server and the CLI's client of it.
-paperboat_url(httplib_url HTTPLIB)
-FetchContent_Declare(paperboat_httplib
-  URL ${httplib_url}
-  URL_HASH SHA256=${PAPERBOAT_HTTPLIB_SHA256}
-  DOWNLOAD_EXTRACT_TIMESTAMP ON
-  SOURCE_SUBDIR "cmake/do-not-build")
-FetchContent_MakeAvailable(paperboat_httplib)
-find_package(Threads REQUIRED)
-add_library(paperboat_httplib INTERFACE)
-target_include_directories(paperboat_httplib SYSTEM INTERFACE "${paperboat_httplib_SOURCE_DIR}")
-target_link_libraries(paperboat_httplib INTERFACE Threads::Threads)
+# service runs, and paperboat-pbr, the helper paperboatd starts that serves them on pbr.sock. HTTP/1.1 is cpp-httplib's:
+# the service's server and the CLI's client of it.
+include(cmake/httplib.cmake)
 add_library(paperboat_pbr_service STATIC src/pbrd/changes.cpp src/pbrd/columns.cpp src/pbrd/compare.cpp src/pbrd/exports.cpp
   src/pbrd/find.cpp src/pbrd/reach.cpp src/pbrd/retention.cpp
   src/pbrd/service.cpp src/pbrd/thin.cpp src/pbrd/watch.cpp src/pbrd/writes.cpp)
@@ -213,7 +207,7 @@ add_dependencies(paperboatd paperboat-pbr)  # its helper, beside it
 file(READ src/cli/commands.toml PAPERBOAT_COMMANDS)
 configure_file(src/cli/commands.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/commands.toml)
-add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
+add_executable(paperboat src/cli/main.cpp src/cli/pbr.cpp src/cli/hub.cpp src/cli/hub_io.cpp src/cli/hub_history.cpp src/cli/update.cpp src/cli/channel.cpp src/cli/share.cpp src/cli/share_ask.cpp src/cli/module_builds.cpp ${CMAKE_CURRENT_BINARY_DIR}/commands.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp)
 # the commit it is built from, read at every build: on the dev channel, `update --check` names main's newest commit when
 # it is another
 find_package(Git QUIET)
@@ -240,10 +234,16 @@ install(FILES apps.toml kinds.toml indexes.toml DESTINATION ${CMAKE_INSTALL_DATA
 # The terminal UI, when built (npm ci && npm run build -w @paperboat/cli): `paperboat` on a terminal runs it.
 install(FILES apps/cli/dist/main.js DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/cli COMPONENT cli OPTIONAL)
 install(DIRECTORY apps/share/dist/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/share COMPONENT cli OPTIONAL)
+if(UNIX AND NOT APPLE)  # the service `paperboat share` switches on: a unit of each user's systemd (not lib64: systemd's own folder)
+  configure_file(cmake/paperboat-share.service.in ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/paperboat-share.service DESTINATION lib/systemd/user COMPONENT cli)
+  # who sits at the computer may use an Arduino board, without a group (cli-posttrans.sh applies it)
+  install(FILES cmake/70-paperboat-boards.rules DESTINATION lib/udev/rules.d COMPONENT cli)
+endif()
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
-install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_shares paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
 install(DIRECTORY docs/pbr/kinds/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/pbr/kinds COMPONENT devel FILES_MATCHING PATTERN "*.toml")
 install(DIRECTORY include/paperboat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 install(EXPORT paperboatTargets NAMESPACE paperboat:: DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
@@ -275,24 +275,31 @@ set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
 set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
-set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local and paperboat::trash")
-# rpm: paperboat-cli and paperboat-devel; installing the CLI brings devel
+set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local, paperboat::shares and paperboat::trash")
+# rpm: paperboat-cli and paperboat-devel. The CLI requires no other package of ours: a server installs that one downloaded
+# file (pb#445), and no repository has paperboat-devel to take it from. Nothing the CLI runs uses devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
-list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake)
+list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/cmake
+  ${CMAKE_INSTALL_PREFIX}/lib/udev ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d)  # systemd's folders, not ours to own
 set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_RELEASE 1)
 if(PAPERBOAT_PRERELEASE)
   set(CPACK_RPM_PACKAGE_RELEASE "0.${PAPERBOAT_PRERELEASE}")
 endif()
-# git: the indexes and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be reached")
-set(CPACK_RPM_CLI_PACKAGE_REQUIRES "paperboat-devel = ${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}, git-core")
-set(CPACK_RPM_CLI_PACKAGE_SUGGESTS "podman")
-# the terminal UI, Julix and Malachite run on Node.js 22.18 or newer: wanted, not required (app open names it when missing).
+# What paperboat itself runs, which a system needn't have (a new Ubuntu or Debian desktop has no curl): git, the indexes
+# and a package from a repository are fetched with it (QA of 0.7.0, P2: without it, every command said an index "can't be
+# reached"); curl, every download; ssh-keygen, which checks an index's signature; tar, which unpacks. curl by its path,
+# which curl-minimal has too. package.yml installs the packages on bare images (scripts/install-bare.sh).
+set(CPACK_RPM_CLI_PACKAGE_REQUIRES "git-core, /usr/bin/curl, openssh-clients, tar")
+# what a server needs to share a hub (pb#445): Node.js 22.18 or newer, which the share, the terminal UI, Julix and Malachite
+# run on (app open names it when missing), Podman for the runtimes, Tailscale for the address, and passt, whose pasta keeps
+# Paperboat's Tailscale apart from the rest of the server (Fedora's Podman requires it; not every Podman brings it). Wanted,
+# not required: dnf and zypper bring what the distribution has and pass over what it hasn't.
 # Recommends: through the spec itself, as CPackRPM before CMake 4 has no RECOMMENDS and drops CPACK_RPM_CLI_PACKAGE_RECOMMENDS
 # (Fedora 43's CMake 3.31, QA of 0.6.0, NB1). The text goes in every component's spec: the macro writes the tag in the
 # cli one only. Single quotes: CPack doesn't escape a double one in CPackConfig.cmake. package.yml checks the built rpm.
-set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs') end}")
+set(CPACK_RPM_SPEC_MORE_DEFINE "%{lua: if rpm.expand('%{name}') == 'paperboat-cli' then print('Recommends: nodejs, passt, podman, tailscale') end}")
 set(CPACK_RPM_CLI_PRE_UNINSTALL_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh)  # erasing it removes every user's apps
 set(CPACK_RPM_CLI_POST_TRANS_SCRIPT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/cli-posttrans.sh)  # an upgrade stops each user's idle paperboatd
 set(CPACK_RPM_DEVEL_PACKAGE_REQUIRES "json-devel >= 3.11")
@@ -302,9 +309,11 @@ set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_RELEASE ${CPACK_RPM_PACKAGE_RELEASE})
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Paperboat Lab")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "paperboat-devel (= ${PROJECT_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE}), git")
-set(CPACK_DEBIAN_CLI_PACKAGE_SUGGESTS "podman | docker.io")
-set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs")
+set(CPACK_DEBIAN_CLI_PACKAGE_DEPENDS "git, curl, openssh-client, ca-certificates")  # as the rpm's; tar is Essential
+# as the rpm's, as far as apt's own repositories go: they have no Tailscale (apt takes it where Tailscale's repository is
+# added), and Debian 13's and Ubuntu's Node.js can't run an app's TypeScript. Not "podman | docker.io": where Podman needs
+# a library upgraded, which apt won't do for a recommendation, apt 3 takes Docker's daemon instead (Ubuntu 26.04)
+set(CPACK_DEBIAN_CLI_PACKAGE_RECOMMENDS "nodejs, passt, podman, tailscale")
 set(CPACK_DEBIAN_DEVEL_PACKAGE_DEPENDS "nlohmann-json3-dev (>= 3.11)")
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/deb-cli)  # dpkg wants the script named prerm
 file(COPY_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rpm-cli-preun.sh ${CMAKE_CURRENT_BINARY_DIR}/deb-cli/prerm)

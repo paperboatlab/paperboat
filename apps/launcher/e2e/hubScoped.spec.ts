@@ -16,6 +16,7 @@ import {createRequire} from 'node:module';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
+import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -156,6 +157,7 @@ test.beforeAll(async () => {
         token: 'z'.repeat(64),
         ports: {malachite: await startBackend('Malachite'), simplicial: await startBackend('Simplicial')},
         readCode: () => (remoteAuthLocked ? null : shareCode),
+        people: PeopleStore.open(join(home, 'gateway'), 'srv1'),
         launcher: {
           root: remoteHubRoot,
           scrubRoots: [remoteHubRoot, home],
@@ -623,8 +625,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   // 1. Apps page: Open launches Demo on `hubA`, and sessions filter to `hubA`.
   await page.keyboard.press('Alt+1');
   await expect(page.locator('.phead')).toHaveCount(0); // the hub's name stands in the top bar
+  // waited for before the click: on a slow computer the window is there before the click has returned
+  const opening = app.waitForEvent('window');
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
-  const appWin = await app.waitForEvent('window');
+  const appWin = await opening;
   // its row has no folder while a hub is open: every session listed is in that hub
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody b')).toHaveText('Demo');
@@ -722,6 +726,14 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
     const missingPill = page.locator('header.bar .pb-hub-pill.is-missing');
     await expect(missingPill).toBeVisible();
     await expect(missingPill.locator('.pb-hub-pill-status.is-missing')).toHaveText("can't find the folder");
+    // what changes packages or add-ons is the hub's or yours by the hub in use: with its folder gone it isn't run as yours
+    for (const argv of [
+      ['package', 'remove', 'nothing'],
+      ['addon', 'remove', 'demo', 'nothing'],
+    ]) {
+      const r = await page.evaluate(a => (window as any).paperboat.call(a, false, () => {}), argv);
+      expect(r, argv.join(' ')).toMatchObject({ok: false, error: expect.stringContaining('point it at where it is now')});
+    }
   } finally {
     renameSync(movedA, hubA);
   }
@@ -741,11 +753,11 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await conn.getByRole('button', {name: 'Connect'}).click();
   await expect(conn).toHaveCount(0);
 
-  // Top-bar Hub pill shows `<name> · <address>` + divider + `available`.
+  // Top-bar Hub pill shows `<name> · server`; a hub that is reached says nothing beside that.
   const pill = page.locator('header.bar .pb-hub-pill');
-  await expect(pill).toContainText('Shared Lab');
+  await expect(pill).toContainText(/Shared Lab\s*·\s*server/);
   await expect(pill).toHaveClass(/status-available/);
-  await expect(pill.locator('.pb-hub-pill-divider')).toBeVisible();
+  await expect(pill.locator('.pb-hub-pill-status')).toHaveCount(0);
   // a remote hub's status stands beside its name too
   await expect(dialog.locator('.detail-name-row').getByRole('status')).toHaveText('available');
   await expect(dialog.locator('.detail-tags').getByRole('status')).toHaveCount(0);
@@ -762,8 +774,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
   // Opening Malachite opens isolated remote partition window!
+  const remoteOpening = app.waitForEvent('window');
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
-  const remoteWin = await app.waitForEvent('window');
+  const remoteWin = await remoteOpening;
   await expect(remoteWin).toHaveTitle('Malachite remote');
   await remoteWin.close();
 
@@ -774,6 +787,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await page.getByRole('region', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
   await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
   await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
+  // a station that has no address there keeps its key, greyed with why
+  const inSimplicial = page.locator('.bay').getByRole('button', {name: 'Open in Simplicial'});
+  await expect(inSimplicial).toBeDisabled();
+  await expect(inSimplicial).toHaveAttribute('title', /on the computer that has the hub/);
 
   // The server couldn't read what it has: the Packages page says that, not that there are none. The next look asks again.
   await page.keyboard.press('Alt+3');
@@ -788,6 +805,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
   await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
+  // nothing is added from here, and the page says where it is
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await expect(page.locator('.packages-page')).toContainText('Install them on the computer that has this hub');
+  await page.getByRole('tab', {name: /^Installed/}).click();
 
   // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
   await page.keyboard.press('ControlOrMeta+k');

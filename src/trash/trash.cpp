@@ -2,6 +2,9 @@
 #include "paperboat/trash/trash.hpp"
 
 #include "remove.hpp"
+#ifndef _WIN32
+#include "paperboat/files/files.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -193,6 +196,30 @@ long long changed_at(const fs::path& p) {
 
 std::string generic(const fs::path& p) { return p.generic_string(); }
 
+/** Refuses a link on the way to `abs` beneath `root` where the app lets none be followed (files::no_links_in), as opening it would. */
+void no_link_to([[maybe_unused]] const fs::path& root, [[maybe_unused]] const fs::path& abs) {
+#ifndef _WIN32
+  // Resolve the root itself so files::no_links_in() matches even when opened through a symlink (e.g. /var -> /private/var).
+  files::Beneath::to_write(real(root) / abs.lexically_relative(root)).what();
+#endif
+}
+
+/** Moves `from`, a path below `from_top`, to `to` below `to_top`, where nothing is: false when something is there. The folders
+ *  it goes to are made, and from either top on no name of the way may be a link. */
+bool move_new(const fs::path& from_top, const fs::path& from, const fs::path& to_top, const fs::path& to) {
+#ifdef _WIN32  // no paperboat::files there
+  const fs::path at = from_top / from, onto = to_top / to;
+  fs::create_directories(onto.parent_path());
+  if (present(onto)) return false;
+  fs::rename(at, onto);
+  return true;
+#else
+  const auto at = files::Beneath::under(from_top, from.generic_string()), onto = files::Beneath::under(to_top, to.generic_string());
+  onto.make_parents();
+  return at.rename_new(onto);
+#endif
+}
+
 /** The names in a folder, sorted. */
 std::vector<std::string> names_in(const fs::path& dir) {
   std::vector<std::string> out;
@@ -368,6 +395,8 @@ json Folder::put(const std::string& rel, const json& expect, system_clock::time_
     id = id + "-" + hex;
   } while (present(dir_ / id));
   const fs::path at = dir_ / id, dest = at / fs::path(stored);
+  // moved by the names they have once every link that was on the way is followed: one that takes a folder's place now is refused
+  const fs::path here = landing(abs).lexically_relative(real(root_)), there = dest.lexically_relative(base());
   json out;
   bool moved = false;
   try {
@@ -376,16 +405,17 @@ json Folder::put(const std::string& rel, const json& expect, system_clock::time_
     json m{{"path", p}, {"kind", out["kind"]}, {"time", time}, {"actor", actor_}, {"seq", ++put_count}};
     if (stored != p) m["stored"] = stored;
     const std::string text = m.dump() + "\n";
-    fs::create_directories(dest.parent_path());
-    fs::rename(abs, dest);
+    no_link_to(root_, abs);
+    fs::create_directories(base());  // for a trash kept outside the folder, the folder it is in may not be there yet
+    if (!move_new(root_, here, base(), there)) throw fs::filesystem_error("rename", dest, std::make_error_code(std::errc::file_exists));
     moved = true;
     write_new(at / "trashed.json", text);
   } catch (const std::exception& e) {
     const Failed failed(no, p, why_of(e));
     // back where it was, and no entry: one with no word of its place could not be restored
     try {
-      if (moved) fs::rename(dest, abs);
-      if (present(at)) remove_under(base(), at);
+      // not back over what took its name meanwhile: then the entry keeps it
+      if ((!moved || move_new(base(), there, root_, here)) && present(at)) remove_under(base(), at);
     } catch (const std::exception&) {
       // it can't go back: the entry keeps it, and is listed by the path it holds
     }
@@ -444,11 +474,26 @@ json Folder::restore(const std::string& id, const std::optional<std::string>& to
   std::string dest = to.value_or(path);
   allow(dest, inside(dest));
   const auto [stem, ext] = split_ext(dest);
-  for (int n = 1; present(inside(dest)); ++n) dest = stem + " (restored" + (n > 1 ? " " + std::to_string(n) : "") + ")" + ext;
-  const fs::path abs = inside(dest), at = dir_ / id;
+  const fs::path at = dir_ / id;
+  fs::path abs;
   try {
-    fs::create_directories(abs.parent_path());
-    fs::rename(item, abs);
+    for (int n = 0;; ++n) {
+      if (n) dest = stem + " (restored" + (n > 1 ? " " + std::to_string(n) : "") + ")" + ext;
+      abs = inside(dest);
+      if (present(abs)) continue;
+      no_link_to(root_, abs);
+      // what is made there since the look stays too: the move is over nothing, and the next name is taken
+      const fs::path landed = landing(abs);
+      const fs::path real_root = real(root_);
+      if (!under(landed, real_root)) throw Refused(dest + " is outside the folder", "refused");
+      if (move_new(base(), item.lexically_relative(base()), root_, landed.lexically_relative(real_root))) break;
+    }
+  } catch (const Refused&) {
+    throw;
+#ifndef _WIN32
+  } catch (const files::Refused& e) {
+    throw Refused(dest + ": " + e.what(), "refused");
+#endif
   } catch (const std::exception& e) {
     throw Failed("couldn't be restored", path, why_of(e));
   }

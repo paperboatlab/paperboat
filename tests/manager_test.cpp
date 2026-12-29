@@ -183,6 +183,17 @@ struct Fake final : Backend {
   std::chrono::milliseconds signal_delay{0};
   std::vector<std::pair<std::string, int>> signals;
   std::vector<std::string> remove_command(const Instance& i) const override { return {"rm", i.name}; }
+  std::vector<std::string> waited;  // the instances whose end was waited for
+  // what `podman wait` is told: set by a test; a waiter gives up after 10 s, so none outlives a failed test for long
+  std::shared_ptr<std::atomic<bool>> gone;  // none: nothing is waited for
+  std::function<void()> waiter(const std::string& n) override {
+    if (!gone) return {};
+    std::lock_guard lock(mu);
+    waited.push_back(n);
+    return [gone = gone] {
+      for (int i = 0; i < 2000 && !*gone; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+  }
   std::vector<std::pair<std::string, std::string>> cancels;  // runtime.cancel: each instance and work folder asked
   std::vector<std::string> kept;  // what the last cancel was told never to stop
   std::optional<int> cancel(const Instance& i, const std::string& work, const std::vector<std::string>& keep) override {
@@ -1208,6 +1219,45 @@ TEST_CASE("prune removes a volume's venv-linux with it, and one whose volume is 
   CHECK_FALSE(fs::exists(mac.state / "deps-linux" / "python-1-0" / "gone"));
 }
 
+TEST_CASE("on a Mac a read-only lease reads the folder's container venv, and makes nothing for the folder", "[manager]") {
+  MacRig mac(false, true, python_like());
+  const fs::path project = temp_dir("pb-manager-project-");
+  std::ofstream(project / "a.py") << "1\n";
+  auto session = mac.req("session", "python");
+  session.project = project;
+  auto readonly = session;
+  readonly.readonly = true;
+  const auto behind = [&](const json& l) {  // what is mounted over the folder's venv, behind the lease's own
+    std::vector<LaunchSpec::Overlay> out;
+    for (const auto& o : mac.podman->overlays[l["instance"].get<std::string>()])
+      if (o.container == "/work/shared-deps/venv") out.push_back(o);
+    return out;
+  };
+  const json first = mac.manager->acquire(readonly, 1);
+  const fs::path own = first["deps"].get<std::string>();
+  const std::string name = own.filename().string();
+  REQUIRE(name.ends_with("-ro"));
+  const fs::path folder = own.parent_path() / name.substr(0, name.size() - 3);
+  const fs::path beside = mac.state / "deps-linux" / folder.parent_path().filename() / folder.filename();
+  CHECK(behind(first).empty());
+  CHECK_FALSE(fs::exists(folder));
+  CHECK_FALSE(fs::exists(beside));
+  // the Mac's own venv alone (of native sessions): hidden, its programs aren't the container's, and nothing is made
+  fs::create_directories(folder / "venv");
+  const json hidden = mac.manager->acquire(readonly, 2);
+  REQUIRE(behind(hidden).size() == 1);
+  CHECK(behind(hidden)[0].readonly);
+  CHECK(behind(hidden)[0].host != beside / "venv");
+  CHECK(fs::is_empty(behind(hidden)[0].host));
+  CHECK_FALSE(fs::exists(beside));
+  mac.manager->acquire(session, 3);  // a container session of the folder: it has a container's venv now
+  const json with = mac.manager->acquire(readonly, 4);
+  REQUIRE(behind(with).size() == 1);
+  CHECK(behind(with)[0].host == beside / "venv");
+  CHECK(behind(with)[0].readonly);
+  fs::remove_all(project);
+}
+
 TEST_CASE("packages added natively that the container lacks are named once; nothing is installed", "[manager]") {
   Manifest python = python_like();
   python.packages.emplace().kind = "python-package";  // as in Python's own manifest: what an add is called with
@@ -1509,6 +1559,29 @@ TEST_CASE("an exec runtime that ends with 0 has exited, not failed", "[manager]"
   rig.manager->tick();
   CHECK(rig.manager->ps()[0]["state"] == "exited");
   CHECK(rig.manager->ps()[0]["error"] == "");
+}
+
+TEST_CASE("an exec runtime's end cuts the daemon's sleep short, once; a session's isn't waited for", "[manager]") {
+  Rig rig;
+  rig.podman->gone = std::make_shared<std::atomic<bool>>(false);
+  rig.manager->acquire(rig.req(), 1);
+  CHECK(rig.podman->waited.empty());
+  auto r = rig.req("julia", "exec");
+  r.command = {"true"};
+  const std::string instance = rig.manager->acquire(r, 1)["instance"];
+  CHECK(rig.podman->waited == std::vector<std::string>{instance});
+  CHECK_FALSE(rig.manager->wait_exit(std::chrono::milliseconds(1)));
+  {
+    std::lock_guard lock(rig.podman->mu);
+    auto& i = rig.podman->running.at(instance);
+    i.state = "exited";
+    i.exit_code = 0;
+  }
+  *rig.podman->gone = true;
+  CHECK(rig.manager->wait_exit(std::chrono::seconds(20)));
+  rig.manager->tick();
+  CHECK(rig.saw("runtime.exited"));
+  CHECK_FALSE(rig.manager->wait_exit(std::chrono::milliseconds(1)));
 }
 
 TEST_CASE("the reaper removes instances of daemons that are gone, and only those", "[manager]") {
@@ -1892,7 +1965,7 @@ TEST_CASE("[mounts] only: a lease gets those host folders and no other (pb#300)"
   for (size_t i = 0; i + 1 < iso.size(); ++i)
     if (iso[i] == "-v") mounts.push_back(iso[i + 1]);
   // the project as the manager names it, canonical (macOS's temp folder is /private/var/...)
-  CHECK(mounts == std::vector<std::string>{fs::canonical(station).string() + ":/work/project:ro", (rig.state / "out").string() + ":/work/out:rw"});
+  CHECK(mounts == std::vector<std::string>{fs::canonical(station).string() + ":/work/project:ro", fs::canonical(rig.state / "out").string() + ":/work/out:rw"});
   CHECK(l["deps"] == "");
   CHECK(l["user"] == "");
   CHECK_FALSE(fs::exists(rig.state / "deps"));  // no package volume made for it either
@@ -2074,6 +2147,78 @@ TEST_CASE("a runtime whose packages are shared has one volume for every project;
   CHECK_FALSE(fs::exists(pa["deps"].get<std::string>()));
   CHECK_FALSE(fs::exists(ro["deps"].get<std::string>()));
   fs::remove_all(o.state);
+}
+
+TEST_CASE("a read-only lease writes a volume of its own, with the folder's read-only behind it; a folder with none gets none", "[manager]") {
+  Catalog c;
+  c.add(manifest("python"));
+  Manifest imaged = manifest("kit");  // an image of its own, in a volume per folder
+  imaged.mounts["lib"] = "/opt/pb";
+  imaged.precompile = {"build", "{lib}/serve"};
+  c.add(imaged);
+  std::vector<std::unique_ptr<Backend>> b;
+  b.push_back(std::make_unique<Fake>("podman"));
+  auto* fake = static_cast<Fake*>(b.back().get());
+  ManagerOptions o;
+  o.system = "linux";  // containers serve every mode (a test of the Mac rule says macos)
+  o.daemon_id = "boot:42";
+  o.state = temp_dir("pb-manager-readonly-");
+  o.backend_order = {"podman"};
+  o.precompile_after = std::chrono::seconds(0);
+  Manager manager(std::move(c), std::move(b), o, [](const json&) {});
+  const fs::path a = o.state / "a";
+  fs::create_directories(a);
+  const auto lease = [&](const std::string& runtime, bool readonly) {
+    AcquireRequest r;
+    r.runtime = runtime;
+    r.mode = "session";
+    r.project = a;
+    r.readonly = readonly;
+    return manager.acquire(r, 1);
+  };
+  const auto behind = [&](const json& l) { return fake->shared_deps.at(l["instance"].get<std::string>()); };
+
+  // a folder with no packages yet: nothing is made for it
+  const json first = lease("python", true);
+  const fs::path own = first["deps"].get<std::string>();
+  const std::string name = own.filename().string();
+  REQUIRE(name.ends_with("-ro"));
+  const fs::path folder = own.parent_path() / name.substr(0, name.size() - 3);
+  CHECK_FALSE(fs::exists(folder));
+  CHECK(behind(first).empty());
+  // an ordinary session of the folder has the volume it always had
+  const json ordinary = lease("python", false);
+  CHECK(ordinary["deps"] == folder.string());
+  CHECK(behind(ordinary).empty());
+  // what is installed there is behind a read-only lease's own
+  const json again = lease("python", true);
+  CHECK(again["deps"] == own.string());
+  CHECK(behind(again) == folder);
+  // Packages' folders list both, and prune takes both once the folder is gone
+  std::vector<std::string> listed;
+  for (const auto& v : manager.volumes()) listed.push_back(v["path"].get<std::string>());
+  std::ranges::sort(listed);
+  CHECK(listed == std::vector<std::string>{folder.string(), own.string()});
+
+  // a runtime with an image of its own: a read-only lease has it built in its own volume, never in the folder's
+  lease("kit", false);
+  const json k = lease("kit", true);
+  const fs::path kit_own = k["deps"].get<std::string>();
+  std::ofstream(kit_own / ".paperboat-precompile-podman") << "kit 1";
+  manager.tick();
+  std::vector<fs::path> built;
+  {
+    std::lock_guard lock(fake->mu);
+    for (const auto& [instance, spec] : fake->specs)
+      if (spec.background) built.push_back(spec.deps);
+  }
+  CHECK(built == std::vector<fs::path>{kit_own});
+
+  manager.stop_all();
+  fs::remove_all(a);
+  manager.prune(false);
+  CHECK_FALSE(fs::exists(folder));
+  CHECK_FALSE(fs::exists(own));
 }
 
 // User scope (pb#257): a package installed once for the user, in every folder. A user-scope lease (exec, no project) writes

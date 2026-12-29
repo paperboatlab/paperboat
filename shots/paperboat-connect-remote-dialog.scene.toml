@@ -1,0 +1,50 @@
+# paperboat-connect-remote-dialog: take it with shots/take.sh paperboat-connect-remote-dialog
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-connect-remote-dialog"
+
+[shots.crop]
+on = { help = "launcher.dialog.connect-remote" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/none/Furuta Lab"
+wait = { text = "Active sessions" }
+
+[[step]]
+click = { text = "connect" }
+
+[[step]]
+click = { label = "Connect to remote hub…" }
+
+[[step]]
+click = { css = "[data-help='launcher.dialog.connect-remote'] input", nth = 1 }
+
+[[step]]
+type = "https://hub.example.org/h/furuta-lab"
+
+[[step]]
+press = "Tab"
+
+[[step]]
+type = "Furuta Lab (lab server)"
+
+[[step]]
+press = "Tab"
+
+[[step]]
+type = "abcde-fghjk-mnpqr-stuvw-xyz23"
+
+[[step]]
+press = "Tab"
+
+[[step]]
+type = "Mei"
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[step]]
+sleep = 1

@@ -1,0 +1,30 @@
+# paperboat-model-to-flow-result: take it with shots/take.sh paperboat-model-to-flow-result
+version = 1
+app = "simplicial"
+name = "paperboat-model-to-flow-result"
+
+[shots]
+query = "?open={folder}/speed.psf"
+[open]
+launch = "simplicial"
+folder = "sets/furuta/Furuta Lab"
+wait = { css = "body" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+press = "Control+r"
+
+[[step]]
+sleep = 60
+
+[[step]]
+click = { text = "Commander", nth = 1 }
+
+[[step]]
+sleep = 3
+
+# Commander has no key that hides the Station panel in 0.16.1
+[[step]]
+eval = "document.activeElement.blur()"
