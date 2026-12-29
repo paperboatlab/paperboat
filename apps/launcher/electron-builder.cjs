@@ -54,7 +54,7 @@ module.exports = {
   mac: {
     target: [{target: 'dmg', arch: 'arm64'}],
     category: 'public.app-category.developer-tools',
-    minimumSystemVersion: '14.0', // the CLI's CMAKE_OSX_DEPLOYMENT_TARGET (package.yml): the Launcher can't run without it (pb#641)
+    minimumSystemVersion: '14.0', // the CLI's CMAKE_OSX_DEPLOYMENT_TARGET (macos-packages.yml): the Launcher can't run without it (pb#641)
     icon: 'dist/renderer/marks/paperboat/icon.icns',
     identity: '-',
     hardenedRuntime: false, // ad hoc: Apple silicon runs signed code only; no Developer ID yet

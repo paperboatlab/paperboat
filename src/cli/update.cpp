@@ -65,7 +65,7 @@ std::vector<Asset> choose(const std::vector<Asset>& files, const System& sys) {
   if (sys.kind.empty() || sys.parts.empty()) throw std::runtime_error("Paperboat isn't installed from a package here");
   std::vector<Asset> out;
   if (sys.kind == "pkg") {
-    // one .pkg holds cli and devel, and the Launcher is the dmg's app; both are built for Apple silicon (package.yml's macos-arm)
+    // one .pkg holds cli and devel, and the Launcher is the dmg's app; both are built for Apple silicon (macos-packages.yml's macos-arm)
     for (const auto& f : files)
       if (f.name.starts_with("paperboat-") && f.name.ends_with(".pkg")) {
         const bool for_this = sys.arch == "arm64" || f.name.find(sys.arch) != std::string::npos || f.name.find("universal") != std::string::npos;
