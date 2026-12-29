@@ -1,4 +1,5 @@
 import {once} from 'node:events';
+import {readFileSync, writeFileSync} from 'node:fs';
 import net from 'node:net';
 
 /** `count` free ports of this computer, each a different one and none of them `taken`. Each is held until the last is
@@ -15,4 +16,27 @@ export async function freePorts(count: number, taken?: number) {
   }
   await Promise.all(held.map(holder => once(holder.close(), 'close')));
   return ports;
+}
+
+/** The port `file` has from the last time, when nothing holds it and it isn't one of `taken`; else `free`, which `file`
+ *  has then. */
+export async function lastPort(file: string, free: number, taken: readonly (number | undefined)[]) {
+  let last = 0;
+  try {
+    last = Number(readFileSync(file, 'utf8'));
+  } catch {
+    // never written
+  }
+  if (Number.isInteger(last) && last > 0 && last < 65536 && !taken.includes(last)) {
+    const holder = net.createServer().listen(last, '127.0.0.1');
+    try {
+      await once(holder, 'listening');
+      await once(holder.close(), 'close');
+      return last;
+    } catch {
+      // something else has it now
+    }
+  }
+  writeFileSync(file, String(free), {mode: 0o600});
+  return free;
 }

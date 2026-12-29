@@ -20,7 +20,7 @@ import {PeopleStore} from './people.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
-import {freePorts} from './ports.ts';
+import {freePorts, lastPort} from './ports.ts';
 
 const host = '127.0.0.1';
 
@@ -157,7 +157,9 @@ export class HubShare {
     if (installed) this.julix = await startJulix(installed, root, hub.id, grant);
     const julix = this.julix;
     const token = randomBytes(32).toString('hex');
-    const [malachitePort, simplicial, station] = await freePorts(3, how.port);
+    const [malachitePort, simplicial, free] = await freePorts(3, how.port);
+    // A guest's page is told the station's port and stays open while the share is started again, after an update say.
+    const station = await lastPort(join(kept, 'station-port'), free, [how.port, malachitePort, simplicial]);
     const ports = {malachite: malachitePort, simplicial};
     const run = (program: string, args: string[], backend: boolean, own?: NodeJS.ProcessEnv) => {
       const child = spawn(program, args, {

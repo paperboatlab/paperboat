@@ -17,9 +17,11 @@ import {findShare} from '@paperboatlab/collab/share';
 import {PeopleStore, type Invitation} from '../src/people.ts';
 import {installed, type Julix, type More} from './installed.ts';
 
+type Apps = ReturnType<typeof installed>;
+
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
-async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
-  const apps = installed(julix, more);
+async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}, had?: Apps) {
+  const apps = had ?? installed(julix, more);
   const clean = {...process.env};
   for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_BIN']) delete clean[name];
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, ...args], {
@@ -177,6 +179,26 @@ net.Server.prototype.listen = function (port, ...more) {
 test("each app gets a port of its own, none the share's, also where a port let go is given out again at once", async t => {
   const s = await start(t, [], firstFree);
   assert.equal(s.err, '');
+});
+
+test('a share started again has its station where the pages left open look for it', async t => {
+  const apps = installed('new', {});
+  let cookie = '';
+  const port = async () => {
+    const s = await start(t, [], {}, 'new', {}, apps);
+    cookie ||= await signIn(s.origin, 'Ada');
+    const listed = await fetch(s.origin + '/h/h_test/simplicial/__paperboat/stations', {headers: {cookie}});
+    const [station] = (await listed.json()) as {engine: string; port: number}[];
+    await s.stop();
+    return station.port;
+  };
+  const first = await port();
+  assert.equal(await port(), first);
+  // unless something else has it by then
+  const other = http.createServer().listen(first, '127.0.0.1');
+  t.after(() => void other.close());
+  await once(other, 'listening');
+  assert.notEqual(await port(), first);
 });
 
 test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
