@@ -134,6 +134,23 @@ TEST_CASE("process: run_stream hands over output a line at a time and returns th
   CHECK(lines[1] == "two");
 }
 
+#ifndef _WIN32
+// A child that has ended can have left more in its pipe than one read takes: all of it is read, as a failed build's last
+// lines are its reason
+TEST_CASE("process: run_stream hands over all a child wrote before it ended, however slowly it is read") {
+  int lines = 0;
+  std::string last;
+  const int code = ProcessRunner::run_stream(sh("i=0; while [ $i -lt 2000 ]; do echo \"line $i\"; i=$((i+1)); done; exit 3", ""), {}, {},
+                                             [&](std::string_view, std::string_view line) {
+                                               if (++lines == 1) std::this_thread::sleep_for(1s);  // it ends meanwhile
+                                               last = line;
+                                             });
+  CHECK(code == 3);
+  CHECK(lines == 2000);
+  CHECK(last == "line 1999");
+}
+#endif
+
 TEST_CASE("process: run_stream ends its child when asked to stop") {
   std::stop_source stop;
   std::jthread asker([&] {
