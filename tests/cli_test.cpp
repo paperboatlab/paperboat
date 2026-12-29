@@ -14463,6 +14463,62 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   REQUIRE(cli({"index", "remove", "lab"}).ok());
 }
 
+TEST_CASE("package check says a package's label beside its id, where the index or what is installed has one", "[cli][check]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("lab");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& label) {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n"
+        << (label.empty() ? "" : "label = \"" + label + "\"\n")
+        << "[[addon]]\nkind = \"toolkit\"\nname = \"" << pkg << "-blocks\"\n"
+        << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("levelview", "1.0.0", "Level sensor");
+  entry("levelview", "2.0.0", "Level view");
+  entry("plain", "1.0.0", "");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("bench", kKit, "label = \"Test bench\"\n").string()}).ok());
+
+  const auto need = [](const std::string& kind, const std::string& name, const std::string& range = "") { return json{{"kind", kind}, {"name", name}, {"range", range}}; };
+  const json needs = json::array({need("package", "levelview", "^1.0.0"), need("toolkit", "levelview-blocks"), need("package", "levelview", "^9.0.0"),
+                                  need("package", "levelview", "~>1"), need("package", "plain"), need("package", "nowhere"), need("package", "bench", "^1.0.0"),
+                                  need("package", "bench", "^2.0.0")});
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == needs.size());
+  const auto label = [](const json& of) { return of.is_object() ? of.value("label", std::string("-")) : std::string("-"); };
+  CHECK(label(j[0]) == "Level sensor");  // of the version that would go in
+  CHECK(label(j[0]["install"]) == "Level sensor");
+  CHECK(label(j[1]) == "-");  // a toolkit's row is named by the toolkit, its install by the package
+  CHECK(label(j[1]["install"]) == "Level view");
+  CHECK(label(j[2]) == "Level view");  // nothing fits: as the newest says it
+  CHECK(j[3]["state"] == "unreadable");
+  CHECK(label(j[3]) == "Level view");
+  CHECK(label(j[4]) == "-");  // none is made up
+  CHECK(label(j[4]["install"]) == "-");
+  CHECK(label(j[5]) == "-");
+  CHECK(label(j[6]) == "Test bench");  // installed, and in no index
+  CHECK(label(j[7]) == "Test bench");
+
+  // a hub's own package is called what its folder says
+  const fs::path hub = kHome / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "packages" / "mytools");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h1\"\nname = \"Tank study\"\n\n[packages]\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\nlabel = \"My tools\"\n";
+  const auto h = cli({"package", "check", hub.string(), "--json"});
+  INFO(h.stderr_text << h.stdout_text);
+  REQUIRE(h.ok());
+  const json hj = json::parse(h.stdout_text);
+  REQUIRE(hj.size() == 1);
+  CHECK(label(hj[0]) == "My tools");
+  CHECK(label(hj[0]["install"]) == "My tools");
+  remove_app("demo");
+}
+
 TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {
   const fs::path lab = index_folder("lab");
   index_entry(lab, "control", "0.2.0", "\"lqr\"");
