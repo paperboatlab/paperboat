@@ -14875,6 +14875,169 @@ TEST_CASE("an index that rewrote an installed version is said, and never silentl
   remove_app("demo");
 }
 
+TEST_CASE("package install <name> --hub: installed for you, and the hub lists it", "[cli][index][hub-packages]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("labh");
+  kit_entry(lab, "ctl", "0.2.0");
+  kit_entry(lab, "ctl", "0.3.0", "[dependencies]\nopt = \"^0.1.0\"\n");
+  kit_entry(lab, "opt", "0.1.1");
+  kit_entry(lab, "sim", "1.0.0");
+  keep_kit("ctl", "0.3.0");
+  keep_kit("opt", "0.1.1");
+  keep_kit("sim", "1.0.0");
+  REQUIRE(cli({"index", "add", "labh", lab.string()}).ok());
+  const fs::path hub = a_hub("hub-by-name"), file = hub / ".paperboat" / "hub.toml";
+  const std::string head = slurp(file) + "\n[packages]\n", theirs = "# what we use\nother = \"^2.0\"  # theirs\n";
+  put(file, head + theirs);
+  const std::vector<std::pair<std::string, std::string>> in_hub = {{"PAPERBOAT_ACTIVE_HUB", hub.string()}};  // as the Launcher runs it
+  const std::vector<std::string> ctl = {"package", "install", "ctl", "--hub", hub.string()};
+  const auto with = [](std::vector<std::string> args, const std::vector<std::string>& more) {
+    args.insert(args.end(), more.begin(), more.end());
+    return args;
+  };
+
+  // a dry run says what would be written, and writes nothing
+  auto r = cli(with(ctl, {"--dry-run"}), {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study would list it: ctl = \"^0.3.0\""));
+  r = cli(with(ctl, {"--dry-run", "--json"}), {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["hub"] == json{{"name", "Pump study"}, {"listed", true}, {"state", "added"}, {"range", "^0.3.0"}});
+  CHECK(slurp(file) == head + theirs);
+  CHECK(packages_installed().empty());
+
+  // the install: for you with what it needs, from the index; only what was asked is listed, the rest of the file as it was
+  r = cli(ctl, {}, in_hub);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists it now: ctl = \"^0.3.0\""));
+  CHECK(packages_installed().size() == 2);
+  CHECK(status_of("ctl")["hub"].is_null());
+  CHECK(status_of("ctl")["source"] == "index:labh ctl@0.3.0");
+  CHECK(slurp(file) == head + "ctl = \"^0.3.0\"\n" + theirs);
+  CHECK(json::parse(cli({"package", "check", hub.string(), "--json"}).stdout_text)[0]["state"] == "ok");
+
+  // listed with a range that takes what you have: left as it is
+  const std::string listed = slurp(file);
+  r = cli(ctl);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists it already: ctl = \"^0.3.0\""));
+  CHECK(slurp(file) == listed);
+  CHECK(cli({"package", "install", "ctl"}).exit_code == 2);  // without --hub, as before
+
+  // installed already: only listed; one whose range doesn't take yours is changed to one that does, its comment kept
+  REQUIRE(cli({"package", "install", "sim"}).ok());
+  r = cli({"package", "install", "sim", "--hub", hub.string(), "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["hub"]["state"] == "added");
+  CHECK(json::parse(r.stdout_text)["installed"].empty());
+  CHECK_THAT(slurp(file), ContainsSubstring("[packages]\nsim = \"^1.0.0\"\nctl = \"^0.3.0\"\n"));
+  put(file, slurp(file) + "'opt' = '^0.2.0'  # the old solver\n");
+  r = cli({"package", "install", "opt", "--hub", hub.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study now asks for opt = \"^0.1.1\" (it asked for \"^0.2.0\")"));
+  CHECK_THAT(slurp(file), ContainsSubstring(theirs + "'opt' = \"^0.1.1\"  # the old solver\n"));
+  const std::string full = slurp(file);
+  r = cli({"package", "install", "sim@^2.0.0", "--hub", hub.string()});  // not the version you have: as before
+  CHECK(r.exit_code == 2);
+  CHECK(slurp(file) == full);
+
+  // a hub's own folder of that name stays its entry
+  put(file, head + "sim = { path = \"packages/sim\" }\n");
+  r = cli({"package", "install", "sim", "--hub", hub.string()});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("Pump study lists its own sim: its entry stays"));
+  CHECK(slurp(file) == head + "sim = { path = \"packages/sim\" }\n");
+
+  // no [packages] yet, no id (Malachite gives one when it opens it), and Windows' line ends
+  for (const std::string eol : {"\n", "\r\n"}) {
+    put(file, "name = \"Pump study\"" + eol);
+    r = cli({"package", "install", "sim", "--hub", hub.string()}, {}, in_hub);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK(toml::parse(slurp(file))["packages"]["sim"].value_or(std::string()) == "^1.0.0");
+    CHECK(slurp(file).starts_with("name = \"Pump study\"" + eol));
+    put(file, "name = \"Pump study\"" + eol + "[packages]" + eol + "other = \"^2.0\"" + eol);
+    REQUIRE(cli({"package", "install", "sim", "--hub", hub.string()}).ok());
+    CHECK(slurp(file) == "name = \"Pump study\"" + eol + "[packages]" + eol + "sim = \"^1.0.0\"" + eol + "other = \"^2.0\"" + eol);
+  }
+
+  // a hub.toml that can't be written: the install stands, and it is said that the hub doesn't list it
+  const auto again = [] {  // sim as if never installed, its copy kept: nothing is fetched
+    REQUIRE(cli({"package", "remove", "sim"}).ok());
+    keep_kit("sim", "1.0.0");
+  };
+  const auto stays_out = [&](const std::string& why) {
+    const std::string as_was = slurp(file);
+    again();
+    auto out = cli({"package", "install", "sim", "--hub", hub.string()}, {}, in_hub);
+    INFO(out.stdout_text << out.stderr_text);
+    REQUIRE(out.ok());
+    CHECK_THAT(out.stdout_text, ContainsSubstring("sim is installed, but "));
+    CHECK_THAT(out.stdout_text, ContainsSubstring(" doesn't list it: "));
+    CHECK_THAT(out.stdout_text, ContainsSubstring(why));
+    CHECK(status_of("sim").is_object());
+    CHECK(slurp(file) == as_was);
+  };
+  put(file, "name = \"Pump study\"\npackages = { other = \"^2.0\" }\n");  // no line can be added to it
+  stays_out("[packages] is written inline or by dotted keys");
+  put(file, head);
+  fs::permissions(file, fs::perms::owner_read);
+  stays_out("read-only");
+  fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+  const fs::path elsewhere = kHome / "hub-by-name-elsewhere.toml";
+  fs::rename(file, elsewhere);
+  fs::create_symlink(elsewhere, file);
+  stays_out("is a link");
+  CHECK(fs::is_symlink(file));
+  fs::remove(file);
+  fs::rename(elsewhere, file);
+  // its packages/ elsewhere is nothing to an install by name, which writes hub.toml alone
+  put(file, head);
+  fs::create_directories(kHome / "hub-by-name-packages");
+  fs::create_directory_symlink(kHome / "hub-by-name-packages", hub / "packages");
+  again();
+  REQUIRE(cli({"package", "install", "sim", "--hub", hub.string()}).ok());
+  CHECK(slurp(file) == head + "sim = \"^1.0.0\"\n");
+  fs::remove(hub / "packages");
+
+  // saved by another meanwhile: theirs stays
+  put(file, head);
+  again();
+  const fs::path go = kHome / "go-listing";
+  fs::remove(go);
+  fs::remove(go.string() + ".held");
+  auto install = std::async(std::launch::async, [&] {
+    return cli({"package", "install", "sim", "--hub", hub.string()}, {}, {{"PAPERBOAT_TEST_HOLD_AFTER", "hub-listing:" + go.string()}});
+  });
+  for (int i = 0; i < 400 && !fs::exists(go.string() + ".held"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(go.string() + ".held"));
+  put(file, head + theirs);
+  put(go, "go\n");
+  r = install.get();
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("was changed meanwhile"));
+  CHECK(slurp(file) == head + theirs);
+
+  // no hub there: nothing is installed
+  REQUIRE(cli({"package", "remove", "sim"}).ok());
+  r = cli({"package", "install", "sim", "--hub", (kHome / "indexes-src").string()});
+  CHECK(r.exit_code == 2);
+  CHECK(status_of("sim").is_null());
+
+  REQUIRE(cli({"package", "remove", "ctl"}).ok());
+  REQUIRE(cli({"package", "remove", "opt"}).ok());
+  REQUIRE(cli({"index", "remove", "labh"}).ok());
+  remove_app("demo");
+}
+
 // ── signed indexes (pb#256): SHA256SUMS signed with ssh-keygen -Y sign (namespace paperboat-index), the key the trust ──
 
 namespace {
