@@ -178,7 +178,8 @@ started it (the Launcher, an app, a terminal).
   folder), or with `listed` false why its hub.toml wasn't written. An app acts on the kinds it uses.
 - **`packages.failed`** (`package`, `why`, `command`, `from`), when an install, update or remove was
   refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
-  `why` is the CLI's words.
+  `why` is the CLI's words. Neither event carries what signs in: where a link had a user, a password, a query or a
+  fragment, where a key or token stood, or a value after `password`, `token` and their like, the CLI puts `…`.
 - **`list.changed`** (no fields), after a command that left `paperboat list` with other rows than those last told: an app or a
   package installed, updated or removed, an index added, removed or fetched with something new in it. A client that
   shows the rows asks for them again. An index fetched again that is the same says nothing.

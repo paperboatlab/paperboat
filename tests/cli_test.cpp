@@ -15927,6 +15927,32 @@ TEST_CASE("a command refused while another changes packages sends packages.faile
   fs::remove_all(kHome);
 }
 
+// paperboatd passes a package's news to every open app, so what signs in stays with the command that was given it
+TEST_CASE("a package report carries no password or token", "[cli][package-events]") {
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+  const std::string token = "ghp_canary0canary1canary2canary3canary";  // made up
+  const std::string signed_in = "https://canaryuser:canarypass@canary.invalid/kit.git";
+  const std::string asked = "https://canary.invalid/kit.git?key=canaryquery#canaryfragment";
+  const std::string path = "https://canary.invalid/" + token + "/kit.git";
+  for (const auto& command : std::vector<std::vector<std::string>>{
+           {"package", "add", signed_in}, {"package", "add", asked}, {"package", "add", path}, {"package", "add", "python", signed_in}, {"package", "install", asked}, {"package", "install", "--from", asked}, {"package", "remove", token}}) {
+    std::string said;
+    for (const auto& word : command) said += word + " ";
+    INFO(said);
+    CHECK_FALSE(cli(command).ok());
+    const json e = l.next();
+    REQUIRE(e.is_object());
+    CHECK(e["event"] == "packages.failed");
+    const std::string told = e.dump();
+    INFO(told);
+    for (const char* part : {"canaryuser", "canarypass", "canaryquery", "canaryfragment", "ghp_canary"}) CHECK_THAT(told, !ContainsSubstring(part));
+    CHECK_THAT(told, ContainsSubstring("…"));
+  }
+  CHECK(cli({"daemon", "stop"}).ok());
+  fs::remove_all(kHome);
+}
+
 // ── packages that come with an app (RFC §8, pb#258): the app's [packages] in apps.toml, exact versions ──
 
 TEST_CASE("an app's packages: installed with it at its version, refused to remove or update, gone with it", "[cli][app-pins]") {
