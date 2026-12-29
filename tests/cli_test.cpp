@@ -279,7 +279,7 @@ class H(http.server.BaseHTTPRequestHandler):
         id = own_id(body['folder'])
         known = [h for h in hubs if h['folder'] == body['folder'] or h['id'] == id]
         if not known:
-            hubs.append({'id': id or 'h_%d' % len(hubs), 'address': 'https://example.test', 'running': True})
+            hubs.append({'id': id or 'h_%d' % len(hubs), 'address': said('hub-address') if has('hub-address') else 'https://example.test', 'running': True})
             known = hubs[-1:]
         known[0].update(name=os.path.basename(body['folder']), folder=body['folder'], open=body['open'])
         self.answer(200, {k: known[0][k] for k in ('id', 'name', 'address')})
@@ -887,7 +887,7 @@ TEST_CASE("share says how to open a firewall that may keep others from a hub on 
   const ShareStandIn share;
   share.flag("no-systemd");
   share.flag("once");
-  std::ofstream(share.own / "address") << json::array({{{"state", "ready"}, {"address", "http://furuta.local:30470"}}}).dump();
+  std::ofstream(share.own / "hub-address") << "http://furuta.local:30470";  // whose port the line opens
   const std::string line = "sudo firewall-cmd --permanent --add-port=30470/tcp --add-port=5353/udp && sudo firewall-cmd --reload";
   const auto said = [&](const char* zone, const char* open, bool as_json = false) {
     if (zone) std::ofstream(share.own / "zone") << zone << "\n";
@@ -991,7 +991,8 @@ TEST_CASE("share gives root of the computer an address on this network only, and
     CHECK_THAT(said, ContainsSubstring("as root, Paperboat shares a hub on this network only: add --open network"));
     CHECK_THAT(said, !ContainsSubstring("Sharing as root"));
   }
-  CHECK(share.of("systemctl").empty());
+  // at most systemd was asked what it has, to see whether a hub is shared: nothing is switched on or started
+  CHECK_THAT(share.of("systemctl"), !ContainsSubstring("enable") && !ContainsSubstring("start") && !ContainsSubstring("daemon-reload"));
   CHECK(share.run({"share", "--stop"}).exit_code == 0);
   // on this network alone it is shared as anybody's is, with the warning, and then says who is in
   share.flag("no-systemd");
