@@ -1004,6 +1004,14 @@ meaning = "A hub was shared on this network only, and this computer's firewall (
 fix = "Run the command it shows, once. It stays after a restart."
 
 [[message]]
+id = "paperboat.msg.share-name-unanswered"
+level = "warning"
+title = "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+params = { name = "the computer's .local name" }
+meaning = "A hub was shared on this network only, and nothing on this computer answers for its .local name (neither avahi nor systemd-resolved's mDNS), as on a fresh Ubuntu Server."
+fix = "Run the command it shows, once. The link stays as it is."
+
+[[message]]
 id = "paperboat.msg.share-old"
 level = "warning"
 title = "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"

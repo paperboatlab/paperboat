@@ -704,6 +704,11 @@
       "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
     },
     {
+      "id": "paperboat.msg.share-name-unanswered",
+      "kind": "message",
+      "title": "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+    },
+    {
       "id": "paperboat.msg.share-old",
       "kind": "message",
       "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"

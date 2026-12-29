@@ -441,6 +441,19 @@ std::string firewall_hint(const std::string& open, const std::string& address) {
   return said::words("paperboat.msg.share-firewall", {{"port", address.substr(address.rfind(':') + 1)}});
 }
 
+/** For a hub on this network, where nothing answers for this computer's name, as on Ubuntu Server: the command that
+ *  installs what does. avahi answers it, else systemd-resolved where mDNS is on for a link. Said only where apt-get is. */
+std::string name_hint(const std::string& open, const std::string& address) {
+  if (open != "network") return "";
+  const auto ran = [](const std::vector<std::string>& argv) { return ProcessRunner::run_sync(argv, {}, {}, std::chrono::seconds(7)); };
+  if (ran({"busctl", "--system", "--timeout=5", "call", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostNameFqdn"}).ok()) return "";
+  const std::string mdns = ran({"resolvectl", "mdns"}).stdout_text;
+  if (mdns.find("Global: yes") != std::string::npos && mdns.find("): yes") != std::string::npos) return "";
+  if (!ran({"apt-get", "--version"}).ok()) return "";
+  const std::string host = address.substr(address.find("//") + 2);
+  return said::words("paperboat.msg.share-name-unanswered", {{"name", host.substr(0, host.rfind(':'))}});
+}
+
 // what a shared hub is served with: the first two are needed, the others are shared where they are
 struct App {
   const char *name, *label;
@@ -972,16 +985,21 @@ int share(const fs::path& script, const Asked& asked) {
   const std::string id = shared.at("id"), said_name = shared.at("name"), address = shared.at("address");
   // said once: where it was chosen at the questions, it stands above already
   const bool unsaid = *open == "network" && !questioned;
+  // what keeps others from a hub on this network, each with its command
+  const auto say_hints = [&](std::ostream& out) {
+    for (const std::string& hint : {name_hint(*open, address), firewall_hint(*open, address)})
+      if (!hint.empty()) out << hint << std::endl;
+  };
   if (asked.json) {
     std::cout << row_of(id, said_name, address, link, service).dump(2) << std::endl;
     if (unsaid) std::cerr << said::words("paperboat.msg.share-unencrypted") << std::endl;
-    if (const std::string hint = firewall_hint(*open, address); !hint.empty()) std::cerr << hint << std::endl;
+    say_hints(std::cerr);
   } else {
     if (was_served) std::cout << running_with(said_name, link.value("people", 0)) << "\n";
     else std::cout << "✓ " << address << "\n✓ " << said_name << " is running" << service.how_long() << "\n";
     service.say_lingering();
     if (unsaid) std::cout << said::words("paperboat.msg.share-unencrypted") << "\n";
-    if (const std::string hint = firewall_hint(*open, address); !hint.empty()) std::cout << hint << "\n";
+    say_hints(std::cout);
     std::cout << "Open this link on your own computer. It works once and makes you the host.\n\n  " << link.value("link", "") << std::endl;
   }
   return service.stay();

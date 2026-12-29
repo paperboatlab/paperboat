@@ -319,6 +319,11 @@ os.unlink(sock)
          "  *) exit 0 ;;\nesac\n");
     // firewalld's default zone: the one in `zone`, and no firewalld where there is none
     stub("firewall-cmd", "[ -e \"$FAKE_OWN/zone\" ] && cat \"$FAKE_OWN/zone\" || exit 252\n");
+    // who answers for the computer's name: avahi, unless `no-avahi`, and systemd-resolved as `mdns` says; apt-get is
+    // there with `apt`
+    stub("busctl", "[ ! -e \"$FAKE_OWN/no-avahi\" ]\n");
+    stub("resolvectl", "cat \"$FAKE_OWN/mdns\" 2>/dev/null\n");
+    stub("apt-get", "[ -e \"$FAKE_OWN/apt\" ]\n");
     stub("loginctl",
          "echo \"$*\" >> \"$FAKE_OWN/loginctl\"\ncase \"$2\" in\n"
          "  show-user) if [ -e \"$FAKE_OWN/lingers\" ]; then echo Linger=yes; else echo Linger=no; fi ;;\n"
@@ -907,6 +912,34 @@ TEST_CASE("share says how to open a firewall that may keep others from a hub on 
   CHECK(said("FedoraWorkstation", "network") == std::pair(false, false));
   CHECK(said(nullptr, "network") == std::pair(false, false));
   CHECK(said("FedoraServer", "tailscale") == std::pair(false, false));
+}
+
+TEST_CASE("share says how to have a computer's name answered, where nothing answers for it", "[cli]") {
+  const ShareStandIn share;
+  share.flag("no-systemd");
+  share.flag("once");
+  std::ofstream(share.own / "hub-address") << "http://furuta.local:30470";
+  const std::string line = "Others can't open the link until this computer answers for furuta.local: sudo apt install avahi-daemon";
+  const auto said = [&](const char* open, bool as_json = false) {
+    std::vector<std::string> args = {"share", share.hub.string(), "--open", open};
+    if (as_json) args.push_back("--json");
+    const auto r = share.run(args);
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    if (as_json) CHECK(json::parse(r.stdout_text, nullptr, false).is_object());
+    return std::pair(r.stdout_text.find(line) != std::string::npos, r.stderr_text.find(line) != std::string::npos);
+  };
+  CHECK(said("network") == std::pair(false, false));  // avahi answers
+  share.flag("no-avahi");
+  CHECK(said("network") == std::pair(false, false));  // with no apt-get the command would lead nowhere
+  share.flag("apt");
+  CHECK(said("network") == std::pair(true, false));
+  CHECK(said("network", true) == std::pair(false, true));
+  CHECK(said("tailscale") == std::pair(false, false));
+  std::ofstream(share.own / "mdns") << "Global: yes\nLink 2 (eth0): yes\n";
+  CHECK(said("network") == std::pair(false, false));  // systemd-resolved answers
+  std::ofstream(share.own / "mdns") << "Global: no\nLink 2 (eth0): yes\n";
+  CHECK(said("network") == std::pair(true, false));
 }
 
 TEST_CASE("share says that a hub moves to or from this network, the only one shared too", "[cli]") {
