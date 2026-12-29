@@ -2006,6 +2006,12 @@ TEST_CASE("pbr: Import › CSV of a file that changes while it is read", "[pbr][
   CHECK_THROWS_WITH(pbr::import_csv(changing("t,x\n0,1\n1,2\n", "t,x\n0,1\n,2\n"), tmp.path / "cut.pbr"),
                     "row 3: the time is not a number");
   CHECK_FALSE(fs::exists(tmp.path / "cut.pbr"));
+  // shorter: at the end of a row, and inside the last one, where 25 would be read as 2
+  for (const std::string then : {"t,x\n0,1\n", "t,x\n0,1\n1,2"}) {
+    CHECK_THROWS_WITH(pbr::import_csv(changing("t,x\n0,1\n1,25\n", then), tmp.path / "short.pbr"),
+                      "the file changed while it was read");
+    CHECK_FALSE(fs::exists(tmp.path / "short.pbr"));
+  }
 }
 
 namespace {

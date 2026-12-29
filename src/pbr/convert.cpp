@@ -338,17 +338,24 @@ class Unmarked : public Stream {
     if (held_ == sizeof head_ && std::memcmp(head_, "\xEF\xBB\xBF", sizeof head_) == 0) at_ = held_;
   }
   std::size_t read(char* out, std::size_t n) override {
-    if (at_ == held_) return in_->read(out, n);
-    const std::size_t take = std::min(n, held_ - at_);
-    std::memcpy(out, head_ + at_, take);
-    at_ += take;
+    std::size_t take = 0;
+    if (at_ == held_) {
+      take = in_->read(out, n);
+    } else {
+      take = std::min(n, held_ - at_);
+      std::memcpy(out, head_ + at_, take);
+      at_ += take;
+    }
+    given_ += take;
     return take;
   }
+  std::uint64_t given() const { return given_; }
 
  private:
   std::unique_ptr<Stream> in_;
   char head_[3] = {};
   std::size_t held_ = 0, at_ = 0;
+  std::uint64_t given_ = 0;
 };
 
 struct Heading {
@@ -386,15 +393,18 @@ Heading heading(const std::string& cell) {
 }
 
 // Calls `take` with each row that holds anything, and the line it is on.
-void each_row(const std::function<std::unique_ptr<Stream>()>& open,
-              const std::function<void(const std::vector<std::string>& header)>& head,
-              const std::function<void(const Row&, std::size_t line)>& take) {
-  Rows rows("the CSV", std::make_unique<Unmarked>(open()));
+std::uint64_t each_row(const std::function<std::unique_ptr<Stream>()>& open,
+                       const std::function<void(const std::vector<std::string>& header)>& head,
+                       const std::function<void(const Row&, std::size_t line)>& take) {
+  auto bytes = std::make_unique<Unmarked>(open());
+  const Unmarked& file = *bytes;
+  Rows rows("the CSV", std::move(bytes));
   head(rows.header());
   Row row;
   while (rows.next_any(row))
     if (std::any_of(row.begin(), row.end(), [](const Cell& c) { return c && !c->empty(); }))
       take(row, rows.row_number());
+  return file.given();
 }
 
 // `R[2,3]` as its base and indices; none for a name without a trailing index.
@@ -629,7 +639,7 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   };
 
   // one pass for what each column is and that the times are in order, so that nothing is written of a CSV that is not
-  each_row(
+  const std::uint64_t size = each_row(
       open,
       [&](const std::vector<std::string>& header) {
         if (header.size() < 2) throw Error("a CSV to import needs a time column and another");
@@ -689,7 +699,7 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
     auto& out = writer.open_table("main", ids);
     std::vector<Datum> values(ids.size());
     above.reset();
-    each_row(
+    const std::uint64_t again = each_row(
         open, [](const std::vector<std::string>&) {},
         [&](const Row& row, std::size_t line) {
           if (line > end) return;  // added since the first pass
@@ -703,6 +713,8 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
           }
           out.append(values);
         });
+    // shorter now, so rows are missing or the last one is cut
+    if (again < size) throw Error("the file changed while it was read");
     writer.close(form);
   } catch (...) {
     writer.abort();
