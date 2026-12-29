@@ -126,9 +126,28 @@ Value Writer::full(const std::string& state, const Value& parts) const {
   return m;
 }
 
+namespace {
+
+// Why a manifest of `bytes` isn't written: a results file names every variable there, so it says how many there are and
+// about how many like them fit.
+std::string too_large(const Value& manifest, std::size_t bytes) {
+  std::size_t variables = 0;
+  if (const Value* results = manifest.find("results"))
+    for (const char* list : {"signal", "parameter"})
+      if (const Value* entries = results->find(list); entries && entries->is_array()) variables += entries->items().size();
+  const auto mib = [](std::size_t n) { return std::to_string((n + (1 << 20) - 1) >> 20) + " MiB"; };
+  const std::string over = mib(bytes) + ", over the " + mib(kManifestLimit) + " a file's may be";
+  if (!variables) return "the manifest is " + over;
+  const std::size_t fit = static_cast<std::size_t>(static_cast<double>(variables) * kManifestLimit / static_cast<double>(bytes));
+  return "the manifest naming these " + std::to_string(variables) + " variables is " + over + ": about " +
+         std::to_string(fit / 100 * 100) + " like them fit";
+}
+
+}  // namespace
+
 void Writer::write_manifest(const std::string& state, const Value& parts) {
   const std::string text = dump_manifest(full(state, parts), kind_);
-  if (text.size() > kManifestLimit) throw Error("the manifest is over 1 MiB");
+  if (text.size() > kManifestLimit) throw Error(too_large(manifest, text.size()));
   std::ofstream f = folder_at_->in(std::string(kManifest)).write();
   f.write(text.data(), static_cast<std::streamsize>(text.size()));
   f.close();

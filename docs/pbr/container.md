@@ -93,7 +93,8 @@ open a table in a spreadsheet.
   the paths' UTF-8 bytes).
 - Zip64 MUST be used when a part, the archive or the entry count passes the classic limits; every
   reader MUST take Zip64. Data descriptors (flag bit 3) are allowed on read.
-- No limit on the container's size. The manifest MUST be at most 1 MiB. Each kind sets its own limits
+- No limit on the container's size. The manifest MUST be at most 16 MiB (a results file
+  names each signal there: about 100 000 with units and descriptions). Each kind sets its own limits
   on what it copies in (4.1).
 
 ### 1.6 Writing while it runs
@@ -349,7 +350,7 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   doesn't know treats it as `data`. Quiet marks never make a file Edited, so renaming a plot doesn't make a result
   look tampered with, and a file whose every data edit was undone is not Edited either.
 - Meta marks in a row from the same `app` and the same `by` **merge** into one mark, so the manifest stays well
-  under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
+  under its limit: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
 **Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark

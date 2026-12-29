@@ -2111,6 +2111,97 @@ TEST_CASE("pbr service: a table's columns have the order asked, and a finish can
   CHECK(text.find("rows = 1") != std::string::npos);
 }
 
+TEST_CASE("pbr service: a table of 20 000 signals whose JSON is over 8 MiB is taken (#1157)", "[pbr-service]") {
+  Writing w;
+  const std::string id = w.start("a.pbr");
+  json signals = json::array(), columns = json::array({"t"});
+  const std::string about(400, 'a');
+  for (int i = 19'998; i >= 0; --i)  // listed backwards: `columns` says the order
+    signals.push_back({{"id", "x" + std::to_string(i)}, {"table", "main"}, {"description", about}});
+  for (int i = 0; i < 19'999; ++i) columns.push_back("x" + std::to_string(i));
+  const std::string table = json{{"table", {{"id", "main"}}}, {"signals", signals}, {"columns", columns}}.dump();
+  CHECK(table.size() > pbrd::Limits{}.json_bytes);
+  CHECK(w.ok("POST", "write/" + id + "/results/table", table)["columns"] == columns);
+  std::string row = "0";
+  for (int i = 0; i < 19'999; ++i) row += "," + std::to_string(i);
+  w.rows(id, row + "\n");
+  w.ok("POST", "write/" + id + "/finish");
+  CHECK(pbr::Results::open(w.root.path / "a.pbr").signals.size() == 19'999);
+  // every column's value at a time, asked without naming them
+  const json all = w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}})["values"];
+  CHECK(all.size() == 19'999);
+  CHECK(all["x19998"] == 19'998);
+  CHECK(w.ok("GET", "results/at", {}, {{"path", "a.pbr"}, {"t", "0"}, {"columns", "x7,x3,x7"}})["values"] ==
+        json{{"x3", 3}, {"x7", 7}});
+}
+
+TEST_CASE("pbr service: a file of many signals is read anew when it changes (#1157)", "[pbr-service]") {
+  Writing w;
+  // 3000 signals with a description each: a manifest of the size the service keeps parsed
+  const auto write = [&](const std::string& name, const std::string& title, pbr::Form form) {
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (int i = 0; i < 3000; ++i) {
+      pbr::Value signal;
+      ids.push_back("x" + std::to_string(i));
+      signal.set("id", ids.back());
+      signal.set("table", "main");
+      signal.set("description", std::string(100, 'a'));
+      signals.push_back(std::move(signal));
+    }
+    pbr::Value manifest, results;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    manifest.set("title", title);
+    results.set("signal", pbr::Value::array(std::move(signals)));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    out.open_table("main", ids).append(std::vector<pbr::Datum>(ids.size(), 1.0));
+    out.close(form);
+  };
+  const auto title = [&](const std::string& name) {
+    return w.ok("GET", "head", {}, {{"path", name}})["title"].get<std::string>();
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, "first", form);
+    CHECK(title(name) == "first");
+    CHECK(title(name) == "first");
+    write(name, "other", form);  // the same size: only its times and number say it is another
+    CHECK(title(name) == "other");
+    CHECK(w.ok("GET", "results/signals", {}, {{"path", name}})["signals"].size() == 3000);
+  }
+}
+
+TEST_CASE("pbr service: a table's rows and times are said anew when its file changes (#1157)", "[pbr-service]") {
+  Writing w;
+  const auto write = [&](const std::string& name, int from, int rows, pbr::Form form) {
+    pbr::Value manifest, results, signal;
+    manifest.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    signal.set("id", "x");
+    signal.set("table", "main");
+    results.set("signal", pbr::Value::array({signal}));
+    manifest.set("results", results);
+    fs::remove_all(w.root.path / name);
+    pbr::ResultsWriter out(w.root.path / name, manifest);
+    auto& table = out.open_table("main", {"t", "x"});
+    for (int i = 0; i < rows; ++i) table.append({static_cast<double>(from + i), 1.0});
+    out.close(form);
+  };
+  const auto said = [&](const std::string& name) {
+    const json t = w.ok("GET", "results/signals", {}, {{"path", name}})["tables"][0];
+    return json{t["rows"], t["first"], t["last"]};
+  };
+  for (const auto& [name, form] : {std::pair<std::string, pbr::Form>{"a.pbr", pbr::Form::zip}, {"run.pbr", pbr::Form::folder}}) {
+    CAPTURE(name);
+    write(name, 0, 3, form);
+    CHECK(said(name) == json{3, 0, 2});
+    CHECK(said(name) == json{3, 0, 2});  // as it was kept
+    write(name, 5, 4, form);
+    CHECK(said(name) == json{4, 5, 8});
+  }
+}
+
 TEST_CASE("pbr service: a file being written reads as it grows; dropped it is gone, left alone it stays stopped",
           "[pbr-service]") {
   Writing w;

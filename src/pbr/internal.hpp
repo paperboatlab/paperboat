@@ -4,8 +4,20 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace paperboat::pbr {
+
+// Where each of a table's columns is, to find many by name: a table may have 100 000 (#1157).
+inline std::unordered_map<std::string_view, std::size_t> places(const std::vector<std::string>& names) {
+  std::unordered_map<std::string_view, std::size_t> out;
+  out.reserve(names.size());
+  for (std::size_t i = 0; i < names.size(); ++i) out.try_emplace(names[i], i);
+  return out;
+}
 
 // The keys the container names, in its order: a writer writes them so, a reader counts the others as unknown.
 const std::map<KeyPath, std::vector<std::string>>& container_keys();
