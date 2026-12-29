@@ -614,6 +614,19 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   };
   std::vector<Read> columns;
   std::optional<double> first, last;
+  std::size_t end = 0;  // the line of the first pass's last row
+  // A row's time: a number, and not before the row above. Asked in both passes, as a file that is read where it is may
+  // change between them.
+  std::optional<double> above;
+  const auto time_of = [&above](const Row& row, std::size_t line) {
+    const std::string at = "row " + std::to_string(line) + ": ";
+    const std::string time = row.empty() || !row[0] ? std::string() : trimmed(*row[0]);
+    const double t = reads_as_number(time) ? parse_double(time) : std::nan("");
+    if (std::isnan(t)) throw Error(at + "the time is not a number");
+    if (above && t < *above) throw Error(at + "the time " + format_double(t) + " comes before " + format_double(*above));
+    above = t;
+    return t;
+  };
 
   // one pass for what each column is and that the times are in order, so that nothing is written of a CSV that is not
   each_row(
@@ -628,13 +641,10 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
         }
       },
       [&](const Row& row, std::size_t line) {
-        const std::string at = "row " + std::to_string(line) + ": ";
-        const std::string time = row.empty() || !row[0] ? std::string() : trimmed(*row[0]);
-        const double t = reads_as_number(time) ? parse_double(time) : std::nan("");
-        if (std::isnan(t)) throw Error(at + "the time is not a number");
-        if (last && t < *last) throw Error(at + "the time " + format_double(t) + " comes before " + format_double(*last));
+        const double t = time_of(row, line);
         if (!first) first = t;
         last = t;
+        end = line;
         for (std::size_t k = 0; k < columns.size(); ++k) {
           const Cell cell = k + 1 < row.size() ? row[k + 1] : Cell{};
           if (columns[k].number && cell && !cell->empty()) columns[k].number = reads_as_number(trimmed(*cell));
@@ -678,10 +688,12 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   try {
     auto& out = writer.open_table("main", ids);
     std::vector<Datum> values(ids.size());
+    above.reset();
     each_row(
         open, [](const std::vector<std::string>&) {},
-        [&](const Row& row, std::size_t) {
-          values[0] = parse_double(trimmed(*row[0]));
+        [&](const Row& row, std::size_t line) {
+          if (line > end) return;  // added since the first pass
+          values[0] = time_of(row, line);
           for (std::size_t k = 0; k < order.size(); ++k) {
             const std::size_t from = order[k];
             const Cell cell = from + 1 < row.size() ? row[from + 1] : Cell{};
