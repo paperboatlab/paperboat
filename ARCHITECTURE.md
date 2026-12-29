@@ -182,7 +182,7 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 | change what the front ends know | `packages/client/src/client.ts` (and `test/cli.test.ts`, which runs against the real CLI) |
 | change self-update | `src/cli/update.cpp` decides (`tests/update_test.cpp`); the `update --install` section of `main.cpp` runs it |
 | change what a channel offers | `src/cli/channel.cpp` (`tests/channel_test.cpp`) for `update --check`, `app list` and `app update`; the Launcher's same rule is `apps/launcher/src/channel.ts` (`apps/launcher/test/channel.test.ts`), for Check for updates and the app cards |
-| change packaging | `CMakeLists.txt` (`install`, CPack), `cmake/`, `apps/launcher/electron-builder.cjs`, `.github/workflows/package.yml` |
+| change packaging | `CMakeLists.txt` (`install`, CPack), `cmake/`, `apps/launcher/electron-builder.cjs`, `.github/workflows/package.yml`, `macos-packages.yml` |
 | bump the version | `project(paperboat VERSION …)` in `CMakeLists.txt`, `apps/cli/package.json`, `apps/launcher/package.json` and `package-lock.json` together; `scripts/check_version.py` checks they agree |
 
 ## Read next

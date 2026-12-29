@@ -1,5 +1,7 @@
 // Indexes (pb#256): a folder (or a git repository) of packages/<name>/<version>.toml manifests, read and checked.
 #include "paperboat/index.hpp"
+#include "paperboat/manifest.hpp"
+#include "paperboat/package.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -55,6 +57,24 @@ TEST_CASE("an index reads: every version of every package, checked", "[index]") 
   CHECK(i.newest("control", "<0.3.0")->version == "0.2.0");
   CHECK(i.newest("control", "^1.0.0") == nullptr);
   CHECK(i.newest("nothing", "") == nullptr);
+}
+
+TEST_CASE("a version with no build for this computer waits: the newest with one is taken, and the newest when none has", "[index]") {
+  TempIndex t;
+  const std::string elsewhere = host_platform() == "darwin-x86_64" ? "linux-arm64" : "darwin-x86_64";
+  const auto version = [&](const std::string& v, const std::string& platforms, const std::string& optional = "") {
+    t.package("control", v,
+              "[[addon]]\nkind = \"app\"\nname = \"scope\"\n" + optional + "source = [{ url = \"https://example.org/s.tar.gz\", sha256 = \"" +
+                  std::string(64, 'a') + "\", platforms = [\"" + platforms + "\"] }]\n");
+  };
+  version("1.0.0", host_platform());
+  version("1.1.0", elsewhere);
+  Index i = load_index(t.root);
+  CHECK(i.newest("control", "")->version == "1.0.0");
+  CHECK(i.newest("control", "^1.1.0")->version == "1.1.0");  // the only one asked for: it says it has no build here
+  version("1.2.0", elsewhere, "optional = true\n");  // a part it can go without holds nothing back
+  i = load_index(t.root);
+  CHECK(i.newest("control", "")->version == "1.2.0");
 }
 
 TEST_CASE("an index refuses what isn't one", "[index]") {

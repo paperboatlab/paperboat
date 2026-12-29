@@ -4512,6 +4512,49 @@ TEST_CASE("update --check follows the selected channel; on dev it names main's n
   fs::remove_all(kHome);
 }
 
+// A release is out with Linux's packages before macOS's are added to it: until its files are there, a computer it has none
+// for is neither offered it nor told of it, and takes the newest that has them
+TEST_CASE("update: a release with no packages for this computer yet is neither offered nor said", "[cli]") {
+  fs::remove_all(kHome);
+  const fs::path gh = kHome / "github", releases = gh / "repos" / "paperboatlab" / "paperboat" / "releases";
+  fs::create_directories(releases.parent_path());
+  const auto release = [](const std::string& version, const std::vector<std::string>& names) {
+    json assets = json::array();
+    for (const auto& n : names) assets.push_back({{"name", n}, {"browser_download_url", "file:///nowhere"}});
+    return json{{"tag_name", "v" + version}, {"html_url", "u/" + version}, {"assets", assets}};
+  };
+  const auto linux_files = [](const std::string& v) {
+    return std::vector<std::string>{"paperboat-cli-" + v + "-1.x86_64.rpm", "paperboat-devel-" + v + "-1.x86_64.rpm", "paperboat-launcher-" + v + "-1.x86_64.rpm"};
+  };
+  std::vector<std::string> newer = linux_files("99.0.0"), before = linux_files("98.0.0");
+  before.insert(before.end(), {"paperboat-98.0.0-Darwin.pkg", "paperboat-launcher-98.0.0-arm64.dmg"});
+  const auto publish = [&] { std::ofstream(releases) << json{release("99.0.0", newer), release("98.0.0", before)}.dump(); };
+  const auto check = [&](const std::string& sys) {
+    const auto r = cli({"update", "--check", "--json"}, {}, {{"PAPERBOAT_GITHUB_API", "file://" + gh.string()}, {"PAPERBOAT_UPDATE_SYSTEM", sys}});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text);
+  };
+  const std::string mac = "pkg arm64 cli devel launcher";
+  publish();
+  json j = check(mac);
+  CHECK(j["newest"]["version"] == "98.0.0");
+  CHECK(j["channels"]["release"] == "98.0.0");
+  CHECK(j["update"] == true);
+  CHECK(check("rpm x86_64 cli devel launcher")["newest"]["version"] == "99.0.0");
+  // the pkg is in, the dmg not yet: offered where no Launcher is installed
+  newer.push_back("paperboat-99.0.0-Darwin.pkg");
+  publish();
+  CHECK(check(mac)["newest"]["version"] == "98.0.0");
+  CHECK(check("pkg arm64 cli devel")["newest"]["version"] == "99.0.0");
+  newer.push_back("paperboat-launcher-99.0.0-arm64.dmg");
+  publish();
+  CHECK(check(mac)["newest"]["version"] == "99.0.0");
+  // none has a package for it (an Intel Mac): the newest, as before, and --install says why it can't
+  CHECK(check("pkg x86_64 cli devel")["newest"]["version"] == "99.0.0");
+  fs::remove_all(kHome);
+}
+
 // A name is never a path (pb#177): `app uninstall ../config` removed <home>/config.toml, as if it were an app's marker.
 TEST_CASE("app uninstall and session logs take names, never paths", "[cli]") {
   fs::create_directories(kHome / "apps");

@@ -1124,8 +1124,9 @@ std::optional<toml::table> listed_entry(const std::string& app) {
   return std::nullopt;
 }
 
-// An app the indexes have (P9, pb#261): the package that holds it (its newest version, not a pre-release, with an app
-// add-on and an app.toml beside its entry), and that app.toml, checked, with `_from` its file.
+// An app the indexes have (P9, pb#261): the package that holds it (its newest version this computer can install,
+// preferred(); not a pre-release, with an app add-on and an app.toml beside its entry), and that app.toml, checked, with
+// `_from` its file.
 struct IndexApp {
   std::string package, version, index;
   bool is_signed = false;  // its index is signed, and the app.toml matched the signature
@@ -8413,7 +8414,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
     for (const auto& e : li.index.entries) {
       if (owner_of(indexes, e.name(), "") != &li || e.app_toml.empty() || e.version().find('-') != std::string::npos) continue;
       if (std::ranges::none_of(e.manifest.addons, [](const Addon& x) { return x.kind == "app"; })) continue;
-      if (const auto it = newest.find(e.name()); it == newest.end() || compare_versions(e.version(), it->second->version()) > 0) newest[e.name()] = &e;
+      if (const auto it = newest.find(e.name()); it == newest.end() || preferred(e.manifest, it->second->manifest)) newest[e.name()] = &e;
     }
     for (const auto& [package, e] : newest) {
       const std::string shown = "index " + li.source.name + ": " + e->app_toml.lexically_relative(li.index.root).generic_string();
@@ -9356,7 +9357,7 @@ json index_toolkits(bool fetch, bool* none_read) {
     for (const auto& e : li.index.entries)
       if (owner_of(indexes, e.name()) == &li && std::ranges::any_of(e.manifest.addons, [](const Addon& x) { return x.kind == "toolkit"; }))
         kits.push_back(&e.manifest);
-    std::ranges::sort(kits, [](const auto* x, const auto* y) { return compare_versions(x->version, y->version) < 0; });
+    std::ranges::sort(kits, [](const auto* x, const auto* y) { return preferred(*y, *x); });  // the one taken last
     for (const auto* m : kits) {
       auto& names = of[m->name];
       names.clear();
@@ -9389,7 +9390,7 @@ std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& inde
   std::optional<FoundPackage> best;
   for (const auto& e : li->index.entries)
     if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
-        (!best || compare_versions(e.version(), best->manifest.version) > 0))
+        (!best || preferred(e.manifest, best->manifest)))
       best = FoundPackage{li->source.name, e.manifest, e.file};
   return best;
 }
@@ -12016,6 +12017,21 @@ json update_install(Args& a, const json& newest, const std::string& ch) {
   return {{"installed", version}, {"previous", PAPERBOAT_VERSION}, {"files", names}, {"daemon", daemon}};
 }
 
+// The releases with the packages this computer's Paperboat takes (update::choose): a release is out with Linux's before
+// macOS's are added to it, and until its files are there one is neither offered nor said, the newest with them is. Every
+// release when none has them, or from a build with no package of ours.
+std::vector<json> with_packages(const std::vector<json>& list, const update::System& sys) {
+  std::vector<json> out;
+  for (const auto& r : list) {
+    try {
+      update::choose(release_files(r), sys);
+      out.push_back(r);
+    } catch (const std::runtime_error&) {
+    }
+  }
+  return out.empty() ? list : out;
+}
+
 int paperboat_update(Args& a) {
   // Releases are packages (rpm, deb, pkg): --check finds the newest, --install installs it (pb#94).
   const std::string ch = channel();
@@ -12027,6 +12043,7 @@ int paperboat_update(Args& a) {
   // only when a release or beta is newer than this one (main is newer still); never on every check (P2 of the QA)
   json newest = nullptr, by_channel = json::object(), stale = nullptr;
   bool behind = false;
+  const update::System sys = this_system();
   // GitHub didn't answer (its limit, or no network), so what was kept says nothing of today: no "up to date" from it. It says
   // it couldn't ask, why, and when it asks again (#623)
   const auto unanswered = [&] { return say(stale["reason"] == "limit" ? "paperboat.msg.update-check-limit" : "paperboat.msg.update-check-offline", {{"when", when_words(stale["retry"].get<std::time_t>())}}); };
@@ -12037,13 +12054,13 @@ int paperboat_update(Args& a) {
       newest = {{"version", "main " + sha.substr(0, 7)}, {"commit", sha}, {"url", text_of(c, "html_url")}, {"date", c.contains("commit") ? text_of(c["commit"].contains("committer") ? c["commit"]["committer"] : json(), "date") : std::string()}};
       if (!mine.empty()) behind = !sha.empty() && sha != mine;
       else {
-        const auto list = releases_list("paperboatlab/paperboat", {}, &stale);
+        const auto list = with_packages(releases_list("paperboatlab/paperboat", {}, &stale), sys);
         by_channel = newest_by_channel(list);
         behind = !sha.empty() && channels::offer("dev", PAPERBOAT_VERSION, as_releases(list)).has_value();
       }
       by_channel["dev"] = newest;
     } else {
-      const auto list = releases_list("paperboatlab/paperboat", {}, &stale);
+      const auto list = with_packages(releases_list("paperboatlab/paperboat", {}, &stale), sys);
       newest = release_of(list, channels::newest(ch, as_releases(list)));
       behind = channels::offer(ch, PAPERBOAT_VERSION, as_releases(list)).has_value();
       by_channel = newest_by_channel(list);
@@ -12055,7 +12072,6 @@ int paperboat_update(Args& a) {
   if (!stale.is_null()) throw unanswered();
   json out = {{"channel", ch}, {"current", PAPERBOAT_VERSION}, {"commit", paperboat_commit()}, {"newest", newest}, {"channels", by_channel}, {"update", behind}};
   if (behind && ch != "dev") {  // whether --install can install it here: a package of ours is (a build from source can't)
-    const update::System sys = this_system();
     out["installable"] = !sys.kind.empty() && !sys.parts.empty();
   }
   if (install && behind) {

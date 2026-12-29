@@ -8,7 +8,7 @@ import {test} from 'node:test';
 const require = createRequire(import.meta.url);
 
 test("the Launcher's minimum macOS is the CLI's deployment target", () => {
-  const workflow = readFileSync(new URL('../../../.github/workflows/package.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('../../../.github/workflows/macos-packages.yml', import.meta.url), 'utf8');
   const targets = new Set([...workflow.matchAll(/CMAKE_OSX_DEPLOYMENT_TARGET[=:] ?"?(\d+(?:\.\d+)?)/g)].map(m => m[1]));
   assert.deepEqual([...targets], ['14.0']);
   assert.equal(require('../electron-builder.cjs').mac.minimumSystemVersion, [...targets][0]);
