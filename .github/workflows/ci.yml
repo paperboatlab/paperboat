@@ -265,7 +265,7 @@ jobs:
   station-host:
     if: ${{ startsWith(github.head_ref, 'together/') || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60  # 5 to 25; 40 when Simplicial's SDK is built again (a new pin)
+    timeout-minutes: 120  # 5 to 25; over 60 when Simplicial's SDK is built again (a new pin)
     env:
       JOBS: 4
       CXX: g++-14
@@ -288,14 +288,15 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-station-host-${{ github.sha }}
           restore-keys: ccache-station-host-
-      - run: |
-          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
-            -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      - run: scripts/station_host_sdk.sh ~/.cache/station-host
       - if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/station-host
           key: ${{ steps.sdk.outputs.cache-primary-key }}
+      - run: |
+          BUILD_TYPE=Release scripts/build.sh $(scripts/station_host_sdk.sh ~/.cache/station-host) \
+            -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
       - run: ctest --test-dir build -L station-host --output-on-failure
       - run: ./build/tests/paperboat_module_host_tests
       # The same tests under ASan (pb#473): a core::Sample's node and port are views into the run (simplicial#410), and
