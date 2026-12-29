@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -527,6 +528,54 @@ test('an app whose new start ends is started again after a while, and the share 
   assert.equal(s.log().match(/Simplicial did not start again/g)!.length, 1);
   assert.equal(await s.stop(), 0);
 });
+
+// another program takes the port the share found free, before Malachite's server listens there: one that answers, or not
+const others = {
+  'answers there': () => http.createServer((_, r) => r.writeHead(404).end()),
+  'says nothing': () => net.createServer(socket => socket.on('error', () => {})),
+};
+for (const [how, other] of Object.entries(others))
+  for (const again of [false, true])
+    test(`a server whose port is another’s when it ${again ? 'starts again' : 'first starts'}, which ${how}, gets another`, async t => {
+      const {codes, before} = links();
+      let seen = '';
+      const at = (file: string) => join(seen, file);
+      const starting = start(t, ['--run-code'], {}, 'leaves', {
+        before: home => {
+          seen = join(dirname(home), 'seen');
+          before(home);
+          if (!again) writeFileSync(at('hold'), '');
+        },
+      });
+      const taker = other();
+      const sockets = new Set<net.Socket>();
+      taker.on('connection', socket => sockets.add(socket));
+      t.after(() => {
+        for (const socket of sockets) socket.destroy();
+        taker.close();
+      });
+      // to have it started again, somebody who may only edit comes in
+      let cookie = '';
+      if (again) {
+        const {origin} = await starting;
+        await comeIn(origin, codes.host, 'Mika');
+        rmSync(at('malachite.port'));
+        writeFileSync(at('hold'), '');
+        cookie = await comeIn(origin, codes.edit, 'Jonas');
+      }
+      await soon(async () => existsSync(at('malachite.port')) && !!readFileSync(at('malachite.port'), 'utf8'));
+      const port = Number(readFileSync(at('malachite.port'), 'utf8'));
+      taker.listen(port, '127.0.0.1');
+      await once(taker, 'listening');
+      rmSync(at('hold'));
+      const s = await starting;
+      cookie ||= await comeIn(s.origin, codes.host, 'Mika');
+      // the request waits for a server that is started again
+      const reply = await fetch(s.origin + '/h/h_test/malachite/', {headers: {cookie}});
+      assert.equal(reply.status, 403);
+      assert.notEqual(Number(s.said('malachite.port')), port);
+      assert.equal(await s.stop(), 0);
+    });
 
 test('without --run-code nothing is started again, whoever comes', async t => {
   const {codes, before} = links();
