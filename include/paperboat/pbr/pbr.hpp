@@ -34,7 +34,7 @@ namespace paperboat::pbr {
 inline constexpr std::string_view kVersion = "1.0";
 inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
-inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
+inline constexpr std::size_t kManifestLimit = std::size_t{16} << 20;  // signals are named in it: about 100 000 with units and descriptions
 
 using files::Beneath;
 using files::Error;        // a container, a part or a value that breaks the container's rules
@@ -235,13 +235,21 @@ struct Part {
 
 struct ZipEntry;  // zip.cpp's
 
+// What an open made of a file's manifest, for the next open of the same file to take instead of reading and checking
+// it again (the pbr service: a manifest of 100 000 signals takes most of a second).
+struct Parsed {
+  Value manifest;
+  std::vector<std::string> unknown;
+};
+
 enum class Opens { kind,
                    container };
 
 // A container opened for reading, from a zip or a folder. Between reads only the folder it is in stays open.
 class Container {
  public:
-  static Container open(const std::filesystem::path& source);  // Refused when a reader must refuse it
+  // Refused when a reader must refuse it. `parsed`: its manifest isn't read again.
+  static Container open(const std::filesystem::path& source, const Parsed* parsed = nullptr);
   Container(Container&&) noexcept;
   Container& operator=(Container&&) noexcept;
   ~Container();
@@ -269,7 +277,7 @@ class Container {
   std::unique_ptr<Stream> raw(const std::string& path) const;
   void open_folder();
   void open_zip();
-  void read_manifest();
+  void read_manifest(const Parsed* parsed);
   std::vector<std::string> find_unknown() const;
   std::unique_ptr<const Beneath> at_;
   std::set<std::string> files_;                                // the folder form's

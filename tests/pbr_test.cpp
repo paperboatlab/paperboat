@@ -14,7 +14,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <random>
+#include <sstream>
 
 #include <sys/stat.h>
 
@@ -2062,6 +2064,42 @@ TEST_CASE("pbr: Export › MAT writes a MATLAB v7 file, each variable compressed
   CHECK_THROWS_WITH(mat_of(file, {.signals = {"none"}}), "no signal none");
 }
 
+TEST_CASE("pbr: Export › MAT of a table that doesn't say its rows is the same file", "[pbr][convert]") {
+  TempDir tmp;
+  const fs::path run = tmp.path / "run.pbr";
+  std::vector<pbr::Value> signals;
+  std::vector<std::string> ids = {"t"};
+  for (int i = 0; i < 30; ++i) {  // more than are read at once while the rows are not known
+    pbr::Value signal;
+    ids.push_back("x" + std::to_string(i));
+    signal.set("id", ids.back());
+    signal.set("table", "main");
+    signals.push_back(std::move(signal));
+  }
+  pbr::Value results, manifest;
+  results.set("signal", pbr::Value::array(std::move(signals)));
+  manifest.set("results", results);
+  pbr::ResultsWriter w(run, manifest);
+  auto& table = w.open_table("main", ids);
+  for (int row = 0; row < 5; ++row) {
+    std::vector<pbr::Datum> values = {static_cast<double>(row)};
+    for (int i = 0; i < 30; ++i) values.emplace_back(static_cast<double>(100 * row + i));
+    table.append(values);
+  }
+  w.close(pbr::Form::folder);
+  const std::string said = mat_of(run);
+
+  // as a run that is being written, or was stopped, has it
+  std::stringstream text;
+  text << std::ifstream(run / "manifest.toml").rdbuf();
+  std::string without = text.str();
+  const auto at = without.find("\nrows = 5\n");
+  REQUIRE(at != std::string::npos);
+  without.erase(at, std::string("\nrows = 5").size());
+  std::ofstream(run / "manifest.toml") << without;
+  CHECK(mat_of(run) == said);
+}
+
 TEST_CASE("pbr: Export › MAT reads back in SciPy", "[pbr][convert][scipy]") {
   const char* env = std::getenv("PYTHON");
   const std::string python = env && *env ? env : "python3";
@@ -2274,6 +2312,39 @@ void replace_by_link(const fs::path& at, const fs::path& to) {
 }
 
 }  // namespace
+
+TEST_CASE("pbr: a run of 20 000 variables writes and reads; one too large says how many fit (#1157)", "[pbr][results]") {
+  TempDir tmp;
+  // `count` signals in one table, each with a unit and a description of `length` characters, and one row
+  const auto write = [&](const fs::path& file, std::size_t count, std::size_t length) {
+    std::vector<pbr::Value> signals;
+    std::vector<std::string> ids = {"t"};
+    for (std::size_t i = 0; i < count; ++i) {
+      pbr::Value s;
+      ids.push_back("powertrain.gear_" + std::to_string(i) + ".flange_a.phi");
+      s.set("id", ids.back());
+      s.set("table", "main");
+      s.set("unit", "rad");
+      s.set("description", std::string(length, 'a'));
+      signals.push_back(std::move(s));
+    }
+    pbr::Value m, results;
+    m.set("created", pbr::Value::datetime("2026-12-28T10:00:00Z"));
+    results.set("signal", pbr::Value::array(std::move(signals)));
+    m.set("results", results);
+    pbr::ResultsWriter w(file, m);
+    w.open_table("main", ids).append(std::vector<pbr::Datum>(ids.size(), 1.0));
+    w.close();
+  };
+  write(tmp.path / "large.pbr", 20'000, 40);
+  const auto c = pbr::Container::open(tmp.path / "large.pbr");
+  CHECK(c.read(std::string(pbr::kManifest)).size() > std::size_t{2} << 20);  // over the 1 MiB it was
+  CHECK(c.manifest.at("results").at("signal").items().size() == 20'000);
+  CHECK_THROWS_WITH(write(tmp.path / "too-large.pbr", 2'000, 10'000),
+                    Catch::Matchers::ContainsSubstring("these 2000 variables is 20 MiB, over the 16 MiB") &&
+                        Catch::Matchers::ContainsSubstring("like them fit"));
+  CHECK(std::distance(fs::directory_iterator(tmp.path), fs::directory_iterator{}) == 1);  // nothing of it stays
+}
 
 TEST_CASE("pbr: a file is written beneath its folder, through no link", "[pbr][beneath]") {
   const Places p;

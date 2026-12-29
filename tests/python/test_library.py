@@ -349,6 +349,29 @@ class Library(unittest.TestCase):
         self.assertEqual(results.load(path).title, 'Again')
         self.assertEqual(os.listdir(self.tmp), ['run.pbr'])
 
+    def test_20_000_variables_and_a_manifest_too_large(self):
+        def run(about):
+            ids = [f'body.joint{i}.phi' for i in range(20_000)]  # no signal is t: the service refuses one
+            return ids, dict(MANIFEST, results={'table': [{'id': 'main', 'kind': 'variable'}], 'signal': [
+                {'id': i, 'table': 'main', 'description': about} for i in ids]})
+
+        ids, manifest = run('Absolute rotation angle of the joint')
+        w = results.ResultsWriter(self.path('a.pbr'), manifest)
+        w.table('main', {i: [1.0] for i in ['t'] + ids})
+        w.close()
+        with pbr.Container(self.path('a.pbr')) as c:
+            self.assertGreater(len(c.read('manifest.toml')), 1 << 20)
+            self.assertEqual(len(c.manifest['results']['signal']), 20_000)
+
+        # one too large is refused as it is made; the pbr service hears of the signals as their table begins, so there then
+        large = None
+        with self.assertRaisesRegex(pbr.PbrError, r'these 20000 variables is \d+ MiB, over the 16 MiB .* like them fit'):
+            large = results.ResultsWriter(self.path('b.pbr'), run('a' * 1000)[1])
+            large.table('main', {i: [1.0] for i in ['t'] + ids})
+        if large:
+            large.abort()
+        self.assertEqual(os.listdir(self.tmp), ['a.pbr'])  # no folder stays in the next write's way
+
     def test_sources(self):
         path = self.path('run.pbr')
         w = results.ResultsWriter(path, dict(MANIFEST), copy_limit=10)
