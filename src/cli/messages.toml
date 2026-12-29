@@ -1739,6 +1739,62 @@ meaning = "The hub already uses the package."
 fix = "Nothing to do; change its entry in hub.toml to change the version."
 
 [[message]]
+id = "paperboat.msg.hub-listed"
+title = "{hub} lists it now: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range written" }
+meaning = "The package is installed for you, and the hub's hub.toml [packages] names it, so others who open the hub are offered it."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-range-changed"
+title = "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")"
+params = { hub = "the hub", package = "the package", range = "the range written", was = "the range before" }
+meaning = "The version installed isn't one the hub asked for, so its hub.toml [packages] asks for this one."
+fix = "To keep the hub's old range, write it back in hub.toml."
+
+[[message]]
+id = "paperboat.msg.hub-lists-already"
+title = "{hub} lists it already: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range it has" }
+meaning = "The hub's range takes the installed version, so its hub.toml stays as it is."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-lists-own"
+title = "{hub} lists its own {package}: its entry stays"
+params = { hub = "the hub", package = "the package" }
+meaning = "The hub's hub.toml names the package by a folder of the hub."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-would-list"
+title = "{hub} would list it: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range" }
+meaning = "A dry run: what the hub's hub.toml [packages] would get."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-would-change"
+title = "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")"
+params = { hub = "the hub", package = "the package", range = "the range", was = "the range now" }
+meaning = "A dry run: how the hub's hub.toml [packages] would change."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-not-listed"
+title = "{package} is installed, but {hub} doesn't list it: {why}"
+params = { package = "the package", hub = "the hub", why = "why its hub.toml wasn't written" }
+meaning = "The install stands; only the hub's hub.toml [packages] doesn't name the package."
+fix = "Fix what the reason names and install it again with --hub, or write its line in [packages] yourself."
+
+[[message]]
+id = "paperboat.msg.hub-changed"
+title = "{file} was changed meanwhile"
+params = { file = "the hub's hub.toml" }
+meaning = "Another person or app saved hub.toml while Paperboat was about to write it, so their change stays."
+fix = "Try again."
+
+[[message]]
 id = "paperboat.msg.hub-remove-declined"
 title = "{hub} stays on the list; nothing was removed"
 params = { hub = "the hub" }

@@ -62,6 +62,18 @@ test('an event in words: what changed, how many app packages, where it started',
     packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},
   );
+  // installed with a hub in use: what its needs got, or why they didn't
+  const said = (hub: object) => packageNote({...changed, hub})!.detail;
+  assert.equal(said({name: 'Tank', listed: true, state: 'added', range: '^0.3.1'}), '1 app package · added to Tank · from the Launcher');
+  assert.equal(
+    said({name: 'Tank', listed: true, state: 'changed', range: '^0.3.1', was: '^0.2'}),
+    '1 app package · Tank now asks for ^0.3.1 · from the Launcher',
+  );
+  assert.equal(said({name: 'Tank', listed: true, state: 'listed', range: '^0.3'}), '1 app package · from the Launcher');
+  assert.equal(
+    said({name: 'Tank', listed: false, why: 'hub.toml is read-only'}),
+    '1 app package · Tank doesn’t list it: hub.toml is read-only · from the Launcher',
+  );
   // an app by its label, when the caller knows it (paperboat starts an app's server with PAPERBOAT_FROM=<app>)
   assert.equal(packageNote({...changed, from: 'julix'}, a => (a === 'julix' ? 'Julix' : undefined))!.detail, '1 app package · from Julix');
   assert.match(packageNote({...failed, from: 'julix'}, () => 'Julix')!.detail, /· from Julix$/);
