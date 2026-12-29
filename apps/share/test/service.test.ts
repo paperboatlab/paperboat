@@ -259,7 +259,9 @@ test('a service that runs as root says so once a start, and not for each hub', {
 });
 
 // the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
-test('the computer’s own root gets no Tailscale address and nothing is started for one, and is warned as any root is', {skip: noRoot}, async t => {
+test('the computer’s own root gets no Tailscale address and nothing is started for one, and is warned as any root is', {
+  skip: noRoot,
+}, async t => {
   const s = setup(t);
   const map = join(s.dir, 'uid_map');
   writeFileSync(map, '         0          0 4294967295\n');
