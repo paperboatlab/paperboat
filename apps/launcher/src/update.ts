@@ -1,6 +1,6 @@
 // Updating Paperboat from the Launcher (pb#94, pb#61, pb#63): `update --check --json` and `update --install --yes
 // --json` in words for toasts, and what a restart has to restart. The CLI does the work; nothing here installs.
-import {compareVersions} from '@paperboatlab/ui';
+import {clockTime, compareVersions} from '@paperboatlab/ui';
 import type {Lease, Session} from '@paperboat/client/browser';
 import {offerOf, shortVersion, type Candidate} from './channel.ts';
 import {say, type Said} from './messages.ts';
@@ -99,6 +99,6 @@ export const running = (instances: Lease[]) => instances.filter(alive).length;
  *  CLI asks again. The releases shown are the last it read. */
 export const lateWords = (stale: {reason: 'limit' | 'offline'; retry: number} | null | undefined): string => {
   if (!stale) return '';
-  const at = new Date(stale.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  const at = clockTime(stale.retry * 1000);
   return stale.reason === 'limit' ? `GitHub limit reached, retrying at ${at}` : `GitHub out of reach, retrying at ${at}`;
 };

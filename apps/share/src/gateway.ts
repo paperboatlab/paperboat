@@ -3,7 +3,8 @@ import type {Duplex} from 'node:stream';
 import {randomBytes, timingSafeEqual, createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {sendSignInPage} from '@paperboatlab/ui/sign-in-server';
+import {hubGoneWords} from '@paperboatlab/ui/gone-words';
+import {sendSignInPage, sendSignInStatusPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
 import {listPackages, runningStations, type PackageStation, type StationMetadata} from './station.ts';
@@ -27,7 +28,6 @@ import {
   type Make,
 } from './join.ts';
 import {sendNotInPage, sendSignedOutPage, type Way} from './signed-out.ts';
-import {sendTakenOutPage} from './taken-out.ts';
 import {pageFiles, sendPageFile} from './page.ts';
 
 type App = 'malachite' | 'simplicial';
@@ -630,7 +630,7 @@ export function gateway(
         const out = url.pathname === login ? undefined : gone.get(hash);
         if (out !== undefined)
           return read && req.headers.accept?.includes('text/html')
-            ? sendTakenOutPage(res, hub.name, out)
+            ? sendSignInStatusPage(res, {status: 401, hubName: hub.name, message: hubGoneWords(out).join(' ')})
             : sendJson(res, 401, {gone: {by: out}});
         if (!coded) return turnAway(req, res);
       } else keep(() => hub.people.touch(hash) && res.setHeader('Set-Cookie', cookies(token)));
