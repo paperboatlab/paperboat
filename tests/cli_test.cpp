@@ -15766,6 +15766,27 @@ struct Listener {
 
 }  // namespace
 
+TEST_CASE("packages.changed and packages.failed call a package by its label", "[cli][package-events]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("codegen-arduino", kKit, "label = \"Code generation for Arduino\"\n");
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  json e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Code generation for Arduino");
+  CHECK(cli({"package", "install", "--from", dir.string()}).exit_code == 2);  // installed already
+  e = l.next("codegen-arduino");
+  REQUIRE(e.is_object());
+  CHECK(e["label"] == "Code generation for Arduino");
+  REQUIRE(cli({"package", "remove", "codegen-arduino"}).ok());
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Code generation for Arduino");  // gone, and still called so
+  remove_app("demo");
+}
+
 TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI, whoever ran it", "[cli][package-events]") {
   const std::vector<std::pair<std::string, std::string>> native = {{"PAPERBOAT_BACKENDS", "native"}};
   // no daemon running: a change starts none

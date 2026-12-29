@@ -12,7 +12,7 @@ import {
   type OfferedAddon,
   type SearchItem,
 } from '@paperboatlab/ui';
-import {quoteWord as q, type Job} from '@paperboat/client/browser';
+import {quoteWord as q, type IndexPackage, type Job} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {openApp, reopen, start} from './Apps.tsx';
 import type {Show} from './act.ts';
@@ -46,8 +46,13 @@ export function LauncherSearch({
   const plan = (pkg: string) => client.query(`package install ${q(pkg)} --dry-run`);
   // as the Packages page installs: the toast ends as paperboatd's event says
   const install = async (pkg: string, version = '') => {
+    // by its label, as the copies of the indexes here say it
+    const label = await client.query('package search --kept').then(
+      rows => (rows as IndexPackage[]).find(r => r.name === pkg && !r.shadowed)?.label,
+      () => '',
+    );
     const line = `package install ${q(version ? `${pkg}@${version}` : pkg)}`,
-      title = `Installing ${pkg}`;
+      title = `Installing ${label || pkg}`;
     const id = show({...toast('launcher.msg.command-running', {title, line}), state: 'working'});
     expectEvent(id, line);
     const job = await new Promise<Job>(onDone => void client.run(line, {text: true, onDone})); // not the lists read after it

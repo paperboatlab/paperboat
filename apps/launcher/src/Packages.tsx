@@ -55,6 +55,9 @@ import {localDay} from './when.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
 
+/** What a message calls a package: its label, else its name. */
+const called = (p: Item) => p.status?.label || p.entry?.label || p.name;
+
 const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
 // a file in the package's kept copy: an image, never run
 export const iconUrl = (path?: string | null) => (path ? `file://${path.split('/').map(encodeURIComponent).join('/')}` : undefined);
@@ -348,7 +351,7 @@ export function Packages({
                   <Key
                     size="sm"
                     kind="primary"
-                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${p.name}`, p.name))}
+                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${called(p)}`, p.name))}
                   >
                     Install
                   </Key>
@@ -456,18 +459,18 @@ function Detail({
         <Key
           kind="primary"
           icon="cloud-download"
-          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${pkg.name} to ${pkg.update}`, pkg.name)}
+          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${called(pkg)} to ${pkg.update}`, pkg.name)}
         >
           Update to {pkg.update}
         </Key>
       )}
-      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
+      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${called(pkg)}`, pkg.name, 'removing…')}>Remove</Key>
     </>
   ) : (
     <Key
       kind="primary"
       icon="cloud-download"
-      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name)}
+      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
     >
       Install
     </Key>
@@ -555,7 +558,7 @@ function Detail({
                       <Key
                         size="sm"
                         onClick={() =>
-                          void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(
+                          void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
                             j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),
                           )
                         }
