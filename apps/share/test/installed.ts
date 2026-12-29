@@ -77,8 +77,9 @@ export function installed(julix: Julix, more: More) {
     'malachite/server/main.ts',
     `import fs from 'node:fs';
 import http from 'node:http';
-fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
+// its pid first: a test that sees what a new start was given (\`cells\`) reads the pid of that start
 fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
+fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
 fs.writeFileSync(${JSON.stringify(join(seen, 'path'))}, process.env.PATH ?? '');
 ${
   more.writes
