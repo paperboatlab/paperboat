@@ -79,6 +79,7 @@ export function installed(julix: Julix, more: More) {
 import http from 'node:http';
 fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
 fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
+fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.port'))}, process.argv[process.argv.indexOf('--port') + 1]);
 fs.writeFileSync(${JSON.stringify(join(seen, 'path'))}, process.env.PATH ?? '');
 ${
   more.writes
