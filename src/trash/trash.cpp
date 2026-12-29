@@ -500,7 +500,14 @@ json Folder::restore(const std::string& id, const std::optional<std::string>& to
   std::error_code ec;
   fs::remove(at / "trashed.json", ec);
   for (fs::path d = item.parent_path(); under(d, at) && fs::is_empty(d, ec) && !ec && fs::remove(d, ec);) d = d.parent_path();  // the folders left empty, the entry's too
-  return {{"path", generic(abs.lexically_relative(root_))}, {"kind", t["kind"]}, {"expect", stamp_of(abs)}};
+  // the item is back: a stamp that can't be read (a folder that can't be listed, another program took it meanwhile) is
+  // none, and the next step compares nothing
+  json stamp;
+  try {
+    stamp = stamp_of(abs);
+  } catch (const std::exception&) {
+  }
+  return {{"path", generic(abs.lexically_relative(root_))}, {"kind", t["kind"]}, {"expect", std::move(stamp)}};
 }
 
 json Folder::purge(const std::optional<std::string>& id) {
