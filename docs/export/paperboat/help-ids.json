@@ -1539,6 +1539,11 @@
       "title": "index {index} isn't signed (no {file}), but a key is recorded for it: refused"
     },
     {
+      "id": "paperboat.msg.index-no-ssh-keygen",
+      "kind": "message",
+      "title": "index {index}: checking its signature needs ssh-keygen, which isn't on PATH: {install}"
+    },
+    {
       "id": "paperboat.msg.index-signature",
       "kind": "message",
       "title": "index {index}: its signature doesn't verify with the key recorded for it: refused"
