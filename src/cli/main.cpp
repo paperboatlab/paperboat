@@ -9672,11 +9672,13 @@ int install_for_hub(Args& a) {
   std::error_code ec;
   if (fs::symlink_status(hub_toml_path(root), ec).type() == fs::file_type::not_found)  // no hub: nothing is installed
     throw say("paperboat.msg.not-a-hub", {{"folder", a.get("--hub")}}, 2);
-  const auto [name, range] = spec(a.arg(0));
+  const auto asked = spec(a.arg(0));
+  const auto& name = asked.first;
+  const auto& range = asked.second;
   const bool dry = a.has("--dry-run");
   Args own = a;
   own.opt.erase("--hub");
-  const auto installed_version = [&, &name = name]() -> std::optional<std::string> {
+  const auto installed_version = [&]() -> std::optional<std::string> {
     for (const auto& r : load_all().packages)
       if (r["name"].value_or(std::string()) == name) return r["version"].value_or(std::string());
     return std::nullopt;
