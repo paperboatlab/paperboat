@@ -957,21 +957,26 @@ TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the
 
 // two at once: the one that gives up would switch the service off under the other
 TEST_CASE("a share waits for the one before it to be served", "[cli]") {
-  const ShareStandIn share;
+  ShareStandIn share;
   share.flag("no-systemd");
   share.flag("once");
+  share.under = {"sh", "-c", "exec \"$@\" 2>\"$FAKE_OWN/stderr\"", "sh"};  // what it says, read while it runs
   fs::create_directories(share.list().parent_path());
   const int lock = ::open((share.list().parent_path() / "command.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   REQUIRE(lock >= 0);
   REQUIRE(::flock(lock, LOCK_EX) == 0);
   auto waiting = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
-  std::this_thread::sleep_for(std::chrono::seconds(1));
+  // until it says it waits, not for a set time: a busy computer is slow to get that far (pb#1129). One that doesn't wait ends
+  while (share.of("stderr").find("waiting for another paperboat share to finish") == std::string::npos &&
+         waiting.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout) {
+  }
+  CHECK_THAT(share.of("stderr"), ContainsSubstring("waiting for another paperboat share to finish"));
   CHECK(share.of("systemctl").empty());
   CHECK(share.of("asked").empty());
   ::close(lock);
   const auto r = waiting.get();
+  INFO(share.of("stderr"));
   CHECK(r.exit_code == 0);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("waiting for another paperboat share to finish"));
 }
 
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
