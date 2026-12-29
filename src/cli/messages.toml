@@ -1000,6 +1000,7 @@ fix = "Share it in your Tailscale network, or with people you invite from anywhe
 id = "paperboat.msg.share-firewall"
 level = "warning"
 title = "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+params = { port = "the port the hub is served on" }
 meaning = "A hub was shared on this network only, and this computer's firewall (firewalld, in a zone other than FedoraWorkstation or trusted) may keep others from the port and from the computer's .local name."
 fix = "Run the command it shows, once. It stays after a restart."
 
