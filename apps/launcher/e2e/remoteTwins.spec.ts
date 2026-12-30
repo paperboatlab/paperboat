@@ -2,12 +2,13 @@
 // sign-in. Both run on 127.0.0.1, where their cookies have one name and one path: a shared session would lose one.
 
 import {_electron as electron, expect, test, type ElectronApplication} from '@playwright/test';
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
+import {promisify} from 'node:util';
 import {gateway} from '../../share/src/gateway.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
@@ -26,9 +27,10 @@ const env = {
   XDG_DATA_HOME: join(home, 'xdg'),
 };
 const code = 'abcde-fghij-klmno-pqrst-uvwxy';
-// the share asks `paperboat hub show` for the overview; what else it asks gets an empty answer
+// the share asks `paperboat hub show` for the overview; what else it asks gets an empty answer. Not `execFileSync`: it
+// holds up the test's own steps
 const runCli = async (argv: string[]) =>
-  argv[0] === 'hub' ? JSON.parse(execFileSync(bin, [...argv, '--json'], {env, timeout: 30_000}).toString()) : [];
+  argv[0] === 'hub' ? JSON.parse((await promisify(execFile)(bin, [...argv, '--json'], {env, timeout: 30_000})).stdout) : [];
 
 let app: ElectronApplication;
 const servers: http.Server[] = [];
