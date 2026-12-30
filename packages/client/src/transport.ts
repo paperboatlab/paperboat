@@ -15,10 +15,13 @@ const SAID = /^paperboat-msg: (paperboat\.msg\.[a-z0-9-]+)$/;
 export function cliTransport(bin = process.env.PAPERBOAT_BIN || 'paperboat', parent: NodeJS.ProcessEnv = process.env): Transport {
   const env = {...parent, PAPERBOAT_SAY_ID: '1'};
   return {
-    call(argv, onLine, json = true, signal) {
+    call(argv, onLine, json = true, signal, run) {
       return new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(new CliError('aborted', 0, {aborted: true}));
-        const p = spawn(bin, json ? [...argv, '--json'] : argv, {env, stdio: ['ignore', 'pipe', 'pipe']});
+        const p = spawn(bin, json ? [...argv, '--json'] : argv, {
+          env: run ? {...env, PAPERBOAT_RUN: run} : env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
         let settled = false;
         const onAbort = () => {
           if (settled) return;

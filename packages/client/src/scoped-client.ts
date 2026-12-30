@@ -138,7 +138,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
   }
 
   const transport: Transport = {
-    async call(argv, onLine, json = true, signal) {
+    async call(argv, onLine, json = true, signal, run) {
       aborted(signal);
       if (scope.kind === 'remote') {
         const key = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
@@ -173,7 +173,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
           return out && 'result' in out ? out.result : r;
         });
       }
-      const res = await opts.local.call(withHubArgs(argv), onLine, json, signal);
+      const res = await opts.local.call(withHubArgs(argv), onLine, json, signal, run);
       if (scope.kind === 'local') {
         const hubPath = scope.hub.path;
         const key = `${argv[0] ?? ''} ${argv[1] ?? ''}`;

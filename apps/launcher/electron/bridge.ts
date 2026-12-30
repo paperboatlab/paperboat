@@ -32,10 +32,10 @@ export interface Bridge {
   browser?: true;
   /** The person's home folder: the page writes a path in it from `~`. */
   home?: string;
-  /** `paperboat <argv> [--json]`; progress lines come to onLine. */
-  call(argv: string[], json: boolean, onLine: (line: string) => void): Promise<CallResult>;
-  /** A command printing JSON lines (`runtime events`); returns stop. */
-  stream(argv: string[], onItem: (item: unknown) => void): () => void;
+  /** `paperboat <argv> [--json]`; progress lines come to onLine. `run`: its PAPERBOAT_RUN, on its Console lines. */
+  call(argv: string[], json: boolean, onLine: (line: string) => void, run?: string): Promise<CallResult>;
+  /** A command printing JSON lines (`runtime events`); returns stop. `onEnd`: it ended by itself. */
+  stream(argv: string[], onItem: (item: unknown) => void, onEnd?: () => void): () => void;
   /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
   /** Before a Stop (an `app`'s sessions, the one `id`, or all): closes their windows in turn, each as its own × does.
