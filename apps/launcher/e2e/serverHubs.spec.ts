@@ -12,6 +12,7 @@ import {gateway, type Hub} from '../../share/src/gateway.ts';
 import {NotMade} from '../../share/src/make.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -241,6 +242,7 @@ test('New hub… makes one on the server this person is a host on, and its host 
   const on = dialog.getByRole('radiogroup', {name: 'On'});
   await expect(on.getByRole('radio')).toHaveText(['This computer', 'Server']);
   await expect(on.getByRole('radio', {name: 'Server'})).toBeChecked();
+  await windowFits(app, page);
   await expect(dialog.getByRole('button', {name: 'Make'})).toBeDisabled();
   await expect(dialog.locator('code')).toHaveText('~/Hubs/Pump Study');
   await on.getByRole('radio', {name: 'This computer'}).click();

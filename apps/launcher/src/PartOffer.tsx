@@ -40,16 +40,17 @@ export function PartOfferDialog({
   const index = offers.every(o => o.index === first.index) ? first.index : '';
   return (
     <Dialog
+      type="question"
       title={n === 1 ? `Install the ${first.package} package?` : `Install ${n} packages?`}
       className="package-offer boxed"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" onClick={onInstall}>
-            {n === 1 ? 'Install package' : n === 2 ? 'Install both' : 'Install all'}
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" onClick={onInstall}>
+            {n === 1 ? 'Install package' : n === 2 ? 'Install both' : 'Install all'}
           </Key>
         </>
       }

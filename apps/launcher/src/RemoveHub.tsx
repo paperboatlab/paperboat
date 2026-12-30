@@ -26,12 +26,16 @@ export function RemoveHubDialog({
   const rows: OfferRow[] = removal.brought.map(p => [p.adds.join(', ') || 'Package', `${p.name} ${p.version}`.trim()]);
   return (
     <Dialog
+      type="question"
       help={HELP['remove-hub']}
       title={`Take ${name} off the list?`}
       className="package-offer boxed"
       onClose={onClose}
       actions={
         <>
+          <Key shortcut="Esc" autoFocus onClick={onClose}>
+            Cancel
+          </Key>
           <Key
             kind="danger"
             onClick={() => {
@@ -40,9 +44,6 @@ export function RemoveHubDialog({
             }}
           >
             Remove from the list
-          </Key>
-          <Key shortcut="Esc" autoFocus onClick={onClose}>
-            Cancel
           </Key>
         </>
       }

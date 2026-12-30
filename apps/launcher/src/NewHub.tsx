@@ -34,16 +34,17 @@ export function NewHub({
   };
   return (
     <Dialog
+      type="form"
       title="New hub"
       help={help}
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" disabled={!typed} onClick={make}>
-            Make
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" disabled={!typed} onClick={make}>
+            Make
           </Key>
         </>
       }

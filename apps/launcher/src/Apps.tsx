@@ -308,7 +308,7 @@ export function Apps({
             help={HELP.logs}
             title={`Logs · ${nameOf(apps, sessions.find(s => s.id === logs.id)?.app ?? logs.id)}`}
             tags={['the last 200 lines']}
-            wide
+            type="sheet"
             onClose={() => setLogs(null)}
             actions={
               <>

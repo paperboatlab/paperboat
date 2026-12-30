@@ -11,6 +11,7 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -163,8 +164,9 @@ for (const [what, path] of [
     await close(w);
     let q = await asked();
     await expect(q.getByRole('dialog')).toHaveAccessibleName('Save changes to model.mo?');
-    expect((await keys(q)).map(k => k.replace(/\s*Esc$/, ''))).toEqual(['Save', "Don't save", 'Cancel']);
+    expect((await keys(q)).map(k => k.replace(/\s*Esc$/, ''))).toEqual(['Cancel', "Don't save", 'Save']);
     await expect(q.getByRole('button', {name: 'Save', exact: true})).toBeFocused();
+    await windowFits(app, q, w);
 
     await press(q, 'Cancel');
     await gone();
@@ -177,7 +179,7 @@ for (const [what, path] of [
     await press(q, 'Save');
     await expect(q.getByRole('alert')).toHaveText('Not saved: model.mo: permission denied');
     const ink = (l: Locator) => l.evaluate(e => getComputedStyle(e).color);
-    expect(await ink(q.getByRole('alert'))).not.toBe(await ink(q.locator('.dialog > p').first())); // an error's colour
+    expect(await ink(q.getByRole('alert'))).not.toBe(await ink(q.locator('.dialog-body > p').first())); // an error's colour
     await close(w); // ignored: the answer to the question holds
     expect(w.isClosed()).toBe(false);
     expect(app.windows().filter(p => p.url().includes('over=unsaved'))).toHaveLength(1);

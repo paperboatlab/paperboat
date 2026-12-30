@@ -777,15 +777,16 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
   const go = () => (onClose(), void run(`package install --from ${q(from.trim())}`, `Installing from ${from.trim()}`));
   return (
     <Dialog
+      type="form"
       help={HELP['install-from']}
       title="Install from Git or disk"
       onClose={onClose}
       actions={
         <>
+          <Key onClick={onClose}>Cancel</Key>
           <Key kind="primary" disabled={!from.trim()} onClick={go}>
             Install
           </Key>
-          <Key onClick={onClose}>Cancel</Key>
         </>
       }
     >
