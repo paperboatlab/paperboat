@@ -3659,7 +3659,20 @@ TEST_CASE("pbr service: paperboat pbr convert and export, alone and through pape
     r = cli({"pbr", "export", "in/odd.pbr", "--signals", "x(3,1),50%,R[1,2]"});
     INFO(r.stderr_text);
     CHECK(r.stdout_text == "t (s),\"x[3,1]\",50%,\"R[1,2]\"\n0,1,2,4\n1,5,6,8\n");
-    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr", hub / "in/odd.pbr"})
+    // a CSV the service can't open by a name, in a hidden folder, is sent as it is; a link to one is followed here
+    spit(hub / "in/.cache/step.csv", csv);
+    r = cli({"pbr", "convert", "in/.cache/step.csv", "--out", "runs/hidden.pbr"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    const auto u = pbr::Results::open(hub / "runs/hidden.pbr").series("u");
+    CHECK(u.t == std::vector<double>{0, 0.5, 1});
+    CHECK(u.value.back().at(0) == pbr::Datum(3.0));
+    if (!fs::exists(hub / "in/link.csv")) fs::create_symlink("step.csv", hub / "in/link.csv");
+    r = cli({"pbr", "convert", "in/link.csv"});
+    INFO(r.stderr_text);
+    REQUIRE(r.exit_code == 0);
+    CHECK(pbr::Results::open(hub / "in/link.pbr").manifest().at("title").as_string() == "link");
+    for (const fs::path& made : {hub / "in/step.pbr", hub / "u.csv", hub / "step.mat", hub / "part.pbr", hub / "runs/motor.pbr", hub / "in/odd.pbr", hub / "runs/hidden.pbr", hub / "in/link.pbr"})
       fs::remove(made);
   };
   const fs::path pbr_sock = dir.path / "run/pbr.sock";
@@ -3681,6 +3694,20 @@ TEST_CASE("pbr service: paperboat pbr convert and export, alone and through pape
   SECTION("through paperboatd's service") {
     const int pid = start();
     both();
+    stop(pid);
+  }
+  // The service is given a CSV by its name and reads it in blocks, so one past what a request's body may be is taken
+  // (#1102). This one takes no room on the disk: two rows, and then a hole.
+  SECTION("a CSV over the upload limit is read where it is") {
+    const fs::path big = hub / "in/big.csv";
+    spit(big, "t (s),x\n0,1\n1,2\n");
+    fs::resize_file(big, pbrd::Limits{}.upload_bytes + 1);
+    const int pid = start();
+    const auto r = cli({"pbr", "convert", "in/big.csv"});
+    INFO(r.stderr_text);
+    CHECK(r.exit_code == 1);
+    CHECK(r.stderr_text.find("a row of more than") != std::string::npos);  // the reader's, of the hole
+    CHECK_FALSE(fs::exists(hub / "in/big.pbr"));
     stop(pid);
   }
   // what the service itself never sends, from a stand-in on its socket

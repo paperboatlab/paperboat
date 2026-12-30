@@ -20,7 +20,7 @@ import {PeopleStore} from './people.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
-import {freePorts, lastPort} from './ports.ts';
+import {freePorts, keepPort, lastPort} from './ports.ts';
 
 const host = '127.0.0.1';
 
@@ -159,8 +159,10 @@ export class HubShare {
     const token = randomBytes(32).toString('hex');
     const [malachitePort, simplicial, free] = await freePorts(3, how.port);
     // A guest's page is told the station's port and stays open while the share is started again, after an update say.
-    const station = await lastPort(join(kept, 'station-port'), free, [how.port, malachitePort, simplicial]);
+    const stationPort = join(kept, 'station-port');
+    const scratchpadPort = await lastPort(stationPort, free, [how.port, malachitePort, simplicial]);
     const ports = {malachite: malachitePort, simplicial};
+    let station = scratchpadPort;
     const run = (program: string, args: string[], backend: boolean, own?: NodeJS.ProcessEnv) => {
       const child = spawn(program, args, {
         cwd: root,
@@ -204,13 +206,42 @@ export class HubShare {
           true,
           {PAPERBOAT_SHARE_RUN_CODE: execute ? '1' : undefined},
         ),
+      scratchpad: () => run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false),
     };
-    const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute)};
-    const scratchpad = run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
+    const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute), scratchpad: starts.scratchpad()};
+    // A port found free may be another program's by the time a server listens there. So one that does not come up is given
+    // another port, none of those the others have.
+    const move = async (name: keyof typeof running) => {
+      let port: number;
+      do [port] = await freePorts(1, how.port);
+      while (port === ports.malachite || port === ports.simplicial || port === station);
+      if (name === 'scratchpad') station = port;
+      else ports[name] = port;
+    };
+    // the end of one while it first starts is no fault: it is started again
+    for (const child of Object.values(running)) this.replaced.add(child);
+    /** Waits for a server's first start, which is made three times at most. Whether it knows each person's right. */
+    const first = async (name: keyof typeof running) => {
+      for (let tries = 1; ; tries++) {
+        const child = running[name];
+        try {
+          const rights = await answered(name === 'scratchpad' ? station : ports[name], child);
+          if (child.exitCode !== null || child.signalCode !== null) throw Error('its server ended');
+          this.replaced.delete(child);
+          return rights;
+        } catch (error) {
+          await ended(child);
+          if (this.closing || tries === 3) throw error;
+          await move(name);
+          if (this.closing) throw error;
+          this.replaced.add((running[name] = starts[name](execute)));
+        }
+      }
+    };
     // those that don't know each person's right are started again whenever who may run code changes
     const older: Older[] = [];
     for (const name of ['malachite', 'simplicial'] as const) {
-      if (await answered(ports[name], running[name])) continue;
+      if (await first(name)) continue;
       older.push({
         name,
         execute,
@@ -225,6 +256,7 @@ export class HubShare {
             await answered(ports[name], child);
           } catch (error) {
             await ended(child);
+            await move(name); // for the next try
             throw error;
           }
           this.replaced.delete(child);
@@ -232,7 +264,9 @@ export class HubShare {
         },
       });
     }
-    await answered(station, scratchpad);
+    await first('scratchpad');
+    // the port it was started on is the one kept, also when the last one was taken before it listened
+    keepPort(stationPort, station);
     if (julix && !julix.rights)
       older.push({
         name: 'julix',

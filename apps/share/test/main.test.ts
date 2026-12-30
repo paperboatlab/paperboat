@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -16,6 +17,7 @@ import {findShare} from '@paperboatlab/collab/share';
 
 import {PeopleStore, type Invitation} from '../src/people.ts';
 import {installed, type Julix, type More} from './installed.ts';
+import {ownBlock} from './own-ports.ts';
 
 type Apps = ReturnType<typeof installed>;
 
@@ -159,10 +161,10 @@ test('without --run-code no app is given a way to run code', async t => {
 });
 
 /** A system that gives out the first of these ports nobody holds: one let go is the next one given. They and the share's
- *  are in a row below the ports a system picks from by itself, so no other test is given one of them. */
+ *  are in a block of this test's own (own-ports.ts), so no other test is given one of them. */
 const firstFree = async () => {
-  const from = 10_000 + Math.floor(Math.random() * 20_000);
-  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + i);
+  const from = await ownBlock();
+  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + 1 + i);
   const patch = `import net from 'node:net';
 const {listen} = net.Server.prototype, held = new Set();
 const ports = [${first}, Number(process.env.PAPERBOAT_SHARE_PORT), ${rest}];
@@ -199,6 +201,37 @@ test('a share started again has its station where the pages left open look for i
   t.after(() => void other.close());
   await once(other, 'listening');
   assert.notEqual(await port(), first);
+});
+
+test('a share started again, whose station’s port is taken before the station listens, keeps the one it got instead', async t => {
+  const apps = installed('new', {});
+  const at = (file: string) => join(dirname(apps.root), 'seen', file);
+  let cookie = '';
+  const port = async (starting = start(t, [], {}, 'new', {}, apps)) => {
+    const s = await starting;
+    cookie ||= await signIn(s.origin, 'Ada');
+    const listed = await fetch(s.origin + '/h/h_test/simplicial/__paperboat/stations', {headers: {cookie}});
+    const [station] = (await listed.json()) as {engine: string; port: number}[];
+    await s.stop();
+    return station.port;
+  };
+  const first = await port();
+  rmSync(at('scratchpad.port'));
+  writeFileSync(at('hold-station'), '');
+  const starting = start(t, [], {}, 'new', {}, apps);
+  await soon(async () => existsSync(at('scratchpad.port')) && !!readFileSync(at('scratchpad.port'), 'utf8'));
+  // the share found its last port free and started the station on it
+  assert.equal(Number(readFileSync(at('scratchpad.port'), 'utf8')), first);
+  const other = http.createServer((_, r) => r.writeHead(404).end()).listen(first, '127.0.0.1');
+  t.after(() => void other.close());
+  await once(other, 'listening');
+  rmSync(at('hold-station'));
+  const second = await port(starting);
+  assert.notEqual(second, first);
+  // also when the first one is free again
+  other.closeAllConnections();
+  await once(other.close(), 'close');
+  assert.equal(await port(), second);
 });
 
 test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
@@ -548,6 +581,54 @@ test('an app whose new start ends is started again after a while, and the share 
   assert.equal(s.log().match(/Simplicial did not start again/g)!.length, 1);
   assert.equal(await s.stop(), 0);
 });
+
+// another program takes the port the share found free, before Malachite's server listens there: one that answers, or not
+const others = {
+  'answers there': () => http.createServer((_, r) => r.writeHead(404).end()),
+  'says nothing': () => net.createServer(socket => socket.on('error', () => {})),
+};
+for (const [how, other] of Object.entries(others))
+  for (const again of [false, true])
+    test(`a server whose port is another’s when it ${again ? 'starts again' : 'first starts'}, which ${how}, gets another`, async t => {
+      const {codes, before} = links();
+      let seen = '';
+      const at = (file: string) => join(seen, file);
+      const starting = start(t, ['--run-code'], {}, 'leaves', {
+        before: home => {
+          seen = join(dirname(home), 'seen');
+          before(home);
+          if (!again) writeFileSync(at('hold'), '');
+        },
+      });
+      const taker = other();
+      const sockets = new Set<net.Socket>();
+      taker.on('connection', socket => sockets.add(socket));
+      t.after(() => {
+        for (const socket of sockets) socket.destroy();
+        taker.close();
+      });
+      // to have it started again, somebody who may only edit comes in
+      let cookie = '';
+      if (again) {
+        const {origin} = await starting;
+        await comeIn(origin, codes.host, 'Mika');
+        rmSync(at('malachite.port'));
+        writeFileSync(at('hold'), '');
+        cookie = await comeIn(origin, codes.edit, 'Jonas');
+      }
+      await soon(async () => existsSync(at('malachite.port')) && !!readFileSync(at('malachite.port'), 'utf8'));
+      const port = Number(readFileSync(at('malachite.port'), 'utf8'));
+      taker.listen(port, '127.0.0.1');
+      await once(taker, 'listening');
+      rmSync(at('hold'));
+      const s = await starting;
+      cookie ||= await comeIn(s.origin, codes.host, 'Mika');
+      // the request waits for a server that is started again
+      const reply = await fetch(s.origin + '/h/h_test/malachite/', {headers: {cookie}});
+      assert.equal(reply.status, 403);
+      assert.notEqual(Number(s.said('malachite.port')), port);
+      assert.equal(await s.stop(), 0);
+    });
 
 test('without --run-code nothing is started again, whoever comes', async t => {
   const {codes, before} = links();

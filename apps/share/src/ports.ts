@@ -37,6 +37,9 @@ export async function lastPort(file: string, free: number, taken: readonly (numb
       // something else has it now
     }
   }
-  writeFileSync(file, String(free), {mode: 0o600});
+  keepPort(file, free);
   return free;
 }
+
+/** `file` has `port` from now on. */
+export const keepPort = (file: string, port: number) => writeFileSync(file, String(port), {mode: 0o600});

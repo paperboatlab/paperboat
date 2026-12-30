@@ -2,7 +2,7 @@
 // or file-wise custom `.pst` stations inside the active hub (`local` and `remote`).
 
 import {Fragment, useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
+import {composing, AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun, type Act, type Show} from './act.ts';
@@ -422,7 +422,7 @@ function RenameHubStation({current, onClose, onRename}: {current: string; onClos
           aria-label="New station path"
           value={path}
           onChange={e => setPath(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && ok()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && ok()}
         />
       </label>
     </Dialog>
