@@ -56,6 +56,9 @@ import {localDay} from './when.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage; waits?: Waits};
 
+/** Nothing in its index fits this Paperboat: no Install of it can succeed. */
+const tooNew = (p: Item) => Boolean(p.waits && !p.waits.instead);
+
 /** What a message calls a package: its label, else its name. */
 const called = (p: Item) => p.status?.label || p.entry?.label || p.name;
 
@@ -354,6 +357,8 @@ export function Packages({
                   <Key
                     size="sm"
                     kind="primary"
+                    disabled={tooNew(p)}
+                    title={tooNew(p) ? p.waits!.words : undefined}
                     onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${called(p)}`, p.name))}
                   >
                     Install
@@ -430,8 +435,6 @@ function Detail({
   const app = appOf(pkg);
   const p = pkg.status,
     e = pkg.entry;
-  // nothing in its index fits this Paperboat: no Install that can succeed
-  const tooNew = Boolean(!installed && pkg.waits && !pkg.waits.instead);
   // each with the icon of the app it opens in: its own `app` where the entry says it (the example kind, P8), and the
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
@@ -475,8 +478,8 @@ function Detail({
     <Key
       kind="primary"
       icon="cloud-download"
-      disabled={tooNew}
-      title={tooNew ? pkg.waits!.words : undefined}
+      disabled={tooNew(pkg)}
+      title={tooNew(pkg) ? pkg.waits!.words : undefined}
       onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
     >
       Install
@@ -566,8 +569,8 @@ function Detail({
                     ) : (
                       <Key
                         size="sm"
-                        disabled={tooNew}
-                        title={tooNew ? pkg.waits!.words : undefined}
+                        disabled={tooNew(pkg)}
+                        title={tooNew(pkg) ? pkg.waits!.words : undefined}
                         onClick={() =>
                           void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
                             j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),

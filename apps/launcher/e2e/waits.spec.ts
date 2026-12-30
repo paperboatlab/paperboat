@@ -112,6 +112,8 @@ test('the Packages page says it too', async () => {
   await expect(page.getByRole('region', {name: 'patio'})).toContainText('Patio 0.2.0 needs Paperboat 99.0.0');
   await expect(page.getByRole('region', {name: 'patio'}).getByRole('button', {name: /^Update to/})).toHaveCount(0);
   await page.getByRole('tab', {name: /^Available/}).click();
+  // the list's own key, too
+  await expect(page.getByRole('option', {name: /^tidal/}).getByRole('button', {name: 'Install'})).toBeDisabled();
   await page.getByRole('option', {name: /^tidal/}).click();
   const tidal = page.getByRole('region', {name: 'tidal'});
   await expect(tidal).toContainText('Tidal 0.2.0 needs Paperboat 99.0.0: update Paperboat first');
