@@ -67,6 +67,18 @@ export function unsavedWork(): Required<Pick<WindowControls, 'unsaved'>> {
   };
 }
 
+// the app's page as a PDF (win:pdf), for its own Export: the press is taken as the person asks, the print made when
+// `ready` has drawn what goes on the paper
+export function pagePdf(): Required<Pick<WindowControls, 'printPdf'>> {
+  return {
+    async printPdf(ready) {
+      if (!(await ipcRenderer.invoke('win:pdf-press'))) return null;
+      if ((await ready()) === false) return null;
+      return ipcRenderer.invoke('win:pdf');
+    },
+  };
+}
+
 /** How far from the right edge the page draws its window keys (the kit's WindowKeys), for the Hubs window's to lie on
  *  them; undefined where it draws none. */
 export function keysAt() {

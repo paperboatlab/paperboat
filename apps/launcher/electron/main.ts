@@ -456,7 +456,7 @@ function window(
   const {id: page} = w.webContents;
   if (opts.app) {
     w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && presses.set(page, Date.now()));
-    w.on('closed', () => presses.delete(page));
+    w.on('closed', () => (presses.delete(page), printing.delete(page)));
   }
   const leave = (url: string) => {
     if (opts.remote && !pressed(page)) return;
@@ -941,6 +941,22 @@ ipcMain.on('win:zoom', (e, factor: unknown) => {
   zoom(w, factor);
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
+
+// an app's page as a PDF (window-preload.ts): only the page that asks, and only for a person's click or key in its
+// window, taken as they ask and spent when the page has drawn what goes on the paper
+const printing = new Set<number>(); // webContents ids with a press taken for a PDF
+const LETTER = new Set('BZ CA CL CO CR GT MX NI PA PH PR SV US VE'.split(' ')); // countries on Letter (CLDR); else A4
+ipcMain.handle('win:pdf-press', e => {
+  const id = e.sender.id;
+  const taken = appPages.has(id) && !!e.senderFrame && !e.senderFrame.parent && pressed(id);
+  if (taken) printing.add(id);
+  return taken;
+});
+ipcMain.handle('win:pdf', e => {
+  if (!e.senderFrame || e.senderFrame.parent || !printing.delete(e.sender.id)) throw new Error('not for this page');
+  const pageSize = LETTER.has(app.getLocaleCountryCode()) ? 'Letter' : 'A4';
+  return e.sender.printToPDF({printBackground: true, preferCSSPageSize: true, pageSize});
+});
 
 // an app's page names its files with unsaved work, and says how the save it was asked for went (window-preload.ts)
 const fromAppPage = (e: IpcMainEvent) => appPages.has(e.sender.id) && !!e.senderFrame && !e.senderFrame.parent;
