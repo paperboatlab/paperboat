@@ -73,7 +73,7 @@ export interface PackagesChanged extends RuntimeEvent {
   kinds: string[];
   added: {kind: string; name: string; version: string; owners: string[]}[];
   removed: {kind: string; name: string; version: string; owners: string[]}[];
-  packages: {name: string; version: string; was: string}[];
+  packages: {name: string; version: string; was: string; label?: string}[];
   from: string;
   /** With `package install --hub`: what became of that hub's needs (its hub.toml [packages]). */
   hub?: HubListing;
@@ -106,6 +106,8 @@ const hubWords = (hub?: HubListing) =>
 export interface PackagesFailed extends RuntimeEvent {
   event: 'packages.failed';
   package: string;
+  /** what messages call the package, when it says */
+  label?: string;
   why: string;
   command: string;
   from: string;
@@ -158,7 +160,7 @@ export function packageNote(
     const verb = /update/.test(e.command) ? 'updated' : /remove/.test(e.command) ? 'removed' : 'installed';
     const reason = refusalReason(e.why);
     return {
-      title: `${e.package} can't be ${verb}`,
+      title: `${e.label || e.package} can't be ${verb}`,
       detail: `${reason ? `${reason} · ` : ''}nothing was changed · from ${fromWords(e.from, label)}`,
       failed: true,
       why: e.why,
@@ -169,7 +171,7 @@ export function packageNote(
   if (p) {
     const n = Math.max(e.added.length, e.removed.length);
     // an update reads as the new version installed, as the bell says it
-    const title = `${p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
+    const title = `${p.label || p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
     return {title, detail: `${plural(n, 'app package')} · ${hubWords(e.hub)}${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];

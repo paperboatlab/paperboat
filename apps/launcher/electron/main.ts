@@ -1073,6 +1073,10 @@ app.on('web-contents-created', (_e, contents) =>
 );
 
 app.setName('Paperboat Launcher');
+// A browser keeps six requests open to one address, and a window of an app holds its event stream for as long as it is
+// open: the sixth window of one app then stopped them all, and nothing typed was saved. The apps of this computer are
+// at 127.0.0.1, and requests to that address alone don't count against the six.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1');
 // the Launcher keeps its state with its home, so a second home (a test's) is a second instance
 if (process.env.PAPERBOAT_HOME) app.setPath('userData', join(process.env.PAPERBOAT_HOME, 'launcher'));
 // `--version`: the version and out, before any window or lock (the packages' start check).

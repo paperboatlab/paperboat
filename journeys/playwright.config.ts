@@ -19,5 +19,6 @@ export default defineConfig({
     app('articula', 'keys.spec.ts', 'articula.spec.ts'),
     {name: 'together', testMatch: ['together.spec.ts', 'series.spec.ts']},
     {name: 'launcher', testMatch: 'launcher.spec.ts'},
+    {name: 'server', testMatch: 'server.spec.ts'},
   ],
 });
