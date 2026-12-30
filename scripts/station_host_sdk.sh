@@ -11,7 +11,7 @@
 #                     as station.wasm, with Simplicial's pinned wasi-sdk
 # and prints the CMake arguments for scripts/build.sh. Built once per commit (a stamp in <dir>). Niced, JOBS (2).
 set -euo pipefail
-SIMPLICIAL_COMMIT=1ed822544312d0584f24c2ee3257d8ddb240b156  # v0.18.0
+SIMPLICIAL_COMMIT=bbeeb62695b5e509f0fbb6591560b2a92bcdc422  # simplicial#1148, not merged yet
 # the released modules the tests run beside the pin's: station ABI 2, and ABI 3 before pb_page_data
 SIMPLICIAL_ABI2_COMMIT=ae058b73e7b4eb7a368fdab40527a9860aeb7f7d  # v0.4.1: core::set_schema_keys, simplicial#442
 SIMPLICIAL_ABI3_COMMIT=e7960951e041b6ce2185eef5ed1a61f0be888ae7  # v0.11.0
