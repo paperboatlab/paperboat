@@ -35,13 +35,13 @@ let page: Page;
 const shot = (name: string) => page.screenshot({path: join(here, '../test-results', `packages-${name}.png`)}).catch(() => {});
 
 // a package of the index: one demo-kit app package, its source kept as an earlier install would have (by its commit, pb#404)
-function kit(name: string, version: string, description: string) {
+function kit(name: string, version: string, description: string, label = '') {
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(lab, 'packages', name), {recursive: true});
   writeFileSync(
     join(lab, 'packages', name, `${version}.toml`),
     `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "${version}"\n` +
-      `description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
+      `${label && `label = "${label}"\n`}description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
       `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${commit}" }\n`,
   );
   const kept = join(home, 'packages/src', name, `${version}-addons`, `demo-kit-${name}-${commit}`);
@@ -542,7 +542,7 @@ test('with a hub in use, Install puts the package in for you and lists it in the
   mkdirSync(join(hub, '.paperboat'), {recursive: true});
   writeFileSync(file, 'id = "h3"\nname = "Tank study"\n');
   cli('hub', 'add', hub);
-  kit('levelview', '1.0.0', 'Level sensors for tanks');
+  kit('levelview', '1.0.0', 'Level sensors for tanks', 'Level view');
   kit('filters', '2.1.0', 'Filters for tanks');
   cli('index', 'update', 'lab');
   mkdirSync(loose, {recursive: true});
@@ -562,7 +562,8 @@ test('with a hub in use, Install puts the package in for you and lists it in the
   await page.getByRole('button', {name: 'Update index'}).click();
   await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('levelview');
   await page.locator('.pp-row', {hasText: 'levelview'}).getByRole('button', {name: 'Install'}).click();
-  await expect(page.locator('.toast', {hasText: 'levelview 1.0.0 installed'})).toContainText('added to Tank study');
+  // the message calls it by its label
+  await expect(page.locator('.toast', {hasText: 'Level view 1.0.0 installed'})).toContainText('added to Tank study');
   expect(readFileSync(file, 'utf8')).toContain('[packages]\nlevelview = "^1.0.0"\n');
   await shot('hub-install');
 
