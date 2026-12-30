@@ -3,7 +3,8 @@
 
 The index entry of an app's release (P9, pb#261), written from the release's own archives (platform: linux-x86_64,
 darwin-arm64): <out>/packages-2/<app>/<version>/ with paperboat-package.toml and the app.toml in the archives. The entry
-has the app add-on, one source per platform, and an example add-on for each examples/<name>/ they hold. The app's folder
+has the app add-on, one source per platform, and an example add-on for each examples/<name>/ they hold; its
+paperboat-package number follows --requires (check_index.py's format_of). The app's folder
 passes `paperboat app check`, run with --paperboat, or nothing is written. An app's release attaches the folder to
 itself; the index's pull request is those two files.
 """
@@ -17,7 +18,7 @@ import tarfile
 import tomllib
 from pathlib import Path
 
-from check_index import app_check, member, norm, top
+from check_index import app_check, format_of, member, norm, top
 
 
 def quoted(value: str) -> str:
@@ -72,7 +73,7 @@ def main() -> None:
 
     package = {"name": name, "version": version, "label": app.get("label"), "description": app.get("description"),
                "license": a.license, "publisher": repo.split("/")[-2], "repo": repo, "paperboat": a.requires}
-    entry = "paperboat-package = 1\n\n[package]\n" + "".join(f"{k} = {quoted(v)}\n" for k, v in package.items() if v)
+    entry = f"paperboat-package = {format_of(a.requires)}\n\n[package]\n" + "".join(f"{k} = {quoted(v)}\n" for k, v in package.items() if v)
     entry += f'\n[[addon]]\nkind = "app"\nname = {quoted(name)}\n' + source()
     paths = (norm(m.name).split("/") for m in t.getmembers())
     for example in sorted(x[2] for x in paths if len(x) == 4 and x[1] == "examples" and x[3] == "example.toml"):

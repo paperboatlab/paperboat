@@ -75,7 +75,7 @@ Two complete packages to look at are in the repository, under [`tests/data/packa
 | `publisher` | Who publishes it |
 | `repo` | Its repository |
 | `icon` | A `.svg` or `.png` in the package, 64 KB at most. The Packages page shows it for an installed package |
-| `paperboat` | The versions of Paperboat that it works with, as a [[develop/package-versions#the-version-rule\|range]] |
+| `paperboat` | The versions of Paperboat that it works with, as a [[develop/package-versions#the-version-rule\|range]]. In an index, an entry that asks for 0.20.0 or later [[develop/package-index#the-number-of-an-entry\|has the number 2]] |
 
 ### dependencies
 

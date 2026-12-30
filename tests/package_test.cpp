@@ -61,6 +61,12 @@ TEST_CASE("package: the RFC's patio example, with its inactive paid fields", "[p
   CHECK(p.addons[3].source.platforms == std::vector<std::string>{"linux-x86_64"});
 }
 
+TEST_CASE("package: format 2, which an index's entry that asks for 0.20.0 has, reads as format 1 does", "[package]") {
+  const PackageManifest p = parse_package("paperboat-package = 2\n[package]\nname = \"p\"\nversion = \"1.0.0\"\npaperboat = \">=0.20.0\"\n");
+  CHECK(p.format == 2);
+  CHECK(p.paperboat == ">=0.20.0");
+}
+
 TEST_CASE("package: kinds are opaque, so any kind a handler declares reads", "[package]") {
   const PackageManifest p = parse_package(with_addon("kind = \"some-future.kind\"\nname = \"x\"\n" + kGit));
   CHECK(p.addons[0].kind == "some-future.kind");
@@ -74,7 +80,8 @@ TEST_CASE("package: a bundle may have no add-ons, only dependencies", "[package]
 
 TEST_CASE("package: what it refuses, and says why", "[package]") {
   fails("[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "paperboat-package: missing");
-  fails("paperboat-package = 2\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 2");
+  fails("paperboat-package = 3\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 3");
+  fails("paperboat-package = 0\n[package]\nname = \"p\"\nversion = \"1.0.0\"\n", "format 0");
   fails("paperboat-package = 1\n[package]\nname = \"P q\"\nversion = \"1.0.0\"\n", "package.name");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"latest\"\n", "package.version");
   fails("paperboat-package = 1\n[package]\nname = \"p\"\nversion = \"1.0.0\"\npaperboat = \"newest\"\n", "package.paperboat");
