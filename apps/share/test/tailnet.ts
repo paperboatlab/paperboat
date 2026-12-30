@@ -120,6 +120,8 @@ exec "$@" >/dev/null 2>&1
   );
   put('unshare', '#!/bin/sh\n[ "$1" = --mount ] && shift\nexec "$@"\n');
   put('mount', `#!/bin/sh\necho "$@" >>'${stand}/mounted'\n`);
+  // avahi, asked for the name it publishes: the one in `mdns-name`, and no avahi where there is none
+  put('busctl', `#!/bin/sh\n[ -e '${stand}/mdns-name' ] || exit 1\nprintf 's "%s"\\n' "$(cat '${stand}/mdns-name')"\n`);
   const file = (name: string) => join(stand, name);
   const said = (name: string) => (existsSync(file(name)) ? readFileSync(file(name), 'utf8') : undefined);
   const serve = () =>
@@ -129,6 +131,8 @@ exec "$@" >/dev/null 2>&1
     };
   return {
     path: bin + delimiter + process.env.PATH,
+    /** The name avahi says it publishes. */
+    publishes: (name: string) => writeFileSync(file('mdns-name'), name),
     said,
     serve,
     /** What `tailscale` was told to do, in order. */
