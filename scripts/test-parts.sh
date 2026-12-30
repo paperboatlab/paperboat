@@ -4,7 +4,8 @@
 # cut, so together they are every case once, and each has a sandbox of its own (a home, temp and runtime folders) in /tmp:
 # short, for the sockets in it. They share the machine's ports: a case that starts a server has a port that no other such
 # case has. With SHARD, <machines> machines share the cases between them, all with one <seed>, and this is <machine>'s
-# share, from 0. On Linux a part's TMPDIR is behind a link, as a Mac's sandbox has it (sandbox.sh).
+# share, from 0. A part with no case of some binary passes it: there are binaries with fewer cases than parts.
+# On Linux a part's TMPDIR is behind a link, as a Mac's sandbox has it (sandbox.sh).
 # Each part's output is printed once all have ended; fails when any part did.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,7 +20,7 @@ mkdir -p "$base"
 pids=()
 for ((i = 0; i < parts; i++)); do
   scripts/sandbox.sh "$base/$i" ${link[@]+"${link[@]}"} scripts/test.sh "$@" --order rand --rng-seed "$seed" \
-    --shard-count "$((machines * parts))" --shard-index "$((machine * parts + i))" > "$base/$i.log" 2>&1 &
+    --shard-count "$((machines * parts))" --shard-index "$((machine * parts + i))" --allow-running-no-tests > "$base/$i.log" 2>&1 &
   pids+=($!)
 done
 failed=()
