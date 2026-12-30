@@ -2338,7 +2338,7 @@ TEST_CASE("app check and package check name a key Paperboat doesn't know, and an
   write("paperboat = \">=99.0.0\"\nkeywords = [\"tiny\"]\n", "");
   r = cli({"package", "install", "--from", pkg.string()}, data);
   CHECK_FALSE(r.ok());
-  CHECK_THAT(said_by(r), ContainsSubstring("later-kit needs Paperboat >=99.0.0"));
+  CHECK_THAT(said_by(r), ContainsSubstring("later-kit 1.0.0 needs Paperboat 99.0.0: update Paperboat first"));
   write("", "", "rt/none.runtime.toml");
   CHECK(problems({"package", "check", pkg.string()}) == std::vector<std::string>{manifest + ": addon[0].source.path: 'rt/none.runtime.toml' isn't in the folder"});
   CHECK(cli({"app", "uninstall", "--all"}, data).ok());
@@ -5204,7 +5204,7 @@ TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Pap
   CHECK(j["dependencies"][0]["name"] == "optimization");
   // patio needs Paperboat >=99.0.0, newer than any: the plan says so and fails
   CHECK(j["ok"] == false);
-  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=99.0.0"));
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring("patio 0.1.0 needs Paperboat 99.0.0: update Paperboat first"));
   CHECK(r.exit_code == 1);
 }
 
@@ -18100,11 +18100,11 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   const std::string release = "furutalab/demoapp/releases/download/v1.0.0/";
   publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
-  const auto make = [&] {
+  const auto make = [&](const std::string& requires_range = ">=0.9.0") {
     const fs::path at = kWeb / "example.org" / release;
     return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_entry.py", idx.string(),
                                     "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
-                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
+                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", requires_range,
                                     "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
                                    {}, {{"PAPERBOAT_DATA_DIR", data_dir()}}, std::chrono::seconds(60));
   };
@@ -18114,6 +18114,12 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   const fs::path at = idx / "packages-2" / "demoapp" / "1.0.0";
   CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
   CHECK_FALSE(fs::exists(idx / "packages" / "demoapp"));
+  CHECK_THAT(slurp(at / "paperboat-package.toml"), ContainsSubstring("paperboat-package = 1\n"));
+  r = make(">=0.20.0");  // the entry script writes 2 by itself, and the index's check passes it
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(at / "paperboat-package.toml"), ContainsSubstring("paperboat-package = 2\n"));
+  CHECK(check_index(idx).ok());
+  REQUIRE(make().ok());
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
@@ -18923,13 +18929,83 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
 
 // ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
 
+TEST_CASE("a version for a newer Paperboat is never tried: install and update take the newest that fits, and say what waits", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  const auto needs_later = [&](const std::string& app, const std::string& version) {
+    replace_in(lab / "packages" / app / (version + ".toml"), "version = \"" + version + "\"\n", "version = \"" + version + "\"\npaperboat = \">=99.0.0\"\n");
+  };
+  app_entry(lab, "demoapp", "1.0.0", 47270);
+  app_entry(lab, "laterapp", "1.0.0", 47271, "commands = [\"later-word\"]\n");
+  needs_later("laterapp", "1.0.0");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  auto r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  app_entry(lab, "demoapp", "1.1.0", 47270);
+  needs_later("demoapp", "1.1.0");
+  const std::string waits = "demoapp 1.1.0 needs Paperboat 99.0.0: update Paperboat first", none = "laterapp 1.0.0 needs Paperboat 99.0.0: update Paperboat first";
+
+  const json list = json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text);
+  CHECK(app_named(list, "demoapp")["available"] == "1.0.0");
+  CHECK(app_named(list, "demoapp")["waits"] == json{{"version", "1.1.0"}, {"paperboat", "99.0.0"}, {"words", waits}, {"instead", "1.0.0"}});
+  CHECK(app_named(list, "laterapp")["waits"]["instead"].is_null());
+  r = cli({"app", "list"}, data, web());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs Paperboat 99.0.0") && ContainsSubstring(waits) && ContainsSubstring(none));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("paperboat app install laterapp"));  // it would fail
+
+  // no update is tried: the version you have stays, and why is said
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(out_of(r));
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(waits) && !ContainsSubstring("is the newest"));
+  const json updated = json::parse(cli({"app", "update", "demoapp", "--json"}, data, web()).stdout_text);
+  CHECK(updated["updated"] == false);
+  CHECK(updated["waits"]["version"] == "1.1.0");
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "update"}, {"package", "update", "demoapp", "--dry-run"}}) {
+    r = cli(args, data, web());
+    INFO(out_of(r));
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring(waits));
+  }
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+
+  // one that no version fits is refused in the same words, with nothing installed
+  r = cli({"app", "install", "laterapp"}, data, web());
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(out_of(r), ContainsSubstring(none));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "laterapp")["installed"].is_null());
+
+  // a fresh install takes the newest that fits
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data, web()).ok());
+  const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
+  CHECK(app_named(found, "demoapp")["version"] == "1.0.0");
+  CHECK(app_named(found, "demoapp")["waits"]["instead"] == "1.0.0");
+  CHECK(app_named(found, "laterapp")["waits"]["instead"].is_null());
+  CHECK_THAT(cli({"package", "search"}, data).stdout_text, ContainsSubstring(waits) && ContainsSubstring(none));
+
+  // a hub's missing packages: the version that fits, and none where none does
+  const json needs = json::array({{{"kind", "package"}, {"name", "demoapp"}, {"range", "^1.0.0"}}, {{"kind", "package"}, {"name", "laterapp"}, {"range", "^1.0.0"}}});
+  const json rows = json::parse(cli({"package", "check", "--needs", needs.dump(), "--json"}, data, web()).stdout_text);
+  CHECK(rows[0]["install"]["version"] == "1.0.0");
+  CHECK(rows[1]["install"].is_null());
+  CHECK(rows[1]["why"] == none);
+
+  r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  CHECK(r.stdout_text.ends_with("paperboat app open demoapp\n" + waits + "\n"));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  wipe_home();
+}
+
 TEST_CASE("an entry of a later format is passed over: only index list and package doctor say how many (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), lab = index_folder("lab");
   app_entry(lab, "demoapp", "1.0.0", 47270);
   for (const auto& [name, version] : {std::pair{"demoapp", "2.0.0"}, std::pair{"laterapp", "3.0.0"}}) {
     fs::create_directories(lab / "packages-2" / name / version);
-    std::ofstream(lab / "packages-2" / name / version / "paperboat-package.toml") << "paperboat-package = 2\n[shape]\nof = \"another\"\n";
+    std::ofstream(lab / "packages-2" / name / version / "paperboat-package.toml") << "paperboat-package = 3\n[shape]\nof = \"another\"\n";
   }
   auto r = cli({"index", "add", "lab", lab.string()}, data);
   INFO(r.stderr_text);
@@ -18970,7 +19046,7 @@ TEST_CASE("a signed index's packages-2/ is under its signature as packages/ is: 
   };
   const auto later = [&](const std::string& shape) {
     fs::create_directories(idx / "packages-2" / "later");
-    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 2\n"
+    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 3\n"
                                                                << shape;
   };
   index_entry(idx, "control", "1.0.0", "\"lqr\"");
@@ -19034,16 +19110,36 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   CHECK_THAT(out_of(check_index(idx)), ContainsSubstring("port 30475 is both demoapp's and otherapp's"));
   fs::remove_all(idx / "packages" / "otherapp");
 
-  app_entry(idx, "demoapp", "1.0.0", 30475);  // the same name and version in both
+  // the same name and version in both: a copy, since a release packed again is other bytes than the ones pinned
+  fs::copy(idx / "packages-2" / "demoapp", idx / "packages" / "demoapp", fs::copy_options::recursive);
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("are both demoapp 1.0.0: keep one"));
   fs::remove_all(idx / "packages" / "demoapp");
 
-  replace_in(entry, "paperboat-package = 1", "paperboat-package = 2");
+  replace_in(entry, "paperboat-package = 1", "paperboat-package = 3");
   r = check_index(idx);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml: paperboat-package = 2, later than 1"));
+  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml: paperboat-package = 3, later than 2"));
+  std::ofstream(entry) << text;
+
+  // the number follows the range: 2 from 0.20.0 on, which a Paperboat before it passes over, else 1, which all read
+  const auto numbered = [&](int n, const std::string& range) {
+    std::ofstream(entry) << text;
+    replace_in(entry, "paperboat-package = 1", "paperboat-package = " + std::to_string(n));
+    replace_in(entry, "version = \"1.0.0\"\n", "version = \"1.0.0\"\npaperboat = \"" + range + "\"\n");
+    return check_index(idx);
+  };
+  for (const std::string range : {">=0.20.0", ">=0.19.0 >=0.20.0", "^0.21.0", "0.20.0", ">=v1.0.0, <2.0.0"}) {
+    INFO(range);
+    CHECK(numbered(2, range).ok());
+    CHECK_THAT(out_of(numbered(1, range)), ContainsSubstring("that is paperboat-package = 2"));
+  }
+  for (const std::string range : {">=0.19.0", "<0.20.0", ">=0.1.0 <=0.21.0", "*", ""}) {
+    INFO(range);
+    CHECK(numbered(1, range).ok());
+    CHECK_THAT(out_of(numbered(2, range)), ContainsSubstring("that is paperboat-package = 1"));
+  }
   std::ofstream(entry) << text;
 
   git({"init", "-q", "-b", "main"});  // what is published in packages-2/ stays as it is
@@ -19291,9 +19387,11 @@ TEST_CASE("a download tells a Console how far it is, where the size is known", "
   const fs::path dir = package_folder("half", url_addon("demo-kit", "kit-a", "half.tar.gz", std::string(64, 'a')));
   REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());  // starts paperboatd
   const ConsoleListener console(kHome / "run" / "control.sock");
-  CHECK_FALSE(cli({"package", "install", "--from", dir.string()}, {},
-                  {{"HOME", kHome.string()}, {"PAPERBOAT_TEST_HTTPS", "http://127.0.0.1:" + slurp(port)}})
-                  .ok());
+  // as a Linux machine, as web() does: a Mac refuses an archive that names no platforms before asking for it (pb#415)
+  const auto install = cli({"package", "install", "--from", dir.string()}, {},
+                           {{"HOME", kHome.string()}, {"PAPERBOAT_TEST_HTTPS", "http://127.0.0.1:" + slurp(port)}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}});
+  CHECK_FALSE(install.ok());
+  CHECK_THAT(install.stderr_text, ContainsSubstring("curl: (18)"));  // it was downloading, and the server gave up
   const auto run = console.run("package install --from ~/pkgs/half");
   CHECK_THAT(texts(run, "progress"), ContainsSubstring("downloading half.tar.gz: 2.0 of 4.0 MB"));
   CHECK(cli({"daemon", "stop"}).ok());

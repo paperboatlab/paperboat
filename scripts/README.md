@@ -34,6 +34,8 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `install-test-container.sh <image> [<tag>]` | `install-test.sh` in a fresh container (`fedora:40`, `ubuntu:24.04`, …); runtimes native, podman not covered | CI's install-test; locally under `scripts/sandbox.sh` |
 | `apt-install.sh <apt-get install args>...` | `apt-get update`, then `apt-get install -y`: each try ends after 4 minutes, as a stuck mirror would otherwise hold the job to its limit, and there are three (pb#856) | every apt step of `ci.yml` and `package.yml` |
 | `apt-install-test.sh` | `apt-install.sh`'s own test, with a stand-in apt-get that hangs | CI's `unit` job; after a change to `apt-install.sh` |
+| `image-pull.sh <docker\|podman> [<option>...] <image>` | pulls the image of a container that is about to start: three tries with a pause, as a registry may not answer at the first | every step of a workflow that starts a container by its image's name, and `podman-images.sh save` |
+| `image-pull-test.sh` | `image-pull.sh`'s own test, with a stand-in docker that fails | CI's `unit` job; after a change to `image-pull.sh` |
 | `install-bare.sh <folder>` | in a fresh container, the cli package alone on a bare image: what `paperboat` runs comes with it, and it reads its index | `package.yml`'s `install-bare` job |
 | `changed.sh <name>=<paths>...` | whether a group of paths changed since the base (`BASE`), as `<name>=true\|false` | CI: `runtime-signers`, on a pull request and in the merge queue, checks only when its paths changed |
 | `changed-test.sh` | `changed.sh`'s own test, in a throwaway repository, with a paste as macOS's | CI's `unit` job; after a change to `changed.sh` |

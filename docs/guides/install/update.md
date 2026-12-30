@@ -57,6 +57,7 @@ The last line updates one app. If you installed Paperboat with dnf or apt, you c
 | *Could not check for updates* | GitHub didn't answer, or has answered this address too often in the last hour. The message says when Paperboat asks again. |
 | *Paperboat was not updated* | The password prompt was closed. Nothing changed. The download is kept, so a second try is quick. |
 | *julix is running; paperboat app stop julix first* | The app still runs. Stop it, then update it. |
+| *Julix 1.2.0 needs Paperboat 0.21.0: update Paperboat first* | The newer version of the app needs a newer Paperboat. You keep the one you have, or get the newest that fits. Update Paperboat, then the app. |
 | *The paperboat command is older than the Launcher* | On a Mac the two are installed separately, and only one was replaced. Press **Update the CLI** on the notification. |
 | **Update to main** opens a page on GitHub | You are on the dev channel, which has no packages of Paperboat. [[guides/install/channel\|Change the channel]] to **Beta** or **Release**. |
 

@@ -39,10 +39,11 @@ struct IndexEntry {
   const std::string& version() const { return manifest.version; }
 };
 
-// Whether `a` is taken before `b`, two versions of a package: one this computer can install (a build of every part it can't
-// go without) before one it can't, then the newer. A version that is out for another system first isn't offered here until
-// there is a build of it; when none has one, the newest, which says so.
-bool preferred(const PackageManifest& a, const PackageManifest& b);
+// Whether `a` is taken before `b`, two versions of a package, by the Paperboat of version `paperboat` on this computer:
+// one this computer can install (a build of every part it can't go without) before one it can't, then one whose
+// `paperboat` range that Paperboat fits before one it doesn't, then the newer. A version that is out for another system
+// first, or for a newer Paperboat, isn't offered here until it can be; when none can, the newest, which says so.
+bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat);
 
 struct Index {
   std::string name, description;
@@ -55,7 +56,10 @@ struct Index {
 
   // The version of `package` in `range` (the version rule) that is taken (preferred()), or none. Pre-releases only when the
   // range names one.
-  const PackageManifest* newest(const std::string& package, const std::string& range) const;
+  const PackageManifest* newest(const std::string& package, const std::string& range, std::string_view paperboat) const;
+  // The newest version of `package` newer than `than` ("": any) that has a build for this computer and waits for a newer
+  // Paperboat than `paperboat`, or none: what is said of it beside the version that is offered instead. No pre-releases.
+  const PackageManifest* held(const std::string& package, const std::string& than, std::string_view paperboat) const;
 };
 
 // What an index may cost to read (review of pb#282): an entry is a small manifest, and an index read on every command.

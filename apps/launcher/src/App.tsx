@@ -449,6 +449,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
               show={show}
               want={want}
               channel={about?.channel ?? ''}
+              paperboat={updates.paperboat}
               onPackage={name => (setPage('packages'), setWant({page: 'packages', package: name}))}
               onOpenHubs={() => setHubManagerOpen(true)}
             />

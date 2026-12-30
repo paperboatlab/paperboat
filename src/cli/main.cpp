@@ -1137,6 +1137,19 @@ std::optional<toml::table> listed_entry(const std::string& app) {
   return std::nullopt;
 }
 
+// One sentence for a version that waits for a newer Paperboat: said beside the version that is taken instead, and in
+// place of an install that can't be.
+std::string waits_words(const PackageManifest& p) {
+  return (p.label.empty() ? p.name : p.label) + " " + p.version + " needs Paperboat " + paperboat::needed(PAPERBOAT_VERSION, p.paperboat) + ": update Paperboat first";
+}
+
+// The same for a --json row: {version, paperboat, words, instead}, `instead` the version that is taken meanwhile (null:
+// none in the index fits this Paperboat); null when no version waits.
+json waits_json(const std::optional<PackageManifest>& p, const std::string& instead) {
+  if (!p) return nullptr;
+  return {{"version", p->version}, {"paperboat", paperboat::needed(PAPERBOAT_VERSION, p->paperboat)}, {"words", waits_words(*p)}, {"instead", instead == p->version ? json(nullptr) : json(instead)}};
+}
+
 // An app the indexes have (P9, pb#261): the package that holds it (its newest version this computer can install,
 // preferred(); not a pre-release, with an app add-on and an app.toml beside its entry), and that app.toml, checked, with
 // `_from` its file.
@@ -1144,6 +1157,7 @@ struct IndexApp {
   std::string package, version, index;
   bool is_signed = false;  // its index is signed, and the app.toml matched the signature
   toml::table entry;
+  std::optional<PackageManifest> held;  // its newest version past `version` that waits for a newer Paperboat, if any
 };
 // The indexes' apps, read once per command: from the copies here, or (`fetch`) refreshed first as package install does.
 const std::vector<IndexApp>& index_apps(bool fetch = false);
@@ -2573,6 +2587,11 @@ int app_list(Args& a) {
         available = newest[ch].is_null() ? json(false) : newest[ch];
       }
     }
+    // the index's newer version that waits for a newer Paperboat, past what is installed: never of a checkout
+    std::optional<PackageManifest> waiting;
+    if (from_index && from_index->held &&
+        (inst.is_null() || (inst["from"].get<std::string>().empty() && compare_versions(from_index->held->version, inst["version"].get<std::string>()) > 0)))
+      waiting = from_index->held;
     if (from_index && ch == "release") {
       available = from_index->version;
       if (!newest.is_object()) newest = {{"release", nullptr}, {"beta", nullptr}, {"dev", nullptr}};
@@ -2595,19 +2614,21 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}, {"waits", waits_json(waiting, waiting ? from_index->version : "")}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
   // where each came from, in the words of the Launcher's From line: its index, signed or not; your checkout; a file or
   // folder, unverified; else its repository's address, without the scheme
-  const auto from = [](const json& x) -> std::string {
+  // nothing in the index fits this Paperboat: no install that can succeed until it is updated
+  const auto only_later = [](const json& x) { return !x["waits"].is_null() && x["waits"]["instead"].is_null(); };
+  const auto from = [&only_later](const json& x) -> std::string {
     const json& i = x["installed"];
     const std::string source = x["source"].is_string() ? x["source"].get<std::string>() : "", index = x["index"].is_string() ? x["index"].get<std::string>() : "";
     std::string address = x["repo"].get<std::string>();  // with no scheme it is GitHub's owner/name (github_slug)
     if (const auto at = address.find("://"); at != std::string::npos) address.erase(0, at + 3);
     else if (!address.empty()) address.insert(0, "github.com/");
-    if (source == "index") return i.is_null() ? "in the index " + index + " · paperboat app install " + x["name"].get<std::string>()
+    if (source == "index") return i.is_null() ? "in the index " + index + (only_later(x) ? "" : " · paperboat app install " + x["name"].get<std::string>())
                                               : index + (x["signed"] == true ? " · signed" : " · unsigned");
     if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
@@ -2624,6 +2645,7 @@ int app_list(Args& a) {
     const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null()          ? "installed"
                                                                  : x["available"] == false ? "not on " + channel()
                                                                  : no_build                ? "no build"
+                                                                 : only_later(x)           ? "needs Paperboat " + x["waits"]["paperboat"].get<std::string>()
                                                                                            : "available";
     std::string ver = i.is_null()                                                                        ? (x["available"].is_string() ? x["available"].get<std::string>() : "")
                       : i["version"].get<std::string>().empty() && !i["from"].get<std::string>().empty() ? "checkout"
@@ -2633,6 +2655,8 @@ int app_list(Args& a) {
     rows.push_back({x["name"], state, ver, from(x)});
   }
   print_table({"APP", "STATE", "VERSION", "FROM"}, rows);
+  for (const auto& x : out)  // an installed one updates from its releases on beta and dev, which say no Paperboat
+    if (!x["waits"].is_null() && (x["installed"].is_null() || channel() == "release")) std::cout << x["waits"]["words"].get<std::string>() << "\n";
   return 0;
 }
 
@@ -2940,6 +2964,7 @@ int app_install(Args& a) {
           throw app_package(app).empty() ? say("paperboat.msg.app-installed-update", {{"app", app}}, 2)
                                          : say("paperboat.msg.app-package-installed-update", {{"app", app}, {"package", app_package(app)}}, 2);
         Args sub = as_command(a, "package.install", {x.package + (want.empty() ? "" : "@" + want)});
+        if (!a.json_out) sub.opt["caller-says"] = "1";  // what waits for a newer Paperboat is said below, after the app's line
         {
           StdoutToStderr quiet;
           if (const int code = package_install(sub); code != 0) return code;
@@ -2947,6 +2972,7 @@ int app_install(Args& a) {
         if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"package", x.package}, {"index", x.index}}), 0;
         std::cout << "installed " << app << " " << installed(app)["version"].get<std::string>() << " (package " << x.package << ", index " << x.index
                   << ") · paperboat app open " << app << "\n";
+        if (want.empty() && x.held) std::cout << waits_words(*x.held) << "\n";
         return 0;
       }
   const toml::table e = own ? *own : registry_entry(app);
@@ -3066,6 +3092,7 @@ int app_update(Args& a) {
         return app_newer_than_index(a, app, *x);
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
     Args sub = as_command(a, "package.update", {package});
+    sub.opt["caller-says"] = "1";  // what waits for a newer Paperboat is said here, with the app
     {
       StdoutToStderr quiet;
       if (const int code = package_update(sub); code != 0) return code;
@@ -3073,8 +3100,12 @@ int app_update(Args& a) {
     if (!app_behind_package(app, package).empty()) repair_app(a, app, package);  // the package is the newest, its app isn't
     const std::string now = installed(app)["version"].get<std::string>();
     if (now != was) reinstall_hosted_by(a, app);
-    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", now != was}, {"package", package}}), 0;
-    std::cout << app << " " << now << (now != was ? " installed (package " + package + ")\n" : " is the newest (package " + package + ")\n");
+    std::optional<PackageManifest> waiting;
+    if (const auto x = index_app(app); x && x->package == package && x->held && compare_versions(x->held->version, now) > 0) waiting = x->held;
+    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", now != was}, {"package", package}, {"waits", waits_json(waiting, now)}}), 0;
+    if (now != was) std::cout << app << " " << now << " installed (package " << package << ")\n";
+    else if (!waiting) std::cout << app << " " << now << " is the newest (package " << package << ")\n";
+    if (waiting) std::cout << waits_words(*waiting) << "\n";
     return 0;
   }
   if (!i["from"].get<std::string>().empty()) {
@@ -5213,7 +5244,8 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
   const auto& kinds = here.kinds;
   const auto& rows = here.rows;
   json addons = json::array(), problems = json::array(), deps = json::array();
-  if (!fits(PAPERBOAT_VERSION, p.paperboat)) problems.push_back(p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION);
+  if (!fits(PAPERBOAT_VERSION, p.paperboat))  // too old for it, in the words it is said in everywhere; else what it asks for
+    problems.push_back(paperboat::needed(PAPERBOAT_VERSION, p.paperboat).empty() ? p.name + " needs Paperboat " + p.paperboat + "; this is " + PAPERBOAT_VERSION : waits_words(p));
   for (const Addon& a : p.addons) {
     std::vector<const KindHandler*> by;
     for (const auto& k : kinds)
@@ -8609,7 +8641,7 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
     for (const auto& e : li.index.entries) {
       if (owner_of(indexes, e.name(), "") != &li || e.app_toml.empty() || e.version().find('-') != std::string::npos) continue;
       if (std::ranges::none_of(e.manifest.addons, [](const Addon& x) { return x.kind == "app"; })) continue;
-      if (const auto it = newest.find(e.name()); it == newest.end() || preferred(e.manifest, it->second->manifest)) newest[e.name()] = &e;
+      if (const auto it = newest.find(e.name()); it == newest.end() || preferred(e.manifest, it->second->manifest, PAPERBOAT_VERSION)) newest[e.name()] = &e;
     }
     for (const auto& [package, e] : newest) {
       const std::string shown = "index " + li.source.name + ": " + e->app_toml.lexically_relative(li.index.root).generic_string();
@@ -8633,7 +8665,9 @@ const std::vector<IndexApp>& index_apps(bool fetch) {
       if (!names.insert(app).second) continue;  // the first index that has it, as for a package's name
       t = app_keys(t);
       t.insert_or_assign("_from", e->app_toml.string());
-      r.apps.push_back({package, e->version(), li.source.name, !li.source.key.empty(), std::move(t)});
+      std::optional<PackageManifest> held;  // past the version taken; when none fits, that one itself
+      if (const PackageManifest* h = li.index.held(package, fits(PAPERBOAT_VERSION, e->manifest.paperboat) ? e->version() : "", PAPERBOAT_VERSION)) held = *h;
+      r.apps.push_back({package, e->version(), li.source.name, !li.source.key.empty(), std::move(t), std::move(held)});
     }
   }
   return r.apps;
@@ -9517,7 +9551,7 @@ std::optional<json> index_example(const std::string& id) {
     return std::nullopt;
   }
   const LoadedIndex* li = owner_of(indexes, package);
-  const PackageManifest* m = li ? li->index.newest(package, "") : nullptr;
+  const PackageManifest* m = li ? li->index.newest(package, "", PAPERBOAT_VERSION) : nullptr;
   if (!m || std::ranges::none_of(m->addons, [&](const Addon& x) { return kinds.contains(x.kind) && x.name == name; })) return std::nullopt;
   return json{{"package", package}, {"version", m->version}, {"addons", static_cast<int>(m->addons.size())}};
 }
@@ -9543,7 +9577,7 @@ std::vector<json> index_examples() {
     for (const auto& e : li.index.entries) names.insert(e.name());
     for (const auto& n : names) {
       if (have.contains(n) || owner_of(indexes, n) != &li) continue;
-      const PackageManifest* m = li.index.newest(n, "");
+      const PackageManifest* m = li.index.newest(n, "", PAPERBOAT_VERSION);
       if (!m) continue;
       for (const auto& x : m->addons)
         if (kinds.contains(x.kind))
@@ -9568,7 +9602,7 @@ json index_toolkits(bool fetch, bool* none_read) {
     for (const auto& e : li.index.entries)
       if (owner_of(indexes, e.name()) == &li && std::ranges::any_of(e.manifest.addons, [](const Addon& x) { return x.kind == "toolkit"; }))
         kits.push_back(&e.manifest);
-    std::ranges::sort(kits, [](const auto* x, const auto* y) { return preferred(*y, *x); });  // the one taken last
+    std::ranges::sort(kits, [](const auto* x, const auto* y) { return preferred(*y, *x, PAPERBOAT_VERSION); });  // the one taken last
     for (const auto* m : kits) {
       auto& names = of[m->name];
       names.clear();
@@ -9601,7 +9635,7 @@ std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& inde
   std::optional<FoundPackage> best;
   for (const auto& e : li->index.entries)
     if (e.name() == name && fits(e.version(), range) && (pre || range.find('-') != std::string::npos || e.version().find('-') == std::string::npos) &&
-        (!best || preferred(e.manifest, best->manifest)))
+        (!best || preferred(e.manifest, best->manifest, PAPERBOAT_VERSION)))
       best = FoundPackage{li->source.name, e.manifest, e.file};
   return best;
 }
@@ -9774,7 +9808,12 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
   if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
-  return install_in_order(a, order, "paperboat package install " + name);
+  const PackageManifest taken = order.back().manifest;
+  const int code = install_in_order(a, order, "paperboat package install " + name);
+  if (const LoadedIndex* li = owner_of(indexes, name, a.get("--index")); li && code == 0 && range.empty() && !a.has("caller-says"))  // the newest
+    if (const PackageManifest* h = li->index.held(name, taken.version, PAPERBOAT_VERSION))
+      (a.json_out ? std::cerr : std::cout) << waits_words(*h) << "\n";
+  return code;
 }
 
 json g_hub_said;  // what `package install --hub` did to the hub's [packages], told with the change (report_change)
@@ -10653,6 +10692,7 @@ int package_update(Args& a) {
       continue;
     }
     std::optional<FoundPackage> from_index;
+    std::optional<PackageManifest> waiting;  // the index's newer version that waits for a newer Paperboat
     if (const std::string why = rewritten(source, name, version); !why.empty()) std::cerr << "paperboat: " << why << "\n";
     if (source.starts_with("index:")) {  // "index:<index> <name>@<version>": the newest there
       const std::string idx = source.substr(6, source.find(' ') - 6);
@@ -10660,8 +10700,14 @@ int package_update(Args& a) {
       std::erase_if(indexes, [&](const LoadedIndex& li) { return li.source.name != idx; });
       if (indexes.empty()) throw say("paperboat.msg.index-gone", {{"package", name}, {"index", idx}}, 2);
       from_index = find_in_indexes(indexes, name, "", a.has("--pre"));
-      if (!from_index || compare_versions(from_index->manifest.version, version) <= 0) {
-        std::cout << name << " " << version << " is the newest\n";
+      // what waits for a newer Paperboat, past what you have and what would be taken: said, never tried
+      const bool too_old = from_index && !paperboat::needed(PAPERBOAT_VERSION, from_index->manifest.paperboat).empty();
+      const bool stays = !from_index || too_old || compare_versions(from_index->manifest.version, version) <= 0;
+      if (const LoadedIndex* li = owner_of(indexes, name))
+        if (const PackageManifest* h = li->index.held(name, stays ? version : from_index->manifest.version, PAPERBOAT_VERSION)) waiting = *h;
+      if (stays) {
+        if (!waiting) std::cout << name << " " << version << " is the newest\n";
+        else if (!a.has("caller-says")) std::cout << waits_words(*waiting) << "\n";
         continue;
       }
       stage.p = stage_entry(*from_index);
@@ -10701,6 +10747,7 @@ int package_update(Args& a) {
         std::cout << name << " " << version << " → " << next->version << ": the plan (a dry run)\n";
         for (const auto& x : plan["addons"])
           std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << ": " << x["state"].get<std::string>() << "\n";
+        if (waiting) std::cout << waits_words(*waiting) << "\n";
       }
       continue;
     }
@@ -10803,6 +10850,7 @@ int package_update(Args& a) {
       for (const auto& x : next->addons)
         if (g_take_over.has(name, x.kind, x.name)) std::cout << "  " << x.kind << " " << x.name << " (the package's, in place of the one you added)\n";
     }
+    if (waiting && !a.has("caller-says")) (a.json_out ? std::cerr : std::cout) << waits_words(*waiting) << "\n";
   }
   if (a.json_out) print_json(done);
   return 0;
@@ -11097,7 +11145,7 @@ int package_index_search(Args& a) {
     std::set<std::string> names;
     for (const auto& e : li.index.entries) names.insert(e.name());
     for (const auto& n : names) {
-      const PackageManifest* m = li.index.newest(n, "");
+      const PackageManifest* m = li.index.newest(n, "", PAPERBOAT_VERSION);
       if (!m) continue;
       std::string hay = m->name + " " + m->label + " " + m->description;
       for (const auto& w : m->alias) hay += " " + w;
@@ -11115,7 +11163,9 @@ int package_index_search(Args& a) {
       json addons = json::array();
       for (const auto& x : m->addons)
         addons.push_back({{"kind", x.kind}, {"name", x.name}, {"provides", x.provides}, {"description", x.description}, {"alias", x.alias}, {"app", x.app}});
-      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"alias", m->alias}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}});
+      std::optional<PackageManifest> waiting;  // past the version shown; when none fits this Paperboat, that one itself
+      if (const PackageManifest* h = li.index.held(n, fits(PAPERBOAT_VERSION, m->paperboat) ? m->version : "", PAPERBOAT_VERSION)) waiting = *h;
+      out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"alias", m->alias}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}, {"waits", waits_json(waiting, m->version)}});
     }
   }
   if (a.json_out) return print_json(out), 0;
@@ -11124,6 +11174,8 @@ int package_index_search(Args& a) {
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
   print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
+  for (const auto& r : out)
+    if (!r["waits"].is_null() && !r["shadowed"].get<bool>()) std::cout << r["waits"]["words"].get<std::string>() << "\n";
   return 0;
 }
 
@@ -11187,7 +11239,7 @@ std::vector<ListedPackage> listed_packages(const State& s, bool plans) {
   for (const auto& li : indexes)
     for (const auto& e : li.index.entries) {
       if (names.contains(e.name()) || owner_of(indexes, e.name()) != &li) continue;
-      const PackageManifest* newest = li.index.newest(e.name(), "");
+      const PackageManifest* newest = li.index.newest(e.name(), "", PAPERBOAT_VERSION);
       if (!newest) continue;
       names.insert(e.name());
       ListedPackage p{*newest, {{"from", li.source.platform ? "paperboat" : "yours"}}, false, {}};
@@ -11603,7 +11655,7 @@ IndexOffer offered(const std::vector<LoadedIndex>& indexes, const std::string& k
       if (!version.empty() && !fits(version, range)) continue;
       if (m.version.find('-') != std::string::npos && range.find('-') == std::string::npos) continue;  // no pre-release unless asked
       if (m.paid()) continue;
-      if (!out.best || (out.best->first == m.name && compare_versions(m.version, out.best->second) > 0))
+      if (!out.best || (out.best->first == m.name && preferred(m, *out.manifest, PAPERBOAT_VERSION)))
         out.best = {{m.name, m.version}}, out.manifest = &m, out.addon = addon, out.index = &li;
     }
   return out;
@@ -11654,7 +11706,9 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
     const auto* r = installed_package(best->first);
     const std::string at = r ? (*r)["version"].value_or(std::string()) : "";
     std::string why;
-    if (r && at == best->second) {
+    if (!paperboat::needed(PAPERBOAT_VERSION, found.manifest->paperboat).empty() && !(r && at == best->second)) {
+      why = waits_words(*found.manifest);  // no version in the range fits this Paperboat
+    } else if (r && at == best->second) {
       const bool waits = std::ranges::any_of(s.addons, [&](const toml::table& x) {
         return x["kind"].value_or(std::string()) == kind && x["state"].value_or(std::string()) == "pending" && owned_by(x, best->first);
       });
@@ -11796,7 +11850,7 @@ std::map<std::string, std::string> names_known(const std::set<std::string>& own)
   try {
     for (const auto& li : load_indexes(false, false))
       for (const auto& e : li.index.entries)
-        if (const PackageManifest* m = li.index.newest(e.name(), ""); m && !own.contains(m->name))
+        if (const PackageManifest* m = li.index.newest(e.name(), "", PAPERBOAT_VERSION); m && !own.contains(m->name))
           for (const auto& n : {m->name, m->label}) add(n, "the package " + (m->label.empty() ? m->name : m->label));
   } catch (const std::exception&) {
   }

@@ -46,6 +46,7 @@ import {
   type HubOverview as HubOverviewData,
   type HubRecentChange,
   type RemoteHubConnection,
+  type Waits,
 } from '@paperboat/client/browser';
 import {makeAct, type Show} from './act.ts';
 import type {Bridge} from '../electron/bridge.ts';
@@ -124,8 +125,9 @@ const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
 /** The hub list's width. */
 const LIST = 312;
-/** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
-const around = (width: number) => width - Math.min(1060, width - 32) + 46;
+/** What the list and the view don't share of the window: the dialog's margins and its edges, the frame round the bay, the
+ *  bay's edges and padding. */
+const around = (width: number) => width - Math.min(1060, width - 32) + 28;
 
 /** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
 export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';
@@ -180,20 +182,22 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [rev, setRev] = useState(0);
   // over an app's window: that app as `app list` names it, whether this computer has it, and the remote hub that does not
   // share it. A name the list doesn't have is a remote page's own word: it is shown nowhere and goes into no command
-  const [here, setHere] = useState<{name?: string; label: string; installed: boolean} | null>(null);
+  const [here, setHere] = useState<{name?: string; label: string; installed: boolean; waits?: Waits | null} | null>(null);
   const [unshared, setUnshared] = useState('');
   useEffect(() => {
     if (!over) return;
     void keptApps(argv => localClient.query(argv.join(' '))).then(
       list => {
-        const a = (list as {name: string; label?: string; installed?: unknown}[]).find(x => x.name === over.app);
-        setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed)});
+        const a = (list as {name: string; label?: string; installed?: unknown; waits?: Waits | null}[]).find(x => x.name === over.app);
+        setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed), waits: a?.waits});
       },
       () => {},
     );
   }, [localClient, over?.app, rev]);
   const notHere = here && !here.installed; // the window is on a remote hub, and this computer has no such app
   const unlisted = notHere && !here.name;
+  // nothing in the index fits this Paperboat: no Install that can succeed, and why
+  const tooNew = notHere && here.waits && !here.waits.instead ? here.waits.words : '';
   // the list folds to its slim bar when the view would get less than 420 px beside it, and then opens over the view
   const [hidden, setHidden] = useState<PanelsHidden>({hubs: false});
   const fit = usePanelFit({hidden, onHidden: setHidden, panels: {hubs: LIST}, main: 420, fixed: around});
@@ -640,14 +644,20 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
             <HubHead
               name={selectedLocal.name}
               status={isLocalActive(selectedLocal) ? {state: 'live', label: 'active'} : undefined}
-              facts={unlisted ? ['this app is not installed on this computer'] : []}
+              facts={unlisted ? ['this app is not installed on this computer'] : notHere && here.waits ? [here.waits.words] : []}
             >
               {isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
                   Close hub
                 </Key>
               ) : notHere && here.name && !unusable(selectedLocal) ? (
-                <Key size="sm" kind="primary" onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}>
+                <Key
+                  size="sm"
+                  kind="primary"
+                  disabled={Boolean(tooNew)}
+                  title={tooNew || undefined}
+                  onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}
+                >
                   Install {here.label}
                 </Key>
               ) : (
