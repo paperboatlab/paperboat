@@ -50,3 +50,4 @@ export function table(rows: Line[][], caps: number[]): Line[] {
   const w = caps.map((cap, i) => Math.min(cap, Math.max(0, ...rows.map(r => (r[i] ? width(r[i]) : 0)))));
   return rows.map(r => r.flatMap((cell, i) => (i < r.length - 1 ? [...fit(cell, w[i]), seg('  ')] : cell)));
 }
+// trial: a change the C++ tests do not read
