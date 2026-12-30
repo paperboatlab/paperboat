@@ -6,8 +6,8 @@ Each add-on's pinned git source must still be what its tag points at (a tag gone
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
 that already existed at that revision must be unchanged: a published version is never rewritten, add a new one; one
 version has one entry. packages-2/ is read as packages/ is, and every check here holds for both, taken as one list: a
-name and version in both is refused. So is an entry whose paperboat-package number is later than 1, which Paperboat
-would pass over without a word.
+name and version in both is refused. So is an entry whose paperboat-package number is not the one its `paperboat`
+requirement asks for: 2 when that is 0.20.0 or later, else 1.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
@@ -50,7 +50,18 @@ from check_toolkits import tag_commits
 
 
 TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat before 0.15.0 reads only packages/
-FORMAT = 1  # the paperboat-package number of an entry
+FORMAT = 2  # the latest paperboat-package number of an entry
+FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
+
+
+def format_of(requires: str) -> int:
+    """The paperboat-package number of an entry whose `paperboat` range is `requires`: 2 when no Paperboat before
+    FITS_SINCE is in the range. Such a one passes over 2 and takes the newest version of 1, so it is never offered a
+    version it can't install. Else 1, which every Paperboat reads."""
+    lower = [tuple(int(x) for x in m.groups()[1:])
+             for m in re.finditer(r"(>=|<=|<|\^|=)?[ \t]*v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?", requires)
+             if m[1] not in ("<", "<=")]
+    return 2 if lower and max(lower) >= FITS_SINCE else 1
 
 
 def entries(root: Path) -> list[Path]:
@@ -69,7 +80,7 @@ def version_dir(f: Path) -> Path:
 def layout(root: Path) -> list[str]:
     """One entry per version: <version>.toml, or <version>/paperboat-package.toml, which a Paperboat before 0.6.0 never
     reads (QA of 0.6.0, NB3): an entry it can't read goes there, and paperboat skips the folder's when both are. Nor is
-    a version in both packages/ and packages-2/, and every entry is format 1."""
+    a version in both packages/ and packages-2/, and every entry has the format its requirement asks for."""
     bad = [f"{f.relative_to(root)} and {f.parent.name}.toml beside its folder are both version {f.parent.name}: keep one"
            for tree in TREES for f in sorted(root.glob(f"{tree}/*/*/paperboat-package.toml"))
            if (f.parent.parent / f"{f.parent.name}.toml").exists()]
@@ -77,9 +88,16 @@ def layout(root: Path) -> list[str]:
     for f in entries(root):
         tree, name, version = version_dir(f).relative_to(root).parts
         at.setdefault((name, version), {})[tree] = f.relative_to(root)
-        n = tomllib.loads(f.read_text()).get("paperboat-package")
+        m = tomllib.loads(f.read_text())
+        n, requires = m.get("paperboat-package"), str(m.get("package", {}).get("paperboat", ""))
+        want = format_of(requires)
+        said = f"{f.relative_to(root)}: paperboat-package = {n}"
         if isinstance(n, int) and n > FORMAT:
-            bad.append(f"{f.relative_to(root)}: paperboat-package = {n}, later than {FORMAT}: Paperboat would pass over it without a word")
+            bad.append(f"{said}, later than {FORMAT}: Paperboat would pass over it without a word")
+        elif n == 1 and want == 2:
+            bad.append(f'{said}, but it asks for paperboat "{requires}": that is paperboat-package = 2, or an older Paperboat offers it and can\'t install it')
+        elif n == 2 and want == 1:
+            bad.append(f'{said}, but a Paperboat before 0.20.0 fits "{requires}": that is paperboat-package = 1, or that one never gets it')
     return bad + [f"{' and '.join(str(f) for f in both.values())} are both {name} {version}: keep one"
                   for (name, version), both in sorted(at.items()) if len(both) > 1]
 

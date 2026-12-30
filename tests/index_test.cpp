@@ -219,7 +219,7 @@ TEST_CASE("packages-2/ is read beside packages/: one list of a name's versions, 
 TEST_CASE("an entry of a later format is passed over without a warning, and kept count of (P9)", "[index]") {
   TempIndex t;
   t.package("control", "0.3.0");
-  t.put("packages-2/later/2.0.0/paperboat-package.toml", "paperboat-package = 2\n[shape]\nof = \"another\"\n");
+  t.put("packages-2/later/2.0.0/paperboat-package.toml", "paperboat-package = 3\n[shape]\nof = \"another\"\n");
   t.put("packages/control/0.4.0.toml", "paperboat-package = 3\n");
   Index i = load_index(t.root);
   CHECK(i.warnings.empty());

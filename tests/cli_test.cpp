@@ -18100,11 +18100,11 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   const std::string release = "furutalab/demoapp/releases/download/v1.0.0/";
   publish(release + "demoapp-1.0.0.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
   publish(release + "demoapp-1.0.0-darwin-arm64.tar.gz", kHome / "rel", {"demoapp-1.0.0"});
-  const auto make = [&] {
+  const auto make = [&](const std::string& requires_range = ">=0.9.0") {
     const fs::path at = kWeb / "example.org" / release;
     return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/index_entry.py", idx.string(),
                                     "linux-x86_64=" + (at / "demoapp-1.0.0.tar.gz").string(), "darwin-arm64=" + (at / "demoapp-1.0.0-darwin-arm64.tar.gz").string(),
-                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", ">=0.9.0",
+                                    "--repo", "https://example.org/furutalab/demoapp.git", "--license", "MIT", "--requires", requires_range,
                                     "--paperboat", std::string(PAPERBOAT_BIN_DIR) + "/paperboat"},
                                    {}, {{"PAPERBOAT_DATA_DIR", data_dir()}}, std::chrono::seconds(60));
   };
@@ -18114,6 +18114,12 @@ TEST_CASE("scripts/index_entry.py: an app release's archives become its index en
   const fs::path at = idx / "packages-2" / "demoapp" / "1.0.0";
   CHECK(slurp(at / "app.toml") == slurp(rel / "app.toml"));
   CHECK_FALSE(fs::exists(idx / "packages" / "demoapp"));
+  CHECK_THAT(slurp(at / "paperboat-package.toml"), ContainsSubstring("paperboat-package = 1\n"));
+  r = make(">=0.20.0");  // the entry script writes 2 by itself, and the index's check passes it
+  REQUIRE(r.ok());
+  CHECK_THAT(slurp(at / "paperboat-package.toml"), ContainsSubstring("paperboat-package = 2\n"));
+  CHECK(check_index(idx).ok());
+  REQUIRE(make().ok());
   r = check_index(idx);
   INFO(out_of(r));
   CHECK(r.ok());
@@ -18929,7 +18935,7 @@ TEST_CASE("an entry of a later format is passed over: only index list and packag
   app_entry(lab, "demoapp", "1.0.0", 47270);
   for (const auto& [name, version] : {std::pair{"demoapp", "2.0.0"}, std::pair{"laterapp", "3.0.0"}}) {
     fs::create_directories(lab / "packages-2" / name / version);
-    std::ofstream(lab / "packages-2" / name / version / "paperboat-package.toml") << "paperboat-package = 2\n[shape]\nof = \"another\"\n";
+    std::ofstream(lab / "packages-2" / name / version / "paperboat-package.toml") << "paperboat-package = 3\n[shape]\nof = \"another\"\n";
   }
   auto r = cli({"index", "add", "lab", lab.string()}, data);
   INFO(r.stderr_text);
@@ -18970,7 +18976,7 @@ TEST_CASE("a signed index's packages-2/ is under its signature as packages/ is: 
   };
   const auto later = [&](const std::string& shape) {
     fs::create_directories(idx / "packages-2" / "later");
-    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 2\n"
+    std::ofstream(idx / "packages-2" / "later" / "2.0.0.toml") << "paperboat-package = 3\n"
                                                                << shape;
   };
   index_entry(idx, "control", "1.0.0", "\"lqr\"");
@@ -19034,16 +19040,36 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   CHECK_THAT(out_of(check_index(idx)), ContainsSubstring("port 30475 is both demoapp's and otherapp's"));
   fs::remove_all(idx / "packages" / "otherapp");
 
-  app_entry(idx, "demoapp", "1.0.0", 30475);  // the same name and version in both
+  // the same name and version in both: a copy, since a release packed again is other bytes than the ones pinned
+  fs::copy(idx / "packages-2" / "demoapp", idx / "packages" / "demoapp", fs::copy_options::recursive);
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("are both demoapp 1.0.0: keep one"));
   fs::remove_all(idx / "packages" / "demoapp");
 
-  replace_in(entry, "paperboat-package = 1", "paperboat-package = 2");
+  replace_in(entry, "paperboat-package = 1", "paperboat-package = 3");
   r = check_index(idx);
   CHECK(r.exit_code == 1);
-  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml: paperboat-package = 2, later than 1"));
+  CHECK_THAT(out_of(r), ContainsSubstring("packages-2/demoapp/1.0.0.toml: paperboat-package = 3, later than 2"));
+  std::ofstream(entry) << text;
+
+  // the number follows the range: 2 from 0.20.0 on, which a Paperboat before it passes over, else 1, which all read
+  const auto numbered = [&](int n, const std::string& range) {
+    std::ofstream(entry) << text;
+    replace_in(entry, "paperboat-package = 1", "paperboat-package = " + std::to_string(n));
+    replace_in(entry, "version = \"1.0.0\"\n", "version = \"1.0.0\"\npaperboat = \"" + range + "\"\n");
+    return check_index(idx);
+  };
+  for (const std::string range : {">=0.20.0", ">=0.19.0 >=0.20.0", "^0.21.0", "0.20.0", ">=v1.0.0, <2.0.0"}) {
+    INFO(range);
+    CHECK(numbered(2, range).ok());
+    CHECK_THAT(out_of(numbered(1, range)), ContainsSubstring("that is paperboat-package = 2"));
+  }
+  for (const std::string range : {">=0.19.0", "<0.20.0", ">=0.1.0 <=0.21.0", "*", ""}) {
+    INFO(range);
+    CHECK(numbered(1, range).ok());
+    CHECK_THAT(out_of(numbered(2, range)), ContainsSubstring("that is paperboat-package = 1"));
+  }
   std::ofstream(entry) << text;
 
   git({"init", "-q", "-b", "main"});  // what is published in packages-2/ stays as it is

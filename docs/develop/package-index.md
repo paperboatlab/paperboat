@@ -25,6 +25,17 @@ The rest of the index stays usable. An `index.toml` that is a link refuses the i
 
 In the index of Paperboat Lab, the entries of apps are in `packages-2`. An older Paperboat reads only `packages`, and so doesn't stumble over newer keys in them.
 
+## The number of an entry
+
+`paperboat-package`, the first line of an entry, follows its `paperboat` range:
+
+| `paperboat` asks for | The line |
+| --- | --- |
+| 0.20.0 or later, such as `>=0.20.0` | `paperboat-package = 2` |
+| Less, or nothing | `paperboat-package = 1` |
+
+A Paperboat before 0.20.0 passes over an entry with a 2 and takes the newest version with a 1. So it isn't offered a version that it can't install. `scripts/index_entry.py` writes the number for an app's release by itself.
+
 ## Use one
 
 ```text
@@ -117,6 +128,7 @@ scripts/check_index.py <index> [--base <revision>] [--platform <indexes.toml>]
 
 It always checks that
 
+- an entry's `paperboat-package` number [[develop/package-index#the-number-of-an-entry|follows its range]],
 - every pinned commit is still what its tag points to, and every archive and plugin has its checksum,
 - an example names its app and says what it is,
 - the image of a runtime is pinned by its digest and signed by the signer it names,
