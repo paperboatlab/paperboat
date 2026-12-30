@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <random>
 #include <regex>
 #include <system_error>
 #include <vector>
@@ -116,16 +117,75 @@ bool there_at(long pid, std::time_t made) {
   return it->second = r.ok() && any && std::time(nullptr) - (days * 86400 + sum + part) <= made + 10;
 }
 
+// A link that leads nowhere: what it led to is gone, and it still stands. Read twice, as whoever lets a lock go removes the
+// link before the folder.
+bool leads_nowhere(const fs::path& dir) {
+  std::error_code ec;
+  const fs::path to = fs::read_symlink(dir, ec);
+  if (ec) return false;
+  struct stat st{};
+  if (::stat(dir.c_str(), &st) == 0 || errno != ENOENT) return false;
+  return fs::read_symlink(dir, ec) == to && !ec;
+}
+
 // Whether a lock is nobody's: its owner is gone, or it is older than two minutes and doesn't say whose it is, or names a
 // process that wasn't there yet when it was made. `pid`: whose it is, 0 when it doesn't say.
 bool stale_lock(const fs::path& dir, long& pid) {
   struct stat st{};
   pid = 0;
-  if (::stat(dir.c_str(), &st) != 0) return false;  // gone meanwhile
+  if (::stat(dir.c_str(), &st) != 0) return leads_nowhere(dir);  // else gone meanwhile
   std::ifstream in(dir / "pid");
-  if (!(in >> pid) || pid < 0) pid = 0;  // none yet: its owner is between mkdir and writing it
+  if (!(in >> pid) || pid < 0) pid = 0;  // none: left so by an older version, or a disk that takes no links
   if (pid && pid != static_cast<long>(::getpid()) && !alive(pid)) return true;
   return std::time(nullptr) - st.st_mtime > kLockWait && (!pid || !there_at(pid, st.st_mtime));
+}
+
+// This process's pid in the folder `dir`: 0, or why it couldn't be written.
+int say_owner(const fs::path& dir) {
+  const std::string pid = std::to_string(::getpid());
+  const int fd = ::open((dir / "pid").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  if (fd < 0) return errno;
+  const ssize_t wrote = ::write(fd, pid.data(), pid.size());
+  const int e = wrote == static_cast<ssize_t>(pid.size()) ? 0 : wrote < 0 ? errno
+                                                                          : ENOSPC;
+  ::close(fd);
+  return e;
+}
+
+// Makes the lock `dir` with its owner in it from the first moment, so that a command killed on the way leaves none that says no
+// owner: the folder is made beside it and linked into place, which no two can do, and an older version finds there the folder
+// it knows. 0: made. EEXIST: somebody has it. Else why not.
+int make_lock(const fs::path& dir) {
+  struct stat st{};
+  if (::lstat(dir.c_str(), &st) == 0) return EEXIST;
+  const std::string name = dir.filename().string() + "." + std::to_string(::getpid()) + "-" + std::to_string(std::random_device{}());
+  const fs::path beside = dir.parent_path() / name;
+  int e = ::mkdir(beside.c_str(), 0777) == 0 ? say_owner(beside) : errno;
+  if (!e && ::symlink(name.c_str(), dir.c_str()) == 0) return 0;
+  if (!e) e = errno;
+  std::error_code ec;
+  fs::remove_all(beside, ec);
+  if (e == EEXIST || disk_full(e)) return e;
+  // a disk that takes no links (FAT): the folder is made in place, its owner written after
+  if (::mkdir(dir.c_str(), 0777) != 0) return errno;
+  say_owner(dir);
+  return 0;
+}
+
+// Removes the lock `dir`: a link and the folder it leads to, or an older version's folder. The link goes first, so that no lock
+// is left that says no owner.
+void remove_lock(const fs::path& dir, std::error_code& stuck) {
+  std::error_code folder;
+  const std::string beside = fs::read_symlink(dir, folder).filename().string();
+  if (folder) {
+    // its own file first: a Mac's remove_all goes on after a file it can't remove, and says only that the folder isn't empty
+    fs::remove(dir / "pid", stuck);
+    if (!stuck) fs::remove_all(dir, stuck);
+    return;
+  }
+  fs::remove(dir, stuck);
+  std::error_code left;  // what nothing leads to is nobody's lock
+  if (!stuck && beside.starts_with(dir.filename().string() + ".")) fs::remove_all(dir.parent_path() / beside, left);
 }
 
 }  // namespace
@@ -147,8 +207,8 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
   bool said = false;
   long pid = 0;
   for (int wait = 5;; wait = std::min(wait * 2, 50)) {
-    if (::mkdir(dir.c_str(), 0777) == 0) break;
-    const int e = errno;
+    const int e = make_lock(dir);
+    if (!e) break;
     if (disk_full(e)) return;
     if (e != EEXIST) throw HubError("can't lock " + dir.string() + ": " + plain_errno(e), 1);
     if (stale_lock(dir, pid)) {
@@ -156,11 +216,7 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
       // had just made in its place: one at a time removes it, under a lock for that alone, and looks at it again first
       const DirLock one(dir.string() + ".free");
       std::error_code stuck;
-      if (stale_lock(dir, pid)) {
-        // its own file first: a Mac's remove_all goes on after a file it can't remove, and says only that the folder isn't empty
-        fs::remove(dir / "pid", stuck);
-        if (!stuck) fs::remove_all(dir, stuck);
-      }
+      if (stale_lock(dir, pid)) remove_lock(dir, stuck);
       if (disk_full(stuck.value())) return;
       // a command run as root left it, say: the next try would find the same, for ever
       if (stuck && stale_lock(dir, pid)) throw HubError("can't remove " + dir.string() + ": " + plain_errno(stuck.value()), 1);
@@ -176,7 +232,6 @@ DirLock::DirLock(const fs::path& dir) : key_(dir.string()) {
     }
     ::usleep(static_cast<useconds_t>(wait) * 1000);
   }
-  std::ofstream(dir / "pid") << ::getpid();  // a lock without its pid is still a lock: it ages out
   held()[key_] = 1;
   owner_ = true;
 }
@@ -190,7 +245,7 @@ DirLock::~DirLock() {
   }
   held().erase(it);
   std::error_code ec;
-  fs::remove_all(key_, ec);
+  remove_lock(key_, ec);
 }
 
 // ── what a command is in the middle of ──
