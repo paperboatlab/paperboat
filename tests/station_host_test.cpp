@@ -11,6 +11,7 @@
 
 #include <paperboat/codegen/codegen.hpp>
 #include <paperboat/pbr/results.hpp>
+#include <paperboat/toolkit/descriptor.hpp>
 #include <paperboat/toolkit/target.hpp>
 
 #include <algorithm>
@@ -286,6 +287,75 @@ TEST_CASE("a flow of a station served from its module is written for a board, th
   }
   INFO(refused.dump());
   CHECK(refused.value("why", "") == "unplugged");
+}
+
+TEST_CASE("a model behind a board's pins is computed in the station's module, the board's steps taken by the host") {
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kModule, kDescriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  REQUIRE(page->station());
+  CHECK(page->station()->catalog->behind_pins == paperboat::toolkit::BehindPins::runs);
+
+  // a number into the tank, its level on a Scope. `pins`: with the board's block between the number and the tank, as
+  // the board run gives the model's side of a flow to the page
+  const json rig = {{"objects", {{{"id", "tank-1"}, {"type", "tank"}, {"props", {{"x0", 0.2}, {"tau", 1}, {"d", 0.5}}}}}}};
+  const auto levels = [&](bool pins, paperboat::core::BoardStep::Exchange board, std::string& status) {
+    json nodes = {{{"id", "one"}, {"type", "constant"}, {"params", {{"value", 0.7}}}},
+                  {{"id", "tank-1"}, {"type", "tank"}},
+                  {{"id", "scope"}, {"type", "scope"}}};
+    json edges = {{{"from", {"tank-1", "x"}}, {"to", {"scope", "a"}}}};
+    if (pins) {
+      nodes.push_back({{"id", "~board"}, {"type", "~board"}, {"params", {{"names", "r0"}, {"gives", "w0"}}}});
+      edges.push_back({{"from", {"one", "y"}}, {"to", {"~board", "r0"}}});
+      edges.push_back({{"from", {"~board", "w0"}}, {"to", {"tank-1", "u"}}});
+    } else {
+      edges.push_back({{"from", {"one", "y"}}, {"to", {"tank-1", "u"}}});
+    }
+    std::vector<double> got;
+    std::stop_source stop;
+    status = page->run(
+        "r", {{"nodes", nodes}, {"edges", edges}}, rig, json::array(), {{"duration", 1}, {"dt", 0.01}},
+        [&](const json& m) {
+          if (m.value("type", "") == "signal" && m.value("node", "") == "scope") got.push_back(m.at("v").get<double>());
+        },
+        nullptr, {.paced = false, .board = std::move(board)}, stop.get_token());
+    return got;
+  };
+  std::string status;
+  const std::vector<double> plain = levels(false, nullptr, status);
+  REQUIRE(status == "done");
+  REQUIRE(plain.size() == 101);
+
+  // a board that writes on its pins what the program reads: the model gives the flow's own levels
+  int steps = 0;
+  const auto behind = levels(true, [&](double, std::span<const double> read, std::span<double> written) {
+    ++steps;
+    REQUIRE(read.size() == 1);
+    REQUIRE(written.size() == 1);
+    written[0] = read[0];
+    return true; }, status);
+  CHECK(status == "done");
+  CHECK(steps == 101);
+  CHECK(behind == plain);
+
+  // the board is done (stopped, or its line lost): the model's run ends at that step
+  steps = 0;
+  const auto lost = levels(true, [&](double, std::span<const double> read, std::span<double> written) {
+    written[0] = read[0];
+    return ++steps < 5; }, status);
+  CHECK(status == "failed");
+  CHECK(steps == 5);
+  CHECK(lost.size() == 4);
+}
+
+TEST_CASE("a module built before it could compute a model behind a board's pins has to be exported again for that") {
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kAbi3, kAbi3Descriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  REQUIRE(page->station());
+  CHECK(page->station()->catalog->behind_pins == paperboat::toolkit::BehindPins::export_again);
 }
 
 TEST_CASE("paperboat-station --run runs the station's starter in its module, as the station's own --run") {

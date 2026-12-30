@@ -5,8 +5,9 @@
 // The station's own options are a station program's (Simplicial's core::main): --port N, --run, --duration S,
 // --psf <flow file>, --var name=value, --catalog; PAPERBOAT_RUN is station.toml's [run]. Every number comes from the
 // module (station ABI 2); this host serves the protocol. A flow for a board is written and built here too
-// (Simplicial's board_run), and runs on the board's real pins. A module that can't run here (a feature the station
-// engine leaves off, a module for an older ABI) still gets a page, which says why when a run is asked for.
+// (Simplicial's board_run), and runs on the board's real pins, or with the station's model behind them, computed in the
+// module. A module that can't run here (a feature the station engine leaves off, a module for an older ABI) still gets
+// a page, which says why when a run is asked for.
 #include <paperboat/board_run/board_session.hpp>
 
 #include <cstdlib>
