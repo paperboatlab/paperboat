@@ -150,8 +150,8 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 /* the console: a screen, the prompt under it */
 .console .transcript { margin: var(--space-3); border-radius: var(--radius-md); max-height: none; font-size: var(--size-xs); }
 .console-log { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-/* the kit has no green or amber of its own for the black screen: both read well on it in either theme */
-.console .transcript { white-space: normal; container-type: inline-size; --ok-on-screen: #8fd19e; --live-on-screen: #ffd58a; }
+/* black in either theme, its scrollbar too; the kit has no green or amber of its own for it, and both read well on it */
+.console .transcript { color-scheme: dark; white-space: normal; container-type: inline-size; --ok-on-screen: #8fd19e; --live-on-screen: #ffd58a; }
 .entry { margin-bottom: var(--space-2); }
 .entry .row { display: grid; grid-template-columns: 8ch 10ch minmax(0, 1fr); column-gap: 2ch; }
 .entry .row > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
