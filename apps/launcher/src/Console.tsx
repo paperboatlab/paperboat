@@ -1,19 +1,25 @@
-// The Console: the registry as a command line, the same completion and words as the terminal UI,
-// scoped to the active HubScope (`none` | `local` with PAPERBOAT_ACTIVE_HUB | `remote` allowlisted runner).
+// The Console: what Paperboat does on this computer (ConsoleLog), and the registry as a command line, the same
+// completion and words as the terminal UI, scoped to the active HubScope (`none` | `local` with PAPERBOAT_ACTIVE_HUB |
+// `remote` allowlisted runner, which hears nothing of this computer).
 
-import {useEffect, useRef, useState} from 'react';
-import {composing, Key, Spinner} from '@paperboatlab/ui';
-import {complete, findCommand, ghost as ghostOf, remember, splitWords, type Client, type Sources} from '@paperboat/client/browser';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {composing, Key} from '@paperboatlab/ui';
+import {
+  complete,
+  consoleEntries,
+  findCommand,
+  ghost as ghostOf,
+  remember,
+  splitWords,
+  TYPED,
+  type Client,
+  type Sources,
+} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun} from './act.ts';
+import {ConsoleLog} from './ConsoleLog.tsx';
 import {useHubScope} from './hubScope.tsx';
 import {RemoteGate} from './RemoteGate.tsx';
-
-function formatOutput(result: unknown): string {
-  if (typeof result === 'string') return result.replace(/\n$/, '') || '✓ done';
-  if (result === null || result === undefined) return '✓ done';
-  return JSON.stringify(result, null, 2);
-}
 
 export function Console({
   client,
@@ -26,31 +32,30 @@ export function Console({
   onLine: (l: string | null) => void;
   onOpenHubs?: () => void;
 }) {
-  const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
+  const {scope, scopeKey, connectivity, localClient} = useHubScope();
   const isRemote = scope.kind === 'remote';
-  const epochRef = useRef(scopeEpoch);
-  epochRef.current = scopeEpoch;
   const state = useStore(client, s => s);
+  const lines = useStore(localClient, s => s.console);
+  const stream = useStore(localClient, s => s.consoleStream);
+  const since = useStore(localClient, s => s.consoleCleared);
   const [text, setText] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [hi, setHi] = useState(-1);
   const [pick, setPick] = useState(0);
-  const [shown, setShown] = useState<number[]>([]); // job ids in this console
   const input = useRef<HTMLInputElement>(null);
-  const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    setShown([]);
-    setPick(0);
-  }, [scopeKey]);
+  useEffect(() => setPick(0), [scopeKey]);
+  // this computer's lines, the ones paperboatd kept first; none for a hub on a server
+  useEffect(() => (isRemote ? undefined : localClient.followConsole()), [localClient, isRemote]);
+  const entries = useMemo(
+    () => consoleEntries(isRemote ? [] : lines, state.jobs, {stream, since}),
+    [isRemote, lines, state.jobs, stream, since],
+  );
 
   useEffect(() => {
     if (line !== null) setText(line), onLine(null);
     input.current?.focus();
   }, [line, onLine]);
-  useEffect(() => {
-    end.current?.scrollIntoView({block: 'end'}); // it returns a Promise in Chromium 14x: not an effect's clean-up
-  }, [shown.length, state.jobs]);
   // the chosen completion stays in view where the window is too low for the whole list
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -86,15 +91,11 @@ export function Console({
   async function run(l: string) {
     const t = l.trim();
     if (!t) return;
-    const myEpoch = scopeEpoch;
     setHistory(h => remember(h, t));
     setHi(-1);
     setText('');
-    if (t === 'clear') return setShown([]);
-    const p = client.run(t, {text: true});
-    const id = client.getState().jobs.at(-1)?.id;
-    if (id && epochRef.current === myEpoch) setShown(s => [...s, id]);
-    await p;
+    if (t === 'clear') return localClient.clearConsole();
+    await client.run(t, {text: true, tag: `${TYPED}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`});
   }
 
   function onKey(e: React.KeyboardEvent) {
@@ -120,12 +121,11 @@ export function Console({
     if (e.key === 'Escape') setText('');
     // Ctrl C ends the run going on here, as in a terminal; with text selected it copies
     if (e.ctrlKey && e.key === 'c' && !String(getSelection()) && input.current?.selectionStart === input.current?.selectionEnd) {
-      const job = jobs.findLast(j => j.state === 'running' && /^run\s/.test(j.line));
+      const job = state.jobs.findLast(j => j.tag?.startsWith(TYPED) && j.state === 'running' && /^run\s/.test(j.line));
       if (job) e.preventDefault(), void stopRun(client, splitWords(job.line).slice(1).join(' '));
     }
   }
 
-  const jobs = state.jobs.filter(j => shown.includes(j.id));
   return (
     <div className="bay">
       <section className="panel page console" aria-label="Console">
@@ -134,33 +134,15 @@ export function Console({
             <span className="count">Only commands that read work here</span>
           </div>
         )}
-        <div className="scroll screen transcript">
-          {jobs.length === 0 && (
-            <div className="d">
-              {isRemote
-                ? 'Try app list, station list, package status, hub show… Tab completes, ↑ history.'
-                : 'Type a command: app list, runtime ps, help… Tab completes, ↑ history.'}
-            </div>
-          )}
-          {jobs.map(j => (
-            <div key={j.id} className="entry">
-              <div className="cmd">› {j.line}</div>
-              {j.state === 'running' ? (
-                <div className="d">
-                  <Spinner size={12} /> {j.output.at(-1) ?? 'working…'}
-                </div>
-              ) : j.state === 'failed' ? (
-                <div className="bad">
-                  ✗ {j.error}
-                  {j.app ? `\n  app install ${j.app} adds it` : ''}
-                </div>
-              ) : (
-                <div>{formatOutput(j.result)}</div>
-              )}
-            </div>
-          ))}
-          <div ref={end} />
-        </div>
+        <ConsoleLog
+          entries={entries}
+          about={isRemote ? undefined : 'Here is what Paperboat does on this computer, started here, by an app or in a terminal.'}
+          hint={
+            isRemote
+              ? 'Try app list, station list, package status, hub show… Tab completes, ↑ history.'
+              : 'Type a command: app list, runtime ps, help… Tab completes, ↑ history.'
+          }
+        />
         <div className="console-prompt">
           <span className="caret">›</span>
           <label className="well">

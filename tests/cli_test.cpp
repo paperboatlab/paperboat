@@ -19267,6 +19267,39 @@ TEST_CASE("a command's words, output and end reach a Console, and only a Console
   remove_app("demo");
 }
 
+TEST_CASE("a download tells a Console how far it is, where the size is known", "[cli][console]") {
+  handler_app("demo-kit");
+  // a server that says how big the file is, sends half of it and gives up a second later
+  const fs::path stub = kHome / "half.py", port = kHome / "half.port";
+  fs::remove(port);
+  put(stub,
+      "import http.server, os, socketserver, sys, time\n"
+      "class H(http.server.BaseHTTPRequestHandler):\n"
+      "  def do_GET(self):\n"
+      "    self.send_response(200); self.send_header('Content-Length', '4000000'); self.end_headers()\n"
+      "    self.wfile.write(b'x' * 2000000); self.wfile.flush(); time.sleep(1)\n"
+      "  def log_message(self, *a): pass\n"
+      "s = socketserver.TCPServer(('127.0.0.1', 0), H)\n"
+      "open(sys.argv[1] + '.t', 'w').write(str(s.server_address[1]))\n"
+      "os.replace(sys.argv[1] + '.t', sys.argv[1])\n"
+      "s.serve_forever()\n");
+  const struct Server {  // stopped however the test ends
+    int pid;
+    ~Server() { ProcessRunner::kill_pid(pid); }
+  } server{ProcessRunner::run_detached({"python3", stub.string(), port.string()})};
+  wait_for(port);
+  const fs::path dir = package_folder("half", url_addon("demo-kit", "kit-a", "half.tar.gz", std::string(64, 'a')));
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());  // starts paperboatd
+  const ConsoleListener console(kHome / "run" / "control.sock");
+  CHECK_FALSE(cli({"package", "install", "--from", dir.string()}, {},
+                  {{"HOME", kHome.string()}, {"PAPERBOAT_TEST_HTTPS", "http://127.0.0.1:" + slurp(port)}})
+                  .ok());
+  const auto run = console.run("package install --from ~/pkgs/half");
+  CHECK_THAT(texts(run, "progress"), ContainsSubstring("downloading half.tar.gz: 2.0 of 4.0 MB"));
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+}
+
 TEST_CASE("what Paperboat says while it downloads keeps a line of its own", "[cli][console]") {
   handler_app("demo-kit");
   std::optional<SilentServer> server(std::in_place);

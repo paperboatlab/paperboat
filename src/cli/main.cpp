@@ -47,6 +47,7 @@
 #include <mutex>
 #include <cctype>
 #include <atomic>
+#include <condition_variable>
 #include <deque>
 #include <csignal>
 #include <cstdint>
@@ -2315,6 +2316,60 @@ std::vector<update::Asset> release_files(const json& rel) {
   return files;
 }
 std::vector<std::string> release_curl(std::initializer_list<std::string> args);
+std::string megabytes(std::int64_t n);
+
+// The size the server's last answer gives (curl -D keeps every answer, a redirect's first); 0: none, or none yet.
+std::int64_t answered_size(const fs::path& headers) {
+  std::ifstream in(headers);
+  std::int64_t size = 0;
+  bool there = false;  // the answer that is the file
+  for (std::string line; std::getline(in, line);) {
+    constexpr std::string_view kLength = "content-length:";
+    if (line.starts_with("HTTP/")) there = line.find(" 200") != std::string::npos, size = 0;
+    else if (there && line.size() > kLength.size() &&
+             std::ranges::equal(std::string_view(line).substr(0, kLength.size()), kLength, {}, [](unsigned char c) { return std::tolower(c); }))
+      size = std::atoll(line.c_str() + kLength.size());
+  }
+  return size;
+}
+
+// While a file comes, its line in the Console says how far it is, as `paperboat update` does: "downloading <name>: 12.0 of
+// 40.0 MB". The size is the release's, else the server's (in `headers`); where neither says, nothing is added.
+class HowFar {
+ public:
+  HowFar(const std::string& name, const fs::path& file, std::int64_t size, const fs::path& headers = {})
+      : thread_([this, name, file, size, headers] {
+          std::unique_lock lock(mutex_);
+          std::int64_t total = size, said = -1;
+          for (bool over = false; !over;) {
+            over = ended_.wait_for(lock, std::chrono::milliseconds(200), [this] { return done_; });
+            if (total <= 0) total = answered_size(headers);
+            std::error_code ec;
+            const auto got = std::min(static_cast<std::int64_t>(fs::file_size(file, ec)), total);
+            // at the end only what was begun is finished: a file that came at once says nothing of how far
+            if (ec || total <= 0 || got == said || (over && said < 0)) continue;
+            said = got;
+            console::progress("download " + name, "downloading " + name + ": " + megabytes(got) + " of " + megabytes(total) + " MB");
+          }
+        }) {}
+  ~HowFar() {
+    {
+      const std::lock_guard lock(mutex_);
+      done_ = true;
+    }
+    ended_.notify_one();
+    thread_.join();
+  }
+  HowFar(const HowFar&) = delete;
+  HowFar& operator=(const HowFar&) = delete;
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable ended_;
+  bool done_ = false;
+  std::thread thread_;  // last: it reads the others
+};
+
 std::map<std::string, std::string> release_sums(const std::vector<update::Asset>& files, const std::vector<update::Asset>& want);
 std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, std::uint64_t cap, bool& over);
 
@@ -2386,7 +2441,12 @@ void install_release(const std::string& app, const json& rel) {
   } leftovers{tgz, fresh};
   fs::remove_all(fresh, ec);
   fs::create_directories(fresh);
-  if (const auto got = network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall); !got.ok()) {
+  ProcessResult got;
+  {
+    const HowFar far(asset, tgz, it->size);
+    got = network::curl(release_curl({"-o", tgz.string(), it->url}), network::kInstall);
+  }
+  if (!got.ok()) {
     // curl's 23: a write that failed
     if (got.exit_code == 23 && out_of_room(tgz.parent_path())) {
       const std::uintmax_t unpacked = unpacked_bytes(*it);
@@ -5574,7 +5634,14 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
   part += ".part";
   const console::Progress line("download " + file);
   std::cerr << "downloading " << file << "\n";
-  const auto r = network::curl(release_curl({"--retry", "2", "-o", part.string(), url}), network::kInstall);
+  fs::path headers = part;
+  headers += ".headers";
+  ProcessResult r;
+  {
+    const HowFar far(file, part, 0, headers);
+    r = network::curl(release_curl({"--retry", "2", "-D", headers.string(), "-o", part.string(), url}), network::kInstall);
+  }
+  fs::remove(headers, ec);
   if (!r.ok()) {
     fs::remove(part, ec);
     throw say("paperboat.msg.plugin-not-fetched", {{"file", file}, {"url", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find('\n'))}});
@@ -8677,14 +8744,20 @@ fs::path fetch_archive(const std::string& url, const std::string& sha256) {
   fs::remove_all(kept, ec);
   fs::create_directories(sources);
   const std::string tmp = "." + sha256.substr(0, 16) + "-" + std::to_string(::getpid());
-  Cleanup file, stage;
-  file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack");
-  std::vector<std::string> curl{"-fsSL", "-o", file.p.string()};
+  Cleanup file, stage, headers;
+  file.p = sources / (tmp + ".tar.gz"), stage.p = sources / (tmp + ".unpack"), headers.p = sources / (tmp + ".headers");
+  std::vector<std::string> curl{"-fsSL", "-D", headers.p.string(), "-o", file.p.string()};
   std::string from = url;
   if (const char* t = std::getenv("PAPERBOAT_TEST_HTTPS"); t && *t && url.starts_with("https://")) from = std::string(t) + "/" + url.substr(8);
   else curl.insert(curl.end(), {"--proto", "=https", "--proto-redir", "=https"});
   curl.push_back(from);
-  if (const auto r = network::curl(curl, network::kInstall); !r.ok())
+  ProcessResult r;
+  {
+    const std::string path = url.substr(0, url.find_first_of("?#"));
+    const HowFar far(path.substr(path.find_last_of('/') + 1), file.p, 0, headers.p);
+    r = network::curl(curl, network::kInstall);
+  }
+  if (!r.ok())
     throw r.stderr_text.empty() ? say("paperboat.msg.download-failed", {{"file", url}}, 1)
                                 : say("paperboat.msg.download-failed-why", {{"file", url}, {"error", r.stderr_text.substr(0, r.stderr_text.find_last_not_of('\n') + 1)}}, 1);
   if (update::sha256_file(file.p) != sha256) throw say("paperboat.msg.archive-sha-mismatch", {{"url", url}}, 2);
