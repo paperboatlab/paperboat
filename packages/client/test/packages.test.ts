@@ -62,6 +62,10 @@ test('an event in words: what changed, how many app packages, where it started',
     packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},
   );
+  // by its label, when the event says one
+  const labelled = {...changed, packages: [{name: 'levelview', label: 'Level view', version: '0.3.1', was: ''}]};
+  assert.equal(packageNote(labelled)!.title, 'Level view 0.3.1 installed');
+  assert.equal(packageNote({...failed, label: 'Robotics lab'})!.title, "Robotics lab can't be installed");
   // installed with a hub in use: what its needs got, or why they didn't
   const said = (hub: object) => packageNote({...changed, hub})!.detail;
   assert.equal(said({name: 'Tank', listed: true, state: 'added', range: '^0.3.1'}), '1 app package · added to Tank · from the Launcher');

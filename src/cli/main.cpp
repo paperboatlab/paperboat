@@ -8374,6 +8374,13 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
   for (const char* f : {"SHA256SUMS", "SHA256SUMS.sig"})
     if (!fs::is_regular_file(dir / f, ec) || fs::is_symlink(dir / f, ec))
       throw say("paperboat.msg.index-unsigned", {{"index", s.name}, {"file", f}}, 2);
+  // without it nothing can be checked, which says nothing about the index (pb#1118). macOS has it
+  if (which("ssh-keygen").empty()) {
+    const std::string install = !which("dnf").empty()       ? "sudo dnf install openssh"
+                                : !which("apt-get").empty() ? "sudo apt install openssh-client"
+                                                            : "install OpenSSH";
+    throw say("paperboat.msg.index-no-ssh-keygen", {{"index", s.name}, {"install", install}}, 2);
+  }
   const fs::path allowed = paths::home() / "cache" / ("allowed-signers-" + std::to_string(::getpid()));
   fs::create_directories(allowed.parent_path());
   std::ofstream(allowed) << "paperboat-index namespaces=\"paperboat-index\" " << bare_key(s.key) << "\n";
@@ -8617,6 +8624,7 @@ json heal_updates(Args& a, bool fix);
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes);
 
 std::string g_subject;  // the package a command is about, once it knows (package install --from: its manifest's name; pb#258)
+std::pair<std::string, std::string> g_labelled;  // the package asked to go in and its label, for a refusal to call it by
 
 // A git source's `subdir` (pb#260): that folder of the fetched repository is the add-on. It must be a folder, and stay
 // inside the repository however its links point.
@@ -9038,6 +9046,7 @@ int package_install(Args& a) {
   }
   const PackageManifest p = package_from(dir.string());
   if (g_subject.empty()) g_subject = p.name;
+  if (!a.has("again")) g_labelled = {p.name, p.label};
   // recorded "from hub X" (paperboat#259): a folder in that hub's packages/. The hub a command only runs in
   // (PAPERBOAT_ACTIVE_HUB, as the Launcher's do) says nothing about where the package came from, and one that can't be
   // read stops no install
@@ -9689,6 +9698,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     throw say("paperboat.msg.no-index", {{"index", a.get("--index")}}, 2);
   std::vector<FoundPackage> order;
   plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain, a.get("--index"));
+  g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
   if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
   return install_in_order(a, order, "paperboat package install " + name);
@@ -9703,11 +9713,13 @@ int install_for_hub(Args& a) {
   std::error_code ec;
   if (fs::symlink_status(hub_toml_path(root), ec).type() == fs::file_type::not_found)  // no hub: nothing is installed
     throw say("paperboat.msg.not-a-hub", {{"folder", a.get("--hub")}}, 2);
-  const auto [name, range] = spec(a.arg(0));
+  const auto asked = spec(a.arg(0));
+  const auto& name = asked.first;
+  const auto& range = asked.second;
   const bool dry = a.has("--dry-run");
   Args own = a;
   own.opt.erase("--hub");
-  const auto installed_version = [&, &name = name]() -> std::optional<std::string> {
+  const auto installed_version = [&]() -> std::optional<std::string> {
     for (const auto& r : load_all().packages)
       if (r["name"].value_or(std::string()) == name) return r["version"].value_or(std::string());
     return std::nullopt;
@@ -12705,10 +12717,20 @@ bool refusable(const std::string& id) {
   return ids.contains(id);
 }
 
-// The installed add-ons (kind, name, version, owners) and packages (name → version); nothing when the record can't be read.
+// What messages call an installed package: its label, as the manifest kept with it says it; "" when it says none.
+std::string label_of(const std::string& name, const std::string& version) {
+  try {
+    return load_package(kept_source(name, version) / "paperboat-package.toml").label;
+  } catch (const PackageError&) {  // kept by none
+    return "";
+  }
+}
+
+// The installed add-ons (kind, name, version, owners) and packages (name → version, and their labels); nothing when the
+// record can't be read.
 struct Recorded {
   std::map<std::string, json> addons;
-  std::map<std::string, std::string> packages;
+  std::map<std::string, std::string> packages, labels;
 };
 std::optional<Recorded> recorded() {
   try {
@@ -12719,7 +12741,11 @@ std::optional<Recorded> recorded() {
       const json j = addon_json(x);
       r.addons[j["kind"].get<std::string>() + "\n" + j["name"].get<std::string>() + "\n" + j["version"].get<std::string>()] = {{"kind", j["kind"]}, {"name", j["name"]}, {"version", j["version"]}, {"owners", j["owners"]}};
     }
-    for (const auto& p : s.packages) r.packages[p["name"].value_or(std::string())] = p["version"].value_or(std::string());
+    for (const auto& p : s.packages) {
+      const std::string name = p["name"].value_or(std::string()), version = p["version"].value_or(std::string());
+      r.packages[name] = version;
+      if (const std::string label = label_of(name, version); !label.empty()) r.labels[name] = label;
+    }
     return r;
   } catch (const std::exception&) {
     return std::nullopt;
@@ -12750,11 +12776,15 @@ void report_change(Args& a, const Recorded& before, const Recorded& after) {
     if (!before.addons.contains(k)) added.push_back(x), kinds.insert(x["kind"].get<std::string>());
   for (const auto& [k, x] : before.addons)
     if (!after.addons.contains(k)) removed.push_back(x), kinds.insert(x["kind"].get<std::string>());
+  const auto named = [](const Recorded& r, const std::string& name, json entry) {
+    if (const auto it = r.labels.find(name); it != r.labels.end()) entry["label"] = it->second;
+    return entry;
+  };
   for (const auto& [name, version] : after.packages)
     if (const auto it = before.packages.find(name); it == before.packages.end() || it->second != version)
-      packages.push_back({{"name", name}, {"version", version}, {"was", it == before.packages.end() ? "" : it->second}});
+      packages.push_back(named(after, name, {{"name", name}, {"version", version}, {"was", it == before.packages.end() ? "" : it->second}}));
   for (const auto& [name, version] : before.packages)
-    if (!after.packages.contains(name)) packages.push_back({{"name", name}, {"version", ""}, {"was", version}});
+    if (!after.packages.contains(name)) packages.push_back(named(before, name, {{"name", name}, {"version", ""}, {"was", version}}));
   if (added.empty() && removed.empty() && packages.empty()) return;
   json change = {{"kinds", kinds}, {"added", added}, {"removed", removed}, {"packages", packages}, {"from", started_from()}};
   if (!g_hub_said.is_null()) {
@@ -12781,9 +12811,12 @@ void report_refusal(Args& a, const std::string& why) {
   subject = struck(subject);
   if (const auto at = subject.find('@'); at != std::string::npos && at > 0) subject = subject.substr(0, at);  // name@range
   if (subject.empty()) return;  // a usage error: nothing was asked of any package
-  const json refused = {{"package", subject}, {"why", struck(why)}, {"command", a.cmd->name}, {"from", started_from()}};
-  console::changed(refused);
-  tell_daemon(a, "packages.failed", refused);
+  json failed = {{"package", subject}, {"why", struck(why)}, {"command", a.cmd->name}, {"from", started_from()}};
+  std::string label = g_labelled.first == subject ? g_labelled.second : "";
+  if (const auto here = recorded(); label.empty() && here && here->labels.contains(subject)) label = here->labels.at(subject);
+  if (!label.empty()) failed["label"] = label;
+  console::changed(failed);
+  tell_daemon(a, "packages.failed", failed);
 }
 
 // list.changed: the rows of `paperboat list` are other ones than those last told, so every open app asks for them again.
