@@ -47,7 +47,11 @@ async function start() {
     stations,
     julix,
     port,
-    fault: () => stop(1),
+    fault: (program, how) => {
+      // without a line the share would be gone, and nobody would know why
+      if (!stopping) console.error('paperboat share: ' + program + ' ' + how + ', so the share stops.');
+      stop(1);
+    },
   });
   process.once('SIGTERM', () => stop(0));
   process.once('SIGINT', () => stop(0));

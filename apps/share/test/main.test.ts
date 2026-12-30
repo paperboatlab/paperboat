@@ -37,6 +37,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     },
   });
   const ended = once(child, 'exit');
+  const closed = once(child, 'close'); // its last words are all here by then
   t.after(async () => {
     child.kill();
     await ended;
@@ -62,7 +63,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     child.kill('SIGKILL');
     await ended;
   };
-  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
+  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill, closed};
 }
 
 async function signIn(origin: string, name: string) {
@@ -638,4 +639,22 @@ test('without --run-code nothing is started again, whoever comes', async t => {
   const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
   assert.deepEqual(await reached(s.origin, jonas), [403, 403, 401, 200]);
   assert.deepEqual([s.said('malachite.pid'), s.said('cells'), s.err], [first, 'none', '']);
+});
+
+test("an app's server that ends stops the share, which says which one ended and how", async t => {
+  for (const [app, program] of [
+    ['engine', 'apps/simplicial/bin/simplicial-engine'],
+    ['malachite', 'apps/malachite/server/main.ts'],
+  ]) {
+    const share = await start(t);
+    process.kill(Number(share.said(app + '.pid')), 'SIGKILL');
+    assert.equal((await share.closed)[0], 1);
+    assert.ok(share.log().includes(join(share.home, program) + ' was ended by SIGKILL, so the share stops.\n'), share.log());
+  }
+});
+
+test("an app's server that never comes up is named by the share that gives up", async t => {
+  const apps = installed('new', {});
+  writeFileSync(join(dirname(apps.root), 'seen', 'break-engine'), '');
+  await assert.rejects(start(t, [], {}, 'new', {}, apps), /paperboat share: Simplicial did not start: its server ended/);
 });
