@@ -24,11 +24,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <list>
@@ -133,7 +136,9 @@ struct Client {
   int fd = -1;
   std::mutex write;
   bool subscribed = false;
+  bool console = false;  // it asked for the Console's lines, and gets only those
   bool gone = false;  // a write failed: nothing more is sent, and its reader ends
+  std::string console_run, console_from;  // a command whose start it said (console.say) and not yet its end; its reader's
   bool send(const json& j) {
     std::lock_guard lock(write);
     if (gone) return false;
@@ -416,6 +421,93 @@ AcquireRequest acquire_request(const json& a, const std::string& fallback_owner)
   return r;
 }
 
+// ── the Console's lines (docs/control.md "Console"): the CLI says what a command does, the daemon keeps the last of it
+//    in memory and passes it on to who asked ──
+
+constexpr std::size_t kConsoleLines = 500, kConsoleBytes = std::size_t{512} << 10;
+constexpr std::size_t kConsoleText = 1000, kConsoleWord = 128, kConsoleChange = std::size_t{16} << 10;
+
+struct ConsoleLine {
+  json event;
+  std::string at;  // run and key of a progress line, which the next one of them replaces
+  std::size_t bytes = 0;
+};
+
+// Held while a line is kept and sent, so every Console has the lines in one order.
+std::mutex g_console_mutex;
+std::deque<ConsoleLine> g_console;
+std::size_t g_console_bytes = 0;
+long long g_console_seq = 0;
+
+// `s` in at most `limit` bytes, cut between two characters.
+std::string cut(std::string s, std::size_t limit) {
+  if (s.size() <= limit) return s;
+  std::size_t n = limit;
+  while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+  s.resize(n);
+  return s;
+}
+
+// One line of a command's (console.say): what is not of its form is left out. Nothing is answered.
+void console_say(Client& from, const json& a) {
+  const auto word = [&](const char* key) {
+    const auto it = a.find(key);
+    return it != a.end() && it->is_string() ? cut(it->get<std::string>(), kConsoleWord) : std::string();
+  };
+  const std::string run = word("run"), kind = word("kind"), key = word("key"), of = word("of");
+  const auto text = a.find("text");
+  if (run.empty() || text == a.end() || !text->is_string()) return;
+  if (kind != "cmd" && kind != "out" && kind != "progress" && kind != "ok" && kind != "failed") return;
+
+  ConsoleLine line;
+  line.event = {{"event", "console.line"}, {"run", run}, {"from", word("from")}, {"kind", kind}, {"text", cut(text->get<std::string>(), kConsoleText)}, {"at", std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()}};
+  if (!of.empty()) line.event["of"] = of;
+  if (const auto change = a.find("change"); change != a.end() && change->is_object() && change->dump().size() <= kConsoleChange) line.event["change"] = *change;
+  if (kind == "progress" && !key.empty()) line.at = run + '\n' + key;
+  if (kind == "cmd") from.console_run = run, from.console_from = word("from");
+  if (kind == "ok" || kind == "failed") from.console_run.clear();
+
+  std::lock_guard lock(g_console_mutex);
+  const auto same = line.at.empty() ? g_console.end() : std::ranges::find(g_console, line.at, &ConsoleLine::at);
+  // a progress line that replaces one keeps its number: a reader puts a line it has in the place of that one
+  line.event["seq"] = same == g_console.end() ? ++g_console_seq : same->event["seq"].get<long long>();
+  line.bytes = line.event.dump().size();
+  const json event = line.event;
+  if (same == g_console.end()) {
+    g_console_bytes += line.bytes;
+    g_console.push_back(std::move(line));
+  } else {
+    g_console_bytes += line.bytes - same->bytes;
+    *same = std::move(line);
+  }
+  while (!g_console.empty() && (g_console.size() > kConsoleLines || g_console_bytes > kConsoleBytes)) {
+    g_console_bytes -= g_console.front().bytes;
+    g_console.pop_front();
+  }
+  std::vector<std::shared_ptr<Client>> to;
+  {
+    std::lock_guard clients(g_clients_mutex);
+    for (const auto& c : g_clients)
+      if (c->console) to.push_back(c);
+  }
+  for (const auto& c : to) c->send(event);
+}
+
+// A command that went without saying how it ended (Ctrl C, a crash) ended as failed, with no words.
+void console_left(Client& c) {
+  if (!c.console_run.empty()) console_say(c, {{"run", c.console_run}, {"from", c.console_from}, {"kind", "failed"}, {"text", ""}});
+}
+
+// A Console that subscribes has the lines kept first, and every later one after them.
+void console_subscribe(Client& c) {
+  std::lock_guard lock(g_console_mutex);
+  {
+    std::lock_guard clients(g_clients_mutex);
+    c.console = true;
+  }
+  for (const auto& line : g_console) c.send(line.event);
+}
+
 // ── packages (pb#258): the daemon tells, it never installs ──
 
 // packages.status is `paperboat package status --json`, run beside this daemon: one reading of installed.toml and the
@@ -513,7 +605,10 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
   }
   if (op == "licence.token") return {{"token", nullptr}};  // stubbed: paid packages are switched on in pb#262
   if (op == "subscribe") {
-    c.subscribed = true;
+    if (args.value("console", false))
+      console_subscribe(c);
+    else
+      c.subscribed = true;
     return json::object();
   }
   if (op == "shutdown") {
@@ -563,6 +658,11 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
         c->send({{"id", nullptr}, {"ok", false}, {"error", said::words("paperboat.msg.malformed-line")}, {"msg", "paperboat.msg.malformed-line"}});
         continue;
       }
+      // a command's line for the Console is not answered: it is said by one that never reads, and may be gone
+      if (req.is_object() && req.value("op", json()) == "console.say") {
+        if (const auto args = req.find("args"); args != req.end() && args->is_object()) console_say(*c, *args);
+        continue;
+      }
       const json id = req.value("id", json());
       ++g_in_flight;
       try {
@@ -589,6 +689,7 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
       break;
     }
   }
+  console_left(*c);
   m.drop_client(c->id);  // a client that goes away releases what it held
   {
     std::lock_guard lock(g_clients_mutex);

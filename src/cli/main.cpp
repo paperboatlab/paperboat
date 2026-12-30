@@ -36,6 +36,7 @@
 #include "hub.hpp"
 #include "update.hpp"
 #include "pbr.hpp"
+#include "console.hpp"
 #include "../lib/text_util.hpp"
 
 #include <nlohmann/json.hpp>
@@ -94,6 +95,8 @@ struct Command {
   fs::path exec;    // that app's CLI, run with the words as typed
   std::vector<std::string> alias, flags, also;
   bool tui = false;
+  std::string console;            // what the Console shows of a run: "no", "run" or "output" (commands.toml)
+  std::vector<std::string> told;  // the arguments it may show
 };
 
 std::vector<std::string> words(const std::string& s) {
@@ -115,6 +118,9 @@ void add_commands(std::vector<Command>& out, const toml::table& t, const std::st
     cmd.desc = c["desc"].value_or(std::string());
     cmd.group = c["group"].value_or(std::string());
     cmd.tui = c["tui"].value_or(false);
+    cmd.console = c["console"].value_or(std::string());
+    if (const auto* a = c["told"].as_array())
+      for (const auto& x : *a) cmd.told.push_back(x.value_or(std::string()));
     cmd.app = app;
     cmd.exec = exec;
     if (const auto* a = c["alias"].as_array())
@@ -185,6 +191,14 @@ struct Args {
 
 const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init", "--guest"};
 
+// Whether the flag `s` takes `next` as its value, after the plain words `plain`: a valued flag takes the next word, never
+// another flag (`example search lqr --index --json`); `share <hub folder> --open <who>` takes any word, so that a wrong
+// one is told what it takes, and `example copy … --open` takes none.
+bool takes_value(const std::string& s, const std::vector<std::string>& plain, std::string_view next) {
+  if (next.starts_with("--")) return false;
+  return std::ranges::find(kValued, s) != kValued.end() || (s == "--open" && !plain.empty() && plain.front() == "share");
+}
+
 // The longest registered name (or alias) the words start with; the rest are its arguments.
 Args parse(int argc, char** argv) {
   Args a;
@@ -193,10 +207,7 @@ Args parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string s = argv[i];
     if (s == "--json") a.json_out = true;
-    // a valued flag takes the next word, never another flag (`example search lqr --index --json`)
-    else if (std::ranges::find(kValued, s) != kValued.end() && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
-    // `share <hub folder> --open <who>`, any word, so that a wrong one is told what it takes; `example copy … --open` takes none
-    else if (s == "--open" && !plain.empty() && plain.front() == "share" && i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) a.opt[s] = argv[++i];
+    else if (i + 1 < argc && takes_value(s, plain, argv[i + 1])) a.opt[s] = argv[++i];
     else if (s.starts_with("--") && s.size() > 2) a.opt[s] = "1";
     else plain.push_back(s);
   }
@@ -2285,7 +2296,13 @@ void pull_runtimes(Args& a, const toml::table& e, const std::vector<std::pair<st
       if (std::ranges::any_of(cannot, [&](const auto& c) { return c.first == catalog.resolve(rt)->id(); })) continue;
       try {
         if (!a.json_out) std::cerr << "pulling " << rt << "…\n";
-        daemon(a).call("pull", {{"runtime", rt}});
+        ControlClient& c = daemon(a);
+        c.on_event = [key = "pull " + rt](const json& ev) {  // podman's lines, not printed: one changing line in the Console
+          if (ev.value("event", std::string()) == "pull.progress") console::progress(key, ev.value("line", std::string()));
+          return true;
+        };
+        c.call("pull", {{"runtime", rt}});
+        c.on_event = {};
       } catch (const std::exception& ex) {
         std::cerr << "paperboat: " << rt << " not pulled (" << ex.what() << "); it is pulled when first used\n";
       }
@@ -4142,8 +4159,13 @@ int runtime_list(Args& a) {
 int runtime_machine(Args& a) {
   if (a.arg(0) != "init") throw say("paperboat.msg.which", {{"what", "machine command"}, {"command", "runtime machine"}, {"args", "init"}}, 2);
   ControlClient& c = daemon(a);
-  if (!a.json_out) c.on_event = [](const json& e) {
-    if (e["event"] == "machine.progress") std::cerr << e["line"].get<std::string>() << "\n";
+  c.on_event = [&a](const json& e) {
+    if (e["event"] != "machine.progress") return true;
+    if (a.json_out) console::progress("machine", e["line"].get<std::string>());
+    else {
+      const console::Progress one("machine");
+      std::cerr << e["line"].get<std::string>() << "\n";
+    }
     return true;
   };
   const json r = c.call("machine.init", json::object());
@@ -4156,8 +4178,14 @@ int runtime_pull(Args& a) {
   if (a.arg(0).empty()) throw say("paperboat.msg.which", {{"what", "runtime"}, {"command", "runtime pull"}, {"args", "<runtime>"}}, 2);
   ControlClient& c = daemon(a);
   if (!a.json_out) c.call("subscribe");  // the machine's start, before the pull
-  if (!a.json_out) c.on_event = [&a](const json& e) {
-    if (e["event"] == "pull.progress") std::cerr << e["line"].get<std::string>() << "\n";
+  c.on_event = [&a](const json& e) {
+    if (e["event"] == "pull.progress") {
+      if (a.json_out) console::progress("pull", e["line"].get<std::string>());
+      else {
+        const console::Progress one("pull");
+        std::cerr << e["line"].get<std::string>() << "\n";
+      }
+    }
     say_engine(e, a);
     return true;
   };
@@ -4599,12 +4627,13 @@ int runtime_prune(Args& a) {
 
 int runtime_events(Args& a) {
   ControlClient& c = daemon(a);
-  c.call("subscribe");
   c.on_event = [&](const json& e) {
     if (a.json_out) std::cout << e.dump() << std::endl;
     else std::cout << e["event"].get<std::string>() << "  " << e.dump() << std::endl;
     return true;
   };
+  // --console: the Console's lines only, those paperboatd kept first (they come before its answer)
+  c.call("subscribe", a.has("--console") ? json{{"console", true}} : json::object());
   c.listen();
   return 0;
 }
@@ -5543,6 +5572,7 @@ fs::path fetch_plugin(const std::string& url, const std::string& sha256) {
   fs::create_directories(to.parent_path(), ec);
   fs::path part = to;
   part += ".part";
+  const console::Progress line("download " + file);
   std::cerr << "downloading " << file << "\n";
   const auto r = network::curl(release_curl({"--retry", "2", "-o", part.string(), url}), network::kInstall);
   if (!r.ok()) {
@@ -12133,6 +12163,7 @@ void download(const update::Asset& f, const fs::path& to) {
     }
     done = true;
   });
+  const console::Progress line("download " + f.name);
   std::cerr << "downloading " << f.name << (f.size ? ": 0.0 of " + megabytes(f.size) + " MB" : "") << "\n";
   for (std::int64_t tenth = 0; !done;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -12819,6 +12850,7 @@ void report_change(Args& a, const Recorded& before, const Recorded& after) {
     change["hub"] = g_hub_said;
     Secrets(a.raw).strike(change["hub"]);  // why it isn't listed may quote hub.toml
   }
+  console::changed(change);
   tell_daemon(a, "packages.changed", change);
 }
 
@@ -12842,6 +12874,7 @@ void report_refusal(Args& a, const std::string& why) {
   std::string label = g_labelled.first == subject ? g_labelled.second : "";
   if (const auto here = recorded(); label.empty() && here && here->labels.contains(subject)) label = here->labels.at(subject);
   if (!label.empty()) failed["label"] = label;
+  console::changed(failed);
   tell_daemon(a, "packages.failed", failed);
 }
 
@@ -13380,12 +13413,81 @@ const std::map<std::string, Handler>& handlers() {
   return h;
 }
 
+// ── the Console (docs/control.md "Console") ──
+
+// Whether this run does something the Console shows: what commands.toml says, and not a run that only looks.
+bool console_shows(const Args& a) {
+  if (a.cmd->console != "run" && a.cmd->console != "output") return false;
+  if (a.has("--dry-run")) return false;
+  const std::string& id = a.cmd->id;
+  if (id == "package.doctor") return a.has("--fix");
+  if (id == "paperboat.update") return a.has("--install");
+  if (id == "paperboat.channel") return !a.pos.empty();
+  if (id == "paperboat.settings") return a.arg(0) == "set";
+  if (id == "hub.config") return a.pos.size() >= 3;
+  if (id == "paperboat.share") return !a.has("--serve");  // what the service runs: nothing anybody started
+  return true;
+}
+
+// The words as typed, but --json and --socket, each argument with whether commands.toml lets it be shown.
+std::vector<console::Word> console_words(const Args& a) {
+  const auto may = [&](const std::string& what) { return std::ranges::find(a.cmd->told, what) != a.cmd->told.end(); };
+  std::vector<console::Word> out;
+  std::vector<std::string> plain;  // the plain words so far, the command's own first
+  std::size_t total = 0;
+  for (std::size_t i = 0; i < a.raw.size(); ++i)
+    if (a.raw[i] != "--json" && i + 1 < a.raw.size() && takes_value(a.raw[i], plain, a.raw[i + 1])) ++i;
+    else if (!(a.raw[i].starts_with("--") && a.raw[i].size() > 2)) ++total, plain.push_back(a.raw[i]);
+  const std::size_t named = total - a.pos.size();
+  plain.clear();
+  for (std::size_t i = 0; i < a.raw.size(); ++i) {
+    const std::string& s = a.raw[i];
+    if (s == "--json") continue;
+    if (i + 1 < a.raw.size() && takes_value(s, plain, a.raw[i + 1])) {
+      ++i;
+      if (s == "--socket") continue;
+      out.push_back({s, true, true});
+      out.push_back({a.raw[i], may(s), false});
+    } else if (s.starts_with("--") && s.size() > 2) {
+      const auto eq = s.find('=');
+      out.push_back({s.substr(0, eq), true, true});
+      if (eq != std::string::npos) out.push_back({s.substr(eq + 1), false, false});
+    } else {
+      plain.push_back(s);
+      if (plain.size() <= named) out.push_back({s, true, true});
+      else out.push_back({s, may("*") || may(std::to_string(plain.size() - named)), false});
+    }
+  }
+  return out;
+}
+
+// What this command does from here, said to a paperboatd that runs; `of`: what who started it knows the run by.
+void tell_console(Args& a, const std::string& of) {
+  if (!console_shows(a)) return;
+  console::Run run;
+  try {
+    run.socket = a.socket();
+  } catch (const std::exception&) {  // no folder for it (pb#176): the command says so itself where it needs one
+    return;
+  }
+  run.from = started_from();
+  run.of = of;
+  run.words = console_words(a);
+  run.output = a.cmd->console == "output";
+  run.errors_only = a.json_out;
+  console::start(run);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   // where paperboatd looks too: from a Launcher opened in the Finder, node (an app's needs, and its server) is in
   // /opt/homebrew/bin or /usr/local/bin, which launchd's PATH hasn't (QA of 0.6.0, NB5)
   paperboat::paths::add_tool_dirs(true);
+  // what who started this run knows it by (the Launcher's own runs): this command's only, not what it starts
+  const char* const run_of = std::getenv("PAPERBOAT_RUN");
+  const std::string of = run_of ? run_of : "";
+  ::unsetenv("PAPERBOAT_RUN");
   Args a = parse(argc, argv);
   try {
     // a share that still runs the version before says nothing of itself: the next command does. Not to what a share runs,
@@ -13413,7 +13515,11 @@ int main(int argc, char** argv) {
       Args& a;
       ~Telling() { report_list(a); }
     } telling{a};
-    if (const auto offered = component_package_offer(a)) return *offered;
+    if (a.cmd->exec.empty()) tell_console(a, of);  // before the offer of a part's package, which may install it
+    if (const auto offered = component_package_offer(a)) {
+      console::end(*offered == 0);
+      return *offered;
+    }
     if (!a.cmd->exec.empty()) {
       const char* from = std::getenv("PAPERBOAT_FROM");
       const bool launchers_run = a.cmd->name == "run" && from && std::string_view(from) == "launcher";
@@ -13425,12 +13531,16 @@ int main(int argc, char** argv) {
     // meanwhile is theirs to see to
     std::optional<SharedAppsWatch> watch;
     if (a.cmd->id != "paperboat.share" && a.cmd->id != "app.open") watch.emplace();
-    return with_report(a, it->second);
+    const int code = with_report(a, it->second);
+    console::end(code == 0);
+    return code;
   } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one
+    console::end(false);
     std::signal(i.signal, SIG_DFL);
     std::raise(i.signal);
     return 128 + i.signal;
   } catch (const Failure& f) {
+    console::end(false, f.what());  // before it is printed, so it is said once
     if (a.json_out) {
       json e = f.extra;
       e["error"] = f.what();
@@ -13450,6 +13560,7 @@ int main(int argc, char** argv) {
     const auto* spoken = dynamic_cast<const said::Said*>(&e);
     const std::string id = daemon ? daemon->msg : spoken ? spoken->id
                                                          : "";
+    console::end(false, e.what());
     if (a.json_out) {
       json j = {{"error", e.what()}};
       if (!id.empty()) j["msg"] = id;
