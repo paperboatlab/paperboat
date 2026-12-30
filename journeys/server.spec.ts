@@ -220,6 +220,24 @@ test('no path and no link leads a guest out of the hub', async () => {
     runs = listed(join(lab, 'runs'));
   const at = (route: string) => pbr('simplicial', route);
   const no = (method: string, route: string, body?: string | object) => refused(people.guest, 400, 'path', method, at(route), body);
+  // A folder's events are read over a socket, whose close code says how it was refused (4000 and the status). A release
+  // from before that takes no socket (1006): it is asked by a plain request.
+  const noEvents = async (route: string) => {
+    const code = await people.guest.evaluate(
+      path =>
+        new Promise<number>(done => {
+          const socket = new WebSocket(path);
+          socket.onmessage = () => {
+            done(1000);
+            socket.close();
+          };
+          socket.onclose = e => done(e.code);
+        }),
+      at(route),
+    );
+    if (code === 1006) return no('GET', route);
+    expect(code, route).toBe(4400);
+  };
   const ops = [{op: 'set_signal', signal: 'level', unit: 'mm'}];
   for (const out of [
     '../outside/secret.pbr',
@@ -253,7 +271,7 @@ test('no path and no link leads a guest out of the hub', async () => {
   }
   for (const dir of ['..', '../outside', 'door']) {
     await no('GET', `find?dir=${q(dir)}`);
-    await no('GET', `events?dir=${q(dir)}`);
+    await noEvents(`events?dir=${q(dir)}`);
     await no('POST', `import?as=csv&app=simplicial&name=x&dir=${q(dir)}`, 't,x\n0,1\n');
   }
   // the listing leaves the links out, and the page names no folder and no other app's kept runs
