@@ -305,7 +305,8 @@ class Here {
     if (child == 0) {
       // --terminal: it serves what this command asks of it and leaves the list of hubs alone
       ::execlp("node", "node", script.c_str(), "--serve", "--terminal", static_cast<char*>(nullptr));
-      std::cerr << "paperboat: sharing needs Node 22.18 or later\n";
+      static constexpr char no_node[] = "paperboat: sharing needs Node 22.18 or later\n";
+      [[maybe_unused]] const auto n = ::write(STDERR_FILENO, no_node, sizeof no_node - 1);  // std::cerr may lock
       ::_exit(127);
     }
     g_child = child;
