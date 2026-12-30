@@ -23,6 +23,7 @@ import {
   MAX_RECENT_HUBS,
   emptyHubState,
   matchSavedRemoteHub,
+  needsHttps,
   parseRemoteHubUrl,
   remoteHubPartition,
   withRecentHub,
@@ -89,7 +90,7 @@ export type WindowTarget = {kind: 'local'} | {kind: 'remote'; hub: RemoteHubConn
 /**
  * Decide whether an app window URL may be opened:
  * - Localhost `http://127.0.0.1|localhost:<port>/...` -> local window
- * - Saved remote hub URL under `/h/<hubId>/...` (https off loopback, http on loopback) -> isolated partition
+ * - Saved remote hub URL under `/h/<hubId>/...` (https, or http on the computer's own network) -> isolated partition
  * - Everything else -> null (refused)
  */
 export function allowedAppWindowTarget(url: string, savedRemoteHubs: readonly RemoteHubConnection[]): WindowTarget | null {
@@ -275,7 +276,10 @@ export function createHubStateStore(filePath: string) {
 
   function saveRemoteHub(input: {url: string; name?: string}): RemoteHubConnection {
     const parsed = parseRemoteHubUrl(input.url);
-    if (!parsed) throw new Error('Invalid remote hub URL. Use https://host/h/<hubId> (or http://127.0.0.1:port/h/<hubId> for local dev).');
+    if (!parsed)
+      throw new Error(
+        needsHttps(input.url) ? 'An address outside your network needs https.' : 'Invalid remote hub URL. Use https://host/h/<hubId>.',
+      );
     const cur = read();
     const existing = cur.remoteHubs.find(h => h.url === parsed.url);
     const now = new Date().toISOString();

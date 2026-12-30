@@ -39,6 +39,7 @@ import {
 } from '@paperboatlab/ui/hub';
 import {
   keptApps,
+  needsHttps,
   parseRemoteHubUrl,
   quoteWord as q,
   type HubConnectivity,
@@ -1149,7 +1150,7 @@ function ConnectRemoteDialog({
       </label>
       {urlInvalid && (
         <p className="field-error" role="alert">
-          Use https://host/h/&lt;hubId&gt; (or http://127.0.0.1:port/h/&lt;hubId&gt; for local dev).
+          {needsHttps(url) ? 'An address outside your network needs https.' : 'Use https://host/h/<hubId>.'}
         </p>
       )}
       {!invitation && (

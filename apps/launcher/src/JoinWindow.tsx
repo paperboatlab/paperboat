@@ -134,6 +134,7 @@ export function JoinWindow({
               </>
             )}
           </div>
+          {asks && invitation.plain && <p className="join-says">{WORDS.unencrypted}</p>}
           {busy && !asks && (
             <p className="join-says">
               <Spinner /> reading the invitation

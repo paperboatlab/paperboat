@@ -106,6 +106,16 @@ export function isLocalNetworkHost(hostname: string): boolean {
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
+/** Whether `raw` is a plain http address that only https would do for: one outside the computer's own network. */
+export function needsHttps(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'http:' && !isLocalNetworkHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Parse and validate a pasted remote hub URL such as:
  * - `http://127.0.0.1:30470/h/<hubId>`
