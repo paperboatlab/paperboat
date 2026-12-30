@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {CONSOLE_FLUSH_MS, createClient, WATCH_RETRY_MS, type Job} from '../src/client.ts';
-import {CONSOLE_LINES, consoleEntries, takeLines, type ConsoleLine} from '../src/console.ts';
+import {CONSOLE_LINES, consoleEntries, plainText, takeLines, type ConsoleLine} from '../src/console.ts';
 import {fakeTransport} from '../src/fake.ts';
 
 let seq = 0;
@@ -174,6 +174,29 @@ test('consoleEntries: what a typed command printed that paperboatd keeps none of
     f.output.map(l => l.text),
     ['cloning'],
   );
+});
+
+test('plainText: a program’s colours and control characters go, its words, lines and tabs stay', () => {
+  assert.equal(
+    plainText('\x1b[90m127.0.0.1\x1b[0m "GET \x1b[36m/\x1b[0m" \x1b[1;38;5;32m200\x1b[m\n\tat line 2\n'),
+    '127.0.0.1 "GET /" 200\n\tat line 2\n',
+  );
+  // a window title, a link, a charset, a bell
+  assert.equal(plainText('\x1b]0;title\x07a \x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\ \x1b(Bb\x07'), 'a link b');
+  // rewritten with \r: the last state; a Windows line end is one
+  assert.equal(plainText('10%\r55%\r\x1b[2K100%\r\nnext\r\n'), '100%\nnext\n');
+});
+
+test('consoleEntries: what a typed command printed reads without its colours, while it runs and after', () => {
+  const red = '\x1b[31mno\x1b[0m';
+  const said = (more: Partial<Job>) => consoleEntries([], [job('you-1', {line: 'run x', ...more})])[0];
+  assert.equal(said({state: 'running', output: [red]}).output[0].text, 'no');
+  assert.equal(said({result: `${red}\n`}).output[0].text, 'no');
+  assert.equal(said({state: 'failed', error: red}).end?.text, 'no');
+  // the same where paperboatd told of the run and has none of its printing
+  const run = [line('r', 'cmd', 'run x', {of: 'you-1'})];
+  assert.equal(consoleEntries(run, [job('you-1', {result: red})])[0].output[0].text, 'no');
+  assert.equal(consoleEntries(run, [job('you-1', {state: 'failed', error: red})])[0].end?.text, 'no');
 });
 
 test('consoleEntries: cleared, nothing of before shows; a run heard only on an earlier following waits for no end', () => {

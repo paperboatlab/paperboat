@@ -58,6 +58,7 @@ test.beforeAll(async () => {
     '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' +
       project +
       '" "$@"\n' +
+      "printf '\\033[32mserving\\033[0m the demo hub\\n'\n" + // a program that prints in colour
       // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
       'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n',
   );
@@ -285,6 +286,8 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
   await row.getByRole('button', {name: 'Logs'}).click();
+  // what the app printed in colour reads as its text alone
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('serving the demo hub');
   await windowFits(app, page);
   await page.keyboard.press('Escape');
   // the table fits its card at the least width: the page never scrolls sideways
