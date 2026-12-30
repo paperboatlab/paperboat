@@ -9,6 +9,7 @@
 #include <cstring>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <spawn.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -71,6 +72,8 @@
 #include <thread>
 #include <tuple>
 #include <vector>
+
+extern char** environ;
 
 #ifndef PAPERBOAT_VERSION
 #define PAPERBOAT_VERSION "0.0.0-dev"
@@ -3341,6 +3344,10 @@ int session_logs(Args& a) {
   if (!fs::exists(log)) throw say("paperboat.msg.no-session", {{"session", id}}, 2);
   const std::string n = a.get("--tail", "200");
   if (a.json_out) return print_json({{"id", id}, {"text", last_lines(log, std::stoul(n))}}), 0;
+  // the Launcher's Console shows what a command says once it ends, and a log is followed in its Logs window and in a
+  // terminal: typed there, the last lines and done
+  if (const char* from = std::getenv("PAPERBOAT_FROM"); from && std::string_view(from) == "launcher")
+    return std::cout << last_lines(log, std::stoul(n)), 0;
   ::execlp("tail", "tail", "-n", n.c_str(), "-F", log.c_str(), static_cast<char*>(nullptr));
   throw say("paperboat.msg.program-not-started", {{"program", "tail"}, {"error", std::strerror(errno)}});
 }
@@ -7619,6 +7626,9 @@ struct Cleanup {
 // (`over`). None: it failed.
 std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, std::uint64_t cap, bool& over) {
   over = false;
+  std::vector<char*> p;  // made before the fork: the child allocates nothing
+  for (const auto& s : argv) p.push_back(const_cast<char*>(s.c_str()));
+  p.push_back(nullptr);
   int fd[2];
   if (::pipe(fd) != 0) return std::nullopt;
   const pid_t pid = ::fork();
@@ -7630,9 +7640,6 @@ std::optional<std::uint64_t> stdout_bytes(const std::vector<std::string>& argv, 
     ::dup2(fd[1], 1);
     if (const int null = ::open("/dev/null", O_WRONLY); null >= 0) ::dup2(null, 2);
     ::close(fd[0]), ::close(fd[1]);
-    std::vector<char*> p;
-    for (const auto& s : argv) p.push_back(const_cast<char*>(s.c_str()));
-    p.push_back(nullptr);
     ::execvp(p[0], p.data());
     ::_exit(127);
   }
@@ -12318,11 +12325,11 @@ std::pair<int, std::string> run_installer(const std::vector<std::string>& argv, 
     std::vector<char*> args;
     for (auto& w : cmd) args.push_back(w.data());
     args.push_back(nullptr);
-    const pid_t pid = ::fork();
-    if (pid == 0) {
-      ::execvp(args[0], args.data());
-      std::cerr << "paperboat: " << cmd[0] << ": " << std::strerror(errno) << "\n";
-      ::_exit(127);
+    // spawned, not forked: posix_spawnp says why a command can't be run, so no child has to print it
+    pid_t pid = -1;
+    if (const int no = ::posix_spawnp(&pid, args[0], nullptr, nullptr, args.data(), environ); no != 0) {
+      std::cerr << "paperboat: " << cmd[0] << ": " << std::strerror(no) << "\n";
+      return {127, ""};
     }
     int status = 0;
     ::waitpid(pid, &status, 0);

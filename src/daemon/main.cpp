@@ -89,14 +89,14 @@ void run_cleaner(int in) {
     }
   }
   for (const auto& [name, cmd] : live) {
+    std::vector<char*> argv;  // made before the fork: the child allocates nothing
+    for (const auto& a : cmd) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
     const pid_t pid = fork();
     if (pid == 0) {
       const int null = ::open("/dev/null", O_RDWR);
       dup2(null, 1);
       dup2(null, 2);
-      std::vector<char*> argv;
-      for (const auto& a : cmd) argv.push_back(const_cast<char*>(a.c_str()));
-      argv.push_back(nullptr);
       execvp(argv[0], argv.data());
       _exit(127);
     }
