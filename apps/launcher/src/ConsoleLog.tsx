@@ -71,7 +71,7 @@ function same(a: ConsoleEntry, b: ConsoleEntry) {
   );
 }
 
-export function ConsoleLog({entries, hint}: {entries: ConsoleEntry[]; hint: string}) {
+export function ConsoleLog({entries, about, hint}: {entries: ConsoleEntry[]; about?: string; hint: string}) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const [below, setBelow] = useState(false);
@@ -136,7 +136,12 @@ export function ConsoleLog({entries, hint}: {entries: ConsoleEntry[]; hint: stri
           if (atEnd.current) setBelow(false);
         }}
       >
-        {shown.length === 0 && <div className="d">{hint}</div>}
+        {shown.length === 0 && (
+          <div className="d">
+            {about && <div>{about}</div>}
+            <div>{hint}</div>
+          </div>
+        )}
         {shown.map(e => (
           <Entry key={e.key} e={e} />
         ))}

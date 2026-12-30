@@ -116,6 +116,7 @@ test('another page and back, what came before is there; scrolled up it stays and
 test('clear empties it, for good; after paperboatd stops it is followed again', async () => {
   await type('clear');
   await expect(log().locator('.entry')).toHaveCount(0);
+  await expect(log()).toContainText('started here, by an app or in a terminal');
   await page.keyboard.press('Alt+1');
   await page.getByRole('navigation').getByRole('button', {name: 'Console', exact: true}).click();
   await expect(log().locator('.entry')).toHaveCount(0);

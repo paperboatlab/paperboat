@@ -136,6 +136,7 @@ export function Console({
         )}
         <ConsoleLog
           entries={entries}
+          about={isRemote ? undefined : 'Here is what Paperboat does on this computer, started here, by an app or in a terminal.'}
           hint={
             isRemote
               ? 'Try app list, station list, package status, hub show… Tab completes, ↑ history.'
