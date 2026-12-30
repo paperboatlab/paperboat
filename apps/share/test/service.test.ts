@@ -16,6 +16,7 @@ import {HubShare} from '../src/hub-share.ts';
 import {PeopleStore} from '../src/people.ts';
 import {installed, pidTo, type More} from './installed.ts';
 import {domain, tailnet} from './tailnet.ts';
+import './own-ports.ts';
 
 const code = 'j'.repeat(25);
 /** The address of the first way of sharing, and of the second. */

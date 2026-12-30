@@ -957,21 +957,26 @@ TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the
 
 // two at once: the one that gives up would switch the service off under the other
 TEST_CASE("a share waits for the one before it to be served", "[cli]") {
-  const ShareStandIn share;
+  ShareStandIn share;
   share.flag("no-systemd");
   share.flag("once");
+  share.under = {"sh", "-c", "exec \"$@\" 2>\"$FAKE_OWN/stderr\"", "sh"};  // what it says, read while it runs
   fs::create_directories(share.list().parent_path());
   const int lock = ::open((share.list().parent_path() / "command.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   REQUIRE(lock >= 0);
   REQUIRE(::flock(lock, LOCK_EX) == 0);
   auto waiting = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
-  std::this_thread::sleep_for(std::chrono::seconds(1));
+  // until it says it waits, not for a set time: a busy computer is slow to get that far (pb#1129). One that doesn't wait ends
+  while (share.of("stderr").find("waiting for another paperboat share to finish") == std::string::npos &&
+         waiting.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout) {
+  }
+  CHECK_THAT(share.of("stderr"), ContainsSubstring("waiting for another paperboat share to finish"));
   CHECK(share.of("systemctl").empty());
   CHECK(share.of("asked").empty());
   ::close(lock);
   const auto r = waiting.get();
+  INFO(share.of("stderr"));
   CHECK(r.exit_code == 0);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("waiting for another paperboat share to finish"));
 }
 
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
@@ -15150,6 +15155,23 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
   index_entry(plain, "control", "0.3.0", "\"lqr\"");
   CHECK_THAT(cli({"index", "add", "plain", plain.string(), "--key", pub}).stderr_text, ContainsSubstring("isn't signed"));
   CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
+}
+
+// pb#1118: with no ssh-keygen the signature can't be checked, which is not the signature being wrong
+TEST_CASE("a signed index on a system without ssh-keygen: said, with what to install", "[cli][index]") {
+  const fs::path idx = index_folder("no-keygen"), key = kHome / "keys" / "no-keygen", bin = kHome / "no-keygen-bin";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "no-keygen", idx.string(), "--key", pub}).ok());
+  fs::create_directories(bin);  // all that is on PATH: a shell
+  if (!fs::exists(bin / "sh")) fs::create_symlink("/bin/sh", bin / "sh");
+  const auto r = cli({"package", "search", "control", "--json"}, {}, {{"PATH", bin.string()}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index no-keygen: checking its signature needs ssh-keygen, which isn't on PATH: install OpenSSH"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("signature doesn't verify"));
+  REQUIRE(cli({"index", "remove", "no-keygen"}).ok());
 }
 
 TEST_CASE("a package offer comes only from an entry its index's signature covers", "[cli][index][package-offer]") {
