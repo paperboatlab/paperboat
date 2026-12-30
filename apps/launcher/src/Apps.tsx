@@ -6,6 +6,7 @@
 
 import {Fragment, useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
+import {compareVersions} from '@paperboatlab/ui/versions';
 import {
   plural,
   quoteWord as q,
@@ -105,6 +106,7 @@ export function Apps({
   show,
   want,
   channel,
+  paperboat,
   onPackage,
   onOpenHubs,
 }: {
@@ -114,6 +116,8 @@ export function Apps({
   want?: Goto;
   /** the selected update channel, from the Launcher's `about`: the cards follow a change in Settings at once (P4) */
   channel: string;
+  /** the Paperboat that can be updated to, and the key's work (Updates.tsx) */
+  paperboat?: {version: string; run: () => void} | null;
   onPackage: (name: string) => void;
   onOpenHubs?: () => void;
 }) {
@@ -205,6 +209,7 @@ export function Apps({
                   a={a}
                   more={more(a)}
                   channel={channel}
+                  paperboat={paperboat}
                   remote={isRemote}
                   runtimes={runtimes?.runtimes}
                   order={runtimes?.order}
@@ -373,6 +378,7 @@ function AppCard({
   a,
   more,
   channel,
+  paperboat,
   remote,
   runtimes,
   order,
@@ -390,6 +396,7 @@ function AppCard({
   a: App;
   more: string;
   channel: string;
+  paperboat?: {version: string; run: () => void} | null;
   remote?: boolean;
   runtimes?: Runtime[];
   order?: string[];
@@ -413,7 +420,14 @@ function AppCard({
   const offered = a.installed && !linked ? offerOf(channel, a.installed, newest) : null;
   // the channel's newest has no archive for this computer: no update to click, said so (#624)
   const noUpdateBuild = hasNoBuild(a.no_build, offered);
-  const offer = noUpdateBuild ? null : offered;
+  // the index's newer version that waits for a newer Paperboat (`waits`): said on the card and never offered. On beta and
+  // dev an installed app updates from its releases, which say no Paperboat
+  const waits = a.waits && (channel === 'release' || !a.installed) ? a.waits : null;
+  const offer = noUpdateBuild || (waits && offered?.version === waits.version) ? null : offered;
+  // nothing in the index fits this Paperboat: no Install that can succeed, a checkout still installs
+  const tooNew = Boolean(!a.installed && waits && !waits.instead);
+  // the key that updates Paperboat, when what it brings will do: by its three numbers, as the version rule reads it
+  const update = waits && paperboat && compareVersions(paperboat.version.split('-')[0], waits.paperboat) >= 0 ? paperboat.run : null;
   const newer = offer?.version ?? '';
   // what installing takes on this channel; an index's app on release: its package's version (`available`)
   const available =
@@ -445,7 +459,17 @@ function AppCard({
           !a.installed && (
             <Pill
               state="plain"
-              label={absent ? 'no release yet' : noBuild ? 'no build' : a.source === 'index' ? 'in the index' : 'available'}
+              label={
+                absent
+                  ? 'no release yet'
+                  : noBuild
+                    ? 'no build'
+                    : tooNew
+                      ? 'update Paperboat'
+                      : a.source === 'index'
+                        ? 'in the index'
+                        : 'available'
+              }
             />
           )
         )}
@@ -513,6 +537,7 @@ function AppCard({
           </>
         )}
       </dl>
+      {waits && <p className="awaits">{waits.words}</p>}
       <div className="afoot">
         {a.installed ? (
           <>
@@ -551,7 +576,7 @@ function AppCard({
             size="sm"
             kind="primary"
             busy={Boolean(job)}
-            disabled={remote || absent || noBuild}
+            disabled={remote || absent || noBuild || tooNew}
             title={
               remote
                 ? 'Install apps on the remote hub server'
@@ -559,11 +584,18 @@ function AppCard({
                   ? `${a.label} has no release yet`
                   : noBuild
                     ? `${a.label} has no release for ${platform} yet`
-                    : undefined
+                    : tooNew
+                      ? waits!.words
+                      : undefined
             }
             onClick={onInstall}
           >
             Install
+          </Key>
+        )}
+        {!remote && update && (
+          <Key size="sm" onClick={update}>
+            Update Paperboat
           </Key>
         )}
         <span className="grow" />

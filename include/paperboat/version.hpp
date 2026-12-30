@@ -29,6 +29,10 @@ struct Past {
 };
 Past past_of(std::string_view version, std::string_view range);
 
+// The version that `version` has to reach for `range`, when it is older than the range wants: its highest lower bound
+// ("0.21.0" for ">=0.21.0"). "" when `version` fits, when a newer one wouldn't, and for a range it can't read.
+std::string needed(std::string_view version, std::string_view range);
+
 // Whether fits() can read `range` (the empty range is any version).
 bool valid_range(std::string_view range);
 

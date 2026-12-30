@@ -128,6 +128,7 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .ahead { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-2); }
 .an { font: 600 22px var(--font-brand); letter-spacing: -0.01em; }
 .acard p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--size-xs); min-height: 38px; }
+.acard p.awaits { min-height: 0; margin: 0; }  /* a newer version that waits for a newer Paperboat */
 .af { display: grid; grid-template-columns: 64px 1fr; gap: 6px var(--space-2); margin: 0; align-items: center; }
 .af dt { font-size: var(--size-2xs); color: var(--text-muted); } .af dd { margin: 0; min-width: 0; display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font-size: var(--size-xs); }
 /* where an app came from and its package (P9, M1): the package opens on the Packages page */
