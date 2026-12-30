@@ -95,6 +95,14 @@ function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
 // Articula's server says that it renamed, moved or trashed a file, so that the live copy goes with it; Articula checks
 // that the paths are the hub's, and takes it from the host alone.
 const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
+// The event streams of the apps' pages, by their address below the app's. A page reads one over a socket (the kit's
+// eventSocket), which holds none of the six connections its browser has to the hub's address.
+const streams = {
+  malachite: /^\/(events|__paperboat\/pbr\/events)$/,
+  simplicial: /^\/__paperboat\/pbr\/events$/,
+  julix: /^\/(events|api\/events|__paperboat\/pbr\/events)$/,
+  articula: /^\/(live\/events|__paperboat\/pbr\/events)$/,
+};
 const passed = {
   malachite: RegExp(`^(${post('/api/live/')}|GET /events|GET /api/live/socket)$`),
   simplicial: /^POST \/__paperboat\/hub\/(live|presence)$/,
@@ -829,19 +837,7 @@ export function gateway(
         'if-match',
         'paperboat-pbr',
       ]);
-      Object.assign(headers, {
-        'X-Paperboat-Station': String(stationPort ?? ''),
-        'X-Paperboat-Gateway': hub.token,
-        'X-Paperboat-Hub-Id': hub.id,
-        'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
-        'X-Paperboat-Base': mount,
-        'X-Paperboat-Hub-Base': base,
-        ...person(s),
-      });
-      if (mounted) {
-        headers['X-Paperboat-Gateway'] = mounted.token;
-        headers.Origin = 'http://' + host + ':' + port;
-      }
+      Object.assign(headers, said(app, s, stationPort, mounted));
       const upstream = http.request({agent, host, port, method: req.method, path: path + url.search, headers}, r => {
         if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
           void listPackages(r, res, packages, hub.stations)
@@ -891,6 +887,19 @@ export function gateway(
       upstream.on('error', () => deny(res, 502));
       req.pipe(upstream);
     }
+    /** What an app's server is told with a request from here: the hub, and who asks. */
+    function said(app: string, s: Session, station: number | undefined, mounted?: {port: number; token: string}) {
+      return {
+        'X-Paperboat-Station': String(station ?? ''),
+        'X-Paperboat-Gateway': mounted?.token ?? hub.token,
+        'X-Paperboat-Hub-Id': hub.id,
+        'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
+        'X-Paperboat-Base': base + '/' + app,
+        'X-Paperboat-Hub-Base': base,
+        ...person(s),
+        ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+      };
+    }
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
       const {s} = lookup(req);
       if (!s) return socket.destroy();
@@ -908,17 +917,29 @@ export function gateway(
         own[name] && req.url?.startsWith(base + '/' + name + '/') ? req.url.slice((base + '/' + name).length) : '';
       const script = within('julix'),
         model = within('articula');
-      const mounted = /^\/socket\?window=[a-f0-9-]{36}$/.test(script)
-        ? own.julix
-        : model === '/' || /^\/live\/socket\?window=[a-f0-9-]{36}$/.test(model)
-          ? own.articula
+      const [, named = '', below = ''] = /^\/([a-z]+)(\/.*)$/.exec(req.url?.startsWith(base + '/') ? req.url.slice(base.length) : '') ?? [];
+      const stream =
+        Object.hasOwn(streams, named) && streams[named as keyof typeof streams].test(below.split('?')[0])
+          ? (named as keyof typeof streams)
           : undefined;
+      const mounted = stream
+        ? stream === 'julix' || stream === 'articula'
+          ? own[stream]
+          : undefined
+        : /^\/socket\?window=[a-f0-9-]{36}$/.test(script)
+          ? own.julix
+          : model === '/' || /^\/live\/socket\?window=[a-f0-9-]{36}$/.test(model)
+            ? own.articula
+            : undefined;
       const prefix = base + '/simplicial/ws/station/';
       const packaged = packageStations().find(packageStation => req.url === prefix + packageStation.port);
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
-      if (!note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
-      const app: AppName | undefined = note ? 'malachite' : mounted ? (mounted === own.julix ? 'julix' : 'articula') : undefined;
+      // an app's own server, for those that have theirs in the hub
+      const served = stream === 'malachite' || stream === 'simplicial' ? hub.ports[stream] : mounted?.port;
+      if (stream ? !served : !note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      const app: AppName | undefined =
+        stream ?? (note ? 'malachite' : mounted ? (mounted === own.julix ? 'julix' : 'articula') : undefined);
       if (app && !older.open(app)) return socket.destroy();
       if (packaged) {
         clearPendingRoute(packaged, s.id);
@@ -927,17 +948,22 @@ export function gateway(
       const request = http.request({
         agent,
         host,
-        port: note ? hub.ports.malachite : (mounted?.port ?? station),
-        path: note ? edit : mounted ? script || model : '/',
+        port: stream ? served : note ? hub.ports.malachite : (mounted?.port ?? station),
+        path: stream ? below : note ? edit : mounted ? script || model : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
           Connection: 'Upgrade',
           Upgrade: 'websocket',
-          ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
-          ...person(s),
-          ...(note || mounted
-            ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id}
-            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
+          // a stream's socket carries what its request did; the other sockets, who asks
+          ...(stream
+            ? said(stream, s, hub.station, mounted)
+            : {
+                ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+                ...person(s),
+                ...(note || mounted
+                  ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id}
+                  : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
+              }),
         },
       });
       let stopped = false;
