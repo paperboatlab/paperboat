@@ -130,16 +130,21 @@ test('clear empties it, for good; after paperboatd stops it is followed again', 
     .toBeGreaterThan(0);
 });
 
-test('light, dark and a narrow window', async () => {
+test('light and dark, the smallest window, and as narrow as a phone’s browser', async () => {
   cli(['app', 'install', 'nothing']);
   for (const theme of ['light', 'dark']) {
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
     await page.waitForTimeout(600); // the theme's transition
     await shot(theme);
   }
-  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(420, 640));
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(960, 600));
   await page.waitForTimeout(600);
-  await shot('narrow');
-  // when and who stand over what happened, and nothing is cut off at the side
+  expect(await log().evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // a shared hub's page on a phone is this page too: when and who stand over what happened, nothing cut off at the side
+  await log().evaluate(e => (e.style.width = '360px'));
+  const row = entry('app install nothing').last().locator('.row').first();
+  const [when, what] = [await row.locator('time').boundingBox(), await row.locator(':scope > :last-child').boundingBox()];
+  expect(what!.y).toBeGreaterThan(when!.y);
+  expect(Math.abs(what!.x - when!.x)).toBeLessThan(1);
   expect(await log().evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
 });
