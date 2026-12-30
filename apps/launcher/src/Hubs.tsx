@@ -125,8 +125,9 @@ const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
 /** The hub list's width. */
 const LIST = 312;
-/** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
-const around = (width: number) => width - Math.min(1060, width - 32) + 46;
+/** What the list and the view don't share of the window: the dialog's margins and its edges, the frame round the bay, the
+ *  bay's edges and padding. */
+const around = (width: number) => width - Math.min(1060, width - 32) + 28;
 
 /** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
 export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';

@@ -481,19 +481,19 @@ test('a narrow window folds the hub list to a slim bar, which opens it over the 
   // the view keeps 420 px beside the list; a window without that room folds the list. Measure the hub's own view: until
   // `hub list` answers, `.bay > .panel` is the "Select a hub" panel, which the view then replaces
   await expect(dialog.locator('.detail-name')).toBeVisible();
-  await page.setViewportSize({width: 810, height: 820});
+  await page.setViewportSize({width: 792, height: 820});
   await expect(newHub).toBeVisible();
   await expect.poll(width).toBe(420);
-  await page.setViewportSize({width: 800, height: 820});
+  await page.setViewportSize({width: 780, height: 820});
   await expect(slim).toBeVisible();
   await expect(slim).toHaveAccessibleName('Show Hubs');
   await expect(newHub).toBeHidden();
-  await expect.poll(width).toBe(684); // the slim bar in the list's place: the view takes the rest, once it has slid
+  await expect.poll(width).toBe(682); // the slim bar in the list's place: the view takes the rest, once it has slid
 
   // the bar opens the list over the view, which keeps its width; Escape folds it again and leaves the window open
   await slim.click();
   await expect(newHub).toBeVisible();
-  expect(await width()).toBe(684);
+  expect(await width()).toBe(682);
   await shot(page, '09-hubs-list-over-view');
   await page.keyboard.press('Escape');
   await expect(newHub).toBeHidden();
@@ -533,7 +533,7 @@ test('folding and docking the hub list keeps what is typed in the view, and a re
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
   const newHub = dialog.getByRole('button', {name: 'New hub…'});
   const narrow = async () => {
-    await page.setViewportSize({width: 800, height: 820});
+    await page.setViewportSize({width: 780, height: 820});
     await expect(newHub).toBeHidden();
   };
   const wide = async () => {

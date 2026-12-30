@@ -191,11 +191,14 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 .hubs-ws .detail-tags:empty { display: none; }
 /* a whole digest in a name's hint: it wraps, never cut */
 .pb-name-tags-pop .tag { height: auto; white-space: normal; overflow-wrap: anywhere; }
-/* the Hubs window, an app window's shell (the kit's .frame): the dialog's head is the bar, the hub list a side panel flat on the
-   frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
-.dialog.finder.hubs-dialog > .dialog-head { height: var(--bar-height); padding: 0 var(--gutter) 0 calc(var(--gutter) - 1px); border-bottom: 0; flex: none; }
-.hubs-ws { flex: 1; min-height: 0; display: flex; }
-.hubs-ws > .bay { flex: 1; min-width: 0; margin: 0 var(--gutter) var(--gutter) 0; }
+/* the Hubs window, the kit's framed window (`frame`: its title bar's height, its tight edges and corners): the hub list a
+   side panel flat on the frame, and the hub's view the one panel in the bay (the well), its tabs in the panel's head */
+.dialog.frame.hubs-dialog .panel-slim { display: flex; }  /* its list folds to this bar */
+/* what the window holds has a height, as a hub's views differ in theirs: with the frame's 51px the window is 700px, or as
+   high as there is room for */
+.hubs-ws { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; height: min(649px, calc(100vh / var(--page-zoom, 1) - 115px)); }
+.hubs-ws > .bay { flex: 1; min-width: 0; padding: var(--win-in); border-radius: calc(var(--win-card) + var(--win-in) + 1px); }
+.hubs-ws > .bay > .panel { border-radius: var(--win-card); }
 /* the rows end where a resizable side panel's do, short of its inner edge */
 .hubs-ws > .panel.side:not(.hidden) > .panel-inner > .panel-body { margin-right: 8px; }
 .hubs-ws .panel-head > .tabs { height: 100%; border: 0; }
