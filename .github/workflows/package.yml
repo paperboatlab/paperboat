@@ -21,6 +21,7 @@ on:
       - apps/launcher/linux/**
       - scripts/apt-install.sh
       - scripts/image-pull.sh
+      - scripts/install-bare.sh
       - scripts/station_host_sdk.sh
       - scripts/wasmtime.sh
   workflow_dispatch:

@@ -25,6 +25,8 @@ const code = 'j'.repeat(25);
 /** The address of the first way of sharing, and of the second. */
 const here = 'https://furuta.' + domain,
   also = here + ':8443';
+// What gets an address from Tailscale skips on a Mac: address.ts starts none but on Linux, so far.
+const noAddress = process.platform !== 'linux' && 'skipped on macOS: Paperboat gives a hub an address on Linux only, for now';
 type Status = {
   version: number;
   service: string;
@@ -150,7 +152,7 @@ function setup(t: TestContext, more: More = {}) {
   return {...apps, net, socket, serve, send, comeIn, signIn, address};
 }
 
-test('a link of every hub is taken at the one address, and one of a hub no longer shared answers off', async t => {
+test('a link of every hub is taken at the one address, and one of a hub no longer shared answers off', {skip: noAddress}, async t => {
   const s = setup(t);
   const other = hubFolder(s.dir, 'h_other', 'Other');
   // the hosts' links, made before anything shares the hubs
@@ -169,7 +171,7 @@ test('a link of every hub is taken at the one address, and one of a hub no longe
   assert.deepEqual((await s.send(here, '/join/look', {json: {code: spare}})).said, {state: 'off'});
 });
 
-test('a code of a hub that is listed and not served is not a wrong one: it is to be tried again', async t => {
+test('a code of a hub that is listed and not served is not a wrong one: it is to be tried again', {skip: noAddress}, async t => {
   const s = setup(t);
   // the drive of one hub isn't there; its people are in Paperboat's home all the same
   const gone = PeopleStore.open(s.home, 'h_gone').hostLink().code;
@@ -202,7 +204,7 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   assert.equal(await at('h_gone'), 401);
 });
 
-test('an app that can’t be started is said once, and once when it starts again', async t => {
+test('an app that can’t be started is said once, and once when it starts again', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
@@ -220,7 +222,7 @@ test('an app that can’t be started is said once, and once when it starts again
   );
 });
 
-test('on a hub the service shares, people come in by links, and People says who may run code', async t => {
+test('on a hub the service shares, people come in by links, and People says who may run code', {skip: noAddress}, async t => {
   for (const example of [false, true]) {
     const s = setup(t, {example});
     await s.serve();
@@ -247,7 +249,7 @@ test('on a hub the service shares, people come in by links, and People says who 
 const asRoot = ['/usr/bin/unshare', '--user', '--map-root-user'];
 const noRoot = spawnSync(asRoot[0], [...asRoot.slice(1), 'true']).status !== 0 && 'no user namespaces here';
 
-test('a service that runs as root says so once a start, and not for each hub', {skip: noRoot}, async t => {
+test('a service that runs as root says so once a start, and not for each hub', {skip: noAddress || noRoot}, async t => {
   const s = setup(t);
   const said = (err: string) => err.split('running as root').length - 1;
   const service = await s.serve([], {}, asRoot);
@@ -261,7 +263,7 @@ test('a service that runs as root says so once a start, and not for each hub', {
 
 // the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
 test('the computer’s own root gets no Tailscale address and nothing is started for one, and is warned as any root is', {
-  skip: noRoot,
+  skip: noAddress || noRoot,
 }, async t => {
   const s = setup(t);
   const map = join(s.dir, 'uid_map');
@@ -294,7 +296,7 @@ test('it listens for the command on a socket that only this user can reach, and 
   assert.equal(existsSync(s.socket), false);
 });
 
-test('a hub it is asked to share is served, kept in hubs.json, and served again after a restart', async t => {
+test('a hub it is asked to share is served, kept in hubs.json, and served again after a restart', {skip: noAddress}, async t => {
   const s = setup(t);
   const first = await s.serve();
   const shared = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
@@ -336,7 +338,7 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   assert.equal(await session(here), 200);
 });
 
-test('what is asked of a hub while the service starts again waits for it, and is not refused', async t => {
+test('what is asked of a hub while the service starts again waits for it, and is not refused', {skip: noAddress}, async t => {
   const s = setup(t);
   const first = await s.serve();
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
@@ -374,7 +376,7 @@ test('what is asked of a hub while the service starts again waits for it, and is
   await second;
 });
 
-test('two hubs share one address, and stopping one leaves the other', async t => {
+test('two hubs share one address, and stopping one leaves the other', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   const other = hubFolder(s.dir, 'h_other', 'Other');
@@ -401,7 +403,7 @@ test('two hubs share one address, and stopping one leaves the other', async t =>
   assert.deepEqual(readdirSync(join(s.home, 'cache', 'shares')), []);
 });
 
-test("an app's server that ends is a fault: the service ends with it and says which", async t => {
+test("an app's server that ends is a fault: the service ends with it and says which", {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
@@ -420,7 +422,7 @@ test("an app's server that ends is a fault: the service ends with it and says wh
   );
 });
 
-test("a hub that can't be shared says why, once, and keeps the others waiting for nothing", async t => {
+test("a hub that can't be shared says why, once, and keeps the others waiting for nothing", {skip: noAddress}, async t => {
   const s = setup(t);
   mkdirSync(join(s.home, 'shared'), {recursive: true});
   const gone = join(s.dir, 'Gone');
@@ -458,7 +460,7 @@ test('a hub asked for that cannot be shared leaves nothing behind', async t => {
   assert.equal(existsSync(join(s.home, 'shared', 'hubs.json')), false);
 });
 
-test('a second folder of a shared hub is refused', async t => {
+test('a second folder of a shared hub is refused', {skip: noAddress}, async t => {
   const s = setup(t);
   await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
@@ -468,7 +470,7 @@ test('a second folder of a shared hub is refused', async t => {
   assert.equal(reply.body.error, 'Test is shared from ' + s.root + ' already. End that share first: paperboat share --stop ' + s.root);
 });
 
-test('a hub whose folder was moved takes its place', async t => {
+test('a hub whose folder was moved takes its place', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
@@ -493,7 +495,9 @@ for (const [from, to] of [
   ['anywhere', 'tailscale'],
 ] as const)
   for (const moved of [false, true])
-    test(`a share that fails leaves the hub open as it was: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+    test(`a share that fails leaves the hub open as it was: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, {
+      skip: noAddress,
+    }, async t => {
       const s = setup(t);
       const service = await s.serve();
       assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
@@ -521,7 +525,9 @@ for (const [from, to, waits] of [
   ['anywhere', 'tailscale', 'https-off'],
 ] as const)
   for (const moved of [false, true])
-    test(`a served hub stays so where others can't be let at it: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, async t => {
+    test(`a served hub stays so where others can't be let at it: ${from} then ${to}${moved ? ', from a moved folder' : ''}`, {
+      skip: noAddress,
+    }, async t => {
       const s = setup(t);
       const service = await s.serve();
       assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: from})).status, 200);
@@ -541,7 +547,7 @@ for (const [from, to, waits] of [
       if (!moved) assert.equal(s.said('engine.pid'), engine);
     });
 
-test("a terminal's service serves what it is asked to, and leaves the list alone", async t => {
+test("a terminal's service serves what it is asked to, and leaves the list alone", {skip: noAddress}, async t => {
   const s = setup(t);
   mkdirSync(join(s.home, 'shared'), {recursive: true});
   const list = JSON.stringify({version: 1, hubs: [{id: 'h_test', folder: s.root, open: 'anywhere', address: ''}]});
@@ -562,7 +568,7 @@ test("the unit's service says that it is the computer's", async t => {
   assert.equal((await service.status()).service, 'systemd');
 });
 
-test("the apps look for programs where the last share's caller does", async t => {
+test("the apps look for programs where the last share's caller does", {skip: noAddress}, async t => {
   const s = setup(t);
   await s.serve();
   const found = (name: string) => join(s.dir, name) + ':' + process.env.PATH;
@@ -575,7 +581,7 @@ test("the apps look for programs where the last share's caller does", async t =>
   assert.ok(alive(Number(running)), 'the hub that ran was not started again');
 });
 
-test('an entry that cannot be used is left out, named once, and stays in the file', async t => {
+test('an entry that cannot be used is left out, named once, and stays in the file', {skip: noAddress}, async t => {
   const s = setup(t);
   const long = 'h'.repeat(65);
   const bad = {id: long, folder: join(s.dir, 'Long'), open: 'tailscale', address: ''};
@@ -741,7 +747,7 @@ test('a port for the network that another program has is said', async t => {
   assert.deepEqual([share.status, share.body], [409, {error: `Port ${port} is in use on this computer.`}]);
 });
 
-test('a service with nothing to serve ends by itself, and takes its Tailscale with it', async t => {
+test('a service with nothing to serve ends by itself, and takes its Tailscale with it', {skip: noAddress}, async t => {
   const s = setup(t);
   const empty = await s.serve([], {PAPERBOAT_SHARE_IDLE_MS: '1000'});
   assert.equal((await s.address('tailscale', 'Test', 'ready')).status, 200);
@@ -758,7 +764,7 @@ test('a service with nothing to serve ends by itself, and takes its Tailscale wi
   assert.equal(await failed.ended, 0);
 });
 
-test('a share that comes before the wait is over is taken, and a request starts the wait again', async t => {
+test('a share that comes before the wait is over is taken, and a request starts the wait again', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve([], {PAPERBOAT_SHARE_IDLE_MS: '1500'});
   for (let i = 0; i < 4; i++) {
@@ -786,7 +792,7 @@ test('a second service says that one runs, and leaves it alone', async t => {
   assert.deepEqual((await first.status()).hubs, []);
 });
 
-test('what a killed service left is taken over, and its Tailscale does not outlive it', async t => {
+test('what a killed service left is taken over, and its Tailscale does not outlive it', {skip: noAddress}, async t => {
   const s = setup(t);
   const first = await s.serve();
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
@@ -801,7 +807,7 @@ test('what a killed service left is taken over, and its Tailscale does not outli
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
 });
 
-test('the address is set up a step at a time, as Tailscale asks, and each step is asked for once', async t => {
+test('the address is set up a step at a time, as Tailscale asks, and each step is asked for once', {skip: noAddress}, async t => {
   const s = setup(t);
   s.net.not('signed-out');
   s.net.not('funnel-off');
@@ -826,7 +832,9 @@ test('the address is set up a step at a time, as Tailscale asks, and each step i
   assert.equal(s.net.ran().at(-1), 'up --hostname=furuta-lab --accept-dns=false');
 });
 
-test('a listed hub says what to run while Tailscale waits for a sign-in, and is served as soon as it is done', async t => {
+test('a listed hub says what to run while Tailscale waits for a sign-in, and is served as soon as it is done', {
+  skip: noAddress,
+}, async t => {
   const s = setup(t);
   s.net.not('signed-out');
   mkdirSync(join(s.home, 'shared'), {recursive: true});
@@ -849,7 +857,7 @@ for (const [from, to] of [
   ['tailscale', 'anywhere'],
   ['anywhere', 'tailscale'],
 ] as const)
-  test(`the only shared hub keeps its address when it goes from ${from} to ${to}`, async t => {
+  test(`the only shared hub keeps its address when it goes from ${from} to ${to}`, {skip: noAddress}, async t => {
     const s = setup(t);
     const service = await s.serve();
     const share = (open: string) => ask(s.socket, 'POST', '/hubs', {folder: s.root, open});
@@ -874,7 +882,7 @@ for (const [from, to] of [
     assert.deepEqual(s.net.serve().AllowFunnel, funnel(to));
   });
 
-test('with other hubs shared, a hub that is open to others than before goes to the other address', async t => {
+test('with other hubs shared, a hub that is open to others than before goes to the other address', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   const other = hubFolder(s.dir, 'h_other', 'Other');
@@ -892,7 +900,7 @@ test('with other hubs shared, a hub that is open to others than before goes to t
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
 });
 
-test('a hub open to the Tailscale network alone is not reached from the internet', async t => {
+test('a hub open to the Tailscale network alone is not reached from the internet', {skip: noAddress}, async t => {
   const s = setup(t);
   await s.serve();
   const other = hubFolder(s.dir, 'h_other', 'Other');
@@ -910,7 +918,7 @@ test('a hub open to the Tailscale network alone is not reached from the internet
   assert.equal(s.net.ran().at(-1), 'funnel --https=8443 off');
 });
 
-test('tailscaled runs in a network that pasta keeps apart, and is not run where that is not shown', async t => {
+test('tailscaled runs in a network that pasta keeps apart, and is not run where that is not shown', {skip: noAddress}, async t => {
   const s = setup(t);
   await s.serve();
   assert.equal((await s.address('tailscale', 'Test', 'ready')).status, 200);
@@ -949,7 +957,7 @@ test('tailscaled runs in a network that pasta keeps apart, and is not run where 
   }
 });
 
-test('a Tailscale that ends is a fault: the service ends with it and says so', async t => {
+test('a Tailscale that ends is a fault: the service ends with it and says so', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
@@ -959,7 +967,7 @@ test('a Tailscale that ends is a fault: the service ends with it and says so', a
   assert.equal(alive(Number(s.said('malachite.pid'))), false);
 });
 
-test('a node that goes by another name serves its hubs there, with links of the new name', async t => {
+test('a node that goes by another name serves its hubs there, with links of the new name', {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();
   const other = hubFolder(s.dir, 'h_other', 'Other');
@@ -989,7 +997,7 @@ async function withAHub(t: TestContext, asked = '600') {
   return {...s, service, funnels};
 }
 
-test('Funnel that waits for a yes is not switched on once nothing asks for it', async t => {
+test('Funnel that waits for a yes is not switched on once nothing asks for it', {skip: noAddress}, async t => {
   const s = await withAHub(t);
   s.net.not('funnel-off');
   await s.address('anywhere', 'Test', 'allow');
@@ -1006,7 +1014,7 @@ test('Funnel that waits for a yes is not switched on once nothing asks for it', 
   assert.deepEqual(s.net.serve().AllowFunnel, {});
 });
 
-test('Funnel that was switched on for a share that never came goes off', async t => {
+test('Funnel that was switched on for a share that never came goes off', {skip: noAddress}, async t => {
   const s = await withAHub(t);
   await s.address('anywhere', 'Test', 'ready');
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
@@ -1016,7 +1024,7 @@ test('Funnel that was switched on for a share that never came goes off', async t
   assert.deepEqual(Object.keys(s.net.serve().Web!), ['furuta.' + domain + ':443']);
 });
 
-test('a share that fails takes its Funnel with it at once, and one that waits for a yes too', async t => {
+test('a share that fails takes its Funnel with it at once, and one that waits for a yes too', {skip: noAddress}, async t => {
   const s = await withAHub(t, '60000');
   const engine = join(s.home, 'apps', 'simplicial', 'bin', 'simplicial-engine');
   const share = () => ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'anywhere'});
@@ -1040,7 +1048,7 @@ test('a share that fails takes its Funnel with it at once, and one that waits fo
   assert.deepEqual(s.net.serve().AllowFunnel, {});
 });
 
-test('tailscaled’s log is this user’s alone and keeps its last part', async t => {
+test('tailscaled’s log is this user’s alone and keeps its last part', {skip: noAddress}, async t => {
   const s = setup(t);
   s.net.not('chatty');
   await s.serve();
@@ -1054,7 +1062,7 @@ test('tailscaled’s log is this user’s alone and keeps its last part', async 
   assert.equal(statSync(log).mode & 0o777, 0o600);
 });
 
-test('a Tailscale that does not start says why, and where its log is', async t => {
+test('a Tailscale that does not start says why, and where its log is', {skip: noAddress}, async t => {
   const s = setup(t);
   s.net.not('broken');
   await s.serve();
@@ -1067,7 +1075,9 @@ test('a Tailscale that does not start says why, and where its log is', async t =
   assert.match(readFileSync(log, 'utf8'), /logger closing down\n$/);
 });
 
-test('a Tailscale too old to serve a socket says which one is needed, and the newer one is taken once it is there', async t => {
+test('a Tailscale too old to serve a socket says which one is needed, and the newer one is taken once it is there', {
+  skip: noAddress,
+}, async t => {
   const s = setup(t);
   s.net.not('old');
   await s.serve();
@@ -1120,7 +1130,9 @@ async function hostOfOne(t: TestContext) {
   return {...s, stand, service, cookie, make};
 }
 
-test('the host makes a hub: in ~/Hubs, shared as the one it was asked through, and theirs by a code that works once', async t => {
+test('the host makes a hub: in ~/Hubs, shared as the one it was asked through, and theirs by a code that works once', {
+  skip: noAddress,
+}, async t => {
   const s = await hostOfOne(t);
   const folder = join(s.dir, 'Hubs', 'Pump Study');
   const made = await s.make('Pump Study');
@@ -1153,7 +1165,7 @@ test('the host makes a hub: in ~/Hubs, shared as the one it was asked through, a
   assert.ok(!(s.service.err() + s.service.out()).includes(joins));
 });
 
-test('what is there already is refused, hub or not, and two made at once with one name give one hub', async t => {
+test('what is there already is refused, hub or not, and two made at once with one name give one hub', {skip: noAddress}, async t => {
   const s = await hostOfOne(t);
   mkdirSync(join(s.dir, 'Hubs', 'Mine'), {recursive: true});
   writeFileSync(join(s.dir, 'Hubs', 'Mine', 'notes.md'), 'kept');
@@ -1172,7 +1184,7 @@ test('what is there already is refused, hub or not, and two made at once with on
   );
 });
 
-test('a hub that can’t be shared leaves no folder and no place in the lists, and the hubs there go on', async t => {
+test('a hub that can’t be shared leaves no folder and no place in the lists, and the hubs there go on', {skip: noAddress}, async t => {
   const s = await hostOfOne(t);
   writeFileSync(join(s.dir, 'seen', 'break-engine'), '');
   const made = await s.make('Pump Study');
@@ -1191,7 +1203,9 @@ test('a hub that can’t be shared leaves no folder and no place in the lists, a
 
 // an update restarts the service: the system asks it to end, whatever it is doing
 for (const breaks of [false, true])
-  test(`a share that ends while a hub is being made ${breaks ? 'takes back one that can’t be shared' : 'makes it first'}`, async t => {
+  test(`a share that ends while a hub is being made ${breaks ? 'takes back one that can’t be shared' : 'makes it first'}`, {
+    skip: noAddress,
+  }, async t => {
     const s = await hostOfOne(t);
     const hold = join(s.dir, 'seen', 'hold-new'),
       folder = join(s.dir, 'Hubs', 'Pump Study');
