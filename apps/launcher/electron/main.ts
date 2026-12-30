@@ -60,8 +60,9 @@ import {closeQuestions, readFiles, readWhy} from './unsaved.ts';
 // brew and the engines for all it runs (paths::add_tool_dirs in src/lib/paths.cpp).
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
-// what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
-const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
+// what the CLI tells paperboatd a command came from (pb#258): the bell says "from the Launcher", and so does the Console
+const env = {...process.env, PAPERBOAT_FROM: 'launcher'};
+const t = cliTransport(bin, env);
 const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
 function transportForActiveHub(argv: readonly string[]) {
   const active = hubStateStore().read().active;
@@ -79,7 +80,7 @@ function transportForActiveHub(argv: readonly string[]) {
   }
   let cached = scopedCliTransports.get(checked.path);
   if (!cached) {
-    cached = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher', PAPERBOAT_ACTIVE_HUB: checked.path});
+    cached = cliTransport(bin, {...env, PAPERBOAT_ACTIVE_HUB: checked.path});
     scopedCliTransports.set(checked.path, cached);
   }
   return cached;
@@ -181,7 +182,7 @@ function lastClosed(origin: string) {
   void known?.then(s => s && stopSession(s));
 }
 function stopSession({id, app}: {id: string; app: string}) {
-  const p = spawn(bin, ['session', 'stop', id], {detached: true, stdio: 'ignore'});
+  const p = spawn(bin, ['session', 'stop', id], {env, detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))]).then(() => {
@@ -675,7 +676,7 @@ async function opening(argv: string[]) {
 // The flush (the page going) is the same write, nothing waited for: main outlives the page.
 function settingsCli(argv: string[], input?: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, [...argv, '--json'], {stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']});
+    const p = spawn(bin, [...argv, '--json'], {env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']});
     let out = '';
     const late = setTimeout(() => (p.kill('SIGKILL'), reject(new Error(`paperboat ${argv.join(' ')}: no answer in 10 s`))), 10_000);
     p.stdout!.on('data', d => (out += d));
@@ -701,12 +702,13 @@ ipcMain.on(
   (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})),
 );
 
-ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
+ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean, run?: string): Promise<CallResult> => {
   launcherOnly(e);
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    return {ok: true, value: await transportForActiveHub(argv).call(argv, line => e.sender.send('pb:line', id, line), json)};
+    const onLine = (line: string) => e.sender.send('pb:line', id, line);
+    return {ok: true, value: await transportForActiveHub(argv).call(argv, onLine, json, undefined, run)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};
@@ -720,6 +722,7 @@ ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
     wid,
     id,
     t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item)),
+    () => !sender.isDestroyed() && sender.send('pb:ended', id),
   );
   if (!followed.has(wid)) {
     followed.add(wid);

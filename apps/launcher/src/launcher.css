@@ -149,7 +149,24 @@ td.folder { overflow-wrap: anywhere; }  /* Active sessions with no hub open: a l
 
 /* the console: a screen, the prompt under it */
 .console .transcript { margin: var(--space-3); border-radius: var(--radius-md); max-height: none; font-size: var(--size-xs); }
-.entry { margin-bottom: var(--space-3); } .entry .cmd { font-weight: 600; } .entry .bad { color: var(--danger-text); }
+.console-log { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* black in either theme, its scrollbar too; the kit has no green or amber of its own for it, and both read well on it */
+.console .transcript { color-scheme: dark; white-space: normal; container-type: inline-size; --ok-on-screen: #8fd19e; --live-on-screen: #ffd58a; }
+.entry { margin-bottom: var(--space-2); }
+.entry .row { display: grid; grid-template-columns: 8ch 10ch minmax(0, 1fr); column-gap: 2ch; }
+.entry .row > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry time, .entry .who { color: var(--text-on-screen-muted); }
+.entry .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry.mine .who { color: var(--text-on-screen); }
+.entry .cmd { font-weight: 600; } .entry .cmd [aria-hidden] { color: var(--text-on-screen-muted); font-weight: 400; }
+.entry .ok { color: var(--ok-on-screen); } .entry .bad { color: var(--danger-on-screen); } .entry .live { color: var(--live-on-screen); }
+/* narrow, or large text: when and who over what happened */
+@container (width < 34em) {
+  .entry .row { grid-template-columns: max-content minmax(0, 1fr); }
+  .entry .row > :last-child { grid-column: 1 / -1; }
+  .entry .row > :empty:not(:last-child) { display: none; }
+}
+.console-log .more-below { position: absolute; right: calc(var(--space-3) * 2); bottom: calc(var(--space-3) + var(--space-2)); }
 .console-prompt { position: relative; display: flex; gap: var(--space-2); align-items: center; padding: 0 var(--space-3) var(--space-3); }
 .console-prompt .caret { font: 600 var(--size-md) var(--font-mono); color: var(--text-muted); }
 /* the field is the kit's .well with the ghost (the completion's rest) under the input; the list is the kit's .menu */

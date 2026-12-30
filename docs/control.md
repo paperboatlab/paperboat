@@ -209,7 +209,7 @@ command goes on as without one.
 - `run` names one run of a command; `from` who started it, as in the events above; `at` is when the daemon got the line
   (milliseconds since 1970).
 - `kind` is `cmd` (the command as typed, `app install lab`, first of its run), `out` (a line it printed), `progress`
-  (one that changes: a download), and at the end `ok` or `failed`. `text` is one line, 1,000 bytes at most: of `failed`,
+  (one that changes: a download, with how far it is where the size is known), and at the end `ok` or `failed`. `text` is one line, 1,000 bytes at most: of `failed`,
   why; empty where the command said nothing, and where it went without a word (Ctrl C).
 - A line with a `seq` the reader has takes that line's place. So a progress line stays one line.
 - `of`: what the run was started with in `PAPERBOAT_RUN`, so who started it knows its own.

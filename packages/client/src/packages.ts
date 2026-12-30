@@ -92,7 +92,7 @@ export interface HubListing {
 }
 
 /** What an install did for the hub, in a few words; nothing where the hub's needs stayed as they were. */
-const hubWords = (hub?: HubListing) =>
+export const hubWords = (hub?: HubListing) =>
   !hub
     ? ''
     : !hub.listed
