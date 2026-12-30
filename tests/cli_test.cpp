@@ -19040,7 +19040,8 @@ TEST_CASE("scripts/check_index.py: packages-2/ is checked as packages/ is; a ver
   CHECK_THAT(out_of(check_index(idx)), ContainsSubstring("port 30475 is both demoapp's and otherapp's"));
   fs::remove_all(idx / "packages" / "otherapp");
 
-  app_entry(idx, "demoapp", "1.0.0", 30475);  // the same name and version in both
+  // the same name and version in both: a copy, since a release packed again is other bytes than the ones pinned
+  fs::copy(idx / "packages-2" / "demoapp", idx / "packages" / "demoapp", fs::copy_options::recursive);
   r = check_index(idx);
   CHECK(r.exit_code == 1);
   CHECK_THAT(out_of(r), ContainsSubstring("are both demoapp 1.0.0: keep one"));
