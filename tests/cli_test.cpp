@@ -15967,6 +15967,86 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
 }
 
+TEST_CASE("scripts/check_index.py: a package leaves the index only as a whole, and only when left.toml says so", "[cli][index]") {
+  const fs::path idx = kHome / "check-left";
+  fs::remove_all(idx);
+  fs::create_directories(idx);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", idx.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  const auto entry = [&](const std::string& name, const std::string& version) {
+    fs::create_directories(idx / "packages" / name);
+    std::ofstream(idx / "packages" / name / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\n";
+  };
+  const auto left = [&](const std::string& lines) { std::ofstream(idx / "left.toml") << lines; };
+  const auto check = [&](const std::string& base) {
+    git({"add", "-A"});
+    git({"commit", "-q", "--allow-empty", "-m", "change"});
+    const auto r = ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--base", base}, {},
+                                           {}, std::chrono::seconds(60));
+    return std::pair(r.exit_code, r.stdout_text + r.stderr_text);
+  };
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"check\"\n";
+  entry("old", "1.0.0");
+  entry("old", "1.1.0");
+  entry("new", "1.0.0");
+  git({"init", "-q", "-b", "main"});
+  git({"add", "-A"});
+  git({"commit", "-q", "-m", "publish"});
+  git({"tag", "published"});
+  const std::string line = "old = { date = 2026-12-31, instead = \"new\" }\n";
+
+  // gone without a line: refused, as before
+  fs::remove_all(idx / "packages" / "old");
+  auto [code, said] = check("published");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("packages/old/1.0.0.toml is published"));
+  // the line lets the whole package go
+  left(line);
+  std::tie(code, said) = check("published");
+  INFO(said);
+  CHECK(code == 0);
+  git({"tag", "gone"});
+
+  // one version alone never goes, line or not
+  git({"checkout", "-q", "-b", "part", "published"});
+  fs::remove(idx / "packages" / "old" / "1.0.0.toml");
+  left(line);
+  std::tie(code, said) = check("published");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("old has left the index (left.toml), so it has no entry"));
+  git({"checkout", "-q", "main"});
+
+  // the name stays taken: no new entry under it, and its line is never taken out
+  entry("old", "2.0.0");
+  std::tie(code, said) = check("gone");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("the name stays taken"));
+  fs::remove(idx / "left.toml");
+  std::tie(code, said) = check("gone");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("left.toml: the line of old is gone"));
+  fs::remove_all(idx / "packages" / "old");
+
+  // a line says the date and a package that is there
+  left("old = { instead = \"new\" }\n");
+  std::tie(code, said) = check("gone");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("say when it left and what to install instead"));
+  left("old = { date = 2026-12-31, instead = \"nothing-here\" }\n");
+  std::tie(code, said) = check("gone");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("the index has no such package"));
+  // and a package that has not left is still never rewritten
+  left(line);
+  std::ofstream(idx / "packages" / "new" / "1.0.0.toml", std::ios::app) << "# changed\n";
+  std::tie(code, said) = check("gone");
+  CHECK(code == 1);
+  CHECK_THAT(said, ContainsSubstring("packages/new/1.0.0.toml is published"));
+}
+
 TEST_CASE("the platform reads paperboatlab's index on GitHub (pb#256)", "[cli][index]") {
   const auto t = toml::parse_file(std::string(PAPERBOAT_SOURCE_DIR) + "/indexes.toml");
   const auto* first = t["index"].as_array()->get(0)->as_table();
