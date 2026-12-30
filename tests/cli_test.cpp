@@ -957,21 +957,26 @@ TEST_CASE("share <hub folder> without XDG_RUNTIME_DIR starts the server with the
 
 // two at once: the one that gives up would switch the service off under the other
 TEST_CASE("a share waits for the one before it to be served", "[cli]") {
-  const ShareStandIn share;
+  ShareStandIn share;
   share.flag("no-systemd");
   share.flag("once");
+  share.under = {"sh", "-c", "exec \"$@\" 2>\"$FAKE_OWN/stderr\"", "sh"};  // what it says, read while it runs
   fs::create_directories(share.list().parent_path());
   const int lock = ::open((share.list().parent_path() / "command.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   REQUIRE(lock >= 0);
   REQUIRE(::flock(lock, LOCK_EX) == 0);
   auto waiting = std::async(std::launch::async, [&] { return share.run({"share", share.hub.string(), "--open", "anywhere"}); });
-  std::this_thread::sleep_for(std::chrono::seconds(1));
+  // until it says it waits, not for a set time: a busy computer is slow to get that far (pb#1129). One that doesn't wait ends
+  while (share.of("stderr").find("waiting for another paperboat share to finish") == std::string::npos &&
+         waiting.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout) {
+  }
+  CHECK_THAT(share.of("stderr"), ContainsSubstring("waiting for another paperboat share to finish"));
   CHECK(share.of("systemctl").empty());
   CHECK(share.of("asked").empty());
   ::close(lock);
   const auto r = waiting.get();
+  INFO(share.of("stderr"));
   CHECK(r.exit_code == 0);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("waiting for another paperboat share to finish"));
 }
 
 TEST_CASE("a second share joins the service of another terminal, which says what it is", "[cli]") {
@@ -14463,6 +14468,62 @@ TEST_CASE("package check: each need's state, and an install only when a version 
   REQUIRE(cli({"index", "remove", "lab"}).ok());
 }
 
+TEST_CASE("package check says a package's label beside its id, where the index or what is installed has one", "[cli][check]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("lab");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& label) {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n"
+        << (label.empty() ? "" : "label = \"" + label + "\"\n")
+        << "[[addon]]\nkind = \"toolkit\"\nname = \"" << pkg << "-blocks\"\n"
+        << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("levelview", "1.0.0", "Level sensor");
+  entry("levelview", "2.0.0", "Level view");
+  entry("plain", "1.0.0", "");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("bench", kKit, "label = \"Test bench\"\n").string()}).ok());
+
+  const auto need = [](const std::string& kind, const std::string& name, const std::string& range = "") { return json{{"kind", kind}, {"name", name}, {"range", range}}; };
+  const json needs = json::array({need("package", "levelview", "^1.0.0"), need("toolkit", "levelview-blocks"), need("package", "levelview", "^9.0.0"),
+                                  need("package", "levelview", "~>1"), need("package", "plain"), need("package", "nowhere"), need("package", "bench", "^1.0.0"),
+                                  need("package", "bench", "^2.0.0")});
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == needs.size());
+  const auto label = [](const json& of) { return of.is_object() ? of.value("label", std::string("-")) : std::string("-"); };
+  CHECK(label(j[0]) == "Level sensor");  // of the version that would go in
+  CHECK(label(j[0]["install"]) == "Level sensor");
+  CHECK(label(j[1]) == "-");  // a toolkit's row is named by the toolkit, its install by the package
+  CHECK(label(j[1]["install"]) == "Level view");
+  CHECK(label(j[2]) == "Level view");  // nothing fits: as the newest says it
+  CHECK(j[3]["state"] == "unreadable");
+  CHECK(label(j[3]) == "Level view");
+  CHECK(label(j[4]) == "-");  // none is made up
+  CHECK(label(j[4]["install"]) == "-");
+  CHECK(label(j[5]) == "-");
+  CHECK(label(j[6]) == "Test bench");  // installed, and in no index
+  CHECK(label(j[7]) == "Test bench");
+
+  // a hub's own package is called what its folder says
+  const fs::path hub = kHome / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "packages" / "mytools");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h1\"\nname = \"Tank study\"\n\n[packages]\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\nlabel = \"My tools\"\n";
+  const auto h = cli({"package", "check", hub.string(), "--json"});
+  INFO(h.stderr_text << h.stdout_text);
+  REQUIRE(h.ok());
+  const json hj = json::parse(h.stdout_text);
+  REQUIRE(hj.size() == 1);
+  CHECK(label(hj[0]) == "My tools");
+  CHECK(label(hj[0]["install"]) == "My tools");
+  remove_app("demo");
+}
+
 TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {
   const fs::path lab = index_folder("lab");
   index_entry(lab, "control", "0.2.0", "\"lqr\"");
@@ -15152,6 +15213,23 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
   CHECK(cli({"index", "add", "plain", plain.string(), "--key", "not a key"}).exit_code == 2);
 }
 
+// pb#1118: with no ssh-keygen the signature can't be checked, which is not the signature being wrong
+TEST_CASE("a signed index on a system without ssh-keygen: said, with what to install", "[cli][index]") {
+  const fs::path idx = index_folder("no-keygen"), key = kHome / "keys" / "no-keygen", bin = kHome / "no-keygen-bin";
+  const std::string pub = test_key(key);
+  index_entry(idx, "control", "0.3.0", "\"lqr\"");
+  REQUIRE(sign(idx, key).ok());
+  REQUIRE(cli({"index", "add", "no-keygen", idx.string(), "--key", pub}).ok());
+  fs::create_directories(bin);  // all that is on PATH: a shell
+  if (!fs::exists(bin / "sh")) fs::create_symlink("/bin/sh", bin / "sh");
+  const auto r = cli({"package", "search", "control", "--json"}, {}, {{"PATH", bin.string()}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(json::parse(r.stdout_text).empty());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("index no-keygen: checking its signature needs ssh-keygen, which isn't on PATH: install OpenSSH"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("signature doesn't verify"));
+  REQUIRE(cli({"index", "remove", "no-keygen"}).ok());
+}
+
 TEST_CASE("a package offer comes only from an entry its index's signature covers", "[cli][index][package-offer]") {
   direct_component_app();
   const fs::path idx = index_folder("offers-signed"), key = kHome / "keys" / "offers-signed";
@@ -15808,6 +15886,27 @@ struct Listener {
 };
 
 }  // namespace
+
+TEST_CASE("packages.changed and packages.failed call a package by its label", "[cli][package-events]") {
+  handler_app("demo-kit");
+  const fs::path dir = package_folder("levelview", kKit, "label = \"Level view\"\n");
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, {{"PAPERBOAT_BACKENDS", "native"}}).ok());  // starts paperboatd
+  Listener l(kHome / "run" / "control.sock");
+
+  REQUIRE(cli({"package", "install", "--from", dir.string()}).ok());
+  json e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Level view");
+  CHECK(cli({"package", "install", "--from", dir.string()}).exit_code == 2);  // installed already
+  e = l.next("levelview");
+  REQUIRE(e.is_object());
+  CHECK(e["label"] == "Level view");
+  REQUIRE(cli({"package", "remove", "levelview"}).ok());
+  e = l.next();
+  REQUIRE(e.is_object());
+  CHECK(e["packages"][0]["label"] == "Level view");  // gone, and still called so
+  remove_app("demo");
+}
 
 TEST_CASE("packages.changed and packages.failed reach a subscriber, from the CLI, whoever ran it", "[cli][package-events]") {
   const std::vector<std::pair<std::string, std::string>> native = {{"PAPERBOAT_BACKENDS", "native"}};

@@ -1993,6 +1993,27 @@ TEST_CASE("pbr: Import › CSV refuses a CSV without its times, and writes nothi
   CHECK(fs::is_empty(tmp.path));
 }
 
+// A CSV read where it is (from=) is read twice, and another program may add to it or write it again in between.
+TEST_CASE("pbr: Import › CSV of a file that changes while it is read", "[pbr][convert]") {
+  TempDir tmp;
+  const auto changing = [](std::string first, std::string then) {
+    return [first = std::move(first), then = std::move(then), opened = std::make_shared<int>(0)] {
+      return csv_of((*opened)++ ? then : first)();
+    };
+  };
+  pbr::import_csv(changing("t,x\n0,1\n1,2\n", "t,x\n0,1\n1,2\n2,3\n"), tmp.path / "grown.pbr");
+  CHECK(pbr::Results::open(tmp.path / "grown.pbr").container.read("tables/main.csv") == "t,x\n0,1\n1,2\n");
+  CHECK_THROWS_WITH(pbr::import_csv(changing("t,x\n0,1\n1,2\n", "t,x\n0,1\n,2\n"), tmp.path / "cut.pbr"),
+                    "row 3: the time is not a number");
+  CHECK_FALSE(fs::exists(tmp.path / "cut.pbr"));
+  // shorter: at the end of a row, and inside the last one, where 25 would be read as 2
+  for (const std::string then : {"t,x\n0,1\n", "t,x\n0,1\n1,2"}) {
+    CHECK_THROWS_WITH(pbr::import_csv(changing("t,x\n0,1\n1,25\n", then), tmp.path / "short.pbr"),
+                      "the file changed while it was read");
+    CHECK_FALSE(fs::exists(tmp.path / "short.pbr"));
+  }
+}
+
 namespace {
 
 // The kit's signals of Export › MAT (test/pbr/resultsExport.test.ts), each on a table of its own, with its parameters
