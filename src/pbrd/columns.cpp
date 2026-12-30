@@ -348,7 +348,7 @@ struct Columns::Data {
     for (const auto& c : index.at("columns")) {
       listed.try_emplace(c.at("id").get_ref<const std::string&>(), Listed{&c, layout.columns, layout.width});
       ++layout.columns;
-      layout.width += type_of(c.at("type").get<std::string>()) == Type::boolean ? 1 : 8;
+      layout.width += type_of(c.at("type").get<std::string>()) == Type::boolean ? 1u : 8u;
     }
     const std::uint64_t n = layout.rows, in_blocks = blocks_bytes(n);
     if (!data->t.open(dir / "t", n * 8) || !data->values.open(dir / "values", layout.bytes()) ||

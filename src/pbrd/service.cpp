@@ -754,7 +754,7 @@ class Frames {
   Frames(std::vector<std::pair<std::string, std::string>> columns, std::uint64_t most_rows, std::uint64_t most_bytes)
       : cols_(std::move(columns)), data_(cols_.size()), missing_(cols_.size()) {
     std::uint64_t width = 1;  // a row's bytes in a frame: each value, and a bit of each column's mask
-    for (const auto& c : cols_) width += (c.second == "bool" ? 1 : 8) + 1;
+    for (const auto& c : cols_) width += (c.second == "bool" ? 1u : 8u) + 1;
     most_ = std::clamp<std::uint64_t>(most_bytes / width, 1, std::max<std::uint64_t>(most_rows, 1));
   }
 

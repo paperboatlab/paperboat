@@ -351,7 +351,7 @@ void frame_rows(const std::string& body, const std::vector<std::string>& ids, co
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
       columns.push_back({i, type == "bool" ? std::size_t{1} : std::size_t{8}, c.contains("missing") && c["missing"] == true});
       row_bytes += columns.back().width;
-      masks += columns.back().missing_some ? 1 : 0;
+      masks += columns.back().missing_some ? 1u : 0u;
     }
     if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
     const std::size_t left = body.size() - at;
