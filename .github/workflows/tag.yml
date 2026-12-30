@@ -2,7 +2,8 @@ name: tag
 # A release tags a commit whose full run of ci.yml was mostly green already (main's, or one started by hand on a patch's
 # branch), and running it again cost an hour of the machines. So a tag runs ci.yml only when no full run of it is green
 # for that very commit: of a push, a schedule or started by hand. A pull request's and the merge queue's runs are the
-# quick jobs alone and don't count. What needs the tag itself (it names CMakeLists' and the Launcher's version) is
+# quick jobs alone and don't count. Main's run leaves out the quick jobs only once it has seen the queue's run of the
+# same commit green, so a green one still means that every job passed on it. What needs the tag itself (it names CMakeLists' and the Launcher's version) is
 # package.yml's, which builds, installs and drives every tag as before.
 on:
   push:
@@ -34,4 +35,8 @@ jobs:
   ci:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    permissions:  # what ci.yml's jobs ask for: a called workflow gets no more, and `what runs` asks for `actions`
+      contents: read
+      packages: read
+      actions: read
     uses: ./.github/workflows/ci.yml
