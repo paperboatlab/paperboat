@@ -5,7 +5,9 @@ checks a Paperboat index's CI runs (pb#256)
 Each add-on's pinned git source must still be what its tag points at (a tag gone or moved fails: the install
 would be refused). With --base (the index is a git repository, e.g. a PR's base), a packages/<name>/<version>.toml
 that already existed at that revision must be unchanged: a published version is never rewritten, add a new one; one
-version has one entry. packages-2/ is read as packages/ is, and every check here holds for both, taken as one list: a
+version has one entry. A package may only leave as a whole, and only when left.toml says so on a line of its own:
+`<name> = { date = 2026-12-31, instead = "<package of this index>" }`. A name there stays taken: it has no entry, and
+(with --base) its line is never taken out. packages-2/ is read as packages/ is, and every check here holds for both, taken as one list: a
 name and version in both is refused. So is an entry whose paperboat-package number is not the one its `paperboat`
 requirement asks for: 2 when that is 0.20.0 or later, else 1.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
@@ -30,6 +32,7 @@ gone or changed fails, as the install would refuse it.
 That `paperboat index add` reads the index cleanly is checked by the CI itself. Exits 1 on any failure.
 """
 
+import datetime
 import hashlib
 import io
 import json
@@ -50,6 +53,7 @@ from check_toolkits import tag_commits
 
 
 TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat before 0.15.0 reads only packages/
+LEFT = "left.toml"  # the packages that have left the index; paperboat itself never reads it
 FORMAT = 2  # the latest paperboat-package number of an entry
 FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
 
@@ -444,11 +448,43 @@ def runtimes(root: Path, paperboat: str | None = None) -> list[str]:
     return bad
 
 
+def left(text: str) -> dict:
+    """left.toml: each package that has left, by name."""
+    return tomllib.loads(text)
+
+
+def departures(root: Path, base: str | None = None) -> list[str]:
+    """left.toml says which packages have left, when, and what to install instead. Their names stay taken: none has an
+    entry, and no line that `base` has is gone."""
+    gone = left((root / LEFT).read_text()) if (root / LEFT).is_file() else {}
+    have = {version_dir(f).parent.name for f in entries(root)}
+    bad = []
+    for name, line in gone.items():
+        if not (isinstance(line, dict) and line.keys() == {"date", "instead"} and type(line["date"]) is datetime.date
+                and isinstance(line["instead"], str)):
+            bad.append(f'{LEFT}: {name}: say when it left and what to install instead: '
+                       f'{name} = {{ date = 2026-12-31, instead = "<package>" }}')
+        elif line["instead"] not in have:
+            bad.append(f"{LEFT}: {name}: instead = \"{line['instead']}\", but the index has no such package")
+        if name in have:
+            bad.append(f"{name} has left the index ({LEFT}), so it has no entry: the name stays taken")
+    if base:
+        before = subprocess.run(["git", "-C", str(root), "show", f"{base}:./{LEFT}"], capture_output=True, text=True)
+        if before.returncode == 0:
+            bad += [f"{LEFT}: the line of {name} is gone: it stays, so that the name stays taken"
+                    for name in left(before.stdout) if name not in gone]
+    return bad
+
+
 def rewritten(root: Path, base: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", base, "HEAD", "--", *TREES],
-                         check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", "--relative", base, "HEAD",
+                          "--", *TREES], check=True, capture_output=True, text=True).stdout
     changes = [line.split("\t", 1) for line in out.splitlines()]
-    return [f"{path} is published: add a new version instead of changing it" for status, path in changes if status != "A"]
+    gone = left((root / LEFT).read_text()) if (root / LEFT).is_file() else {}
+    # a published entry goes only with its whole package, which left.toml then names (departures() refuses a name there
+    # that still has an entry)
+    return [f"{path} is published: add a new version instead of changing it" for status, path in changes
+            if status != "A" and not (status == "D" and path.split("/")[1] in gone)]
 
 
 # One Ed25519 key, its .pub comment allowed (printable, one line) and dropped: as paperboat reads it (kSshEd25519).
@@ -486,7 +522,7 @@ def main(argv: list[str]) -> int:
         return 2
     root = Path(argv[0])
     paperboat = opts.get("--paperboat")
-    bad = layout(root) + manifests(root, paperboat) + pins(root) + plugins(root) + examples(root) + apps(root, paperboat) + runtimes(root, paperboat) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = layout(root) + manifests(root, paperboat) + pins(root) + plugins(root) + examples(root) + apps(root, paperboat) + runtimes(root, paperboat) + departures(root, opts.get("--base")) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0
