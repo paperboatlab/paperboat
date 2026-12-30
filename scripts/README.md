@@ -36,7 +36,8 @@ unless `JOBS` says otherwise (CI sets `JOBS=4`). A build goes through ccache whe
 | `apt-install-test.sh` | `apt-install.sh`'s own test, with a stand-in apt-get that hangs | CI's `unit` job; after a change to `apt-install.sh` |
 | `image-pull.sh <docker\|podman> [<option>...] <image>` | pulls the image of a container that is about to start: three tries with a pause, as a registry may not answer at the first | every step of a workflow that starts a container by its image's name, and `podman-images.sh save` |
 | `image-pull-test.sh` | `image-pull.sh`'s own test, with a stand-in docker that fails | CI's `unit` job; after a change to `image-pull.sh` |
-| `install-bare.sh <folder>` | in a fresh container, the cli package alone on a bare image: what `paperboat` runs comes with it, and it reads its index | `package.yml`'s `install-bare` job |
+| `install-bare.sh <folder>` | in a fresh container, the cli package alone on a bare image: what `paperboat` runs comes with it, and it reads its index. The package lists are fetched first, in three tries | `package.yml`'s `install-bare` job |
+| `install-bare-test.sh` | `install-bare.sh`'s tries, with a stand-in zypper that fails | CI's `unit` job; after a change to `install-bare.sh` |
 | `changed.sh <name>=<paths>...` | whether a group of paths changed since the base (`BASE`), as `<name>=true\|false` | CI: `runtime-signers`, on a pull request and in the merge queue, checks only when its paths changed |
 | `changed-test.sh` | `changed.sh`'s own test, in a throwaway repository, with a paste as macOS's | CI's `unit` job; after a change to `changed.sh` |
 
