@@ -10746,6 +10746,21 @@ const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::s
 // goes in through `addon add`, as its package would have put it, and becomes that package's. One that fails keeps waiting
 // and says why, and its record keeps why (`failed`), so doctor says it and its --fix tries it again (pb#444: a toolkit
 // whose plugin couldn't build waited for good); it never fails what installed the app.
+// The folder of a package's add-on in the copy kept of a package that has it, for a record whose source is no folder: a
+// package file's never is, it was unpacked for its install alone. None where no copy has it.
+fs::path kept_part(const std::string& kind, const std::string& name, const std::vector<std::string>& owners) {
+  for (const auto& owner : owners) {
+    const auto package = package_record(owner);
+    if (!package) continue;
+    const fs::path kept = kept_source(owner, (*package)["version"].value_or(std::string()));
+    std::error_code ec;
+    if (!fs::is_regular_file(kept / "paperboat-package.toml", ec)) continue;
+    for (const auto& x : package_from((kept / "paperboat-package.toml").string()).addons)
+      if (x.kind == kind && x.name == name && x.source.type == "path") return kept / x.source.path;
+  }
+  return {};
+}
+
 // Installs a package's app package from where the package has it (`r`: as a waiting record keeps it), then records it
 // as `owners`'. Throws when it can't, with nothing recorded.
 void install_from(Args& a, const KindHandler& h, const toml::table& r, const std::vector<std::string>& owners) {
@@ -10768,6 +10783,8 @@ void install_from(Args& a, const KindHandler& h, const toml::table& r, const std
     }
     src = (dir / get("path")).string();
     pin = package_commit;
+    if (std::error_code ec; !fs::is_directory(dir, ec))
+      if (const fs::path kept = kept_part(kind, name, owners); !kept.empty()) src = kept.string();
   } else if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) {  // a runtime's kind: the repository at its commit (pb#260)
     if (!runtime_takes_git(h.runtime)) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
     src = get("git"), pin = get("commit");

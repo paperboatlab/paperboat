@@ -7031,6 +7031,53 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
 
+// A package file is unpacked for its install alone: what waited looked for its folder inside the .pbpkg once its app came
+// ("<file>.pbpkg/kits/kit-a isn't a folder, a file or a repository URL"). The copy kept of the package has it.
+TEST_CASE("an add-on of a package file that waits installs when its app comes, whatever became of the file", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
+  const fs::path src = kHome / "demo-checkout", data = kHome / "data", out = kHome / "packed", got = kHome / "demo-got";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  fs::remove_all(out), fs::remove_all(got);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  // it takes a folder with the kit in it, and keeps a copy
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\n[ \"$2\" = install ] && { [ -f \"$5/kit.toml\" ] || exit 3; cp -r \"$5\" '" << got.string() << "'; }\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  const auto packed = [&](const fs::path& dir, const std::string& name) {
+    REQUIRE(cli({"package", "pack", dir.string(), "--to", out.string()}, data).ok());
+    const fs::path file = out / (name + "-1.0.0.pbpkg");
+    REQUIRE(cli({"package", "install", "--from", file.string()}, data).ok());
+    REQUIRE(record("kit-a")["state"] == "pending");
+    return file;
+  };
+  const fs::path file = packed(package_folder("filed", kKit), "filed");
+  bool alone = false;
+
+  SECTION("the file is gone by then") { alone = true, fs::remove(file); }
+  SECTION("another package waits for it too, keeps it elsewhere, and the first is removed") {
+    const fs::path dir = package_folder("second", "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { path = \"other/kit-a\" }\n");
+    fs::create_directories(dir / "other");
+    fs::rename(dir / "kits" / "kit-a", dir / "other" / "kit-a");
+    packed(dir, "second");
+    REQUIRE(cli({"package", "remove", "filed"}, data).ok());
+  }
+
+  const auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("installed the waiting app package demo-kit kit-a"));
+  CHECK(fs::is_regular_file(got / "kit.toml"));
+  CHECK(record("kit-a")["state"] == "installed");
+  if (alone) CHECK(record("kit-a")["source"] == file.string() + "/kits/kit-a");  // said as an install from the file says it
+  for (const auto& p : packages_installed()) REQUIRE(cli({"package", "remove", p["name"].get<std::string>()}, data).ok());
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
 // pb#444 (QA of P8): a waiting toolkit whose plugin couldn't build (no CMake) when Simplicial came was left half
 // written and waited for good: doctor said to install the package again, install said it was installed, and --fix did
 // nothing. Now the failed install takes out what it wrote, its record keeps why, doctor says it, and --fix tries again.
