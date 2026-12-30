@@ -1,0 +1,37 @@
+name: tag
+# A release tags a commit whose full run of ci.yml was mostly green already (main's, or one started by hand on a patch's
+# branch), and running it again cost an hour of the machines. So a tag runs ci.yml only when no full run of it is green
+# for that very commit: of a push, a schedule or started by hand. A pull request's and the merge queue's runs are the
+# quick jobs alone and don't count. What needs the tag itself (it names CMakeLists' and the Launcher's version) is
+# package.yml's, which builds, installs and drives every tag as before.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  tested:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read  # to list ci.yml's runs
+    outputs:
+      green: ${{ steps.run.outputs.green }}
+    steps:
+      - name: a green full run of ci.yml for this commit
+        id: run
+        continue-on-error: true  # no answer: ci.yml runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")][0].html_url // ""')
+          if [ -n "$url" ]; then
+            echo green=true >> "$GITHUB_OUTPUT"
+            echo "$GITHUB_SHA is tested: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no green full run for $GITHUB_SHA: ci.yml runs" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+  ci:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.green != 'true' }}
+    uses: ./.github/workflows/ci.yml

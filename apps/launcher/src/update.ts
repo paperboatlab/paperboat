@@ -36,6 +36,13 @@ export interface Installed extends Check {
 export type AutoUpdate = 'off' | 'ask';
 /** "Check and ask" looks this often (and once at start). */
 export const CHECK_EVERY_MS = 6 * 3600_000;
+/** The Launcher looks by itself no more often than this. */
+export const LOOK_EVERY_MS = 10 * 60_000;
+/** Whether an open Launcher looks by itself now, after its first check: when it is brought to the front (`front`), and
+ *  when no check has answered for six hours. By the clock, which goes on while the computer sleeps, as a timer does not.
+ *  `tried` and `answered`: when the last check began, and the last one that answered. */
+export const lookDue = (now: number, {tried, answered}: {tried: number; answered: number}, front: boolean) =>
+  tried > 0 && now - tried >= LOOK_EVERY_MS && (front || now - answered >= CHECK_EVERY_MS);
 
 /** The check as a toast's words (the catalogue's, messages.ts), never the CLI's text (pb#63). */
 export function checkWords(c: Check, offer = checkOffer(c)): Said {

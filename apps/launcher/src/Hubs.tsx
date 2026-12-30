@@ -17,6 +17,7 @@ import {
   usePanelFit,
   type Ask,
   type PanelsHidden,
+  composing,
 } from '@paperboatlab/ui';
 import {
   HubGone,
@@ -38,6 +39,7 @@ import {
 } from '@paperboatlab/ui/hub';
 import {
   keptApps,
+  needsHttps,
   parseRemoteHubUrl,
   quoteWord as q,
   type HubConnectivity,
@@ -1120,17 +1122,18 @@ function ConnectRemoteDialog({
 
   return (
     <Dialog
+      type="form"
       help={HELP['connect-remote']}
       title="Connect to remote hub"
       focus="input[name=remote-url]"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
-            Connect
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
+            Connect
           </Key>
         </>
       }
@@ -1143,12 +1146,12 @@ function ConnectRemoteDialog({
           placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && canSubmit && void submit()}
         />
       </label>
       {urlInvalid && (
         <p className="field-error" role="alert">
-          Use https://host/h/&lt;hubId&gt; (or http://127.0.0.1:port/h/&lt;hubId&gt; for local dev).
+          {needsHttps(url) ? 'An address outside your network needs https.' : 'Use https://host/h/<hubId>.'}
         </p>
       )}
       {!invitation && (

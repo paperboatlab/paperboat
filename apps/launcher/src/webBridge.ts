@@ -16,14 +16,9 @@ const ELSEWHERE = 'Only on the computer that shares this hub.';
  *  out of the hub) loads the page again, which is then the sign-in, or says how to come in, or who took this person out. */
 export async function hubFetch(url: string, init?: RequestInit) {
   const res = await fetch(url, {...init, credentials: 'same-origin'});
-  // a hub on a server refuses somebody who isn't signed in as it refuses a thing they may not do: ask which it is
-  if (res.status === 401 || (res.status === 403 && !(await signedIn(url)))) location.reload();
+  // 401 is no sign-in; what this person may not do is 403
+  if (res.status === 401) location.reload();
   return res;
-}
-
-async function signedIn(url: string) {
-  const session = url.replace(/(\/h\/[^/]+\/).*$/, '$1auth/session');
-  return (await fetch(session, {credentials: 'same-origin'})).ok;
 }
 
 export function webBridge(): Bridge {

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -382,6 +382,31 @@
       "id": "kit.msg.created",
       "kind": "message",
       "title": "Created {what}"
+    },
+    {
+      "id": "kit.msg.adding",
+      "kind": "message",
+      "title": "Adding {what} to {where}"
+    },
+    {
+      "id": "kit.msg.added",
+      "kind": "message",
+      "title": "{what} added to {where}"
+    },
+    {
+      "id": "kit.msg.added-stopped",
+      "kind": "message",
+      "title": "{what} added to {where}"
+    },
+    {
+      "id": "kit.msg.add-stopped",
+      "kind": "message",
+      "title": "Stopped adding {what}"
+    },
+    {
+      "id": "kit.msg.not-added",
+      "kind": "message",
+      "title": "Couldn't add {what}"
     },
     {
       "id": "kit.msg.restored",

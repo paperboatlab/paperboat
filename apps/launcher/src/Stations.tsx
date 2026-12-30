@@ -2,7 +2,7 @@
 // or file-wise custom `.pst` stations inside the active hub (`local` and `remote`).
 
 import {Fragment, useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
+import {composing, AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun, type Act, type Show} from './act.ts';
@@ -377,7 +377,6 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   title: `Move ${st.relPath ?? st.name} to the trash?`,
                   note: `It goes to the trash of ${scope.kind === 'local' ? scope.hub.name : 'this hub'}: Malachite can restore it.`,
                   ok: 'Move to trash',
-                  danger: true,
                   run: () => void deleteHubPst(st),
                 }
               : {
@@ -401,16 +400,17 @@ function RenameHubStation({current, onClose, onRename}: {current: string; onClos
   const ok = () => valid && (onClose(), onRename(path.trim()));
   return (
     <Dialog
+      type="form"
       help={HELP['rename-station']}
       title="Rename station"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" disabled={!valid} onClick={ok}>
-            Rename
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" disabled={!valid} onClick={ok}>
+            Rename
           </Key>
         </>
       }
@@ -422,7 +422,7 @@ function RenameHubStation({current, onClose, onRename}: {current: string; onClos
           aria-label="New station path"
           value={path}
           onChange={e => setPath(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && ok()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && ok()}
         />
       </label>
     </Dialog>

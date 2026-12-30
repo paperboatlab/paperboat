@@ -95,6 +95,14 @@ function pick(headers: http.IncomingHttpHeaders, keys: string[]) {
 // Articula's server says that it renamed, moved or trashed a file, so that the live copy goes with it; Articula checks
 // that the paths are the hub's, and takes it from the host alone.
 const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
+// The event streams of the apps' pages, by their address below the app's. A page reads one over a socket (the kit's
+// eventSocket), which holds none of the six connections its browser has to the hub's address.
+const streams = {
+  malachite: /^\/(events|__paperboat\/pbr\/events)$/,
+  simplicial: /^\/__paperboat\/pbr\/events$/,
+  julix: /^\/(events|api\/events|__paperboat\/pbr\/events)$/,
+  articula: /^\/(live\/events|__paperboat\/pbr\/events)$/,
+};
 const passed = {
   malachite: RegExp(`^(${post('/api/live/')}|GET /events|GET /api/live/socket)$`),
   simplicial: /^POST \/__paperboat\/hub\/(live|presence)$/,
@@ -108,10 +116,46 @@ function deny(res: ServerResponse, status = 403) {
   if (res.headersSent) res.destroy();
   else res.writeHead(status).end();
 }
-/** No sign-in, and no code to ask for: a browser that asks for a page reads how to come in; anything else gets 403 alone. */
+/**
+ * What somebody who isn't signed in hears, the same on a request, a stream and a socket: who took them out, to a browser
+ * that was in this hub, and else nothing.
+ */
+type Refusal = {gone?: {by: string}};
+/** No sign-in, and no code to ask for: a browser that asks for a page reads how to come in; anything else hears no. */
 function turnAway(req: IncomingMessage, res: ServerResponse) {
   if ((req.method === 'GET' || req.method === 'HEAD') && req.headers.accept?.includes('text/html')) sendNotInPage(res);
-  else deny(res);
+  else sendJson(res, 401, {});
+}
+/**
+ * A socket is refused as a request is, with the same JSON as its reason and 4000 plus the status as its close code (the
+ * kit's eventSocket reads that). The handshake is answered first: a page hears nothing of one that was refused.
+ */
+function refuseSocket(req: IncomingMessage, socket: Duplex, why: Refusal) {
+  const key = req.headers['sec-websocket-key'];
+  if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket' || !key) return socket.destroy();
+  // a close frame's reason has 123 bytes at most: of a long name, the end is left out
+  const by = why.gone && [...why.gone.by];
+  let reason = JSON.stringify(why);
+  while (by?.length && Buffer.byteLength(reason) > 123) {
+    by.pop();
+    reason = JSON.stringify({gone: {by: by.join('')}});
+  }
+  const protocol = req.headers['sec-websocket-protocol']?.split(',')[0].trim();
+  const late = setTimeout(() => socket.destroy(), 2000).unref();
+  socket
+    .on('error', () => socket.destroy())
+    .once('close', () => clearTimeout(late))
+    .resume();
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
+      createHash('sha1')
+        .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+        .digest('base64') +
+      (protocol ? '\r\nSec-WebSocket-Protocol: ' + protocol : '') +
+      '\r\n\r\n',
+  );
+  // 4401
+  socket.end(Buffer.concat([Buffer.from([0x88, 2 + Buffer.byteLength(reason), 0x11, 0x31]), Buffer.from(reason)]));
 }
 async function jsonBody(req: IncomingMessage) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return undefined;
@@ -365,14 +409,16 @@ export function gateway(
     async function tellWorkspace(req: IncomingMessage, res: ServerResponse, s: Session, signedIn: () => boolean) {
       if (req.method !== 'POST') return deny(res, 405);
       const data = await form(req);
-      if (!signedIn()) return deny(res, 401);
+      if (!signedIn()) return sendJson(res, 401, why(s.hash));
       const reply = data && workspace(s, data);
       if (!reply) return deny(res, 400);
       sendJson(res, 200, reply);
     }
     const intents = new Map<string, {url: string; until: number}>();
-    // those who were taken out, to be told so
-    const gone = new Map<string, string>();
+    function why(hash: string): Refusal {
+      const by = hub.people.removedBy(hash);
+      return by === undefined ? {} : {gone: {by}};
+    }
     /** Word of a session to an app's or a station's own server. `done` hears whether it answered, whatever it said. */
     function inform(port: number, path: string, proof: http.OutgoingHttpHeaders, body: object, done?: (answered: boolean) => void) {
       let answered = false;
@@ -550,6 +596,7 @@ export function gateway(
       settle: sweep,
       // the one they have now is in already: that the old one could not be ended takes nothing from it
       end: hash => keep(() => leave(hash)),
+      cameBack: req => keep(() => hub.people.cameBack(lookup(req).hash)),
     };
     const member: MemberHub = {
       people: hub.people,
@@ -562,15 +609,11 @@ export function gateway(
       settle: sweep,
       takeOut(id) {
         const p = hub.people.remove(id);
-        if (p && p !== 'host')
-          for (const {hash} of p.sessions) {
-            gone.set(hash, by());
-            if (gone.size > 1000) gone.delete(gone.keys().next().value!);
-          }
+        if (p && p !== 'host') keep(() => hub.people.tookOut(p, by()));
         return p;
       },
     };
-    async function signIn(req: IncomingMessage, res: ServerResponse, s: Session | undefined) {
+    async function signIn(req: IncomingMessage, res: ServerResponse, hash: string, s: Session | undefined) {
       const params = await form(req);
       if (!params) return deny(res, 400);
       const next = params.get('next') ?? '';
@@ -590,7 +633,10 @@ export function gateway(
           joined = 'unwritten';
         }
         // only once the new one is in: who can't be written down keeps what they had
-        if (typeof joined === 'object' && s) keep(() => leave(s.hash));
+        if (typeof joined === 'object') {
+          keep(() => hub.people.cameBack(hash));
+          if (s) keep(() => leave(s.hash));
+        }
         sweep();
       }
       if (typeof joined !== 'object')
@@ -627,7 +673,7 @@ export function gateway(
       const coded = !!hub.readCode && !hub.locked?.();
       if (!s && read && url.pathname === base + '/auth/signed-out') return sendSignedOutPage(res, url.searchParams.get('way'));
       if (!s) {
-        const out = url.pathname === login ? undefined : gone.get(hash);
+        const out = url.pathname === login ? undefined : hub.people.removedBy(hash);
         if (out !== undefined)
           return read && req.headers.accept?.includes('text/html')
             ? sendSignInStatusPage(res, {status: 401, hubName: hub.name, message: hubGoneWords(out).join(' ')})
@@ -641,9 +687,9 @@ export function gateway(
         if (s) leave(hash);
         return redirect(res, after);
       }
-      if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, s);
+      if (coded && url.pathname === login && req.method === 'POST') return signIn(req, res, hash, s);
       if (!s) {
-        if (!read || (!req.headers.accept?.includes('text/html') && url.pathname !== login)) return deny(res, 401);
+        if (!read || (!req.headers.accept?.includes('text/html') && url.pathname !== login)) return sendJson(res, 401, why(hash));
         const next = base + '/return/' + random();
         if (intents.size >= 512) intents.delete(intents.keys().next().value!);
         if (url.pathname !== login) intents.set(next, {url: url.pathname + url.search, until: Date.now() + 600000});
@@ -721,7 +767,7 @@ export function gateway(
         if (sub === '/console/exec') {
           if (req.method !== 'POST') return deny(res, 405);
           const body = await jsonBody(req);
-          if (lookup(req).s !== s) return deny(res, 401);
+          if (lookup(req).s !== s) return sendJson(res, 401, why(s.hash));
           if (body === undefined) return deny(res, 400);
           const out = await launcher.consoleExec(body, role === 'host');
           if (!out.ok) {
@@ -784,7 +830,7 @@ export function gateway(
         reserveStart(selectedPath, 1);
         try {
           const started = await hub.stations.start(selectedPath, requestedDigest, stationOccupied);
-          if (lookup(req).s !== s) return deny(res, 401);
+          if (lookup(req).s !== s) return sendJson(res, 401, why(s.hash));
           addPendingRoute(started, s.id);
           res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({port: started.port}));
         } catch (error) {
@@ -814,7 +860,7 @@ export function gateway(
         if (!(await older.ready(app, starting))) return void res.writeHead(503, {'retry-after': '10'}).end();
         if (res.closed) return;
         // and whoever has gone or been taken out meanwhile gets nothing
-        if (s !== author && lookup(req).s !== s) return deny(res, 401);
+        if (s !== author && lookup(req).s !== s) return sendJson(res, 401, why(s.hash));
       }
       const port = portNow()!;
       const headers = pick(req.headers, [
@@ -829,19 +875,7 @@ export function gateway(
         'if-match',
         'paperboat-pbr',
       ]);
-      Object.assign(headers, {
-        'X-Paperboat-Station': String(stationPort ?? ''),
-        'X-Paperboat-Gateway': hub.token,
-        'X-Paperboat-Hub-Id': hub.id,
-        'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
-        'X-Paperboat-Base': mount,
-        'X-Paperboat-Hub-Base': base,
-        ...person(s),
-      });
-      if (mounted) {
-        headers['X-Paperboat-Gateway'] = mounted.token;
-        headers.Origin = 'http://' + host + ':' + port;
-      }
+      Object.assign(headers, said(app, s, stationPort, mounted));
       const upstream = http.request({agent, host, port, method: req.method, path: path + url.search, headers}, r => {
         if (app === 'simplicial' && path === '/__paperboat/hub/files' && req.method === 'GET' && r.statusCode === 200) {
           void listPackages(r, res, packages, hub.stations)
@@ -891,9 +925,22 @@ export function gateway(
       upstream.on('error', () => deny(res, 502));
       req.pipe(upstream);
     }
+    /** What an app's server is told with a request from here: the hub, and who asks. */
+    function said(app: string, s: Session, station: number | undefined, mounted?: {port: number; token: string}) {
+      return {
+        'X-Paperboat-Station': String(station ?? ''),
+        'X-Paperboat-Gateway': mounted?.token ?? hub.token,
+        'X-Paperboat-Hub-Id': hub.id,
+        'X-Paperboat-Hub-Name': encodeURIComponent(hub.name),
+        'X-Paperboat-Base': base + '/' + app,
+        'X-Paperboat-Hub-Base': base,
+        ...person(s),
+        ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+      };
+    }
     function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
-      const {s} = lookup(req);
-      if (!s) return socket.destroy();
+      const {hash, s} = lookup(req);
+      if (!s) return refuseSocket(req, socket, why(hash));
       hub.people.touch(s.hash, false);
       forwardSocket(req, socket, head, s);
     }
@@ -908,17 +955,29 @@ export function gateway(
         own[name] && req.url?.startsWith(base + '/' + name + '/') ? req.url.slice((base + '/' + name).length) : '';
       const script = within('julix'),
         model = within('articula');
-      const mounted = /^\/socket\?window=[a-f0-9-]{36}$/.test(script)
-        ? own.julix
-        : model === '/' || /^\/live\/socket\?window=[a-f0-9-]{36}$/.test(model)
-          ? own.articula
+      const [, named = '', below = ''] = /^\/([a-z]+)(\/.*)$/.exec(req.url?.startsWith(base + '/') ? req.url.slice(base.length) : '') ?? [];
+      const stream =
+        Object.hasOwn(streams, named) && streams[named as keyof typeof streams].test(below.split('?')[0])
+          ? (named as keyof typeof streams)
           : undefined;
+      const mounted = stream
+        ? stream === 'julix' || stream === 'articula'
+          ? own[stream]
+          : undefined
+        : /^\/socket\?window=[a-f0-9-]{36}$/.test(script)
+          ? own.julix
+          : model === '/' || /^\/live\/socket\?window=[a-f0-9-]{36}$/.test(model)
+            ? own.articula
+            : undefined;
       const prefix = base + '/simplicial/ws/station/';
       const packaged = packageStations().find(packageStation => req.url === prefix + packageStation.port);
       const scratchpad = hub.station !== undefined && req.url === prefix + hub.station;
       const station = packaged?.port ?? (scratchpad ? hub.station : undefined);
-      if (!note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
-      const app: AppName | undefined = note ? 'malachite' : mounted ? (mounted === own.julix ? 'julix' : 'articula') : undefined;
+      // an app's own server, for those that have theirs in the hub
+      const served = stream === 'malachite' || stream === 'simplicial' ? hub.ports[stream] : mounted?.port;
+      if (stream ? !served : !note && !mounted && (!station || (packaged && !packaged.current()))) return socket.destroy();
+      const app: AppName | undefined =
+        stream ?? (note ? 'malachite' : mounted ? (mounted === own.julix ? 'julix' : 'articula') : undefined);
       if (app && !older.open(app)) return socket.destroy();
       if (packaged) {
         clearPendingRoute(packaged, s.id);
@@ -927,17 +986,22 @@ export function gateway(
       const request = http.request({
         agent,
         host,
-        port: note ? hub.ports.malachite : (mounted?.port ?? station),
-        path: note ? edit : mounted ? script || model : '/',
+        port: stream ? served : note ? hub.ports.malachite : (mounted?.port ?? station),
+        path: stream ? below : note ? edit : mounted ? script || model : '/',
         headers: {
           ...pick(req.headers, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
           Connection: 'Upgrade',
           Upgrade: 'websocket',
-          ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
-          ...person(s),
-          ...(note || mounted
-            ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id}
-            : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
+          // a stream's socket carries what its request did; the other sockets, who asks
+          ...(stream
+            ? said(stream, s, hub.station, mounted)
+            : {
+                ...(mounted ? {Origin: 'http://' + host + ':' + mounted.port} : {}),
+                ...person(s),
+                ...(note || mounted
+                  ? {'X-Paperboat-Gateway': mounted?.token ?? hub.token, 'X-Paperboat-Hub-Id': hub.id}
+                  : {'X-Paperboat-Station-Token': packaged?.token ?? hub.token, Origin: 'http://127.0.0.1:' + station}),
+              }),
         },
       });
       let stopped = false;
@@ -1070,7 +1134,8 @@ export function gateway(
         hub = hubAt(url),
         id = idAt(url);
       if (hub) return hub.upgrade(req, socket, head);
-      if (!id || !unserved(id)) return socket.destroy();
+      if (!id) return socket.destroy();
+      if (!unserved(id)) return refuseSocket(req, socket, {});
       socket.on('error', () => socket.destroy());
       void arrival(id, () => socket.destroyed)
         .then(hub => (hub ? hub.upgrade(req, socket, head) : socket.destroy()))

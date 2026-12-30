@@ -8,14 +8,18 @@ import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {hostname, type NetworkInterfaceInfo} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 import {HubShare} from '../src/hub-share.ts';
 import {PeopleStore} from '../src/people.ts';
+import {fromNearby} from '../src/service.ts';
 import {installed, pidTo, type More} from './installed.ts';
 import {domain, tailnet} from './tailnet.ts';
+import './own-ports.ts';
 
 const code = 'j'.repeat(25);
 /** The address of the first way of sharing, and of the second. */
@@ -191,11 +195,11 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   // address of no hub here is refused
   const at = async (hub: string) => (await s.send(here, '/h/' + hub + '/auth/session')).status;
   assert.equal(await at('h_gone'), 503);
-  assert.equal(await at('h_nobody'), 403);
+  assert.equal(await at('h_nobody'), 401);
   // no longer shared: off
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
   assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
-  assert.equal(await at('h_gone'), 403);
+  assert.equal(await at('h_gone'), 401);
 });
 
 test('an app that can’t be started is said once, and once when it starts again', async t => {
@@ -256,7 +260,9 @@ test('a service that runs as root says so once a start, and not for each hub', {
 });
 
 // the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
-test('the computer’s own root is told that no address can be given, and nothing is started for it', {skip: noRoot}, async t => {
+test('the computer’s own root gets no Tailscale address and nothing is started for one, and is warned as any root is', {
+  skip: noRoot,
+}, async t => {
   const s = setup(t);
   const map = join(s.dir, 'uid_map');
   writeFileSync(map, '         0          0 4294967295\n');
@@ -265,7 +271,7 @@ test('the computer’s own root is told that no address can be given, and nothin
   const reply = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
   assert.equal(reply.status, 409);
   assert.equal(reply.body.error, 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.');
-  assert.doesNotMatch(service.err(), /guest who may run code/);
+  assert.match(service.err(), /guest who may run code/);
 });
 
 test('a service of a terminal, and one that is not root, say nothing of it', async t => {
@@ -296,7 +302,7 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const cookie = (await s.comeIn(here, 'h_test'))!;
   const session = async (address: string) => (await s.send(address, '/h/h_test/auth/session', {cookie})).status;
   assert.equal(await session(here), 200);
-  assert.equal((await s.send(here, '/h/h_other/auth/session', {cookie})).status, 403);
+  assert.equal((await s.send(here, '/h/h_other/auth/session', {cookie})).status, 401);
   // an app that doesn't know each person's right runs code only while all in People may: a guest who may only edit comes
   const {said} = await s.send(here, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'edit', days: 7}});
   assert.equal((await s.send(here, '/join', {json: {code: said.link.split('#')[1], name: 'Mika'}})).status, 200);
@@ -645,17 +651,94 @@ test('the socket takes its own requests and nothing else', async t => {
     assert.equal((await ask(s.socket, 'POST', '/hubs', body, headers ?? {'content-type': 'application/json'})).status, 400);
   for (const body of [
     {open: 'tailscale'},
-    {open: 'network', name: 'Test'},
+    {open: 'public', name: 'Test'},
     {open: 'tailscale', name: ''},
     {open: 'tailscale', name: 'Test', more: 1},
   ])
     assert.equal((await ask(s.socket, 'POST', '/address', body)).status, 400);
-  // not there yet: a hub asked for this network alone is not put on the Tailscale one
-  const network = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
-  assert.deepEqual([network.status, network.body], [409, {error: 'Sharing on this network only isn’t there yet.'}]);
   assert.equal(s.net.said('tailscaled.pid'), undefined);
   assert.equal((await ask(s.socket, 'GET', '/hubs')).status, 404);
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/../x')).status, 404);
+});
+
+test('a hub for this network alone is served by the computer itself, over http, and Tailscale is left alone', async t => {
+  const s = setup(t);
+  const free = http.createServer().listen(0, '0.0.0.0');
+  await once(free, 'listening');
+  const {port} = free.address() as AddressInfo;
+  free.close();
+  const service = await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
+  const address = `http://${hostname().split('.')[0].toLowerCase()}.local:${port}`;
+  // the command asks for the address first, as for the others: this one is there at once
+  assert.deepEqual((await ask(s.socket, 'POST', '/address', {open: 'network', name: 'Test'})).body, {state: 'ready', address});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
+  assert.deepEqual([share.status, share.body.address], [200, address]);
+  assert.equal(s.net.said('tailscaled.pid'), undefined);
+
+  /** A browser on the network, which asks for the name the link carries. */
+  const browse = (path: string, how: {host?: string; method?: string; headers?: Record<string, string>; body?: string} = {}) =>
+    new Promise<{status: number; text: string; cookie: string}>((resolve, reject) => {
+      const headers = {host: how.host ?? new URL(address).host, ...how.headers};
+      http
+        .request({host: '127.0.0.1', port, path, method: how.method, headers, agent: false}, res => {
+          let text = '';
+          res.on('data', part => (text += part));
+          res.on('end', () => resolve({status: res.statusCode!, text, cookie: res.headers['set-cookie']?.[0] ?? ''}));
+        })
+        .on('error', reject)
+        .end(how.body);
+    });
+
+  const link = await ask(s.socket, 'POST', '/hubs/' + share.body.id + '/host-link');
+  assert.equal(link.body.link.split('#')[0], address + '/join');
+  const joined = await browse('/join', {
+    method: 'POST',
+    headers: {origin: address, 'content-type': 'application/json'},
+    body: JSON.stringify({code: link.body.link.split('#')[1], name: 'Ada'}),
+  });
+  assert.equal(joined.status, 200, joined.text);
+  // a cookie that a browser keeps over http
+  assert.doesNotMatch(joined.cookie, /Secure/);
+  const session = await browse(`/h/${share.body.id}/auth/session`, {headers: {cookie: joined.cookie.split(';')[0]}});
+  assert.equal(JSON.parse(session.text).role, 'host');
+  // its own name and no other, not even a number
+  assert.equal((await browse('/join', {host: '127.0.0.1:' + port})).status, 403);
+
+  assert.equal((await ask(s.socket, 'DELETE', '/hubs/' + share.body.id)).status, 204);
+  await assert.rejects(browse('/join'), {code: 'ECONNREFUSED'});
+  assert.equal(service.child.exitCode, null);
+});
+
+test('a hub for this network takes private addresses and those of a subnet this computer is in, and no others', () => {
+  const at = (cidr: string, family = 'IPv4') => ({cidr, family}) as NetworkInterfaceInfo;
+  // a university's public addresses on one interface, a VPN's single one on another, and a mask of nothing
+  const here = {lo: [at('::1/128', 'IPv6')], eth0: [at('198.51.100.5/24')], tun0: [at('203.0.113.9/32'), at('192.0.2.1/0')]};
+  for (const address of ['127.0.0.1', '10.1.2.3', '192.168.1.20', '198.51.100.200']) assert.equal(fromNearby(address, here), true, address);
+  for (const address of ['198.51.101.1', '203.0.113.10', '8.8.8.8', '']) assert.equal(fromNearby(address, here), false, address || 'none');
+});
+
+test('the address for this network carries the name avahi publishes, not the host name', async t => {
+  const s = setup(t);
+  const free = http.createServer().listen(0, '0.0.0.0');
+  await once(free, 'listening');
+  const {port} = free.address() as AddressInfo;
+  free.close();
+  // as where another computer has the name already
+  s.net.publishes('Furuta-2.local');
+  await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
+  assert.deepEqual([share.status, share.body.address], [200, `http://furuta-2.local:${port}`]);
+});
+
+test('a port for the network that another program has is said', async t => {
+  const s = setup(t);
+  const taken = http.createServer().listen(0, '0.0.0.0');
+  await once(taken, 'listening');
+  t.after(() => void taken.close());
+  const {port} = taken.address() as AddressInfo;
+  await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
+  assert.deepEqual([share.status, share.body], [409, {error: `Port ${port} is in use on this computer.`}]);
 });
 
 test('a service with nothing to serve ends by itself, and takes its Tailscale with it', async t => {
@@ -818,7 +901,7 @@ test('a hub open to the Tailscale network alone is not reached from the internet
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
   const cookie = (await s.comeIn(here, 'h_test'))!;
   assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie})).status, 200);
-  assert.equal((await s.send(also, '/h/h_test/auth/session', {cookie})).status, 403);
+  assert.equal((await s.send(also, '/h/h_test/auth/session', {cookie})).status, 401);
   const link: string = (await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.link;
   assert.deepEqual((await s.send(also, '/join/look', {json: {code: link.split('#')[1]}})).said, {state: 'off'});
   // and the last hub of a way of sharing takes its address away

@@ -4,10 +4,11 @@
 // package… from a folder's files (paperboat#259), its toast's Save as .pbpkg…, and a hub's package in From your hubs.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {chmodSync, existsSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -35,13 +36,13 @@ let page: Page;
 const shot = (name: string) => page.screenshot({path: join(here, '../test-results', `packages-${name}.png`)}).catch(() => {});
 
 // a package of the index: one demo-kit app package, its source kept as an earlier install would have (by its commit, pb#404)
-function kit(name: string, version: string, description: string) {
+function kit(name: string, version: string, description: string, label = '') {
   const commit = `${'0123456789abcdef'.repeat(2)}01234567`;
   mkdirSync(join(lab, 'packages', name), {recursive: true});
   writeFileSync(
     join(lab, 'packages', name, `${version}.toml`),
     `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "${version}"\n` +
-      `description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
+      `${label && `label = "${label}"\n`}description = "${description}"\nlicense = "MIT"\n[[addon]]\nkind = "demo-kit"\nname = "${name}"\nprovides = ["${name}_block"]\n` +
       `source = { git = "https://example.invalid/${name}.git", tag = "v${version}", commit = "${commit}" }\n`,
   );
   const kept = join(home, 'packages/src', name, `${version}-addons`, `demo-kit-${name}-${commit}`);
@@ -209,6 +210,7 @@ test('a refused install says why, and Details has every line of what the CLI sai
   await refused.getByRole('button', {name: 'Details'}).click();
   const details = page.getByRole('dialog', {name: "swingup can't be installed"});
   for (const line of CONFLICT) await expect(details).toContainText(line);
+  await windowFits(app, page);
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await page.getByRole('tab', {name: /Installed/}).click();
@@ -287,6 +289,7 @@ test('Install from…: a .pbpkg is chosen with the file dialog, not typed', asyn
   await answer(join(home, 'tools.pbpkg'));
   await d.getByRole('button', {name: 'Choose a file…'}).click();
   await expect(d.getByRole('textbox', {name: 'Folder, file or Git URL'})).toHaveValue(join(home, 'tools.pbpkg'));
+  await windowFits(app, page);
   // the two keys leave the path its own line
   expect((await d.getByRole('textbox', {name: 'Folder, file or Git URL'}).boundingBox())!.width).toBeGreaterThan(300);
   await d.getByRole('button', {name: 'Cancel'}).click();
@@ -311,6 +314,7 @@ test("Make a package…: a folder's selected files, preview, output and save", a
   await expect(d.locator('.make-files')).toContainText('Demo kits');
   await expect(d.locator('.make-files')).toContainText('data/flow.csv');
   await expect(d.getByRole('checkbox', {name: /flow\.csv/})).toBeDisabled();
+  await windowFits(app, page);
   await d.getByRole('checkbox', {name: /tank\.kit/}).uncheck();
   // a name the CLI refuses, refused here first with why: Make never on for one that then fails (review of #339)
   await d.getByRole('textbox', {name: 'Name'}).fill('My_Tools');
@@ -533,6 +537,64 @@ test('what a package brings the apps is app packages, under their app: the names
   await expect(page.locator('.detail-card-head b', {hasText: 'App packages'})).toBeVisible();
   await expect(page.locator('.bay')).not.toContainText('Add-ons');
   await expect(page.locator('.pp-row', {hasText: 'mytools'})).toContainText('1 app package');
+});
+
+test('with a hub in use, Install puts the package in for you and lists it in the hub', async () => {
+  const hub = join(home, 'tank-study'),
+    file = join(hub, '.paperboat/hub.toml'),
+    loose = join(home, 'loose');
+  mkdirSync(join(hub, '.paperboat'), {recursive: true});
+  writeFileSync(file, 'id = "h3"\nname = "Tank study"\n');
+  cli('hub', 'add', hub);
+  kit('levelview', '1.0.0', 'Level sensors for tanks', 'Level view');
+  kit('filters', '2.1.0', 'Filters for tanks');
+  cli('index', 'update', 'lab');
+  mkdirSync(loose, {recursive: true});
+  writeFileSync(join(loose, 'loose.kit'), 'loose\n');
+  cli('package', 'make', 'loosekit', join(loose, 'loose.kit'), '--to', loose);
+  const pill = page.locator('header.bar .pb-hub-pill');
+  await pill.click();
+  const hubs = page.getByRole('dialog', {name: 'Hubs'});
+  await hubs.locator('.item-row', {hasText: 'Tank study'}).click();
+  await hubs.getByRole('button', {name: 'Use this hub'}).click();
+  await expect(pill).toContainText(/Tank study\s*·\s*local/);
+  await page.keyboard.press('Escape');
+
+  // the Packages page's Install
+  await page.getByRole('button', {name: 'Packages', exact: true}).click();
+  await page.getByRole('tab', {name: /Available/}).click();
+  await page.getByRole('button', {name: 'Update index'}).click();
+  await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('levelview');
+  await page.locator('.pp-row', {hasText: 'levelview'}).getByRole('button', {name: 'Install'}).click();
+  // the message calls it by its label
+  await expect(page.locator('.toast', {hasText: 'Level view 1.0.0 installed'})).toContainText('added to Tank study');
+  expect(readFileSync(file, 'utf8')).toContain('[packages]\nlevelview = "^1.0.0"\n');
+  await shot('hub-install');
+
+  // Ctrl K's
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.locator('.search input').fill('filters');
+  await page.locator('.search-row', {hasText: 'filters'}).first().click();
+  const offer = page.getByRole('dialog', {name: 'Install filters?'});
+  await windowFits(app, page);
+  await offer.getByRole('button', {name: 'Install', exact: true}).click();
+  await expect(page.locator('.toast', {hasText: 'filters 2.1.0 installed'})).toContainText('added to Tank study');
+  expect(readFileSync(file, 'utf8')).toContain('filters = "^2.1.0"\n');
+
+  // Install from… a folder that isn't the hub's: installed for you, and the hub's needs stay as they are
+  const needs = readFileSync(file, 'utf8');
+  await add('Install from…');
+  const from = page.getByRole('dialog', {name: 'Install from Git or disk'});
+  await from.getByRole('textbox', {name: 'Folder, file or Git URL'}).fill(join(loose, 'loosekit'));
+  await from.getByRole('button', {name: 'Install', exact: true}).click();
+  await expect(page.locator('.toast', {hasText: 'loosekit 0.1.0 installed'})).toBeVisible();
+  expect(readFileSync(file, 'utf8')).toBe(needs);
+
+  await pill.click();
+  await hubs.locator('.item-row', {hasText: 'Tank study'}).click();
+  await hubs.getByRole('button', {name: 'Close hub'}).click();
+  await expect(pill).toContainText('connect');
+  await page.keyboard.press('Escape');
 });
 
 // Last: it leaves a runtime that can't be asked.

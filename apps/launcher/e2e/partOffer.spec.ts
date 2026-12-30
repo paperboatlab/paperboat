@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -110,6 +111,7 @@ const offer = () => page.getByRole('dialog');
 test('one package holds it: what it is part of and what comes; Cancel installs nothing', async () => {
   await add('StaticArrays');
   await expect(offer()).toContainText('Install the furuta-control package?');
+  await windowFits(app, page);
   await expect(offer()).toContainText(
     "StaticArrays is part of furuta-control 0.1.0, from furuta-lab's index. The package brings these app packages:",
   );
@@ -132,6 +134,7 @@ test('Install takes the package; adding what it brought says so', async () => {
 test('two packages hold it: both are named with what each brings, and both are installed', async () => {
   await add('DataStructures');
   await expect(offer()).toContainText('Install 2 packages?');
+  await windowFits(app, page);
   await expect(offer()).toContainText("DataStructures is part of two packages from furuta-lab's index. Both are installed");
   await expect(offer().getByRole('list', {name: 'furuta-data'}).getByRole('listitem')).toHaveCount(2);
   await shoot('two');

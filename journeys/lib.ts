@@ -123,6 +123,16 @@ export const versionOf = (what: App | 'paperboat') =>
         .replace(/^paperboat /, '')
     : (installed()[what] ?? '');
 
+/** Waits until the page has heard that what it wrote is saved. A file is on disk a moment before its page knows, and a
+ *  reload or a close in that moment is asked about: the window then waits for an answer. */
+export async function heardSaved(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => !dispatchEvent(new Event('beforeunload', {cancelable: true}))), {
+      message: 'the page says nothing is left unsaved',
+    })
+    .toBe(false);
+}
+
 export async function shot(page: Page, info: TestInfo, name = 'end') {
   const slug = `${info.project.name}-${info.titlePath
     .at(-1)!
@@ -297,14 +307,19 @@ export async function pick(launcher: ElectronApplication, path: string) {
  *  shows them open (an older app) has none to open. A chain of single folders is one row, at its deepest folder's path. */
 export async function treeFile(page: Page, path: string) {
   const parts = path.split('/');
-  for (let i = 1; i < parts.length; i++) {
-    const folder = page.locator(`[role=treeitem][data-path="${parts.slice(0, i).join('/')}"][aria-expanded="false"]`);
-    if (await folder.count()) await folder.first().click();
-  }
-  return page
-    .locator(`[role=treeitem][data-path="${path}"]`)
+  const row = (n: number) => `[role=treeitem][data-path="${parts.slice(0, n).join('/')}"]`;
+  const file = page
+    .locator(row(parts.length))
     .or(page.getByRole('treeitem', {name: parts[parts.length - 1]}))
     .first();
+  for (let i = 1; i < parts.length; i++) {
+    // the tree may not have drawn its rows yet: waited for, this folder's row, or a deeper one (a chain's), or the file's
+    const rows = Array.from({length: parts.length - i}, (_, k) => row(i + k)).join(', ');
+    await page.locator(rows).or(file).first().waitFor({timeout: 60_000});
+    const closed = page.locator(`${row(i)}[aria-expanded="false"]`);
+    if (await closed.count()) await closed.first().click();
+  }
+  return file;
 }
 
 /** Malachite's Files panel: its "Important files only" filter set to `on`; whether it was on before. Where the build keeps

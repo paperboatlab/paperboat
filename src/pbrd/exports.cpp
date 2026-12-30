@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <mutex>
 
 #include <sys/stat.h>
@@ -49,7 +50,7 @@ void check_range(const Chosen& what) {
 }
 
 Chosen chosen_in_query(const Request& r) {
-  Chosen what{format_of(required(r, "as")), split_columns(query(r, "signals"))};
+  Chosen what{format_of(required(r, "as")), listed_ids(query(r, "signals"))};
   for (const auto& [name, at] : {std::pair{"from", &what.from}, std::pair{"to", &what.to}})
     if (const std::string v = query(r, name); !v.empty()) {
       *at = number(v, name);
@@ -387,7 +388,9 @@ Response Exports::import_file(const Root& root, const Request& r, const Limits& 
   }
 
   fs::path source;
-  if (!from.empty()) source = input(root, from, limits.upload_bytes, limits);
+  // a CSV is read in blocks, so it may be of any size; a MAT file is read whole, as an upload is
+  if (!from.empty())
+    source = input(root, from, as == "csv" ? std::numeric_limits<std::uint64_t>::max() : limits.upload_bytes, limits);
   NameHeld held_name(writes, root);  // a free name, so that no file is written over
   if (!name.empty()) to = held_name.take(query(r, "dir", "runs"), name, options.created);
   if (!to.ends_with(".pbr")) throw ApiError(400, "path", to + ": a results file ends .pbr");

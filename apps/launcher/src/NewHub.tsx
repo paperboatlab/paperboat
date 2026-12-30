@@ -1,7 +1,7 @@
 // New hub…: its name, where it is made, this computer or a server this person is a hub's host on, and the folder it
 // gets there.
 import {useEffect, useRef, useState} from 'react';
-import {Dialog, Key, Segmented} from '@paperboatlab/ui';
+import {composing, Dialog, Key, Segmented} from '@paperboatlab/ui';
 import type {Server} from './serverHubs.tsx';
 
 const HERE = 'here';
@@ -34,16 +34,17 @@ export function NewHub({
   };
   return (
     <Dialog
+      type="form"
       title="New hub"
       help={help}
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" disabled={!typed} onClick={make}>
-            Make
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" disabled={!typed} onClick={make}>
+            Make
           </Key>
         </>
       }
@@ -59,7 +60,7 @@ export function NewHub({
             spellCheck={false}
             onChange={e => setName(e.target.value)}
             onKeyDown={e => {
-              if (e.key !== 'Enter') return;
+              if (e.key !== 'Enter' || composing(e)) return;
               e.preventDefault();
               make();
             }}

@@ -335,6 +335,13 @@ meaning = "The downloaded archive couldn't be unpacked."
 fix = "Try again; check there is room on the disk."
 
 [[message]]
+id = "paperboat.msg.disk-full"
+title = "not enough disk space to install {file}: it needs {size} free in {folder}"
+params = { file = "the archive", size = "how much, as about 135 MB", folder = "where Paperboat installs" }
+meaning = "The disk ran out of room while the archive was downloaded or unpacked, and nothing of it was kept."
+fix = "Free that much on the folder's disk, and install again."
+
+[[message]]
 id = "paperboat.msg.not-a-folder"
 title = "{path} is not a folder"
 params = { path = "the path given" }
@@ -901,10 +908,10 @@ fix = "Build main from a checkout, or switch to beta or release for packages (pa
 
 [[message]]
 id = "paperboat.msg.share-open"
-title = "--open takes anywhere or tailscale, not {open}"
+title = "--open takes anywhere, tailscale or network, not {open}"
 params = { open = "what was typed after --open" }
-meaning = "Who may reach a shared hub is one of the two: people you invite, from anywhere, or people in your Tailscale network."
-fix = "Give anywhere or tailscale."
+meaning = "Who may reach a shared hub is one of the three: people you invite, from anywhere; people in your Tailscale network; or people you invite, on this network only."
+fix = "Give anywhere, tailscale or network."
 
 [[message]]
 id = "paperboat.msg.share-name"
@@ -921,9 +928,9 @@ fix = "Give --name and --open, or run paperboat share in a terminal."
 
 [[message]]
 id = "paperboat.msg.share-say-open"
-title = "say who may reach the hub: --open anywhere|tailscale"
+title = "say who may reach the hub: --open anywhere|tailscale|network"
 meaning = "paperboat share asks who may reach the hub, which it can only do on a terminal."
-fix = "Give --open anywhere or --open tailscale."
+fix = "Give --open anywhere, --open tailscale or --open network."
 
 [[message]]
 id = "paperboat.msg.share-not-a-hub"
@@ -965,7 +972,7 @@ id = "paperboat.msg.share-moves"
 level = "warning"
 title = "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
 params = { name = "the hub's name", from = "the address it has", to = "the address it gets" }
-meaning = "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another."
+meaning = "A hub keeps its address when it is the only one this computer shares. With others shared, changing who may reach it gives it another, and so does moving it to or from this network only."
 fix = "Send new links, and save the hub again at its new address."
 
 [[message]]
@@ -988,6 +995,29 @@ title = "{file} isn't a list of shared hubs, so nothing was changed"
 params = { file = "the file" }
 meaning = "The list of the hubs this computer shares couldn't be read; it is left as it is."
 fix = "Repair it, or delete it and share the hubs again."
+
+[[message]]
+id = "paperboat.msg.share-unencrypted"
+level = "warning"
+title = "Not encrypted: others on this network can read what you send."
+meaning = "A hub for this network only is served over plain http, so anybody on the network can read what goes between a browser and this computer."
+fix = "Share it in your Tailscale network, or with people you invite from anywhere, to have it encrypted."
+
+[[message]]
+id = "paperboat.msg.share-firewall"
+level = "warning"
+title = "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+params = { port = "the port the hub is served on" }
+meaning = "A hub was shared on this network only, and this computer's firewall (firewalld, in a zone other than FedoraWorkstation or trusted) may keep others from the port and from the computer's .local name."
+fix = "Run the command it shows, once. It stays after a restart."
+
+[[message]]
+id = "paperboat.msg.share-name-unanswered"
+level = "warning"
+title = "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+params = { name = "the computer's .local name" }
+meaning = "A hub was shared on this network only, and nothing on this computer answers for its .local name (neither avahi nor systemd-resolved's mDNS), as on a fresh Ubuntu Server."
+fix = "Run the command it shows, once. The link stays as it is."
 
 [[message]]
 id = "paperboat.msg.share-old"
@@ -1038,9 +1068,9 @@ fix = "Start paperboat share as an ordinary user."
 
 [[message]]
 id = "paperboat.msg.share-root-no-address"
-title = "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
-meaning = "paperboat share was started as the computer's own root, not as the root of a container. No address can be made for it, so nothing was started or shared."
-fix = "Start paperboat share as an ordinary user."
+title = "as root, Paperboat shares a hub on this network only: add --open network"
+meaning = "paperboat share was started as the computer's own root, not as the root of a container, to share through Tailscale or without saying how. No Tailscale address can be made for root, so nothing was started or shared."
+fix = "Share on this network only, with --open network, or start paperboat share as an ordinary user."
 
 # ── packages: a runtime's ──
 
@@ -1732,6 +1762,62 @@ meaning = "The hub already uses the package."
 fix = "Nothing to do; change its entry in hub.toml to change the version."
 
 [[message]]
+id = "paperboat.msg.hub-listed"
+title = "{hub} lists it now: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range written" }
+meaning = "The package is installed for you, and the hub's hub.toml [packages] names it, so others who open the hub are offered it."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-range-changed"
+title = "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")"
+params = { hub = "the hub", package = "the package", range = "the range written", was = "the range before" }
+meaning = "The version installed isn't one the hub asked for, so its hub.toml [packages] asks for this one."
+fix = "To keep the hub's old range, write it back in hub.toml."
+
+[[message]]
+id = "paperboat.msg.hub-lists-already"
+title = "{hub} lists it already: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range it has" }
+meaning = "The hub's range takes the installed version, so its hub.toml stays as it is."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-lists-own"
+title = "{hub} lists its own {package}: its entry stays"
+params = { hub = "the hub", package = "the package" }
+meaning = "The hub's hub.toml names the package by a folder of the hub."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-would-list"
+title = "{hub} would list it: {package} = \"{range}\""
+params = { hub = "the hub", package = "the package", range = "the range" }
+meaning = "A dry run: what the hub's hub.toml [packages] would get."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-would-change"
+title = "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")"
+params = { hub = "the hub", package = "the package", range = "the range", was = "the range now" }
+meaning = "A dry run: how the hub's hub.toml [packages] would change."
+fix = "Nothing to do."
+
+[[message]]
+id = "paperboat.msg.hub-not-listed"
+title = "{package} is installed, but {hub} doesn't list it: {why}"
+params = { package = "the package", hub = "the hub", why = "why its hub.toml wasn't written" }
+meaning = "The install stands; only the hub's hub.toml [packages] doesn't name the package."
+fix = "Fix what the reason names and install it again with --hub, or write its line in [packages] yourself."
+
+[[message]]
+id = "paperboat.msg.hub-changed"
+title = "{file} was changed meanwhile"
+params = { file = "the hub's hub.toml" }
+meaning = "Another person or app saved hub.toml while Paperboat was about to write it, so their change stays."
+fix = "Try again."
+
+[[message]]
 id = "paperboat.msg.hub-remove-declined"
 title = "{hub} stays on the list; nothing was removed"
 params = { hub = "the hub" }
@@ -2129,6 +2215,13 @@ title = "index {index} isn't signed (no {file}), but a key is recorded for it: r
 params = { index = "the index", file = "the signature file" }
 meaning = "You recorded a key for the index, and it came without a signature."
 fix = "Tell the index's keepers; until it is signed, nothing of it is installed."
+
+[[message]]
+id = "paperboat.msg.index-no-ssh-keygen"
+title = "index {index}: checking its signature needs ssh-keygen, which isn't on PATH: {install}"
+params = { index = "the index", install = "the command that installs it on this system" }
+meaning = "The index is signed, and Paperboat checks the signature with OpenSSH's ssh-keygen. This computer doesn't have it, so nothing of the index is read."
+fix = "Install it with the command given (on Fedora sudo dnf install openssh, on Debian and Ubuntu sudo apt install openssh-client), then try again."
 
 [[message]]
 id = "paperboat.msg.index-signature"

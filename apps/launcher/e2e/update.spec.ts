@@ -10,6 +10,7 @@ import {connect, type Socket} from 'node:net';
 import {join} from 'node:path';
 import {execFileSync, spawn} from 'node:child_process';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -307,6 +308,7 @@ test('update now, installed: the restart says what it ends, then restarts paperb
   await expect(ask).toContainText('paperboatd still runs the version before');
   await expect(ask).toContainText(`demo 1.0 for demo on ${project}`);
   await expect(ask.getByRole('button', {name: 'Cancel'})).toBeFocused(); // Enter ends nothing (pb#687)
+  await windowFits(app, page);
   for (const theme of ['dark', 'light']) {
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
     await page.waitForTimeout(600); // the theme's transition, for the picture

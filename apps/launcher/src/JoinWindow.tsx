@@ -1,6 +1,6 @@
 // The window that asks before a link of an invitation joins (electron/join.ts asks the server; this draws what it said,
 // as text). Nothing joins without a press on Join.
-import {Dialog, Icon, Key, PersonDisc, Spinner} from '@paperboatlab/ui';
+import {composing, Dialog, Icon, Key, PersonDisc, Spinner} from '@paperboatlab/ui';
 import {inviteWords} from '@paperboatlab/ui/hub';
 import {useEffect, useRef, useState} from 'react';
 import type {Invitation} from '../electron/join.ts';
@@ -64,6 +64,7 @@ export function JoinWindow({
 
   return (
     <Dialog
+      type="form"
       key={raised}
       help={HELP['connect-remote']}
       title={hub || 'Hub'}
@@ -73,6 +74,9 @@ export function JoinWindow({
       onClose={sending ? () => {} : onClose}
       actions={
         <>
+          <Key shortcut="Esc" disabled={sending} onClick={onClose}>
+            Cancel
+          </Key>
           {!over && !asks && error ? (
             <Key kind="primary" busy={busy} onClick={onRetry}>
               {WORDS.tryAgain}
@@ -84,9 +88,6 @@ export function JoinWindow({
               </Key>
             )
           )}
-          <Key shortcut="Esc" disabled={sending} onClick={onClose}>
-            Cancel
-          </Key>
         </>
       }
     >
@@ -128,12 +129,13 @@ export function JoinWindow({
                       setName(e.target.value);
                     }}
                     // a key held down in the window before this one joins nothing
-                    onKeyDown={e => e.key === 'Enter' && !e.repeat && join()}
+                    onKeyDown={e => e.key === 'Enter' && !composing(e) && !e.repeat && join()}
                   />
                 </span>
               </>
             )}
           </div>
+          {asks && invitation.plain && <p className="join-says">{WORDS.unencrypted}</p>}
           {busy && !asks && (
             <p className="join-says">
               <Spinner /> reading the invitation

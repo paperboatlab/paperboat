@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -232,6 +232,11 @@
       "id": "paperboat.msg.unpack-failed",
       "kind": "message",
       "title": "could not unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.disk-full",
+      "kind": "message",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}"
     },
     {
       "id": "paperboat.msg.not-a-folder",
@@ -631,7 +636,7 @@
     {
       "id": "paperboat.msg.share-open",
       "kind": "message",
-      "title": "--open takes anywhere or tailscale, not {open}"
+      "title": "--open takes anywhere, tailscale or network, not {open}"
     },
     {
       "id": "paperboat.msg.share-name",
@@ -646,7 +651,7 @@
     {
       "id": "paperboat.msg.share-say-open",
       "kind": "message",
-      "title": "say who may reach the hub: --open anywhere|tailscale"
+      "title": "say who may reach the hub: --open anywhere|tailscale|network"
     },
     {
       "id": "paperboat.msg.share-not-a-hub",
@@ -694,6 +699,21 @@
       "title": "{file} isn't a list of shared hubs, so nothing was changed"
     },
     {
+      "id": "paperboat.msg.share-unencrypted",
+      "kind": "message",
+      "title": "Not encrypted: others on this network can read what you send."
+    },
+    {
+      "id": "paperboat.msg.share-firewall",
+      "kind": "message",
+      "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+    },
+    {
+      "id": "paperboat.msg.share-name-unanswered",
+      "kind": "message",
+      "title": "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+    },
+    {
       "id": "paperboat.msg.share-old",
       "kind": "message",
       "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
@@ -726,7 +746,7 @@
     {
       "id": "paperboat.msg.share-root-no-address",
       "kind": "message",
-      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+      "title": "as root, Paperboat shares a hub on this network only: add --open network"
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",
@@ -1214,6 +1234,46 @@
       "title": "{hub} already has {package} in its [packages]"
     },
     {
+      "id": "paperboat.msg.hub-listed",
+      "kind": "message",
+      "title": "{hub} lists it now: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-range-changed",
+      "kind": "message",
+      "title": "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-lists-already",
+      "kind": "message",
+      "title": "{hub} lists it already: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-lists-own",
+      "kind": "message",
+      "title": "{hub} lists its own {package}: its entry stays"
+    },
+    {
+      "id": "paperboat.msg.hub-would-list",
+      "kind": "message",
+      "title": "{hub} would list it: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-would-change",
+      "kind": "message",
+      "title": "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-not-listed",
+      "kind": "message",
+      "title": "{package} is installed, but {hub} doesn't list it: {why}"
+    },
+    {
+      "id": "paperboat.msg.hub-changed",
+      "kind": "message",
+      "title": "{file} was changed meanwhile"
+    },
+    {
       "id": "paperboat.msg.hub-remove-declined",
       "kind": "message",
       "title": "{hub} stays on the list; nothing was removed"
@@ -1492,6 +1552,11 @@
       "id": "paperboat.msg.index-unsigned",
       "kind": "message",
       "title": "index {index} isn't signed (no {file}), but a key is recorded for it: refused"
+    },
+    {
+      "id": "paperboat.msg.index-no-ssh-keygen",
+      "kind": "message",
+      "title": "index {index}: checking its signature needs ssh-keygen, which isn't on PATH: {install}"
     },
     {
       "id": "paperboat.msg.index-signature",

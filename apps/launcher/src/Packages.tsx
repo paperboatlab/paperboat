@@ -6,7 +6,7 @@
 // hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {composing, Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -54,6 +54,9 @@ import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {localDay} from './when.ts';
 
 type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
+
+/** What a message calls a package: its label, else its name. */
+const called = (p: Item) => p.status?.label || p.entry?.label || p.name;
 
 const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
 // a file in the package's kept copy: an image, never run
@@ -348,7 +351,7 @@ export function Packages({
                   <Key
                     size="sm"
                     kind="primary"
-                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${p.name}`, p.name))}
+                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${called(p)}`, p.name))}
                   >
                     Install
                   </Key>
@@ -456,18 +459,18 @@ function Detail({
         <Key
           kind="primary"
           icon="cloud-download"
-          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${pkg.name} to ${pkg.update}`, pkg.name)}
+          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${called(pkg)} to ${pkg.update}`, pkg.name)}
         >
           Update to {pkg.update}
         </Key>
       )}
-      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
+      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${called(pkg)}`, pkg.name, 'removing…')}>Remove</Key>
     </>
   ) : (
     <Key
       kind="primary"
       icon="cloud-download"
-      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name)}
+      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
     >
       Install
     </Key>
@@ -555,7 +558,7 @@ function Detail({
                       <Key
                         size="sm"
                         onClick={() =>
-                          void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(
+                          void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
                             j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),
                           )
                         }
@@ -777,15 +780,16 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
   const go = () => (onClose(), void run(`package install --from ${q(from.trim())}`, `Installing from ${from.trim()}`));
   return (
     <Dialog
+      type="form"
       help={HELP['install-from']}
       title="Install from Git or disk"
       onClose={onClose}
       actions={
         <>
+          <Key onClick={onClose}>Cancel</Key>
           <Key kind="primary" disabled={!from.trim()} onClick={go}>
             Install
           </Key>
-          <Key onClick={onClose}>Cancel</Key>
         </>
       }
     >
@@ -799,7 +803,7 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
           autoFocus
           value={from}
           onChange={e => setFrom(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && from.trim() && go()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && from.trim() && go()}
         />
         <Key
           onClick={() =>

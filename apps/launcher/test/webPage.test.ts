@@ -11,9 +11,7 @@ import {hubFetch, webBridge} from '../src/webBridge.ts';
 const stored = new Map<string, string>();
 const went: string[] = [];
 let answer = 200;
-let session = 200;
 const asked: RequestInit[] = [];
-const urls: string[] = [];
 Object.assign(globalThis, {
   localStorage: {
     getItem: (k: string) => stored.get(k) ?? null,
@@ -27,9 +25,7 @@ Object.assign(globalThis, {
     reload: () => went.push('reload'),
   },
   window: {addEventListener: () => {}, removeEventListener: () => {}},
-  fetch: async (url: string, init: RequestInit) => (
-    asked.push(init), urls.push(url), new Response('{}', {status: url.endsWith('/auth/session') ? session : answer})
-  ),
+  fetch: async (url: string, init: RequestInit) => (asked.push(init), new Response('{}', {status: answer})),
 });
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-web-page-'));
@@ -94,13 +90,8 @@ test('a request goes with this sign-in, and one the hub no longer takes loads th
   answer = 401;
   await hubFetch('https://hub.example/h/a1/api/launcher/apps');
   assert.deepEqual(went.splice(0), ['reload']);
-  // a hub on a server answers 403, as for a thing this person may not do: the page asks who is signed in
+  // a thing this person may not do leaves the page as it is
   answer = 403;
-  session = 200;
   await hubFetch('https://hub.example/h/a1/api/launcher/console/exec');
-  assert.equal(urls.at(-1), 'https://hub.example/h/a1/auth/session');
   assert.deepEqual(went, []);
-  session = 403;
-  await hubFetch('https://hub.example/h/a1/api/launcher/apps');
-  assert.deepEqual(went.splice(0), ['reload']);
 });

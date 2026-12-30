@@ -35,8 +35,24 @@ test('a link of the app is the address of a server and a ticket, and nothing els
   assert.deepEqual(withoutLinks(['.', `paperboat://join/lab.example.org#${TICKET}`, '--page', 'console']), ['.', '--page', 'console']);
 });
 
-test("an invitation's own address is taken from the field, over https only", () => {
+test('an app link of another computer of the network is asked over plain http', () => {
+  for (const [host, origin] of [
+    ['furuta.local:30470', 'http://furuta.local:30470'],
+    ['192.168.1.5:30470', 'http://192.168.1.5:30470'],
+    ['[fd00::5]:30470', 'http://[fd00::5]:30470'],
+    // this computer, and every address beyond the network, over https
+    ['127.0.0.1:8443', 'https://127.0.0.1:8443'],
+    ['localhost:8443', 'https://localhost:8443'],
+    ['192.169.0.1', 'https://192.169.0.1'],
+    ['furuta.local.example.org', 'https://furuta.local.example.org'],
+  ])
+    assert.deepEqual(appLink(`paperboat://join/${host}#${TICKET}`), {origin, ticket: TICKET}, host);
+});
+
+test("an invitation's own address is taken from the field, over http on the computer's own network only", () => {
   assert.deepEqual(pageLink(`  https://lab.example.org/join#${CODE} `), {origin: 'https://lab.example.org', code: CODE});
+  assert.deepEqual(pageLink(`http://furuta.local:30470/join#${CODE}`), {origin: 'http://furuta.local:30470', code: CODE});
+  assert.deepEqual(pageLink(`http://10.0.0.7:30470/join#${CODE}`), {origin: 'http://10.0.0.7:30470', code: CODE});
   for (const bad of [
     `http://lab.example.org/join#${CODE}`,
     `https://lab.example.org/h/lab`,
@@ -249,6 +265,23 @@ test('a link that takes the place of an open question says so, one after a quest
   assert.equal(invitations.current()!.swapped, true);
   await invitations.follow(link);
   assert.equal(invitations.current()!.swapped, undefined);
+});
+
+test('a plain link of the network says that it is read by others, and this computer and https say nothing', async () => {
+  const look = (url: string): Answer =>
+    url.endsWith('/join/code')
+      ? {status: 200, data: {code: CODE}}
+      : {status: 200, data: {state: 'open', for: 'guest', hub: {name: 'Rig Bench'}, by: 'Ada', here: false}};
+  for (const [origin, plain] of [
+    ['http://furuta.local:30470', true],
+    ['http://127.0.0.1:30470', undefined],
+    ['https://lab.example.org', undefined],
+  ] as const) {
+    const {invitations, shown} = around(look);
+    await invitations.follow({origin, ticket: TICKET});
+    assert.equal(shown.at(-1)?.plain, plain, origin);
+    assert.equal(shown[0]?.plain, plain, `${origin} at once`);
+  }
 });
 
 /** A server with New hub…: what it answers for the making and for the sign-in that follows. */

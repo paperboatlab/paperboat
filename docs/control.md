@@ -33,9 +33,10 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `logs` | `lease`, `tail?` | `{text}`; an ended lease keeps its last output |
 | `volumes` | – | `[{runtime, project, path, exists}]`: the package volumes (`<runtime>-<major.minor>`) and the project each is for |
 | `prune` | `dry_run?` | `{removed: [{path, project}], dry_run}` |
-| `subscribe` | – | `{}`; this connection now receives every event |
+| `subscribe` | `console?` | `{}`; this connection now receives every event. With `console: true` it receives the Console's lines instead, and only those: the ones kept first, before this answer ([Console](#console)) |
+| `console.say` | `run`, `from`, `kind`, `text`, `key?`, `of?`, `change?` | **not answered**; one line of a command's, kept and sent on as `console.line` ([Console](#console)) |
 | `packages.status` | – | what `installed.toml` records for you: `paperboat package status --json`, run beside the daemon (below) |
-| `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
+| `packages.changed` | `kinds`, `added`, `removed`, `packages`, `from`, `hub?` | `{}`; the CLI's report of a transaction, sent on to every subscriber as the event of the same name |
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
 | `list.changed` | – | `{}`; the CLI's word that `paperboat list` has other rows now, sent on to every subscriber as the event of the same name |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
@@ -169,14 +170,17 @@ The daemon tells, it never installs: installing stays in the CLI, which reports 
 to a running daemon (never starting one) and the daemon passes it on to every subscriber, whoever
 started it (the Launcher, an app, a terminal).
 
-- **`packages.changed`** (`kinds`, `added`, `removed`, `packages`, `from`), after a command changed the
+- **`packages.changed`** (`kinds`, `added`, `removed`, `packages`, `from`, `hub?`), after a command changed the
   record: `added` and `removed` are the add-ons (`{kind, name, version, owners}`; an update is the old
   version removed and the new one added), `kinds` every kind among them, `packages` each package
   installed, updated or removed (`{name, version, was}`: `was` is `""` for a new one, `version` is
-  `""` for one removed). An app acts on the kinds it uses.
+  `""` for one removed). `hub`, after `package install --hub`: `{name, listed, state?, range?, was?,
+  why?}`, what that hub's `[packages]` got (`state` `added`, `changed`, `listed` already or `own`
+  folder), or with `listed` false why its hub.toml wasn't written. An app acts on the kinds it uses.
 - **`packages.failed`** (`package`, `why`, `command`, `from`), when an install, update or remove was
   refused (the resolve check, a dependency, one already installed) or rolled back: nothing changed, and
-  `why` is the CLI's words.
+  `why` is the CLI's words. Neither event carries what signs in: where a link had a user, a password, a query or a
+  fragment, where a key or token stood, or a value after `password`, `token` and their like, the CLI puts `…`.
 - **`list.changed`** (no fields), after a command that left `paperboat list` with other rows than those last told: an app or a
   package installed, updated or removed, an index added, removed or fetched with something new in it. A client that
   shows the rows asks for them again. An index fetched again that is the same says nothing.
@@ -191,6 +195,39 @@ and every declared kind (`kind`, `by`, `label`, `version`). Each add-on is `pape
 object plus `goes_to` (`{by, label}`: who takes its kind, by the declarer's label; `null` when none
 does), and for an example `app`, the app it opens in (its `example.toml`'s). With no daemon running no app is listening, so nothing is lost: a client reads
 `packages.status` when it connects.
+
+## Console
+
+What Paperboat does on this computer, whoever started it, for the Launcher's Console: the CLI says each command's words,
+what it prints and how it ends to a paperboatd that runs (never starting one), and the daemon keeps the last of it in
+memory and passes it on to who asked with `subscribe {console: true}` (`paperboat runtime events --console`). A
+subscriber that didn't ask gets none of it, and nothing is written to disk. A daemon from before doesn't keep it: the
+command goes on as without one.
+
+**`console.line`** (`seq`, `at`, `run`, `from`, `kind`, `text`, `of?`, `change?`):
+
+- `run` names one run of a command; `from` who started it, as in the events above; `at` is when the daemon got the line
+  (milliseconds since 1970).
+- `kind` is `cmd` (the command as typed, `app install lab`, first of its run), `out` (a line it printed), `progress`
+  (one that changes: a download), and at the end `ok` or `failed`. `text` is one line, 1,000 bytes at most: of `failed`,
+  why; empty where the command said nothing, and where it went without a word (Ctrl C).
+- A line with a `seq` the reader has takes that line's place. So a progress line stays one line.
+- `of`: what the run was started with in `PAPERBOAT_RUN`, so who started it knows its own.
+- `change`, on the last line of a command that changed packages or was refused: the fields of `packages.changed` or
+  `packages.failed`, each of their texts 1,000 bytes at most, one of several lines with its lines.
+
+The daemon keeps the last 500 lines, 512 KB of them at most. A command says at most 500 lines at once and then 100 a
+second; what is left out is counted in a line of its own, and the newest 20 of it are said after all. It never waits for
+the daemon: what the socket can't take is left out, but for 50 ms at its end.
+
+**What is never said.** Which commands are shown and which of their arguments is in the registry, `src/cli/commands.toml`:
+`console` is `no` (the command only looks: lists and states, which the windows ask for all the time), `run` (its words and
+how it ended) or `output` (also what it prints), and `told` names the arguments that may be shown (`"1"`, `"2"`… by place,
+`"*"` every place, a flag's name for its value). Every other argument reads `…`, and one of four characters or more does
+in every line the command prints too. A test fails on a command without the two. And of every line: who signs in to a link and what follows its `?`
+or `#`, keys and tokens by their form, the value after a word like `password` or `token`, and the home folder, which
+reads `~`. The environment is never said. An app's own command, what a script of yours prints and an app's log are not
+shown.
 
 ## Runtime manifests
 
