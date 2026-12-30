@@ -229,6 +229,11 @@ or `#`, keys and tokens by their form, the value after a word like `password` or
 reads `~`. The environment is never said. An app's own command, what a script of yours prints and an app's log are not
 shown.
 
+**What is typed in the Console** ends with the Launcher at the latest, also one that crashes, and when its window goes:
+the command and what it started, but for what has a session of its own (an app's server, `paperboatd`). A station's `run`
+goes on, a session of its own in Active sessions, and so does `update --install`, whose package manager isn't cut off.
+`session logs` from the Launcher shows the last lines and ends.
+
 ## Runtime manifests
 
 `runtime.toml` (or `<name>.runtime.toml`) in a catalog folder: the shipped `share/paperboat/runtimes`,
