@@ -19317,9 +19317,11 @@ TEST_CASE("a download tells a Console how far it is, where the size is known", "
   const fs::path dir = package_folder("half", url_addon("demo-kit", "kit-a", "half.tar.gz", std::string(64, 'a')));
   REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());  // starts paperboatd
   const ConsoleListener console(kHome / "run" / "control.sock");
-  CHECK_FALSE(cli({"package", "install", "--from", dir.string()}, {},
-                  {{"HOME", kHome.string()}, {"PAPERBOAT_TEST_HTTPS", "http://127.0.0.1:" + slurp(port)}})
-                  .ok());
+  // as a Linux machine, as web() does: a Mac refuses an archive that names no platforms before asking for it (pb#415)
+  const auto install = cli({"package", "install", "--from", dir.string()}, {},
+                           {{"HOME", kHome.string()}, {"PAPERBOAT_TEST_HTTPS", "http://127.0.0.1:" + slurp(port)}, {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}});
+  CHECK_FALSE(install.ok());
+  CHECK_THAT(install.stderr_text, ContainsSubstring("curl: (18)"));  // it was downloading, and the server gave up
   const auto run = console.run("package install --from ~/pkgs/half");
   CHECK_THAT(texts(run, "progress"), ContainsSubstring("downloading half.tar.gz: 2.0 of 4.0 MB"));
   CHECK(cli({"daemon", "stop"}).ok());
