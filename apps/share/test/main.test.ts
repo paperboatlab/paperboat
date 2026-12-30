@@ -572,7 +572,10 @@ test('an app whose new start ends is started again after a while, and the share 
   const mika = await comeIn(s.origin, codes.host, 'Mika');
   writeFileSync(broken, '');
   await comeIn(s.origin, codes.edit, 'Jonas');
-  await soon(async () => /Simplicial did not start again: its server ended\./.test(s.log()));
+  // a new start is waited for as long as its server lives, a minute at most, and so is what the share says of it
+  for (const late = Date.now() + 90_000; !s.log().includes('Simplicial did not start again') && Date.now() < late; ) await delay(50);
+  // a failure shows all that the share said
+  assert.match(s.log(), /Simplicial did not start again: its server ended\./);
   rmSync(broken);
   // the request waits for the next start
   const reply = await fetch(s.origin + '/h/h_test/simplicial/', {headers: {cookie: mika}});
