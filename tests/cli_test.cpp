@@ -18946,6 +18946,7 @@ TEST_CASE("a version for a newer Paperboat is never tried: install and update ta
   CHECK(app_named(list, "laterapp")["waits"]["instead"].is_null());
   r = cli({"app", "list"}, data, web());
   CHECK_THAT(r.stdout_text, ContainsSubstring("needs Paperboat 99.0.0") && ContainsSubstring(waits) && ContainsSubstring(none));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("paperboat app install laterapp"));  // it would fail
 
   // no update is tried: the version you have stays, and why is said
   r = cli({"app", "update", "demoapp"}, data, web());
@@ -18975,6 +18976,7 @@ TEST_CASE("a version for a newer Paperboat is never tried: install and update ta
   CHECK(app_named(found, "demoapp")["version"] == "1.0.0");
   CHECK(app_named(found, "demoapp")["waits"]["instead"] == "1.0.0");
   CHECK(app_named(found, "laterapp")["waits"]["instead"].is_null());
+  CHECK_THAT(cli({"package", "search"}, data).stdout_text, ContainsSubstring(waits) && ContainsSubstring(none));
 
   // a hub's missing packages: the version that fits, and none where none does
   const json needs = json::array({{{"kind", "package"}, {"name", "demoapp"}, {"range", "^1.0.0"}}, {{"kind", "package"}, {"name", "laterapp"}, {"range", "^1.0.0"}}});
@@ -18986,7 +18988,7 @@ TEST_CASE("a version for a newer Paperboat is never tried: install and update ta
   r = cli({"app", "install", "demoapp"}, data, web());
   INFO(out_of(r));
   REQUIRE(r.ok());
-  CHECK_THAT(out_of(r), ContainsSubstring(waits));
+  CHECK(r.stdout_text.ends_with("paperboat app open demoapp\n" + waits + "\n"));
   CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
   wipe_home();
 }

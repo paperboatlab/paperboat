@@ -2560,13 +2560,15 @@ int app_list(Args& a) {
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
   // where each came from, in the words of the Launcher's From line: its index, signed or not; your checkout; a file or
   // folder, unverified; else its repository's address, without the scheme
-  const auto from = [](const json& x) -> std::string {
+  // nothing in the index fits this Paperboat: no install that can succeed until it is updated
+  const auto only_later = [](const json& x) { return !x["waits"].is_null() && x["waits"]["instead"].is_null(); };
+  const auto from = [&only_later](const json& x) -> std::string {
     const json& i = x["installed"];
     const std::string source = x["source"].is_string() ? x["source"].get<std::string>() : "", index = x["index"].is_string() ? x["index"].get<std::string>() : "";
     std::string address = x["repo"].get<std::string>();  // with no scheme it is GitHub's owner/name (github_slug)
     if (const auto at = address.find("://"); at != std::string::npos) address.erase(0, at + 3);
     else if (!address.empty()) address.insert(0, "github.com/");
-    if (source == "index") return i.is_null() ? "in the index " + index + " · paperboat app install " + x["name"].get<std::string>()
+    if (source == "index") return i.is_null() ? "in the index " + index + (only_later(x) ? "" : " · paperboat app install " + x["name"].get<std::string>())
                                               : index + (x["signed"] == true ? " · signed" : " · unsigned");
     if (source == "checkout") return "your checkout " + i["from"].get<std::string>();
     if (source == "file" || source == "folder") return "from a " + source + " · unverified";
@@ -2580,12 +2582,10 @@ int app_list(Args& a) {
     const json& i = x["installed"];
     // the channel's newest has no archive for this machine: no install that can succeed (#637)
     const bool no_build = x["available"].is_string() && std::ranges::find(x["no_build"], x["available"]) != x["no_build"].end();
-    // nothing in the index fits this Paperboat: no install that can succeed until it is updated
-    const bool only_later = !x["waits"].is_null() && x["waits"]["instead"].is_null();
     const std::string state = x["sessions"].get<int>() ? "running" : !i.is_null()          ? "installed"
                                                                  : x["available"] == false ? "not on " + channel()
                                                                  : no_build                ? "no build"
-                                                                 : only_later              ? "needs Paperboat " + x["waits"]["paperboat"].get<std::string>()
+                                                                 : only_later(x)           ? "needs Paperboat " + x["waits"]["paperboat"].get<std::string>()
                                                                                            : "available";
     std::string ver = i.is_null()                                                                        ? (x["available"].is_string() ? x["available"].get<std::string>() : "")
                       : i["version"].get<std::string>().empty() && !i["from"].get<std::string>().empty() ? "checkout"
@@ -2904,6 +2904,7 @@ int app_install(Args& a) {
           throw app_package(app).empty() ? say("paperboat.msg.app-installed-update", {{"app", app}}, 2)
                                          : say("paperboat.msg.app-package-installed-update", {{"app", app}, {"package", app_package(app)}}, 2);
         Args sub = as_command(a, "package.install", {x.package + (want.empty() ? "" : "@" + want)});
+        if (!a.json_out) sub.opt["caller-says"] = "1";  // what waits for a newer Paperboat is said below, after the app's line
         {
           StdoutToStderr quiet;
           if (const int code = package_install(sub); code != 0) return code;
@@ -2911,6 +2912,7 @@ int app_install(Args& a) {
         if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"package", x.package}, {"index", x.index}}), 0;
         std::cout << "installed " << app << " " << installed(app)["version"].get<std::string>() << " (package " << x.package << ", index " << x.index
                   << ") · paperboat app open " << app << "\n";
+        if (want.empty() && x.held) std::cout << waits_words(*x.held) << "\n";
         return 0;
       }
   const toml::table e = own ? *own : registry_entry(app);
@@ -9735,7 +9737,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
   const int code = install_in_order(a, order, "paperboat package install " + name);
-  if (const LoadedIndex* li = owner_of(indexes, name, a.get("--index")); li && code == 0 && range.empty())  // asked for the newest
+  if (const LoadedIndex* li = owner_of(indexes, name, a.get("--index")); li && code == 0 && range.empty() && !a.has("caller-says"))  // the newest
     if (const PackageManifest* h = li->index.held(name, taken.version, PAPERBOAT_VERSION))
       (a.json_out ? std::cerr : std::cout) << waits_words(*h) << "\n";
   return code;
@@ -11099,6 +11101,8 @@ int package_index_search(Args& a) {
   for (const auto& r : out)
     rows.push_back({r["name"], r["version"], r["index"].get<std::string>() + (r["shadowed"].get<bool>() ? " (shadowed)" : ""), r["description"]});
   print_table({"PACKAGE", "VERSION", "INDEX", "DESCRIPTION"}, rows);
+  for (const auto& r : out)
+    if (!r["waits"].is_null() && !r["shadowed"].get<bool>()) std::cout << r["waits"]["words"].get<std::string>() << "\n";
   return 0;
 }
 
