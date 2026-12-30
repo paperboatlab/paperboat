@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <mutex>
 
 #include <sys/stat.h>
@@ -387,7 +388,9 @@ Response Exports::import_file(const Root& root, const Request& r, const Limits& 
   }
 
   fs::path source;
-  if (!from.empty()) source = input(root, from, limits.upload_bytes, limits);
+  // a CSV is read in blocks, so it may be of any size; a MAT file is read whole, as an upload is
+  if (!from.empty())
+    source = input(root, from, as == "csv" ? std::numeric_limits<std::uint64_t>::max() : limits.upload_bytes, limits);
   NameHeld held_name(writes, root);  // a free name, so that no file is written over
   if (!name.empty()) to = held_name.take(query(r, "dir", "runs"), name, options.created);
   if (!to.ends_with(".pbr")) throw ApiError(400, "path", to + ": a results file ends .pbr");

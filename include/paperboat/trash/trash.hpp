@@ -77,7 +77,7 @@ class Folder {
   std::filesystem::path held(const std::string& id) const;
   /** Back where it was, or to `to`; beside something new that took its name, also one made while this runs, as "name (restored)". Missing folders are made
    *  again. Only the item moves: `trashed.json` and the folders left empty go after it, anything else in the entry stays.
-   *  Returns `{ path, kind, expect }`, `expect` being its stamp. */
+   *  Returns `{ path, kind, expect }`, `expect` being its stamp, or null when what is back can't be read. */
   nlohmann::json restore(const std::string& id, const std::optional<std::string>& to = std::nullopt);
   /** Gone for good: one entry, or (none) the whole trash. Returns what went, as `list` says it. An empty id is no entry, never
    *  the whole trash. */

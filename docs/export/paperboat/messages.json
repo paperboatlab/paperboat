@@ -3608,6 +3608,18 @@
       "fix": "Tell the index's keepers; until it is signed, nothing of it is installed."
     },
     {
+      "id": "paperboat.msg.index-no-ssh-keygen",
+      "level": "error",
+      "from": "server",
+      "title": "index {index}: checking its signature needs ssh-keygen, which isn't on PATH: {install}",
+      "params": {
+        "index": "the index",
+        "install": "the command that installs it on this system"
+      },
+      "meaning": "The index is signed, and Paperboat checks the signature with OpenSSH's ssh-keygen. This computer doesn't have it, so nothing of the index is read.",
+      "fix": "Install it with the command given (on Fedora sudo dnf install openssh, on Debian and Ubuntu sudo apt install openssh-client), then try again."
+    },
+    {
       "id": "paperboat.msg.index-signature",
       "level": "error",
       "from": "server",
