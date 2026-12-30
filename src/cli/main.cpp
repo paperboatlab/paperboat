@@ -28,6 +28,7 @@
 #include "paperboat/process.hpp"
 #include "paperboat/version.hpp"
 #include "said.hpp"
+#include "secrets.hpp"
 #include "text.hpp"
 #include "channel.hpp"
 #include "module_builds.hpp"
@@ -12814,20 +12815,30 @@ void report_change(Args& a, const Recorded& before, const Recorded& after) {
     if (!after.packages.contains(name)) packages.push_back(named(before, name, {{"name", name}, {"version", ""}, {"was", version}}));
   if (added.empty() && removed.empty() && packages.empty()) return;
   json change = {{"kinds", kinds}, {"added", added}, {"removed", removed}, {"packages", packages}, {"from", started_from()}};
-  if (!g_hub_said.is_null()) change["hub"] = g_hub_said;
+  if (!g_hub_said.is_null()) {
+    change["hub"] = g_hub_said;
+    Secrets(a.raw).strike(change["hub"]);  // why it isn't listed may quote hub.toml
+  }
   tell_daemon(a, "packages.changed", change);
 }
 
 void report_refusal(Args& a, const std::string& why) {
+  // what a command was given may sign in somewhere: paperboatd passes this news to every app, so it never has that part
+  const Secrets secrets(a.raw);
+  const auto struck = [&](std::string s) {
+    secrets.strike(s);
+    return s;
+  };
   std::string subject;
-  if (a.cmd->id.starts_with("addon.")) subject = a.has("--name") ? a.get("--name") : fs::path(a.arg(1)).filename().string();
+  if (a.cmd->id.starts_with("addon.")) subject = a.has("--name") ? a.get("--name") : fs::path(struck(a.arg(1))).filename().string();
   else if (a.pos.size() >= 2) subject = a.arg(1);  // the old form: package add|remove <runtime> <package>
   else if (!a.arg(0).empty()) subject = a.arg(0);  // by name, from the indexes
   else subject = g_subject;                         // --from: the manifest's name, once read
-  if (subject.empty() && a.has("--from")) subject = fs::path(a.get("--from")).filename().string();
+  if (subject.empty() && a.has("--from")) subject = fs::path(struck(a.get("--from"))).filename().string();
+  subject = struck(subject);
   if (const auto at = subject.find('@'); at != std::string::npos && at > 0) subject = subject.substr(0, at);  // name@range
   if (subject.empty()) return;  // a usage error: nothing was asked of any package
-  json failed = {{"package", subject}, {"why", why}, {"command", a.cmd->name}, {"from", started_from()}};
+  json failed = {{"package", subject}, {"why", struck(why)}, {"command", a.cmd->name}, {"from", started_from()}};
   std::string label = g_labelled.first == subject ? g_labelled.second : "";
   if (const auto here = recorded(); label.empty() && here && here->labels.contains(subject)) label = here->labels.at(subject);
   if (!label.empty()) failed["label"] = label;
