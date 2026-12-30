@@ -598,12 +598,10 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
         )}
         {updates.dialog}
         {shot.element}
-        {/* last: dialogs are drawn in this order, and a link's question lies over them all */}
         {invitation && (
           <JoinWindow
             key={invitation.id}
             invitation={invitation}
-            raised={[hubManagerOpen, search, aboutOpen, settings !== null, Boolean(updates.dialog)].join()}
             onJoin={name => bridge().invitationJoin(invitation.id, name)}
             onRetry={() => bridge().invitationRetry(invitation.id)}
             onClose={() => bridge().invitationCancel(invitation.id)}

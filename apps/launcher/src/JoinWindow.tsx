@@ -19,14 +19,11 @@ const NAME = 'paperboat.invitation.name';
 
 export function JoinWindow({
   invitation,
-  raised,
   onJoin,
   onRetry,
   onClose,
 }: {
   invitation: Invitation;
-  /** Changes as another dialog opens or closes: the question is then put on top of them again, to be seen and keyed. */
-  raised: string;
   onJoin: (name: string) => void;
   onRetry: () => void;
   onClose: () => void;
@@ -53,7 +50,7 @@ export function JoinWindow({
   useEffect(() => {
     const x = still.current?.closest('.dialog')?.querySelector<HTMLButtonElement>('.dialog-head .remove');
     if (x) x.disabled = sending;
-  }, [sending, raised]);
+  }, [sending]);
   const can = asks && !busy && name.trim() !== '';
   const join = () => {
     if (!can) return;
@@ -65,7 +62,7 @@ export function JoinWindow({
   return (
     <Dialog
       type="form"
-      key={raised}
+      onTop
       help={HELP['connect-remote']}
       title={hub || 'Hub'}
       className="join-dialog"
