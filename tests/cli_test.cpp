@@ -18978,11 +18978,12 @@ TEST_CASE("a version for a newer Paperboat is never tried: install and update ta
 
   // a fresh install takes the newest that fits
   REQUIRE(cli({"app", "uninstall", "demoapp"}, data, web()).ok());
-  const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
+  // as the Linux machine of the rest: to a Mac the made-up index has no archive, so nothing waits
+  const json found = json::parse(cli({"package", "search", "--json"}, data, web()).stdout_text);
   CHECK(app_named(found, "demoapp")["version"] == "1.0.0");
   CHECK(app_named(found, "demoapp")["waits"]["instead"] == "1.0.0");
   CHECK(app_named(found, "laterapp")["waits"]["instead"].is_null());
-  CHECK_THAT(cli({"package", "search"}, data).stdout_text, ContainsSubstring(waits) && ContainsSubstring(none));
+  CHECK_THAT(cli({"package", "search"}, data, web()).stdout_text, ContainsSubstring(waits) && ContainsSubstring(none));
 
   // a hub's missing packages: the version that fits, and none where none does
   const json needs = json::array({{{"kind", "package"}, {"name", "demoapp"}, {"range", "^1.0.0"}}, {{"kind", "package"}, {"name", "laterapp"}, {"range", "^1.0.0"}}});
