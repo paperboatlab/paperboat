@@ -214,7 +214,7 @@ command goes on as without one.
 - A line with a `seq` the reader has takes that line's place. So a progress line stays one line.
 - `of`: what the run was started with in `PAPERBOAT_RUN`, so who started it knows its own.
 - `change`, on the last line of a command that changed packages or was refused: the fields of `packages.changed` or
-  `packages.failed`.
+  `packages.failed`, each of their texts 1,000 bytes at most, one of several lines with its lines.
 
 The daemon keeps the last 500 lines, 512 KB of them at most. A command says at most 500 lines at once and then 100 a
 second; what is left out is counted in a line of its own, and the newest 20 of it are said after all. It never waits for

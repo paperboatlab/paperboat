@@ -141,6 +141,18 @@ std::string plain(std::string_view line) {
   return out;
 }
 
+// plain() a line at a time: a text of several lines stays several.
+std::string plain_lines(std::string_view text) {
+  std::string out;
+  for (std::size_t from = 0;;) {
+    const std::size_t to = text.find('\n', from);
+    out += plain(text.substr(from, to - from));
+    if (to == std::string_view::npos) return out;
+    out += '\n';
+    from = to + 1;
+  }
+}
+
 // The home folder reads ~.
 void strike_home(std::string& s, const std::vector<std::string>& homes) {
   for (const auto& home : homes)
@@ -281,7 +293,8 @@ void printed(const std::string& raw) {
   Told& t = told();
   std::string line = plain(raw);
   if (line.empty() || line.starts_with("paperboat-msg: ")) return;  // the id of a refusal, for the client that asked
-  if (!t.scope.empty()) return progress_line(t.scope, std::move(line));
+  // Paperboat's own words (that it waits, that it uses a copy) stand beside what is downloaded, not in its place
+  if (!t.scope.empty() && !line.starts_with("paperboat: ")) return progress_line(t.scope, std::move(line));
   say_progress();
   const auto now = Clock::now();
   t.free = std::min(kBurst, t.free + std::chrono::duration<double>(now - t.filled).count() * kPerSecond);
@@ -371,7 +384,7 @@ void end(bool ok, std::string_view why) {
   std::ranges::replace(last, '\n', ' ');
   // every word of what changed or was refused, struck out as any line is
   const auto strike = [](auto& self, json& j) -> void {
-    if (j.is_string()) j = redact(plain(j.get<std::string>()));
+    if (j.is_string()) j = redact(plain_lines(j.get<std::string>()));
     else if (j.is_structured())
       for (auto& part : j) self(self, part);
   };

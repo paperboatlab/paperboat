@@ -19075,6 +19075,14 @@ TEST_CASE("a command's words, output and end reach a Console, and only a Console
   run = console.run("hub add https://…@example.invalid/join?…");
   CHECK_THAT(json(run).dump(), !ContainsSubstring("not-a-"));
 
+  // why it was refused keeps its lines in the change: a Console says the one that tells why
+  libs_runtime(true, kNative);
+  auto native = mine;
+  native.insert(native.end(), kNative.begin(), kNative.end());
+  CHECK(cli({"addon", "add", "demo-lib", "BadFoo"}, {}, native).exit_code == 1);
+  run = console.run("addon add demo-lib BadFoo");
+  CHECK_THAT(run.back()["change"]["why"].get<std::string>(), ContainsSubstring("nothing was changed:\nUnsatisfiable requirements"));
+
   // a Console opened later has them all, in the same order; a subscriber from before has its events and no line
   const auto then = kept(socket);
   CHECK(then == console.all());
@@ -19084,6 +19092,27 @@ TEST_CASE("a command's words, output and end reach a Console, and only a Console
     told = told || e["event"] == "packages.changed";
   }
   CHECK(told);
+  CHECK(cli({"daemon", "stop"}).ok());
+  remove_app("demo");
+}
+
+TEST_CASE("what Paperboat says while it downloads keeps a line of its own", "[cli][console]") {
+  handler_app("demo-kit");
+  std::optional<SilentServer> server(std::in_place);
+  const std::string url = "https://" + server->url.substr(std::string_view("http://").size()) + "/kit-a.plugin.wasm";
+  const fs::path dir = package_folder("slow", kKit + "plugin = { url = \"" + url + "\", sha256 = \"" + std::string(64, 'a') + "\" }\n");
+  REQUIRE(cli({"runtime", "list", "--json"}, {}, kNative).ok());  // starts paperboatd
+  const ConsoleListener console(kHome / "run" / "control.sock");
+  // the download fails once the server is gone, after the command has said that it waits (5 s)
+  auto gone = std::async(std::launch::async, [&] {
+    std::this_thread::sleep_for(std::chrono::seconds(7));
+    server.reset();
+  });
+  CHECK_FALSE(cli({"package", "install", "--from", dir.string()}, {}, {{"HOME", kHome.string()}}).ok());
+  gone.get();
+  const auto run = console.run("package install --from ~/pkgs/slow");
+  CHECK_THAT(texts(run, "progress"), ContainsSubstring("downloading kit-a.plugin.wasm"));
+  CHECK_THAT(texts(run, "out"), ContainsSubstring("waiting for 127.0.0.1"));
   CHECK(cli({"daemon", "stop"}).ok());
   remove_app("demo");
 }
