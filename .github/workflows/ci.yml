@@ -47,7 +47,7 @@ jobs:
       - id: tested
         uses: ./.github/actions/tested
       - id: files
-        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !startsWith(github.head_ref, 'together/') }}
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'cyyth/ci-try-base' && !startsWith(github.head_ref, 'together/') }}
         continue-on-error: true  # if it fails, its outputs are empty and the tests run
         run: >-
           scripts/changed.sh
