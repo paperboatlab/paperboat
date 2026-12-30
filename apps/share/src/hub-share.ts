@@ -63,8 +63,8 @@ export type How = {
   julix: boolean;
   /** The public listener's port, never given to an app. */
   port: number;
-  /** An app's server ended, or could not be started. */
-  fault: (program: string) => void;
+  /** An app's server ended, or could not be started: which one, and how. */
+  fault: (program: string, how: string) => void;
 };
 
 export class HubShare {
@@ -164,6 +164,8 @@ export class HubShare {
     const ports = {malachite: malachitePort, simplicial};
     let station = scratchpadPort;
     const run = (program: string, args: string[], backend: boolean, own?: NodeJS.ProcessEnv) => {
+      // Node's own path says nothing of which app's server it runs
+      const app = program === process.execPath ? args[0] : program;
       const child = spawn(program, args, {
         cwd: root,
         env: {
@@ -186,11 +188,11 @@ export class HubShare {
         this.children.delete(child);
         if (!unstarted.has(program)) console.error('Could not start', program);
         unstarted.add(program);
-        if (!this.replaced.has(child)) how.fault(program);
+        if (!this.replaced.has(child)) how.fault(app, 'could not be started');
       });
-      child.once('exit', () => {
+      child.once('exit', (code, signal) => {
         this.children.delete(child);
-        if (!this.closing && !this.replaced.has(child)) how.fault(program);
+        if (!this.closing && !this.replaced.has(child)) how.fault(app, signal ? 'was ended by ' + signal : 'ended with exit code ' + code);
       });
       return child;
     };
@@ -220,6 +222,7 @@ export class HubShare {
     };
     // the end of one while it first starts is no fault: it is started again
     for (const child of Object.values(running)) this.replaced.add(child);
+    const says = {malachite: 'Malachite', simplicial: 'Simplicial', scratchpad: "Simplicial's station"};
     /** Waits for a server's first start, which is made three times at most. Whether it knows each person's right. */
     const first = async (name: keyof typeof running) => {
       for (let tries = 1; ; tries++) {
@@ -231,7 +234,7 @@ export class HubShare {
           return rights;
         } catch (error) {
           await ended(child);
-          if (this.closing || tries === 3) throw error;
+          if (this.closing || tries === 3) throw Error(says[name] + ' did not start: ' + (error as Error).message);
           await move(name);
           if (this.closing) throw error;
           this.replaced.add((running[name] = starts[name](execute)));
