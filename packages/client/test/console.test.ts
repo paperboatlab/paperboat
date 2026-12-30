@@ -54,7 +54,7 @@ test('consoleEntries: one a command, with who started it and how it ended', () =
         change: {
           added: [{kind: 'toolkit', name: 'arduino', version: '0.1.0', owners: ['toolkit-for-arduino']}],
           removed: [],
-          packages: [{name: 'toolkit-for-arduino', version: '0.1.0', was: ''}],
+          packages: [{name: 'toolkit-for-arduino', version: '0.1.0', was: '', label: 'Toolkit for Arduino'}],
           hub: {name: 'Lab', listed: true, state: 'added'},
         },
       }),
@@ -79,7 +79,7 @@ test('consoleEntries: one a command, with who started it and how it ended', () =
   );
   const [installed, listed, failed, pulling] = entries;
   assert.equal(installed.end!.failed, false);
-  assert.match(installed.end!.text, /0\.1\.0 installed · added to Lab$/);
+  assert.equal(installed.end!.text, 'Toolkit for Arduino 0.1.0 installed · added to Lab'); // by its label, as the bell
   assert.deepEqual(
     installed.output.map(l => l.text),
     ['reading the index'],
