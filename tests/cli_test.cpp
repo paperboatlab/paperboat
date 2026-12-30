@@ -7032,6 +7032,53 @@ TEST_CASE("an add-on waiting for its kind installs when an app that takes it is 
   REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
 }
 
+// A package file is unpacked for its install alone: what waited looked for its folder inside the .pbpkg once its app came
+// ("<file>.pbpkg/kits/kit-a isn't a folder, a file or a repository URL"). The copy kept of the package has it.
+TEST_CASE("an add-on of a package file that waits installs when its app comes, whatever became of the file", "[cli][package-install]") {
+  remove_app("demo");  // no app takes demo-kit yet, whatever ran before
+  const fs::path src = kHome / "demo-checkout", data = kHome / "data", out = kHome / "packed", got = kHome / "demo-got";
+  fs::create_directories(src / "bin");
+  fs::create_directories(data);
+  fs::remove_all(out), fs::remove_all(got);
+  std::ofstream(src / "commands.toml") << "cli = \"bin/demo\"\n";
+  std::ofstream(src / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\n"
+                                     << "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\nremove = [\"kit\", \"uninstall\", \"{name}\"]\n";
+  // it takes a folder with the kit in it, and keeps a copy
+  std::ofstream(src / "bin" / "demo") << "#!/bin/sh\n[ \"$2\" = install ] && { [ -f \"$5/kit.toml\" ] || exit 3; cp -r \"$5\" '" << got.string() << "'; }\nexit 0\n";
+  fs::permissions(src / "bin" / "demo", fs::perms::owner_all);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nlabel = \"Demo\"\nrepo = \"https://example.org/demo\"\nlaunch = \"bin/demo\"\n"
+                                       "port = 30499\nruntimes = []\ncommands = []\nopens = []\n";
+  fs::copy_file(fs::path(PAPERBOAT_BIN_DIR) / "kinds.toml", data / "kinds.toml", fs::copy_options::overwrite_existing);
+  const auto packed = [&](const fs::path& dir, const std::string& name) {
+    REQUIRE(cli({"package", "pack", dir.string(), "--to", out.string()}, data).ok());
+    const fs::path file = out / (name + "-1.0.0.pbpkg");
+    REQUIRE(cli({"package", "install", "--from", file.string()}, data).ok());
+    REQUIRE(record("kit-a")["state"] == "pending");
+    return file;
+  };
+  const fs::path file = packed(package_folder("filed", kKit), "filed");
+  bool alone = false;
+
+  SECTION("the file is gone by then") { alone = true, fs::remove(file); }
+  SECTION("another package waits for it too, keeps it elsewhere, and the first is removed") {
+    const fs::path dir = package_folder("second", "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nsource = { path = \"other/kit-a\" }\n");
+    fs::create_directories(dir / "other");
+    fs::rename(dir / "kits" / "kit-a", dir / "other" / "kit-a");
+    packed(dir, "second");
+    REQUIRE(cli({"package", "remove", "filed"}, data).ok());
+  }
+
+  const auto r = cli({"app", "install", "demo", "--from", src.string()}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("installed the waiting app package demo-kit kit-a"));
+  CHECK(fs::is_regular_file(got / "kit.toml"));
+  CHECK(record("kit-a")["state"] == "installed");
+  if (alone) CHECK(record("kit-a")["source"] == file.string() + "/kits/kit-a");  // said as an install from the file says it
+  for (const auto& p : packages_installed()) REQUIRE(cli({"package", "remove", p["name"].get<std::string>()}, data).ok());
+  REQUIRE(cli({"app", "uninstall", "demo"}, data).ok());
+}
+
 // pb#444 (QA of P8): a waiting toolkit whose plugin couldn't build (no CMake) when Simplicial came was left half
 // written and waited for good: doctor said to install the package again, install said it was installed, and --fix did
 // nothing. Now the failed install takes out what it wrote, its record keeps why, doctor says it, and --fix tries again.
@@ -14467,6 +14514,62 @@ TEST_CASE("package check: each need's state, and an install only when a version 
 
   fs::remove(kHome / "packages" / "installed.toml");
   REQUIRE(cli({"index", "remove", "lab"}).ok());
+}
+
+TEST_CASE("package check says a package's label beside its id, where the index or what is installed has one", "[cli][check]") {
+  handler_app("demo-kit");
+  const fs::path lab = index_folder("lab");
+  const auto entry = [&](const std::string& pkg, const std::string& version, const std::string& label) {
+    fs::create_directories(lab / "packages" / pkg);
+    std::ofstream(lab / "packages" / pkg / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << pkg << "\"\nversion = \"" << version << "\"\n"
+        << (label.empty() ? "" : "label = \"" + label + "\"\n")
+        << "[[addon]]\nkind = \"toolkit\"\nname = \"" << pkg << "-blocks\"\n"
+        << "source = { git = \"https://example.org/" << pkg << ".git\", tag = \"v" << version << "\", commit = \"0123456789abcdef0123456789abcdef01234567\" }\n";
+  };
+  entry("levelview", "1.0.0", "Level sensor");
+  entry("levelview", "2.0.0", "Level view");
+  entry("plain", "1.0.0", "");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}).ok());
+  REQUIRE(cli({"package", "install", "--from", package_folder("bench", kKit, "label = \"Test bench\"\n").string()}).ok());
+
+  const auto need = [](const std::string& kind, const std::string& name, const std::string& range = "") { return json{{"kind", kind}, {"name", name}, {"range", range}}; };
+  const json needs = json::array({need("package", "levelview", "^1.0.0"), need("toolkit", "levelview-blocks"), need("package", "levelview", "^9.0.0"),
+                                  need("package", "levelview", "~>1"), need("package", "plain"), need("package", "nowhere"), need("package", "bench", "^1.0.0"),
+                                  need("package", "bench", "^2.0.0")});
+  const auto r = cli({"package", "check", "--needs", needs.dump(), "--json"});
+  INFO(r.stderr_text << r.stdout_text);
+  REQUIRE(r.ok());
+  const json j = json::parse(r.stdout_text);
+  REQUIRE(j.size() == needs.size());
+  const auto label = [](const json& of) { return of.is_object() ? of.value("label", std::string("-")) : std::string("-"); };
+  CHECK(label(j[0]) == "Level sensor");  // of the version that would go in
+  CHECK(label(j[0]["install"]) == "Level sensor");
+  CHECK(label(j[1]) == "-");  // a toolkit's row is named by the toolkit, its install by the package
+  CHECK(label(j[1]["install"]) == "Level view");
+  CHECK(label(j[2]) == "Level view");  // nothing fits: as the newest says it
+  CHECK(j[3]["state"] == "unreadable");
+  CHECK(label(j[3]) == "Level view");
+  CHECK(label(j[4]) == "-");  // none is made up
+  CHECK(label(j[4]["install"]) == "-");
+  CHECK(label(j[5]) == "-");
+  CHECK(label(j[6]) == "Test bench");  // installed, and in no index
+  CHECK(label(j[7]) == "Test bench");
+
+  // a hub's own package is called what its folder says
+  const fs::path hub = kHome / "hub";
+  fs::create_directories(hub / ".paperboat");
+  fs::create_directories(hub / "packages" / "mytools");
+  std::ofstream(hub / ".paperboat" / "hub.toml") << "id = \"h1\"\nname = \"Tank study\"\n\n[packages]\nmytools = { path = \"packages/mytools\" }\n";
+  std::ofstream(hub / "packages" / "mytools" / "paperboat-package.toml") << "paperboat-package = 1\n[package]\nname = \"mytools\"\nversion = \"0.2.0\"\nlabel = \"My tools\"\n";
+  const auto h = cli({"package", "check", hub.string(), "--json"});
+  INFO(h.stderr_text << h.stdout_text);
+  REQUIRE(h.ok());
+  const json hj = json::parse(h.stdout_text);
+  REQUIRE(hj.size() == 1);
+  CHECK(label(hj[0]) == "My tools");
+  CHECK(label(hj[0]["install"]) == "My tools");
+  remove_app("demo");
 }
 
 TEST_CASE("index add, list, remove; search and provides read every index", "[cli][index]") {

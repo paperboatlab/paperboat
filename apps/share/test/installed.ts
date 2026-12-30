@@ -77,9 +77,10 @@ export function installed(julix: Julix, more: More) {
     'malachite/server/main.ts',
     `import fs from 'node:fs';
 import http from 'node:http';
-fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
+// its pid and port first: a test that sees what a new start was given (\`cells\`) reads those of that start
 fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.pid'))}, String(process.pid));
 fs.writeFileSync(${JSON.stringify(join(seen, 'malachite.port'))}, process.argv[process.argv.indexOf('--port') + 1]);
+fs.writeFileSync(${JSON.stringify(join(seen, 'cells'))}, process.env.PAPERBOAT_SHARE_CELLS ?? 'none');
 fs.writeFileSync(${JSON.stringify(join(seen, 'path'))}, process.env.PATH ?? '');
 ${
   more.writes
@@ -101,7 +102,15 @@ ${
   // a test breaks its next start by a file
   const broken = `if (require('node:fs').existsSync(${JSON.stringify(join(seen, 'break-engine'))})) process.exit(1);\n`;
   put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + broken + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
-  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + listen(403), 0o755);
+  // the station's server writes down its port, and its start is held back the same way, by a file of its own
+  const station = `const fs = require('node:fs'), port = Number(process.argv[process.argv.indexOf('--port') + 1]);
+fs.writeFileSync(${JSON.stringify(join(seen, 'scratchpad.port'))}, String(port));
+(function start() {
+  if (fs.existsSync(${JSON.stringify(join(seen, 'hold-station'))})) return setTimeout(start, 50);
+  require('node:http').createServer((q, r) => r.writeHead(403).end()).listen(port, '127.0.0.1');
+})();
+`;
+  put('simplicial/bin/paperboat-scratchpad', '#!/usr/bin/env node\n' + pidTo(join(seen, 'scratchpad.pid')) + station, 0o755);
   put(
     'julix/server/gateway.ts',
     `import fs from 'node:fs';

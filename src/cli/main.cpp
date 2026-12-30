@@ -10777,6 +10777,21 @@ const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::s
 // goes in through `addon add`, as its package would have put it, and becomes that package's. One that fails keeps waiting
 // and says why, and its record keeps why (`failed`), so doctor says it and its --fix tries it again (pb#444: a toolkit
 // whose plugin couldn't build waited for good); it never fails what installed the app.
+// The folder of a package's add-on in the copy kept of a package that has it, for a record whose source is no folder: a
+// package file's never is, it was unpacked for its install alone. None where no copy has it.
+fs::path kept_part(const std::string& kind, const std::string& name, const std::vector<std::string>& owners) {
+  for (const auto& owner : owners) {
+    const auto package = package_record(owner);
+    if (!package) continue;
+    const fs::path kept = kept_source(owner, (*package)["version"].value_or(std::string()));
+    std::error_code ec;
+    if (!fs::is_regular_file(kept / "paperboat-package.toml", ec)) continue;
+    for (const auto& x : package_from((kept / "paperboat-package.toml").string()).addons)
+      if (x.kind == kind && x.name == name && x.source.type == "path") return kept / x.source.path;
+  }
+  return {};
+}
+
 // Installs a package's app package from where the package has it (`r`: as a waiting record keeps it), then records it
 // as `owners`'. Throws when it can't, with nothing recorded.
 void install_from(Args& a, const KindHandler& h, const toml::table& r, const std::vector<std::string>& owners) {
@@ -10799,6 +10814,8 @@ void install_from(Args& a, const KindHandler& h, const toml::table& r, const std
     }
     src = (dir / get("path")).string();
     pin = package_commit;
+    if (std::error_code ec; !fs::is_directory(dir, ec))
+      if (const fs::path kept = kept_part(kind, name, owners); !kept.empty()) src = kept.string();
   } else if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) {  // a runtime's kind: the repository at its commit (pb#260)
     if (!runtime_takes_git(h.runtime)) throw say("paperboat.msg.no-commit-install", {{"runtime", h.runtime}}, 2);
     src = get("git"), pin = get("commit");
@@ -11894,6 +11911,44 @@ MadeNeeds made_needs(const std::string& text, const std::string& package, const 
   return out;
 }
 
+std::string label_of(const std::string& name, const std::string& version);  // below, with what messages call a package
+
+// The label a package has in the indexes, at `version` or at its newest; "" when that one says none.
+std::string index_label(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& version = "") {
+  const PackageManifest* found = nullptr;
+  for (const auto& li : indexes)
+    for (const auto& e : li.index.entries)
+      if (e.name() == name && (version.empty() || e.manifest.version == version) && owner_of(indexes, name) == &li &&
+          (!found || compare_versions(e.manifest.version, found->version) > 0))
+        found = &e.manifest;
+  return found ? found->label : "";
+}
+
+// What a row of `package check` says beside each package it names, where one has it (never made up): `label` on the
+// install it offers, and on the row itself when the need is a package: what you have calls it, else what would go in.
+// `folder`: a hub's own package, called by what the hub's folder says.
+void label_packages(json& row, const std::string& folder, const State& s, const std::vector<LoadedIndex>& indexes) {
+  std::string own;
+  if (!folder.empty()) try {
+      own = load_package(fs::path(folder) / "paperboat-package.toml").label;
+    } catch (const PackageError&) {  // no longer readable: called by its name
+    }
+  std::string offered;
+  if (row["install"].is_object()) {
+    offered = folder.empty() ? index_label(indexes, row["install"]["package"].get<std::string>(), row["install"]["version"].get<std::string>()) : own;
+    if (!offered.empty()) row["install"]["label"] = offered;
+  }
+  if (row["kind"] != "package") return;
+  const std::string name = row["name"].get<std::string>();
+  std::string label = own;
+  if (folder.empty()) {
+    for (const auto& r : s.packages)
+      if (r["name"].value_or(std::string()) == name) label = label_of(name, r["version"].value_or(std::string()));
+    if (label.empty()) label = offered.empty() ? index_label(indexes, name) : offered;
+  }
+  if (!label.empty()) row["label"] = label;
+}
+
 int package_check(Args& a) {
   if (std::error_code ec; !a.has("--needs") && !a.arg(0).empty()) {
     const fs::path at = fs::absolute(a.arg(0)).lexically_normal();
@@ -11922,6 +11977,10 @@ int package_check(Args& a) {
     }
     const auto p = paths_of.find(n["name"].get<std::string>());
     out.push_back(p == paths_of.end() ? check_need(n, s, indexes) : check_hub_own(n, p->second, s));
+  }
+  for (auto& row : out) {
+    const auto p = paths_of.find(row["name"].get<std::string>());
+    label_packages(row, p == paths_of.end() ? "" : p->second, s, indexes);
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "Nothing is needed\n", 0;
