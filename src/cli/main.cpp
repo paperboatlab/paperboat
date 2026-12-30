@@ -1137,9 +1137,6 @@ std::optional<toml::table> listed_entry(const std::string& app) {
   return std::nullopt;
 }
 
-// An app the indexes have (P9, pb#261): the package that holds it (its newest version this computer can install,
-// preferred(); not a pre-release, with an app add-on and an app.toml beside its entry), and that app.toml, checked, with
-// `_from` its file.
 // One sentence for a version that waits for a newer Paperboat: said beside the version that is taken instead, and in
 // place of an install that can't be.
 std::string waits_words(const PackageManifest& p) {
@@ -1153,6 +1150,9 @@ json waits_json(const std::optional<PackageManifest>& p, const std::string& inst
   return {{"version", p->version}, {"paperboat", paperboat::needed(PAPERBOAT_VERSION, p->paperboat)}, {"words", waits_words(*p)}, {"instead", instead == p->version ? json(nullptr) : json(instead)}};
 }
 
+// An app the indexes have (P9, pb#261): the package that holds it (its newest version this computer can install,
+// preferred(); not a pre-release, with an app add-on and an app.toml beside its entry), and that app.toml, checked, with
+// `_from` its file.
 struct IndexApp {
   std::string package, version, index;
   bool is_signed = false;  // its index is signed, and the app.toml matched the signature

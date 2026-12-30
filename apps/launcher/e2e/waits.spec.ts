@@ -101,6 +101,7 @@ test('a card says what waits for a newer Paperboat, and offers only what fits th
   await expect(patio.getByRole('button', {name: 'Update', exact: true})).toHaveCount(0);
   await expect(tidal).toContainText('Tidal 0.2.0 needs Paperboat 99.0.0: update Paperboat first');
   await expect(tidal.getByRole('button', {name: 'Install'})).toBeDisabled();
+  await expect(tidal.locator('.pill')).toHaveText('in the index');
   // the check that runs shortly after the start offers 99.0.0
   await expect(patio.getByRole('button', {name: 'Update Paperboat'})).toBeVisible();
   await expect(tidal.getByRole('button', {name: 'Update Paperboat'})).toBeVisible();

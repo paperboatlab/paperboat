@@ -459,17 +459,7 @@ function AppCard({
           !a.installed && (
             <Pill
               state="plain"
-              label={
-                absent
-                  ? 'no release yet'
-                  : noBuild
-                    ? 'no build'
-                    : tooNew
-                      ? 'update Paperboat'
-                      : a.source === 'index'
-                        ? 'in the index'
-                        : 'available'
-              }
+              label={absent ? 'no release yet' : noBuild ? 'no build' : a.source === 'index' ? 'in the index' : 'available'}
             />
           )
         )}
