@@ -34,20 +34,21 @@ export function CloseQuestion({settings: loaded, keys}: {settings: LoadedSetting
     <>
       <HelpScope id={HELP.unsaved}>
         <Dialog
+          type="question"
           title={files.length === 1 ? `Save changes to ${files[0]}?` : `Save changes to ${files.length} files?`}
           className="close-question"
           wait
           onClose={() => answer('cancel')}
           actions={
             <>
-              <Key kind="primary" busy={saving} onClick={() => answer('save')}>
-                Save
+              <Key shortcut="Esc" onClick={() => answer('cancel')}>
+                Cancel
               </Key>
               <Key disabled={saving} onClick={() => answer('discard')}>
                 Don't save
               </Key>
-              <Key shortcut="Esc" onClick={() => answer('cancel')}>
-                Cancel
+              <Key kind="primary" busy={saving} onClick={() => answer('save')}>
+                Save
               </Key>
             </>
           }

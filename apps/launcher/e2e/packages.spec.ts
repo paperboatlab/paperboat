@@ -8,6 +8,7 @@ import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} f
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -209,6 +210,7 @@ test('a refused install says why, and Details has every line of what the CLI sai
   await refused.getByRole('button', {name: 'Details'}).click();
   const details = page.getByRole('dialog', {name: "swingup can't be installed"});
   for (const line of CONFLICT) await expect(details).toContainText(line);
+  await windowFits(app, page);
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await page.getByRole('tab', {name: /Installed/}).click();
@@ -287,6 +289,7 @@ test('Install from…: a .pbpkg is chosen with the file dialog, not typed', asyn
   await answer(join(home, 'tools.pbpkg'));
   await d.getByRole('button', {name: 'Choose a file…'}).click();
   await expect(d.getByRole('textbox', {name: 'Folder, file or Git URL'})).toHaveValue(join(home, 'tools.pbpkg'));
+  await windowFits(app, page);
   // the two keys leave the path its own line
   expect((await d.getByRole('textbox', {name: 'Folder, file or Git URL'}).boundingBox())!.width).toBeGreaterThan(300);
   await d.getByRole('button', {name: 'Cancel'}).click();
@@ -311,6 +314,7 @@ test("Make a package…: a folder's selected files, preview, output and save", a
   await expect(d.locator('.make-files')).toContainText('Demo kits');
   await expect(d.locator('.make-files')).toContainText('data/flow.csv');
   await expect(d.getByRole('checkbox', {name: /flow\.csv/})).toBeDisabled();
+  await windowFits(app, page);
   await d.getByRole('checkbox', {name: /tank\.kit/}).uncheck();
   // a name the CLI refuses, refused here first with why: Make never on for one that then fails (review of #339)
   await d.getByRole('textbox', {name: 'Name'}).fill('My_Tools');
@@ -572,6 +576,7 @@ test('with a hub in use, Install puts the package in for you and lists it in the
   await page.locator('.search input').fill('filters');
   await page.locator('.search-row', {hasText: 'filters'}).first().click();
   const offer = page.getByRole('dialog', {name: 'Install filters?'});
+  await windowFits(app, page);
   await offer.getByRole('button', {name: 'Install', exact: true}).click();
   await expect(page.locator('.toast', {hasText: 'filters 2.1.0 installed'})).toContainText('added to Tank study');
   expect(readFileSync(file, 'utf8')).toContain('filters = "^2.1.0"\n');

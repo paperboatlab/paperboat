@@ -475,7 +475,8 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
             <Dialog
               help={HELP.hubs}
               title="Hubs"
-              className="tall hubs-dialog frame"
+              type="finder"
+              className="hubs-dialog frame"
               focus={HUBS_FOCUS}
               onClose={() => setHubManagerOpen(false)}
             >

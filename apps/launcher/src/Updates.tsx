@@ -336,14 +336,14 @@ export function useUpdates({
 
   const dialog = ask && (
     <Dialog
+      type="question"
       help={HELP.restart}
       title={`Restart for Paperboat ${ask.version}`}
-      focus=".dialog-actions > :last-child" // Cancel: Enter ends nothing and changes nothing
       onClose={() => setAsk(null)}
       actions={
         <>
-          <Key kind="danger" onClick={() => void restartNow(ask)}>
-            Restart now
+          <Key shortcut="Esc" onClick={() => setAsk(null)}>
+            Cancel
           </Key>
           <Key
             onClick={() => {
@@ -358,8 +358,8 @@ export function useUpdates({
           >
             When none run
           </Key>
-          <Key shortcut="Esc" onClick={() => setAsk(null)}>
-            Cancel
+          <Key kind="danger" onClick={() => void restartNow(ask)}>
+            Restart now
           </Key>
         </>
       }

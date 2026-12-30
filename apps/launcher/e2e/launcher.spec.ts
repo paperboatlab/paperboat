@@ -9,6 +9,7 @@ import {once} from 'node:events';
 import {connect, type AddressInfo} from 'node:net';
 import {createServer, type Server} from 'node:http';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -283,6 +284,9 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(row).toBeVisible();
   await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
+  await row.getByRole('button', {name: 'Logs'}).click();
+  await windowFits(app, page);
+  await page.keyboard.press('Escape');
   // the table fits its card at the least width: the page never scrolls sideways
   const size = page.viewportSize() ?? {width: 1440, height: 900};
   await page.setViewportSize({width: 960, height: 720});
@@ -1107,6 +1111,7 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toContainText(`Launcher ${version}`); // the CLI's (pb#145)
   await expect(about).toContainText('Electron');
   await expect(about).not.toContainText(/CodeMirror|uPlot|KaTeX|xyflow/); // only what this build ships
+  await windowFits(app, page);
   await shot('about');
   await page.keyboard.press('Escape');
   await expect(about).toHaveCount(0);
@@ -1218,6 +1223,7 @@ test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+
   await expect(settings.getByRole('radiogroup', {name: 'Update channel'})).toBeVisible();
   await settings.getByRole('button', {name: 'Shortcuts'}).click();
   await expect(settings).toContainText(process.platform === 'darwin' ? '⌘ K' : 'Ctrl K'); // the kit's describe: ⌘ on a Mac
+  await windowFits(app, page);
   await shot('settings-shortcuts');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);

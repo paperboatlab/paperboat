@@ -18,6 +18,7 @@ import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -558,6 +559,7 @@ test('folding and docking the hub list keeps what is typed in the view, and a re
   const rename = page.getByRole('dialog', {name: 'Rename the hub'});
   const name = rename.getByRole('textbox', {name: 'Name'});
   await name.fill('Pump Stu');
+  await windowFits(app, page);
   for (const resize of [narrow, wide]) {
     await resize();
     await expect(name).toHaveValue('Pump Stu');
@@ -668,6 +670,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.getByRole('button', {name: 'Rename…'}).click();
   const renDlg = page.getByRole('dialog', {name: 'Rename station'});
   await renDlg.getByRole('textbox', {name: 'New station path'}).fill('stations/valve-v2.pst');
+  await windowFits(app, page);
   await renDlg.getByRole('button', {name: 'Rename'}).click();
   await expect(stationsList).toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(true);
@@ -675,6 +678,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   await page.getByRole('button', {name: 'Move to trash…'}).click();
   const delDlg = page.getByRole('dialog', {name: /Move stations\/valve-v2\.pst to the trash/});
+  await windowFits(app, page);
   await delDlg.getByRole('button', {name: 'Move to trash'}).click();
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
@@ -742,10 +746,12 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
 test('remote hub connection, top-bar divider + status, isolated window launch, and zero silent fallback', async () => {
   await page.locator('header.bar .pb-hub-pill').click();
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  await windowFits(app, page); // the Hubs window
   await dialog.getByRole('button', {name: 'Connect to remote hub…'}).click();
 
   const conn = page.getByRole('dialog', {name: 'Connect to remote hub'});
   await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(remoteUrl);
+  await windowFits(app, page);
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Shared Lab');
   await conn.getByLabel('Developer code (optional)').fill(shareCode);
   await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');

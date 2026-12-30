@@ -14,6 +14,7 @@ import {_electron as electron, expect, test, type ElectronApplication, type Page
 import {gateway, type Hub} from '../../share/src/gateway.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -209,6 +210,7 @@ test('a link asks first and joins only on Join; the hub then stands under Server
   await expect(asks()).toContainText('Rig Bench');
   await expect(asks()).toContainText('Ada invites you to this hub.');
   await expect(asks()).toContainText(new URL(origin).host);
+  await windowFits(app, page);
   await expect(asks().getByRole('textbox', {name: 'Your name'})).toHaveValue('Tom');
   await expect(asks().getByRole('textbox', {name: 'Your name'})).toBeFocused();
   expect((await people()).people).toHaveLength(1);

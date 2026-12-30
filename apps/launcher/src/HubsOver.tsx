@@ -66,7 +66,7 @@ export function HubsOver({
   return (
     <HubScopeProvider initialState={state} hubBridge={hubBridge}>
       <HelpScope id={HELP.hubs}>
-        <Dialog help={HELP.hubs} title="Hubs" className="tall hubs-dialog frame" focus={HUBS_FOCUS} onClose={close}>
+        <Dialog help={HELP.hubs} title="Hubs" type="finder" className="hubs-dialog frame" focus={HUBS_FOCUS} onClose={close}>
           <Hubs show={show} over={{app, path}} />
         </Dialog>
       </HelpScope>

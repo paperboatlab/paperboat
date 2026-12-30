@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -113,6 +114,7 @@ test('the dialog names what goes and what stays; Esc takes nothing', async () =>
   await expect(asked()).toContainText('control stays: Orchard Sensors asks for it too.');
   await expect(asked()).toContainText('meshop stays: you installed it yourself.');
   await expect(asked().getByRole('button', {name: /Cancel/})).toBeFocused();
+  await windowFits(app, page);
   for (const theme of ['dark', 'light']) {
     await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
     await page.waitForTimeout(600);

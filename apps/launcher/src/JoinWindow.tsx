@@ -64,6 +64,7 @@ export function JoinWindow({
 
   return (
     <Dialog
+      type="form"
       key={raised}
       help={HELP['connect-remote']}
       title={hub || 'Hub'}
@@ -73,6 +74,9 @@ export function JoinWindow({
       onClose={sending ? () => {} : onClose}
       actions={
         <>
+          <Key shortcut="Esc" disabled={sending} onClick={onClose}>
+            Cancel
+          </Key>
           {!over && !asks && error ? (
             <Key kind="primary" busy={busy} onClick={onRetry}>
               {WORDS.tryAgain}
@@ -84,9 +88,6 @@ export function JoinWindow({
               </Key>
             )
           )}
-          <Key shortcut="Esc" disabled={sending} onClick={onClose}>
-            Cancel
-          </Key>
         </>
       }
     >

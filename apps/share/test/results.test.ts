@@ -11,7 +11,7 @@ import net, {type AddressInfo} from 'node:net';
 import {hostname, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {PBR_ROUTE, pbrRelay} from '@paperboatlab/ui/app-server';
+import {eventUpgrade, PBR_ROUTE, pbrRelay} from '@paperboatlab/ui/app-server';
 import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 
@@ -75,12 +75,14 @@ async function shared(t: TestContext) {
       spool: 'malachite-' + id,
       person: req => decodeURIComponent(String(req.headers['x-paperboat-person-name'])),
     });
-    const app = http.createServer((req, res) => {
+    const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
       if (req.url?.startsWith(PBR_ROUTE)) relayed.push(req.method + ' ' + req.url);
       if (req.url === '/_paperboat/revoke') return void res.end();
       if (req.headers['x-paperboat-gateway'] !== token) return void res.writeHead(401).end();
       if (!relay(req, res)) res.writeHead(404).end();
-    });
+    };
+    // the results' events are read over a socket, which an app server hands to the same handler
+    const app = http.createServer(handle).on('upgrade', (req, socket, head) => eventUpgrade(req, socket, head, handle));
     const other = http.createServer((_, res) => res.writeHead(404).end());
     return {
       root,
@@ -142,7 +144,25 @@ async function shared(t: TestContext) {
     await ok(id, cookie, `${run}/results/rows?${spool}&table=main`, '0,1\n1,2\n');
     return (await json(id, cookie, `${run}/finish?${spool}`, {})).path;
   };
+  /** A page of hub `id` reads a folder's events, as the kit's client does: over a socket. `open` once it is told that
+   *  the stream is there, or false when it is refused; `closed` with the code it ends with. */
+  const events = (id: string, cookie: string, dir = '') => {
+    const at = `${origin.replace('http', 'ws')}/h/${id}/malachite${PBR_ROUTE}events?dir=${encodeURIComponent(dir)}`;
+    const socket = new WebSocket(at, {headers: {origin, cookie}});
+    t.after(() => socket.close());
+    // a refused handshake is an error with no close in this Node
+    const closed = new Promise<number>(done => {
+      socket.addEventListener('close', e => done(e.code));
+      socket.addEventListener('error', () => done(1006));
+    });
+    const open = new Promise<boolean>(done => {
+      socket.addEventListener('message', () => done(true));
+      void closed.then(() => done(false));
+    });
+    return {open, closed};
+  };
   return {
+    events,
     a,
     b,
     pid,
@@ -224,7 +244,7 @@ test('a guest uploads a file, plots it, edits it as themselves, downloads it, an
 });
 
 test('a guest reaches the hub that is shared and nothing else, and nothing once signed out', {skip}, async t => {
-  const {a, b, origin, relayed, signIn, ask, ok, json, keep} = await shared(t);
+  const {a, b, origin, relayed, signIn, ask, ok, json, keep, events} = await shared(t);
   const cookie = await signIn('a', 'Ada'),
     theirs = await signIn('b', 'Grace');
   const {path} = await json('a', cookie, 'POST import?as=csv&name=step', 't,w\n0,0\n');
@@ -257,13 +277,18 @@ test('a guest reaches the hub that is shared and nothing else, and nothing once 
   assert.equal((await json('b', theirs, `GET head?${run}${there}`)).title, 'Motor', 'it is still there');
   assert.deepEqual(readdirSync(b.root).sort(), ['.paperboat', 'runs']);
 
+  // a folder's events are this hub's alone
+  assert.equal(await events('a', cookie, '..').closed, 4400);
+  assert.equal(await events('b', cookie).open, false);
+
   // signing out ends what is open, and closes the way in
-  const events = await ok('a', cookie, 'GET events?dir=');
-  const ended = events.text().catch(() => 'cut');
+  const stream = events('a', cookie);
+  assert.equal(await stream.open, true);
   await fetch(origin + '/h/a/auth/sign-out', {method: 'POST', headers: {origin, cookie}, redirect: 'manual'});
-  await ended;
+  await stream.closed;
   const before = relayed.length;
   assert.equal(await status('GET head?path=' + encodeURIComponent(path)), 401);
+  assert.equal(await events('a', cookie).open, false);
   assert.equal(relayed.length, before);
 });
 

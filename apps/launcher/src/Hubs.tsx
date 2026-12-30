@@ -1122,17 +1122,18 @@ function ConnectRemoteDialog({
 
   return (
     <Dialog
+      type="form"
       help={HELP['connect-remote']}
       title="Connect to remote hub"
       focus="input[name=remote-url]"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
-            Connect
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
+            Connect
           </Key>
         </>
       }
