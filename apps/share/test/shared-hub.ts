@@ -179,6 +179,15 @@ export async function shared(
   };
   return {unwritable, home, origin, port, server, a, b, ask, comeIn, hostOf, invite, people, signIn, stream, cookieOf, later, revoked};
 }
+/** How a socket that is refused ends, heard by a browser's own kind of client: the close code and the reason. */
+export const socketEnd = (url: string, headers: Record<string, string>, protocols?: string[]) =>
+  new Promise<[number, string]>(resolve => {
+    // Node's WebSocket takes the headers that a browser sends by itself
+    const socket = new WebSocket(url.replace(/^http/, 'ws'), {headers, protocols} as unknown as string[]);
+    socket.onclose = ({code, reason}) => resolve([code, reason]);
+    // one that was not let in may end in an error alone: the test fails on it, and doesn't wait for good
+    socket.onerror = () => resolve([1006, '']);
+  });
 export const until = async (done: () => boolean) => {
   for (let i = 0; i < 200 && !done(); i++) await delay(10);
   assert.ok(done());

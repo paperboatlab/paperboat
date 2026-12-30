@@ -291,8 +291,8 @@ async function quiet(page: Page) {
 /** Where a page of the hub asks for results: under each app, and under the hub itself. */
 const mounts = () => [`${hubPath()}simplicial/`, `${hubPath()}malachite/`, hubPath()];
 
-/** What the page is answered for every route at each mount: those that are not `wanted`. */
-async function unlike(page: Page, wanted: number, at: string[]) {
+/** What the page is answered for every route at each mount: those whose status is none of `wanted`. */
+async function unlike(page: Page, wanted: number[], at: string[]) {
   const asked = at.flatMap(mount =>
     routes().map(route => [route.split(' ')[0], `${mount}__paperboat/pbr/${route.split(' ')[1]}?path=runs/step.pbr`]),
   );
@@ -313,18 +313,22 @@ async function unlike(page: Page, wanted: number, at: string[]) {
     asked,
   );
   expect(got.length).toBe(asked.length);
-  return got.filter(a => a.status !== wanted);
+  return got.filter(a => !wanted.includes(a.status));
 }
 
 test('no results route answers without a sign-in, or to a guest the host took out', async () => {
   for (const known of ['GET hello', 'POST roots', 'GET results/thin', 'PUT write/w1/part', 'PATCH file', 'POST import', 'GET events'])
     expect(routes()).toContain(known);
   const stranger = await quiet(await someone());
-  const anywhere = [...mounts(), '/'];
-  expect(await unlike(stranger, 403, anywhere), 'with no sign-in').toEqual([]);
+  // under the hub they are asked to sign in (401, and 403 from a Paperboat released before that: these journeys walk
+  // the released one too); outside it there is nothing to sign in to
+  const signIn = [401, 403];
+  expect(await unlike(stranger, signIn, mounts()), 'with no sign-in').toEqual([]);
+  expect(await unlike(stranger, [403], ['/']), 'with no sign-in, outside the hub').toEqual([]);
   const [real] = await people.guest.context().cookies();
   await stranger.context().addCookies([{...real, value: '0'.repeat(real.value.length)}]);
-  expect(await unlike(stranger, 403, anywhere), 'with a cookie nobody was given').toEqual([]);
+  expect(await unlike(stranger, signIn, mounts()), 'with a cookie nobody was given').toEqual([]);
+  expect(await unlike(stranger, [403], ['/']), 'with a cookie nobody was given, outside the hub').toEqual([]);
   await stranger.context().close();
 
   const taken = await quiet(await people.guest.context().newPage());
@@ -333,7 +337,7 @@ test('no results route answers without a sign-in, or to a guest the host took ou
   const guest = (JSON.parse(list.body) as {people: {id: string; role: string}[]}).people.find(p => p.role === 'guest');
   expect((await ask(people.host, 'DELETE', `${hubPath()}auth/people/${guest?.id}`, {})).status).toBe(204);
   const runs = listed(join(lab, 'runs'));
-  expect(await unlike(taken, 401, mounts()), 'after the host took the guest out').toEqual([]);
+  expect(await unlike(taken, [401], mounts()), 'after the host took the guest out').toEqual([]);
   expect(listed(join(lab, 'runs'))).toEqual(runs);
 });
 

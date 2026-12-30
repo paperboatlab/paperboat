@@ -27,6 +27,7 @@ import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 import type {Julix} from '../src/julix.ts';
 import './own-ports.ts';
+import {socketEnd} from './shared-hub.ts';
 
 /** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
 function answersOnce() {
@@ -885,10 +886,10 @@ test('two approved stations stay isolated from the default scratchpad', async t 
     });
   const connectStation = (path: string, from = origin, session = cookie) => connect(path, from, session);
   assert.equal(await connectStation(wsOne, 'https://other.invalid'), null);
-  assert.equal(await connectStation(wsOne, origin, ''), null);
+  assert.deepEqual(await socketEnd(origin + wsOne, {origin}), [4401, '{}']);
   assert.equal(await connectStation(wsOne + '?extra=1'), null);
   assert.equal(await connectStation('/h/a/simplicial/ws/station/1'), null);
-  assert.equal(await connectStation('/h/b/simplicial/ws/station/' + oneEndpoint.port), null);
+  assert.deepEqual(await socketEnd(origin + '/h/b/simplicial/ws/station/' + oneEndpoint.port, {origin, cookie}), [4401, '{}']);
   assert.equal((await fetch(app + '/?station=' + encodeURIComponent('ws://127.0.0.1:1'), {headers: {cookie}})).status, 403);
   assert.equal(await connectStation(wsScratchpad), null);
   assert.equal(upgrades.at(-1)?.headers['x-paperboat-station-token'], a.token);

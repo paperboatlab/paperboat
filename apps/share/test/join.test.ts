@@ -185,7 +185,9 @@ test('an unknown code, one that ran out and one taken back are answered alike, a
   for (const [path, how] of questions) {
     const there = told(await ask('/h/b/' + path, how));
     assert.deepEqual(there, told(await ask('/h/nothere/' + path, how)), path);
-    assert.equal(there.status, 403, path);
+    // a browser that asks for a page reads how to come in; anything else hears no, and nothing of who
+    if (how.headers?.accept) assert.equal(there.status, 403, path);
+    else assert.deepEqual([there.status, there.text], [401, '{}'], path);
   }
 });
 
@@ -231,7 +233,7 @@ test("a guest can't make, change or read invitations, change a right or take som
   assert.equal((await ask(`/h/a/auth/people/${adaId}`, {method: 'PATCH', cookie: mika, json: {}})).status, 400);
   assert.equal((await ask('/h/a/auth/invitations', {cookie: mika, json: {many: true}})).status, 400);
   // the host of one hub is nobody in another
-  assert.equal((await ask('/h/b/auth/people', {cookie: mika.replace('pb_a', 'pb_b')})).status, 403);
+  assert.equal((await ask('/h/b/auth/people', {cookie: mika.replace('pb_a', 'pb_b')})).status, 401);
 });
 
 test('a body that is too large or not JSON is refused before it is read', async t => {
@@ -777,7 +779,7 @@ test('a hub can be added and taken away while the gateway listens', async t => {
   const open = await stream(mika);
   server.remove('a');
   await until(() => open.ended);
-  assert.equal((await ask('/h/a/auth/session', {cookie: mika})).status, 403);
+  assert.equal((await ask('/h/a/auth/session', {cookie: mika})).status, 401);
   assert.equal((await ask('/join/look', {json: {code: a.people.hostLink().code}})).body.state, 'off');
   assert.equal(digest(mika.slice(5)).length, 43);
   server.add({...a, people: PeopleStore.open(home, 'a')});

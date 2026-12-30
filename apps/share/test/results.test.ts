@@ -173,7 +173,7 @@ test('no results route is answered before a guest has signed in to that hub', {s
     for (const route of all) {
       const answer = await ask('a', cookie, route + '?path=runs/step.pbr', /^GET/.test(route) ? undefined : {});
       assert.equal(answer.status, 401, `${route} with ${cookie ? 'another cookie' : 'no cookie'}`);
-      assert.equal(await answer.text(), '');
+      assert.equal(await answer.text(), '{}');
     }
   assert.deepEqual(relayed, [], 'nothing reached an app server');
 });
