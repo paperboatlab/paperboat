@@ -2338,7 +2338,7 @@ TEST_CASE("app check and package check name a key Paperboat doesn't know, and an
   write("paperboat = \">=99.0.0\"\nkeywords = [\"tiny\"]\n", "");
   r = cli({"package", "install", "--from", pkg.string()}, data);
   CHECK_FALSE(r.ok());
-  CHECK_THAT(said_by(r), ContainsSubstring("later-kit needs Paperboat >=99.0.0"));
+  CHECK_THAT(said_by(r), ContainsSubstring("later-kit 1.0.0 needs Paperboat 99.0.0: update Paperboat first"));
   write("", "", "rt/none.runtime.toml");
   CHECK(problems({"package", "check", pkg.string()}) == std::vector<std::string>{manifest + ": addon[0].source.path: 'rt/none.runtime.toml' isn't in the folder"});
   CHECK(cli({"app", "uninstall", "--all"}, data).ok());
@@ -5204,7 +5204,7 @@ TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Pap
   CHECK(j["dependencies"][0]["name"] == "optimization");
   // patio needs Paperboat >=99.0.0, newer than any: the plan says so and fails
   CHECK(j["ok"] == false);
-  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring(">=99.0.0"));
+  CHECK_THAT(j["problems"][0].get<std::string>(), ContainsSubstring("patio 0.1.0 needs Paperboat 99.0.0: update Paperboat first"));
   CHECK(r.exit_code == 1);
 }
 
@@ -18922,6 +18922,74 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
 }
 
 // ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
+
+TEST_CASE("a version for a newer Paperboat is never tried: install and update take the newest that fits, and say what waits", "[cli][index][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  const auto needs_later = [&](const std::string& app, const std::string& version) {
+    replace_in(lab / "packages" / app / (version + ".toml"), "version = \"" + version + "\"\n", "version = \"" + version + "\"\npaperboat = \">=99.0.0\"\n");
+  };
+  app_entry(lab, "demoapp", "1.0.0", 47270);
+  app_entry(lab, "laterapp", "1.0.0", 47271, "commands = [\"later-word\"]\n");
+  needs_later("laterapp", "1.0.0");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  auto r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  app_entry(lab, "demoapp", "1.1.0", 47270);
+  needs_later("demoapp", "1.1.0");
+  const std::string waits = "demoapp 1.1.0 needs Paperboat 99.0.0: update Paperboat first", none = "laterapp 1.0.0 needs Paperboat 99.0.0: update Paperboat first";
+
+  const json list = json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text);
+  CHECK(app_named(list, "demoapp")["available"] == "1.0.0");
+  CHECK(app_named(list, "demoapp")["waits"] == json{{"version", "1.1.0"}, {"paperboat", "99.0.0"}, {"words", waits}, {"instead", "1.0.0"}});
+  CHECK(app_named(list, "laterapp")["waits"]["instead"].is_null());
+  r = cli({"app", "list"}, data, web());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs Paperboat 99.0.0") && ContainsSubstring(waits) && ContainsSubstring(none));
+
+  // no update is tried: the version you have stays, and why is said
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(out_of(r));
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(waits) && !ContainsSubstring("is the newest"));
+  const json updated = json::parse(cli({"app", "update", "demoapp", "--json"}, data, web()).stdout_text);
+  CHECK(updated["updated"] == false);
+  CHECK(updated["waits"]["version"] == "1.1.0");
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "update"}, {"package", "update", "demoapp", "--dry-run"}}) {
+    r = cli(args, data, web());
+    INFO(out_of(r));
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring(waits));
+  }
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+
+  // one that no version fits is refused in the same words, with nothing installed
+  r = cli({"app", "install", "laterapp"}, data, web());
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(out_of(r), ContainsSubstring(none));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "laterapp")["installed"].is_null());
+
+  // a fresh install takes the newest that fits
+  REQUIRE(cli({"app", "uninstall", "demoapp"}, data, web()).ok());
+  const json found = json::parse(cli({"package", "search", "--json"}, data).stdout_text);
+  CHECK(app_named(found, "demoapp")["version"] == "1.0.0");
+  CHECK(app_named(found, "demoapp")["waits"]["instead"] == "1.0.0");
+  CHECK(app_named(found, "laterapp")["waits"]["instead"].is_null());
+
+  // a hub's missing packages: the version that fits, and none where none does
+  const json needs = json::array({{{"kind", "package"}, {"name", "demoapp"}, {"range", "^1.0.0"}}, {{"kind", "package"}, {"name", "laterapp"}, {"range", "^1.0.0"}}});
+  const json rows = json::parse(cli({"package", "check", "--needs", needs.dump(), "--json"}, data, web()).stdout_text);
+  CHECK(rows[0]["install"]["version"] == "1.0.0");
+  CHECK(rows[1]["install"].is_null());
+  CHECK(rows[1]["why"] == none);
+
+  r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(out_of(r));
+  REQUIRE(r.ok());
+  CHECK_THAT(out_of(r), ContainsSubstring(waits));
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  wipe_home();
+}
 
 TEST_CASE("an entry of a later format is passed over: only index list and package doctor say how many (P9)", "[cli][index][index-apps]") {
   fs::remove_all(kHome);

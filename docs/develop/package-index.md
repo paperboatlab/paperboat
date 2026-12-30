@@ -57,7 +57,7 @@ Only one command fetches an index at a time, and commands that read go on with t
 ## Which package a name means
 
 1. **The first index that has the name owns it.** Paperboat's own come first, then yours in the order you added them. A later index with the same name never takes over, even with a newer version. The search marks its entry as shadowed. This keeps somebody from slipping in a package under a known name. `package install --index <index>` takes one from another index on purpose.
-2. **The newest version in the range is taken.** Versions with a suffix such as `-beta.1` count only with `--pre`, or if the range names one.
+2. **The newest version in the range that fits this Paperboat is taken**, by its `paperboat` range, when installing and when updating. A newer one that needs a newer Paperboat isn't tried: `app list`, `package install`, `package update` and the Launcher say *Julix 1.2.0 needs Paperboat 0.21.0: update Paperboat first*. Versions with a suffix such as `-beta.1` count only with `--pre`, or if the range names one.
 3. **What it needs is found the same way.** The whole plan is made before anything is installed. If one package fits not every range that asks for it, nothing is installed. If one fails later, everything this command has installed is removed again.
 
 An installed package stays bound to its index. `package update` looks only there.

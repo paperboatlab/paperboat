@@ -372,5 +372,16 @@ export function useUpdates({
       </ul>
     </Dialog>
   );
-  return {check, dialog, looked};
+  // the key that updates Paperboat while the last check offers a release, for a card that waits for one (`waits`): the
+  // toast's Update key, without the toast first
+  const seen = off ? null : looked.seen;
+  const next = seen ? checkOffer(seen.check) : null;
+  const paperboat =
+    seen && next && !next.commit
+      ? {
+          version: next.version,
+          run: () => void (seen.check.installable ? install(seen.check) : window.open(next.url ?? seen.check.newest?.url ?? '')),
+        }
+      : null;
+  return {check, dialog, looked, paperboat};
 }

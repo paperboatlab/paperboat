@@ -2,7 +2,7 @@
 // paperboatd passes on after each transaction (docs/control.md), and those events in words, the same in the bell and the
 // TUI's transcript.
 
-import type {RuntimeEvent} from './types.ts';
+import type {RuntimeEvent, Waits} from './types.ts';
 
 export interface PackageAddonStatus {
   kind: string;
@@ -66,6 +66,8 @@ export interface IndexPackage {
   /** Other words for it, for a search. */
   alias?: string[];
   addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
+  /** Its newer version that waits for a newer Paperboat (`package search`). */
+  waits?: Waits | null;
 }
 
 export interface PackagesChanged extends RuntimeEvent {

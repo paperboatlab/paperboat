@@ -40,6 +40,7 @@ import {
   type PackageAddonStatus,
   type PackageStatus,
   type PackageStatusItem,
+  type Waits,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
@@ -53,7 +54,7 @@ import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {localDay} from './when.ts';
 
-type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
+type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage; waits?: Waits};
 
 /** What a message calls a package: its label, else its name. */
 const called = (p: Item) => p.status?.label || p.entry?.label || p.name;
@@ -86,6 +87,7 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
       addons: p.addons.map(addon),
       examples: p.addons.filter(a => a.kind === 'example').length || undefined,
       update: newest && compareVersions(newest.version, p.version) > 0 ? newest.version : undefined,
+      waits: newest?.waits && compareVersions(newest.waits.version, p.version) > 0 ? newest.waits : undefined,
       pinnedBy: p.pinned_by ?? null,
       fromHub: p.hub ? {id: p.hub.id, name: p.hub.name} : null,
       step: busy[p.name],
@@ -197,6 +199,7 @@ export function Packages({
             description: e.description,
             license: e.license,
             entry: e,
+            waits: e.waits ?? undefined,
             step: busy[e.name],
             addons: (e.addons ?? []).map(a => ({kind: a.kind, name: a.name, goesTo: status?.kinds.find(k => k.kind === a.kind) ?? null})),
           })),
@@ -427,6 +430,8 @@ function Detail({
   const app = appOf(pkg);
   const p = pkg.status,
     e = pkg.entry;
+  // nothing in its index fits this Paperboat: no Install that can succeed
+  const tooNew = Boolean(!installed && pkg.waits && !pkg.waits.instead);
   // each with the icon of the app it opens in: its own `app` where the entry says it (the example kind, P8), and the
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
@@ -470,6 +475,8 @@ function Detail({
     <Key
       kind="primary"
       icon="cloud-download"
+      disabled={tooNew}
+      title={tooNew ? pkg.waits!.words : undefined}
       onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
     >
       Install
@@ -522,6 +529,8 @@ function Detail({
       <div className="scroll">
         <div className="dbody">
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
+          {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
+          {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {pkg.pinnedBy && (
             <div className="detail-card">
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />
@@ -557,6 +566,8 @@ function Detail({
                     ) : (
                       <Key
                         size="sm"
+                        disabled={tooNew}
+                        title={tooNew ? pkg.waits!.words : undefined}
                         onClick={() =>
                           void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
                             j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),

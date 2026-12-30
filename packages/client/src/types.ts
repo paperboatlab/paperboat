@@ -18,6 +18,17 @@ export interface Command {
   tui: boolean;
 }
 
+/** A newer version in an index that waits for a newer Paperboat than the one here. */
+export interface Waits {
+  version: string;
+  /** The Paperboat it needs. */
+  paperboat: string;
+  /** The sentence the CLI says of it. */
+  words: string;
+  /** The version that is taken meanwhile; null: none in the index fits this Paperboat, so none can be installed. */
+  instead: string | null;
+}
+
 export interface App {
   name: string;
   label: string;
@@ -60,6 +71,8 @@ export interface App {
   icon?: string | null;
   /** When served from a remote hub gateway: the proxied launch path (`/h/<hubId>/<app>/`). */
   launchUrl?: string;
+  /** Its index's newer version that waits for a newer Paperboat, past what is installed. A Paperboat before 0.20.0 gives none. */
+  waits?: Waits | null;
 }
 
 /** What an app can do, one of its app.toml's `[[actions]]`. Paperboat only lists them. */
