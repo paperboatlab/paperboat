@@ -2,7 +2,7 @@
 // happens, with who started it and how it ended, what is typed in it stands between as "you", and only once.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
@@ -148,4 +148,32 @@ test('light and dark, the smallest window, and as narrow as a phone’s browser'
   expect(what!.y).toBeGreaterThan(when!.y);
   expect(Math.abs(what!.x - when!.x)).toBeLessThan(1);
   expect(await log().evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+});
+
+test('a log typed here shows its last lines and ends', async () => {
+  mkdirSync(join(home, 'run/sessions'), {recursive: true});
+  writeFileSync(join(home, 'run/sessions/demo-1.log'), 'served the hub\nserved a page\n');
+  await type('session logs demo-1');
+  await expect(entry('session logs demo-1')).toContainText('served a page');
+  await expect(entry('session logs demo-1')).not.toContainText('working…');
+});
+
+// the one `paperboat runtime events` typed in this Console: the Launcher's own follow says --json
+const following = () =>
+  execFileSync('ps', ['-A', '-o', 'args='])
+    .toString()
+    .split('\n')
+    .filter(l => l.trim() === `${bin} runtime events`).length;
+
+test('what is typed ends with its page, and with a Launcher that is killed', async () => {
+  await type('runtime events'); // it follows until it is ended
+  await expect.poll(following).toBe(1);
+  await page.reload(); // another page: nobody sees the command any more
+  await expect.poll(following).toBe(0);
+
+  await page.getByRole('navigation').getByRole('button', {name: 'Console', exact: true}).click();
+  await type('runtime events');
+  await expect.poll(following).toBe(1);
+  app.process().kill('SIGKILL');
+  await expect.poll(following).toBe(0);
 });

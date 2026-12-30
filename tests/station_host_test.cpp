@@ -9,7 +9,10 @@
 #include <ixwebsocket/IXWebSocket.h>
 #include <nlohmann/json.hpp>
 
+#include <paperboat/codegen/codegen.hpp>
 #include <paperboat/pbr/results.hpp>
+#include <paperboat/toolkit/descriptor.hpp>
+#include <paperboat/toolkit/target.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -19,6 +22,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -233,6 +237,126 @@ struct Live {
 };
 
 }  // namespace
+
+TEST_CASE("a flow of a station served from its module is written for a board, the station's objects left out") {
+  namespace station = paperboat::station;
+  // the test station with the pin blocks, as a station that has them imports them
+  const fs::path dir = home() / "pins-station";
+  fs::create_directories(dir);
+  std::ifstream original(kDescriptor);
+  std::string text{std::istreambuf_iterator<char>(original), std::istreambuf_iterator<char>()};
+  const auto board = text.find("\"board\"");
+  REQUIRE(board != std::string::npos);
+  text.insert(board, "\"pins\", ");
+  std::ofstream(dir / "descriptor.toml") << text;
+  const station::StationModule module = station::load(kModule, dir / "descriptor.toml", home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  const paperboat::core::Station* spec = page->station();
+  REQUIRE(spec);
+
+  // the tank is the model behind pin 9: the board has the pin, and no tank
+  const json rig = {{"objects", {{{"id", "tank-1"}, {"type", "tank"}, {"props", {{"x0", 0.2}}}}}}};
+  const json graph = {{"nodes",
+                       {{{"id", "half"}, {"type", "constant"}, {"params", {{"value", 0.5}}}},
+                        {{"id", "pwm"}, {"type", "pwm_out"}, {"params", {{"pin", "D9"}}}},
+                        {{"id", "tank-1"}, {"type", "tank"}}}},
+                      {"edges",
+                       {{{"from", {"half", "y"}}, {"to", {"pwm", "u"}}},
+                        {{"from", {"pwm", "sim"}}, {"to", {"tank-1", "u"}}}}}};
+  const fs::path package = PAPERBOAT_TEST_BOARD;
+  std::ifstream described(package / "targets" / "mk2.toml");
+  const std::string toml{std::istreambuf_iterator<char>(described), std::istreambuf_iterator<char>()};
+  const auto target = paperboat::toolkit::read_target(toml, "rover", "mk2", package);
+  const paperboat::core::ProgramBoard mk2{target};
+  const auto program = paperboat::core::write_program(*spec, graph, spec->run, rig, nullptr, {}, &mk2);
+  CHECK_THAT(program.sketch, ContainsSubstring("pwmPin(D9);"));
+  CHECK_THAT(program.sketch, !ContainsSubstring("tank"));
+
+  // the served page writes it too: with no board of Simplicial's made-up package plugged in, the run gets as far as
+  // looking for one
+  Live host(kModule, dir / "descriptor.toml", {{"PAPERBOAT_TOOLKIT_PATH", package.parent_path().string()}});
+  auto client = host.connect();
+  REQUIRE(client->wait_for("graph.load"));
+  client->ws.send(json({{"type", "target.run"}, {"graph", graph}, {"station", rig}, {"settings", {{"on", "rover/mk2"}}}}).dump());
+  json refused;
+  for (int i = 0; i < 300 && refused.is_null(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    for (const json& m : of_type(client->all(), "target.state"))
+      if (m.contains("refused")) refused = m["refused"];
+  }
+  INFO(refused.dump());
+  CHECK(refused.value("why", "") == "unplugged");
+}
+
+TEST_CASE("a model behind a board's pins is computed in the station's module, the board's steps taken by the host") {
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kModule, kDescriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  REQUIRE(page->station());
+  CHECK(page->station()->catalog->behind_pins == paperboat::toolkit::BehindPins::runs);
+
+  // a number into the tank, its level on a Scope. `pins`: with the board's block between the number and the tank, as
+  // the board run gives the model's side of a flow to the page
+  const json rig = {{"objects", {{{"id", "tank-1"}, {"type", "tank"}, {"props", {{"x0", 0.2}, {"tau", 1}, {"d", 0.5}}}}}}};
+  const auto levels = [&](bool pins, paperboat::core::BoardStep::Exchange board, std::string& status) {
+    json nodes = {{{"id", "one"}, {"type", "constant"}, {"params", {{"value", 0.7}}}},
+                  {{"id", "tank-1"}, {"type", "tank"}},
+                  {{"id", "scope"}, {"type", "scope"}}};
+    json edges = {{{"from", {"tank-1", "x"}}, {"to", {"scope", "a"}}}};
+    if (pins) {
+      nodes.push_back({{"id", "~board"}, {"type", "~board"}, {"params", {{"names", "r0"}, {"gives", "w0"}}}});
+      edges.push_back({{"from", {"one", "y"}}, {"to", {"~board", "r0"}}});
+      edges.push_back({{"from", {"~board", "w0"}}, {"to", {"tank-1", "u"}}});
+    } else {
+      edges.push_back({{"from", {"one", "y"}}, {"to", {"tank-1", "u"}}});
+    }
+    std::vector<double> got;
+    std::stop_source stop;
+    status = page->run(
+        "r", {{"nodes", nodes}, {"edges", edges}}, rig, json::array(), {{"duration", 1}, {"dt", 0.01}},
+        [&](const json& m) {
+          if (m.value("type", "") == "signal" && m.value("node", "") == "scope") got.push_back(m.at("v").get<double>());
+        },
+        nullptr, {.paced = false, .board = std::move(board)}, stop.get_token());
+    return got;
+  };
+  std::string status;
+  const std::vector<double> plain = levels(false, nullptr, status);
+  REQUIRE(status == "done");
+  REQUIRE(plain.size() == 101);
+
+  // a board that writes on its pins what the program reads: the model gives the flow's own levels
+  int steps = 0;
+  const auto behind = levels(true, [&](double, std::span<const double> read, std::span<double> written) {
+    ++steps;
+    REQUIRE(read.size() == 1);
+    REQUIRE(written.size() == 1);
+    written[0] = read[0];
+    return true; }, status);
+  CHECK(status == "done");
+  CHECK(steps == 101);
+  CHECK(behind == plain);
+
+  // the board is done (stopped, or its line lost): the model's run ends at that step
+  steps = 0;
+  const auto lost = levels(true, [&](double, std::span<const double> read, std::span<double> written) {
+    written[0] = read[0];
+    return ++steps < 5; }, status);
+  CHECK(status == "failed");
+  CHECK(steps == 5);
+  CHECK(lost.size() == 4);
+}
+
+TEST_CASE("a module built before it could compute a model behind a board's pins has to be exported again for that") {
+  namespace station = paperboat::station;
+  const station::StationModule module = station::load(kAbi3, kAbi3Descriptor, home() / "modules");
+  const auto page = station::module_page(module, {});
+  page->hello();
+  REQUIRE(page->station());
+  CHECK(page->station()->catalog->behind_pins == paperboat::toolkit::BehindPins::export_again);
+}
 
 TEST_CASE("paperboat-station --run runs the station's starter in its module, as the station's own --run") {
   const auto r = headless(kModule, kDescriptor);

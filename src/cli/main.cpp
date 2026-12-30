@@ -3341,6 +3341,10 @@ int session_logs(Args& a) {
   if (!fs::exists(log)) throw say("paperboat.msg.no-session", {{"session", id}}, 2);
   const std::string n = a.get("--tail", "200");
   if (a.json_out) return print_json({{"id", id}, {"text", last_lines(log, std::stoul(n))}}), 0;
+  // the Launcher's Console shows what a command says once it ends, and a log is followed in its Logs window and in a
+  // terminal: typed there, the last lines and done
+  if (const char* from = std::getenv("PAPERBOAT_FROM"); from && std::string_view(from) == "launcher")
+    return std::cout << last_lines(log, std::stoul(n)), 0;
   ::execlp("tail", "tail", "-n", n.c_str(), "-F", log.c_str(), static_cast<char*>(nullptr));
   throw say("paperboat.msg.program-not-started", {{"program", "tail"}, {"error", std::strerror(errno)}});
 }

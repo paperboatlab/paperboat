@@ -80,9 +80,19 @@ function endOf(line: ConsoleLine, output: ConsoleEntry['output']): {failed: bool
   return {failed: false, text: output.at(-1)?.progress === false ? output.pop()!.text : 'done'};
 }
 
+/** A program's text as a person reads it where no terminal draws it: no ANSI sequences or control characters, a line
+ *  rewritten with \r in its last state. The CLI does this to the lines it passes to paperboatd (src/cli/console.cpp
+ *  `plain`); this is for what gets here as the program wrote it: a log, and what paperboatd never had. */
+export const plainText = (text: string) =>
+  text
+    .replace(/\r+(?=\n|$)/g, '')
+    .replace(/[^\n]*\r/g, '')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: they are what it takes out
+    .replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]*[0-~])|[\x00-\x08\x0b-\x1f\x7f]/g, '');
+
 /** The words of a finished job, for a command paperboatd told nothing of: what only looks, and a hub's own commands. */
 const resultWords = (result: unknown) =>
-  typeof result === 'string' ? result.replace(/\n$/, '') : result == null ? '' : JSON.stringify(result, null, 2);
+  typeof result === 'string' ? plainText(result).replace(/\n$/, '') : result == null ? '' : JSON.stringify(result, null, 2);
 
 /** The Console's entries, the newest last: the runs of `lines`, and the commands typed here (`jobs` with a TYPED tag)
  *  that paperboatd has told nothing of. `stream`: the following that is on now; `since`: cleared then. */
@@ -105,7 +115,7 @@ export function consoleEntries(lines: ConsoleLine[], jobs: Job[], {stream = 0, s
       .filter(l => l.kind === 'out' || l.kind === 'progress')
       .map(l => ({key: String(l.seq), text: l.text, progress: l.kind === 'progress'}));
     const last = its.find(l => l.kind === 'ok' || l.kind === 'failed');
-    const end = last ? endOf(last, output) : job?.state === 'failed' ? {failed: true, text: job.error ?? ''} : undefined;
+    const end = last ? endOf(last, output) : job?.state === 'failed' ? {failed: true, text: plainText(job.error ?? '')} : undefined;
     // paperboatd keeps no printing of a script or a station: what was typed here shows what it printed all the same
     if (job?.state === 'done' && !its.some(l => l.kind === 'out')) {
       const said = resultWords(job.result);
@@ -124,7 +134,7 @@ export function consoleEntries(lines: ConsoleLine[], jobs: Job[], {stream = 0, s
   });
   for (const job of typed.values()) {
     if (told.has(job.tag!) || job.started <= since) continue;
-    const said = job.state === 'running' ? (job.output.at(-1) ?? '') : job.state === 'done' ? resultWords(job.result) : '';
+    const said = job.state === 'running' ? plainText(job.output.at(-1) ?? '') : job.state === 'done' ? resultWords(job.result) : '';
     entries.push({
       key: job.tag!,
       at: job.started,
@@ -134,7 +144,7 @@ export function consoleEntries(lines: ConsoleLine[], jobs: Job[], {stream = 0, s
       running: job.state === 'running',
       end:
         job.state === 'failed'
-          ? {failed: true, text: job.error ?? ''}
+          ? {failed: true, text: plainText(job.error ?? '')}
           : job.state === 'done' && !said
             ? {failed: false, text: 'done'}
             : undefined,

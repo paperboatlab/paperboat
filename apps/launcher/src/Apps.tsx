@@ -8,6 +8,7 @@ import {Fragment, useEffect, useRef, useState} from 'react';
 import {AppMark, Dialog, Icon, Key, MenuKey, Pill, Tag, type MenuEntry} from '@paperboatlab/ui';
 import {compareVersions} from '@paperboatlab/ui/versions';
 import {
+  plainText,
   plural,
   quoteWord as q,
   type App,
@@ -321,7 +322,7 @@ export function Apps({
               </Key>
             }
           >
-            <pre className="screen tall">{logs.text || 'No output yet.'}</pre>
+            <pre className="screen tall">{plainText(logs.text) || 'No output yet.'}</pre>
           </Dialog>
         )}
       </section>
