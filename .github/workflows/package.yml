@@ -20,6 +20,7 @@ on:
       - apps/launcher/electron-builder.cjs
       - apps/launcher/linux/**
       - scripts/apt-install.sh
+      - scripts/check_glibc.sh
       - scripts/image-pull.sh
       - scripts/install-bare.sh
       - scripts/station_host_sdk.sh
@@ -76,6 +77,7 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G RPM
+      - run: scripts/check_glibc.sh build/*.rpm  # no newer glibc than the requirements page says
       - name: the cli rpm recommends what a server needs (pb#445; Node.js since QA of 0.6.0, NB1); devel recommends nothing
         run: |
           got=$(rpm -qp --recommends build/paperboat-cli-*.rpm | sort | tr '\n' ' ')
@@ -253,6 +255,7 @@ jobs:
             $(cat "$RUNNER_TEMP/station-host.args")
       - run: ninja -C build
       - run: cd build && cpack -G DEB
+      - run: scripts/check_glibc.sh build/*.deb  # as rpm-x64's
       - name: the cli deb recommends what the rpm does, as far as apt goes (pb#445), and requires no package of ours
         run: |
           dpkg-deb -f build/paperboat-cli_*.deb Recommends | tee /dev/stderr | grep -qx 'nodejs, passt, podman, tailscale'
