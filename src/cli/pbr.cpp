@@ -52,6 +52,9 @@ class Client {
   Client(const Client&) = delete;
   Client& operator=(const Client&) = delete;
 
+  // The library alone from here on, as where the service doesn't answer.
+  void stay_alone() { socket_.reset(); }
+
   void open_root(const fs::path& dir, bool write) {
     if (socket_) {
       try {
@@ -104,7 +107,7 @@ class Client {
     if (sent != "sha256:" + hash.hex()) throw std::runtime_error("the export did not arrive whole: its hash is missing or wrong");
     return bytes;
   }
-  // A file sent as the body, for POST import.
+  // A file sent as the body, for POST import; none where the query names it (from=).
   ojson upload(const std::string& route, std::map<std::string, std::string> query, std::string body, const std::string& type) {
     return ask({.method = "POST",
                 .route = route,
@@ -173,6 +176,8 @@ class Client {
   pbrd::Response call(const pbrd::Request& r) {
     if (!socket_) return alone_.handle(r);
     httplib::Client http = over_socket();
+    // an import is answered once the whole file is read, which takes as long as the file is big
+    if (r.route == "import") http.set_read_timeout(std::chrono::hours(24));
     httplib::Headers headers;
     std::string type = "application/json";
     for (const auto& [k, v] : r.headers)
@@ -419,6 +424,17 @@ fs::path common(const fs::path& a, const fs::path& b) {
   return out;
 }
 
+// `file` as a request names it from `root`, where the service opens it by that name: no hidden folder or file on the way.
+// The links on the way are followed before this.
+std::optional<std::string> named(const fs::path& file, const fs::path& root) {
+  const fs::path rel = file.lexically_relative(root);
+  for (const auto& name : rel)
+    if (name.string().starts_with(".")) return std::nullopt;
+  std::string path = rel.generic_string();
+  if (path.size() > pbrd::Limits{}.path_bytes || pbr::path_problem(path)) return std::nullopt;
+  return path;
+}
+
 std::string extension_of(const fs::path& file) {
   std::string e = file.extension().string();
   for (auto& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -500,7 +516,8 @@ int export_file(Client& c, const std::string& path, const std::string& file, con
   return 0;
 }
 
-// POST import: a CSV or a dsres results file, sent as it is, made a .pbr beside it or where --out says.
+// POST import: a CSV or a dsres results file made a .pbr beside it or where --out says. A CSV is given by its name, so that
+// it is read where it is, in blocks; one the service can't name (in a hidden folder) is sent as it is, as a dsres file is.
 int convert(Client& c, const std::string& input, const Options& opt, bool json_out) {
   const fs::path in = fs::absolute(input).lexically_normal();
   const std::string extension = extension_of(in);
@@ -513,17 +530,32 @@ int convert(Client& c, const std::string& input, const Options& opt, bool json_o
   not_in_hub_folder(out.string());
   const fs::path init = opt.contains("--init") ? fs::absolute(opt.at("--init")).lexically_normal() : fs::path();
   if (!init.empty() && extension != ".mat") throw std::runtime_error("--init goes with a .mat file");
-  // the service writes and reads in one folder: the one that holds what is written and the _init.xml
-  const fs::path root = init.empty() ? out.parent_path() : common(out.parent_path(), init.parent_path());
-
-  std::ifstream file(in, std::ios::binary);
-  std::string bytes(std::istreambuf_iterator<char>(file), {});
-  if (!file.good() && !file.eof()) throw std::runtime_error("cannot read " + input);
   std::map<std::string, std::string> query = {{"as", extension.substr(1)},
-                                              {"target", out.lexically_relative(root).generic_string()},
                                               {"title", opt.contains("--title") ? opt.at("--title") : in.stem().string()},
                                               {"app", "paperboat"}};
-  if (!init.empty()) query["init"] = init.lexically_relative(root).generic_string();
+  // the service writes and reads in one folder: the one that holds what is written and what it reads by name
+  fs::path root;
+  std::string bytes;
+  std::optional<std::string> from, target;
+  if (extension == ".csv") {
+    const fs::path real = fs::canonical(in), made = fs::weakly_canonical(out.parent_path()) / out.filename();
+    root = common(real.parent_path(), made.parent_path());
+    from = named(real, root);
+    target = named(made, root);
+  }
+  if (from && target) {
+    query["from"] = *from;
+    query["target"] = *target;
+  } else {
+    root = init.empty() ? out.parent_path() : common(out.parent_path(), init.parent_path());
+    std::ifstream file(in, std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(file), {});
+    if (!file.good() && !file.eof()) throw std::runtime_error("cannot read " + input);
+    query["target"] = out.lexically_relative(root).generic_string();
+    if (!init.empty()) query["init"] = init.lexically_relative(root).generic_string();
+  }
+  // more than the service takes as a body is converted here, as a folder it can't open is
+  if (bytes.size() > pbrd::Limits{}.upload_bytes) c.stay_alone();
   c.open_root(root, true);
   const ojson head = c.upload("import", std::move(query), std::move(bytes),
                               extension == ".csv" ? "text/csv" : "application/octet-stream");

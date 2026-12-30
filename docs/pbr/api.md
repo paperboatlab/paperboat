@@ -364,7 +364,8 @@ spec's later kinds are added as they are specified, and every other kind goes th
   service and roots.
 - **Limits** (`GET limits`, settings): `manifest_bytes` 16 777 216; `entries` 100 000; `path_bytes` 255; a part
   inflates to no more than its listed size and an unlisted one to no more than `inflate_ratio` (1 000) times its
-  packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON (a table's signals, `results/table`,
+  packed size; `upload_bytes` of an upload, and of a MAT file or an `_init.xml` named with `from=`, which are read whole
+  (a CSV named so is read in blocks, whatever its size); `json_bytes` 8 388 608 of a request's JSON (a table's signals, `results/table`,
   may be twice `manifest_bytes`); `buckets` 8 192;
   `frame_rows` 65 536; `frame_bytes` 8 388 608 of a columns frame's values (a frame holds fewer rows when a row is
   wide); `row_bytes` 16 777 216 of one CSV row, each cell counted as at least 48 bytes (a longer row answers `limit`,

@@ -21,6 +21,7 @@ The examples they open (`hubs/my-hub`, `julix/03-julixplot`,
 | every app, My Hub | the beginner tutorial's hub (`hubs/my-hub`) opens read-only, and its step for the app works: Malachite's Important/All files, a Python run card cached, Copy then a table cell, a missing note created and a diagram box; the Julia cards and the JulixPlot figure; a note's embeds: `watering.psf` and its frame `#Each pot` drawn, the `.mo` card, a note's `#The answer` section, the CSV's plot (malachite#105, #106); Julix runs `knobs.jl`; Simplicial runs the Step flow `watering.psf` on the scratchpad; Articula checks and simulates `ToneFilter.mo` |
 | `together` | k = 2.5 in Julix shows in Simplicial with no station (Variables › From Julix); a flow opened on a station lists k in its variable dropdown, a mouse click binds it, a run uses it; My Hub's `knobs.jl` shows `drive` and `tone_hz`; a `.md` clicked in Julix turns the window into Malachite at the note (morph mode, paperboat-ui#116), and with Open other apps' files: New window it opens a second window; a `.psf` clicked in Julix morphs into Simplicial, its well's Files key opens the hub tree, Alt Left goes back to Julix and Alt A (Switch app…) to Simplicial again (paperboat-ui#129); a step test recorded in Simplicial with To series and played back in Julix with `simulate(…; data)` gives the same bits (julix#265) |
 | `launcher` | the toolkits on Packages, Available (the Toolkits page before paperboat 0.3.0); Check for updates, and Update now runs the installer (a stand-in for pkexec that runs paperboat#140's root script with a recording dnf) |
+| `server` | a hub shared from a server (`paperboat share <folder> --open tailscale`), and the host and a guest each in a browser in another network namespace: Simplicial plots a run, exports it, takes an upload, edits it and saves a kept one; Malachite plots and exports and writes nothing; then what is refused: a guest's write into the hub's packages or a hub inside it, a path or a link out of the hub, every results route with no sign-in or after the host took the guest out, and a network port of the results service |
 
 Malachite's journeys take its Files filter as a release has it, a key in the panel's head up to 0.7.1 and a checkbox
 in its ⋯ menu from 0.7.2, where every file shows at first (`importantFilesOnly`), and the My Hub step checks both states,
@@ -29,6 +30,10 @@ so a release of either passes, whatever order the pins move in.
 ## Run
 
 Needs Node 22, `rpm2cpio`, podman, an X display (`xvfb-run`) and a paperboat-examples checkout (above). From this folder:
+
+`server` also needs `openssl`, `npx playwright install chromium`, and a user who may make a network namespace
+(`unshare --user --net`; on Ubuntu 24.04, `sysctl kernel.apparmor_restrict_unprivileged_userns=0`). Tailscale is stood
+in (`apps/share/test/tailnet.ts`), so no tailnet is touched.
 
 ```sh
 git clone https://github.com/paperboatlab/paperboat-examples ../../paperboat-examples   # or JOURNEYS_EXAMPLES=<checkout>
