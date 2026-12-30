@@ -3,17 +3,17 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["v*"]  # a release's commit runs everything
   pull_request:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+  workflow_call:  # tag.yml's, for a tag whose commit has no green full run
 
-# A pull request and the merge queue run the quick jobs and `ready`, at most 10 minutes; main, a tag and Run workflow run
-# the slow jobs too (those with an `if:` on the event), and so does a pull request that puts several together, from a
-# branch named together/…: one run for all of them, before the merge. A run started by hand never counts for a pull
-# request's `ready`. No job here is macOS's: GitHub often has no Mac, so they are mac.yml's, and this run is green or red
-# by Linux alone.
+# A pull request and the merge queue run the quick jobs and `ready`, at most 10 minutes; main and Run workflow run the
+# slow jobs too (those with an `if:` on the event), and so does a tag whose commit has no green run of these (tag.yml),
+# and a pull request that puts several together, from a branch named together/…: one run for all of them, before the
+# merge. A run started by hand never counts for a pull request's `ready`. No job here is macOS's: GitHub often has no
+# Mac, so they are mac.yml's, and this run is green or red by Linux alone.
 
 # A pull request's newer push cancels its older run. A running run of main is never cancelled: GitHub keeps one more
 # waiting, and a newer one takes its place, so several merges get one full run. A tag's and a queue entry's run is its
