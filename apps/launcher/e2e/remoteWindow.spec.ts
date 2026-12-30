@@ -116,7 +116,8 @@ test("a remote hub's page is given its window's keys and nothing else", async ()
       };
     }),
   ).toEqual({
-    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'onLeave', 'unsaved', 'showHubs'],
+    // printPdf is safe for a page from another computer: it prints only the page that asks, and only for a person's press
+    window: ['platform', 'minimize', 'toggleMaximize', 'close', 'setZoom', 'onMaximized', 'onLeave', 'unsaved', 'printPdf', 'showHubs'],
     shell: 'undefined',
     cli: 'undefined',
     node: 'undefined',
