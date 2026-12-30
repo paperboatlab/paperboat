@@ -30,7 +30,7 @@ paperboat_url(json_url JSON)
 if(json_url STREQUAL PAPERBOAT_JSON_URL)
   set(json_url ${json_url}?try=1 ${json_url}?try=2 ${json_url}?try=3)
 endif()
-FetchContent_Declare(nlohmann_json
+FetchContent_Declare(nlohmann_json SYSTEM
   URL ${json_url}
   DOWNLOAD_NAME json.tar.xz
   URL_HASH SHA256=${PAPERBOAT_JSON_SHA256}
@@ -47,7 +47,10 @@ if(MSVC)
   target_compile_options(paperboat_warnings INTERFACE /W4 /permissive-)
 else()
   # an else that could belong to either if is an error (pb#328): the build has no warnings
-  target_compile_options(paperboat_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror=dangling-else)
+  # and so is a number that changes sign on the way: Clang's -Wconversion says it and GCC's leaves it out in C++, so a
+  # line passed the check on Linux and stopped the Mac's build. Headers from outside are SYSTEM ones, which say nothing
+  target_compile_options(paperboat_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror=dangling-else
+                         -Werror=sign-conversion)
 endif()
 # CI's macOS build (pb#553): a warning is an error, in paperboat's own code only (not Catch2's, toml++'s)
 option(PAPERBOAT_WERROR "Treat warnings in paperboat's own code as errors" OFF)
@@ -340,7 +343,7 @@ include(CPack)
 
 if(PAPERBOAT_BUILD_TESTS)
   paperboat_url(catch2_url CATCH2)
-  FetchContent_Declare(Catch2
+  FetchContent_Declare(Catch2 SYSTEM
     URL ${catch2_url}
     URL_HASH SHA256=${PAPERBOAT_CATCH2_SHA256}
     FIND_PACKAGE_ARGS 3)
