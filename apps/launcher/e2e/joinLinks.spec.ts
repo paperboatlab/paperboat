@@ -124,7 +124,8 @@ test.beforeAll(async () => {
       launcher: {
         root,
         scrubRoots: [root, home],
-        runCli: async argv => JSON.parse(execFileSync(bin, [...argv, '--json'], {env, timeout: 30_000, encoding: 'utf8'}) || 'null'),
+        // not `execFileSync`: it holds up the test's own steps, and Hubs has several commands run as it opens
+        runCli: async argv => JSON.parse((await promisify(execFile)(bin, [...argv, '--json'], {env, timeout: 30_000})).stdout || 'null'),
       },
     };
   };
