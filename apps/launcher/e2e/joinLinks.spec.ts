@@ -320,12 +320,22 @@ test('the question lies over every dialog of the Launcher, the ones opened befor
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);
 
-  // a second start with --hubs opens the Hubs window while the question stands
+  // a second start with --hubs opens the Hubs window while the question stands: under it, and the question stays the
+  // same one, with the name typed and the caret
   await start(await appLink(code, 'Tom'));
   await expect(field).toBeFocused();
+  await field.fill('Tommy Lee');
+  await field.evaluate((el: HTMLInputElement) => el.setSelectionRange(3, 5));
+  const typed = await field.elementHandle();
+  const kept = () =>
+    typed!.evaluate((el: HTMLInputElement) => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]);
   await start('--hubs');
   await expect(hubs()).toBeVisible();
+  await expect(hubs()).toContainText('Rig Bench');
+  expect(await kept()).toEqual([true, 'Tommy Lee', 3, 5]);
   await field.click({trial: true, timeout: 2000});
+  await page.keyboard.press('Tab');
+  expect(await asks().evaluate(el => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(asks()).toHaveCount(0);
   await expect(hubs()).toBeVisible();
