@@ -9,13 +9,13 @@ import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {
-  CHECK_EVERY_MS,
   checkError,
   checkOffer,
   checkWords,
   cliBehind,
   endsWords,
   lateWords,
+  lookDue,
   progressWords,
   restartNeeds,
   running,
@@ -82,7 +82,7 @@ export function useUpdates({
   const [looked, setLooked] = useState<Looked>(() => ({asked: 0, failed: '', seen: readStored(SEEN, isSeen) ?? null, fresh: false}));
   const known = useRef({cli, channel});
   known.current = {cli, channel};
-  const checks = useRef({begun: 0, heard: 0});
+  const checks = useRef({begun: 0, heard: 0, tried: 0, answered: 0});
 
   // `update --check`, its answer or why it failed kept for the button. `asked`: somebody asked, so the button turns
   const look = useCallback(
@@ -90,6 +90,7 @@ export function useUpdates({
       const n = ++checks.current.begun,
         turns = asked ? 1 : 0;
       if (asked) setLooked(l => ({...l, asked: l.asked + 1}));
+      checks.current.tried = Date.now();
       const job = await client.run('update --check');
       const late = n < checks.current.heard; // a check begun later has answered: this one is the older word
       if (!late) checks.current.heard = n;
@@ -99,7 +100,7 @@ export function useUpdates({
         found = {failed: lateWords(stale) || checkError(job.error)};
       } else {
         const c = job.result as Check,
-          seen = {at: Date.now(), check: c};
+          seen = {at: (checks.current.answered = Date.now()), check: c};
         if (!late) writeStored(SEEN, seen);
         found = {failed: '', seen, fresh: true};
         // read about again, once it has been read: it names this version's release page from the list just read (#750),
@@ -308,13 +309,17 @@ export function useUpdates({
     else void check('quiet');
   }, [channel, check, shown]);
 
-  // shortly after start, then every six hours: for the button, and with "Check and ask" the offer too, in one check
+  // shortly after start, then when the window is brought to the front and when the last answer is six hours old, which is
+  // asked every minute (lookDue): for the button, and with "Check and ask" the offer too, in one check
   useEffect(() => {
     if (off) return;
     const tick = () => void check(auto === 'ask' ? 'ask' : 'quiet');
-    const first = setTimeout(tick, 10_000),
-      every = setInterval(tick, CHECK_EVERY_MS);
-    return () => (clearTimeout(first), clearInterval(every));
+    const when = (front: boolean) => () => void (lookDue(Date.now(), checks.current, front) && tick());
+    const front = when(true),
+      first = setTimeout(tick, 10_000),
+      minute = setInterval(when(false), 60_000);
+    addEventListener('focus', front);
+    return () => (clearTimeout(first), clearInterval(minute), removeEventListener('focus', front));
   }, [auto, check, off]);
   // back to the window: was Paperboat installed meanwhile? (at most once a minute)
   useEffect(() => {
