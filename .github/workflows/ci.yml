@@ -14,6 +14,9 @@ on:
 # and a pull request that puts several together, from a branch named together/…: one run for all of them, before the
 # merge. A run started by hand never counts for a pull request's `ready`. No job here is macOS's: GitHub often has no
 # Mac, so they are mac.yml's, and this run is green or red by Linux alone.
+# No test runs twice for one change (`what runs`): main's run leaves out the quick jobs when the merge queue's run of
+# that very commit was green, so the two runs together are the full one; and a pull request into main leaves out the C++
+# tests when it changes nothing they read. The queue itself leaves nothing out.
 
 # A pull request's newer push cancels its older run. A running run of main is never cancelled: GitHub keeps one more
 # waiting, and a newer one takes its place, so several merges get one full run. A tag's and a queue entry's run is its
@@ -23,8 +26,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What this run leaves out. On a push to main: the quick jobs, when the merge queue's run of this very commit was green
+  # (.github/actions/tested). On a pull request into main: the C++ tests, when every file it changes is one of those
+  # listed here, which neither they nor their scripts read; any other file runs them. A pull request into another branch
+  # has no queue behind it, and runs everything.
+  changes:
+    name: what runs
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # to list this workflow's runs; tag.yml grants it to the run it calls
+    outputs:
+      queued: ${{ steps.tested.outputs.queued }}
+      unit: ${{ !(steps.files.outputs.rest == 'false' && steps.files.outputs.pbr == 'false') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { fetch-depth: 2 }  # a pull request's base too, for changed.sh
+      - id: tested
+        uses: ./.github/actions/tested
+      - id: files
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !startsWith(github.head_ref, 'together/') }}
+        continue-on-error: true  # if it fails, its outputs are empty and the tests run
+        run: >-
+          scripts/changed.sh
+          'rest=:!apps,:!packages,:!journeys,:!shots,:!docs,:!README.md,:!ARCHITECTURE.md,:!CHARTER.md,:!package.json,:!package-lock.json,:!biome.jsonc'
+          'pbr=docs/pbr'
   # `npm run check`, as run before a commit: format (Biome, clang-format), lint (Biome) and the TypeScript type check.
-  # Lint warnings are a baseline to work down and don't fail it; errors do.
+  # Lint warnings are a baseline to work down and don't fail it; errors do. It runs on main too whatever the queue passed:
+  # its npm cache is the one main keeps for the other runs.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -43,6 +74,8 @@ jobs:
   # no heading), then the export read with no connection, every help id of docs/export/*/help-ids.json with its page
   # (scripts/docs-offline.ts, the kit's check)
   docs:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -63,6 +96,8 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true  # .malachite-site: the export's mark
   toolkits:  # the index's toolkit blocks are what each toolkit ships, less Simplicial's built-ins
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -80,7 +115,8 @@ jobs:
   # push (the tag is the release, and main's rule is for the commits after it), nor on the release branch: a push to it
   # or a pull request into it holds the released version and its docs fixes (paperboat#556).
   version:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/release' && github.base_ref != 'release' }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/release' && github.base_ref != 'release' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -91,6 +127,8 @@ jobs:
   # byte-identical, every manifest valid against the schema, numbers.csv agrees with Python's reference spelling; and the
   # PIN check other repositories run on their copy, against this commit.
   pbr:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -149,6 +187,8 @@ jobs:
   # A pinned runtime image's signature, checked here once when its digest is pinned (owner, pb#357): a user's machine
   # pulls by digest and never runs cosign. Every runtime.toml that names image.signer must verify against it.
   runtime-signers:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -313,11 +353,13 @@ jobs:
         with:
           path: ~/.cache/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
-  # The C++ unit and CLI tests (scripts/test.sh) in three parts side by side: the CLI's alone take 9 minutes. Each part
-  # runs its third of every binary's cases: Catch2 orders them by the seed, the run's number in all three, then cuts, so
-  # together they are every case once.
+  # The C++ unit and CLI tests (scripts/test.sh) in three jobs, each running its third as two parts side by side
+  # (scripts/test-parts.sh): most cases wait more than they compute. Catch2 orders every binary's cases by the seed, the
+  # run's number in all three, then cuts them in six, so together they are every case once.
   unit:
     name: unit and CLI tests (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && needs.changes.outputs.unit != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -336,6 +378,8 @@ jobs:
       - if: matrix.shard == 1
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
       - if: matrix.shard == 1
+        run: scripts/tested-test.sh  # what lets main's run leave jobs out
+      - if: matrix.shard == 1
         run: scripts/apt-install-test.sh  # the limit and the tries of every job's apt-get (pb#856)
       - if: matrix.shard == 1
         run: scripts/image-pull-test.sh  # the tries of every image a workflow starts a container from
@@ -347,17 +391,21 @@ jobs:
       - uses: ./.github/actions/cmake-downloads
       - if: matrix.shard == 1
         run: scripts/sandbox-test.sh  # the guard every podman and paperboatd test goes through
-      - id: ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      # main's is saved by `linux slow`, which builds the same and runs on every push to main
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
       # with Wasmtime's C API: the precompile cache's module host and its tests (pb#300)
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
-      # with TMPDIR behind a link, as a Mac's sandbox has it: a test that compares a path as it gave it with the resolved
-      # one fails here too
-      - run: scripts/sandbox.sh -- bash -c 'mkdir -p "$TMPDIR/r" && ln -sfn r "$TMPDIR/l" && TMPDIR="$TMPDIR/l" exec scripts/test.sh -d yes --order rand --rng-seed ${{ github.run_number }} --shard-count ${{ strategy.job-total }} --shard-index ${{ strategy.job-index }}'
+      # each part with TMPDIR behind a link, as a Mac's sandbox has it: a test that compares a path as it gave it with the
+      # resolved one fails here too
+      - run: scripts/test-parts.sh 2 ${{ github.run_number }} -d yes
+        env:
+          SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+      - if: ${{ cancelled() }}  # a hang: what the parts had said, which test-parts.sh prints only once both have ended
+        run: tail -n +1 /tmp/pb-parts-*/*.log
       # scipy reads the MAT export back (pb#589): installed in one shard alone, which runs that case whether or not its
       # share of the cases had it, and fails there without scipy
       - if: matrix.shard == 1
@@ -370,15 +418,13 @@ jobs:
         run: PBR_BIN=$PWD/build scripts/sandbox.sh -- python3 -W error::ResourceWarning -m unittest discover -s tests/python -p test_service.py -v
       - if: ${{ !cancelled() }}
         run: ccache -s
-      - if: ${{ always() && matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ~/.cache/ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
   # The TypeScript parts against the build: the client, the terminal UI, the gateway (apps/share) and the Launcher, whose
-  # e2e on Electron runs in two halves side by side (Playwright cuts them by spec file).
+  # e2e on Electron runs in two halves side by side (Playwright cuts them by spec file). The gateway's tests are in the
+  # second half, which makes the two about as long. Their types are `check`'s: `npm run check` types every workspace.
   apps:
     name: apps and Launcher (${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -407,19 +453,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: client (typecheck, tests with the contract against build/paperboat)
+      - name: client (tests with the contract against build/paperboat)
         if: matrix.shard == 1
-        run: npm run typecheck -w @paperboat/client && npm test -w @paperboat/client
-      - name: terminal UI (typecheck, tests, bundle)
+        run: npm test -w @paperboat/client
+      - name: terminal UI (tests, bundle)
         if: matrix.shard == 1
-        run: npm run typecheck -w @paperboat/cli && npm test -w @paperboat/cli && npm run build -w @paperboat/cli
-      - name: gateway, apps/share (typecheck, tests, bundle)
-        if: matrix.shard == 1
-        run: npm run typecheck -w @paperboat/share && npm test -w @paperboat/share && npm run build -w @paperboat/share
-      - name: launcher (typecheck, unit tests, docs export)
+        run: npm test -w @paperboat/cli && npm run build -w @paperboat/cli
+      - name: gateway, apps/share (tests, bundle)
+        if: matrix.shard == 2
+        run: npm test -w @paperboat/share && npm run build -w @paperboat/share
+      - name: launcher (unit tests, docs export)
         if: matrix.shard == 1
         run: |
-          npm run typecheck -w @paperboat/launcher
           npm test -w @paperboat/launcher  # the help ids, the catalogue, docs/export/launcher
           npm run docs:export -w @paperboat/launcher -- --check  # docs/export/launcher is as the code makes it
       - name: launcher e2e on Electron against build/paperboat, half ${{ matrix.shard }}
@@ -519,19 +564,26 @@ jobs:
           key: ccache-linux-${{ github.sha }}
           restore-keys: ccache-linux-
       - run: scripts/build.sh -DPAPERBOAT_WASMTIME="$(scripts/wasmtime.sh "$RUNNER_TEMP/wasmtime")"
+      # main's ccache for the runs that follow (`unit`, `apps`, the containers), saved as soon as it is built
+      - if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       # the pbr service streams a 300 MB results file as columns frames with flat memory (paperboat#587)
       - name: pbr service, a 300 MB file
         run: scripts/sandbox.sh -- build/tests/paperboat_pbr_service_tests "[large]"
       # a one-hour run is drawn whole and zoomed within its limits (paperboat#589). They are a Release build's: a build
       # folder and a ccache of its own, apart from the Debug ones above and the other jobs'. It runs whatever failed
-      # before it, so that one failure doesn't hide another
+      # before it, so that one failure doesn't hide another. Its cache is not a ccache-linux- one by name: those who
+      # restore that prefix take the newest, which this would be
       - id: ccache-release
         if: ${{ !cancelled() }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache-release
-          key: ccache-linux-release-${{ github.sha }}
-          restore-keys: ccache-linux-release-
+          key: ccache-release-linux-${{ github.sha }}
+          restore-keys: ccache-release-linux-
       - name: pbr service, a one-hour run's times
         if: ${{ !cancelled() && steps.ccache-release.outcome == 'success' }}
         run: |
@@ -542,10 +594,10 @@ jobs:
         with:
           path: ~/.cache/ccache-release
           key: ${{ steps.ccache-release.outputs.cache-primary-key }}
-  # The one required check: every quick job passed.
+  # The one required check: every quick job passed, or was left out by a rule.
   ready:
     name: ready
-    needs: [check, docs, toolkits, version, pbr, runtime-signers, unit, apps]
+    needs: [changes, check, docs, toolkits, version, pbr, runtime-signers, unit, apps]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -555,5 +607,9 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          # skipped counts only for version, which its own `if` leaves out on a tag and for the release branch
-          jq -e 'all(to_entries[]; .value.result == "success" or (.key == "version" and .value.result == "skipped"))' <<< "$NEEDS" > /dev/null
+          # skipped counts only where a rule left the job out: `changes` in the queue, by hand and on a tag; `version` on a
+          # tag and for the release branch; on main what the merge queue passed on this very commit; `unit` on a pull
+          # request that changes nothing it reads
+          jq -e '.changes.outputs as $said | all(to_entries[]; .value.result == "success" or (.value.result == "skipped" and
+            (.key == "changes" or .key == "version" or $said.queued == "true" or (.key == "unit" and $said.unit == "false"))))' \
+            <<< "$NEEDS" > /dev/null
