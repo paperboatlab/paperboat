@@ -48,6 +48,14 @@ std::vector<std::string> sessions() {
   return out;
 }
 
+// The shared-memory fast path is Linux's alone so far (RuntimeClient::open_fast): a case that comes to it elsewhere
+// stops there as skipped, with these words.
+#ifdef __linux__
+constexpr const char* kNoFastPath = nullptr;
+#else
+constexpr const char* kNoFastPath = "skipped on macOS: the shared-memory fast path is Linux-only for now";
+#endif
+
 // Why a runtime can't run on a backend here, or nothing when it can: one the shipped catalog has, on a backend this
 // host has (podman, or the runtime's native interpreter).
 // "podman-exec": podman through the exec transport (paperboat#1), as on a Mac, forced by PAPERBOAT_RUNTIME_TRANSPORT.
@@ -523,6 +531,7 @@ TEST_CASE("station mode", "[runtime]") {
       CHECK(rt.hello()["transports"] == json::array({"uds"}));
       return;
     }
+    if (kNoFastPath) SKIP(kNoFastPath);
     const int h = rt.bind(g, "step");
     const std::vector<double> in = {1, 2, 3, 4};
     rt.open_fast(64);  // and the first call at once: not taken for one already answered, before its loop ran (pb#79)
@@ -609,6 +618,7 @@ TEST_CASE("a station's code includes the files beside it, and its errors name th
     CHECK_THAT(error(other, "load", {{"path", "escape.jl"}}).what(), ContainsSubstring("leaves the station's folder"));
   }
 
+  if (kNoFastPath) SKIP(kNoFastPath);  // the same error over the fast path, from here
   const int bad = rt.bind(g, "fail");
   rt.open_fast(16);
   CHECK_THROWS_WITH(rt.call_fast(bad, std::vector<double>{1.0}), ContainsSubstring(jl ? "ErrorException: fast boom (parts/steps.jl, line 2)"
@@ -1060,9 +1070,10 @@ TEST_CASE("a read-only project can be read but never written", "[runtime]") {
     CHECK(rt.request("load", {{"path", rig.file(runtime)}})["types"][0]["name"] == "gain");
     const int inst = rt.request("new", {{"type", "gain"}, {"params", {{"k", 2.0}}}})["instance"].get<int>();
     CHECK(rt.request("call", {{"instance", inst}, {"method", "step"}, {"args", {{1.0, 2.0}}}}) == json::array({2.0, 4.0}));
+    CHECK_FALSE(fs::exists(rig.project / "__pycache__"));
+    if (kNoFastPath) SKIP(kNoFastPath);
     rt.open_fast(8);  // its shared memory is in the lease's ipc folder: writable
     CHECK(rt.call_fast(rt.bind(inst, "step"), std::vector<double>{1, 2}) == std::vector<double>{2, 4});
-    CHECK_FALSE(fs::exists(rig.project / "__pycache__"));
   }
 }
 
