@@ -702,13 +702,28 @@ ipcMain.on(
   (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})),
 );
 
+// what a page's Console runs ends when that page goes: its window closed, its renderer gone, another page loaded. With
+// the Launcher itself it ends by the transport's own means, a crash too.
+const typedOn = new WeakMap<WebContents, AbortController>();
+function pageSignal(page: WebContents) {
+  if (!typedOn.has(page)) {
+    typedOn.set(page, new AbortController());
+    const gone = () => (typedOn.get(page)!.abort(), typedOn.set(page, new AbortController()));
+    page.on('did-navigate', gone);
+    page.on('render-process-gone', gone);
+    page.once('destroyed', gone);
+  }
+  return typedOn.get(page)!.signal;
+}
+
 ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean, run?: string): Promise<CallResult> => {
   launcherOnly(e);
+  const signal = run === undefined ? undefined : pageSignal(e.sender);
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    const onLine = (line: string) => e.sender.send('pb:line', id, line);
-    return {ok: true, value: await transportForActiveHub(argv).call(argv, onLine, json, undefined, run)};
+    const onLine = (line: string) => !e.sender.isDestroyed() && e.sender.send('pb:line', id, line);
+    return {ok: true, value: await transportForActiveHub(argv).call(argv, onLine, json, signal, run)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};

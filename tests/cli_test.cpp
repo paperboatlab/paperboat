@@ -4696,6 +4696,16 @@ TEST_CASE("app uninstall and session logs take names, never paths", "[cli]") {
   fs::remove_all(kHome);
 }
 
+// In the Launcher's Console a command that follows would say "working…" for good: the last lines, as the Logs window.
+TEST_CASE("session logs from the Launcher shows the last lines and ends", "[cli]") {
+  fs::create_directories(kHome / "run" / "sessions");
+  std::ofstream(kHome / "run" / "sessions" / "demo-1.log") << "one\ntwo\nthree\n";
+  const auto r = cli({"session", "logs", "demo-1", "--tail", "2"}, {}, {{"PAPERBOAT_FROM", "launcher"}});
+  CHECK(r.exit_code == 0);
+  CHECK(r.stdout_text == "two\nthree\n");
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("launcher: the Launcher on a page and a runtime (an app's Manage runtimes…)", "[cli]") {
   const fs::path stand_in = kHome / "launcher", seen = kHome / "launcher-page-args";
   fs::create_directories(kHome);
