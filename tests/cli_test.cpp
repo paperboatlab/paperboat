@@ -11427,6 +11427,57 @@ TEST_CASE("a dead lock that can't be removed ends the command, and it says which
   CHECK(cli({"hub", "new", "Free", "--in", (base / "free").string()}).ok());
 }
 
+TEST_CASE("a command killed while it takes the lock leaves none, and one that was killed holding it is not waited for", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("cut-lock");
+  const fs::path lock = kHome / "hubs.lock", held = kHome / "hubs.lock.1-2";
+  std::error_code ec;
+  fs::remove_all(lock, ec);
+  const auto left = [&] { return fs::exists(fs::symlink_status(lock)); };
+  const auto add = [&] { return cli({"hub", "add", h.dir.string()}); };
+
+  // the system kills the command at the first byte it writes, which is its pid for the lock
+  const auto cut = cli_sh(R"(ulimit -c 0; ulimit -f 0; exec "$1" hub add "$2")", {h.dir.string()});
+  CHECK(cut.exit_code != 0);
+  CHECK_FALSE(left());
+  CHECK(add().ok());
+
+  // a lock as a command leaves it that was killed holding it: taken at once, and gone with its folder
+  const auto run = ProcessRunner::run_sync({"sh", "-c", "echo $$"});
+  REQUIRE(run.ok());
+  fs::create_directories(held);
+  put(held / "pid", run.stdout_text);
+  fs::create_directory_symlink(held.filename(), lock);
+  CHECK(add().ok());
+  CHECK_FALSE(left());
+  CHECK_FALSE(fs::exists(held));
+
+  // one whose folder is gone
+  fs::create_directory_symlink(held.filename(), lock);
+  CHECK(add().ok());
+  CHECK_FALSE(left());
+
+  // and one whose owner runs, waited for: mkdir finds it, as an older version tries it, and reads the owner in it
+  fs::create_directories(held);
+  put(held / "pid", std::to_string(::getpid()));
+  fs::create_directory_symlink(held.filename(), lock);
+  CHECK_FALSE(fs::create_directory(lock, ec));
+  CHECK(slurp(lock / "pid") == std::to_string(::getpid()));
+  std::atomic<bool> done = false;
+  ProcessResult waited;
+  std::thread command([&] {
+    waited = add();
+    done = true;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(900));
+  CHECK_FALSE(done.load());
+  fs::remove(lock, ec);
+  command.join();
+  INFO(waited.stderr_text);
+  CHECK(waited.ok());
+  fs::remove_all(held, ec);
+}
+
 TEST_CASE("hub move: refuses what would lose the hub, follows it with its trust and its records", "[cli][hub-cli][hub-safe]") {
   const HubSlate slate;
   const HubFx h = make_hub("move");
