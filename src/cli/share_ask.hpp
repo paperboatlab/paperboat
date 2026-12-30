@@ -12,7 +12,7 @@
 namespace paperboat::share {
 
 struct Answers {
-  std::string name, open;  // the hub's name; anywhere or tailscale
+  std::string name, open;  // the hub's name; anywhere, tailscale or network
 };
 
 /** What is asked, and what is known before. A part that is given is shown, not asked. */
@@ -27,6 +27,9 @@ std::optional<Answers> ask(const Questions& questions);
 
 /** The words for who may reach a hub. */
 std::string open_words(const std::string& open);
+
+/** Whether `open` is one of the ways a hub may be reached. */
+bool is_way(const std::string& open);
 
 /** `text` behind a turning mark until this goes; `shown` false draws nothing (no terminal, --json). */
 class Turning {

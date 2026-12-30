@@ -15,7 +15,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
-import {rootOfTheComputer, Tailnet} from './address.ts';
+import {Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
@@ -78,9 +78,8 @@ export async function serve(terminal = false) {
   // the unit says that it is the computer's service
   const runs = process.env.PAPERBOAT_SHARE_UNIT ? 'systemd' : 'terminal';
   delete process.env.PAPERBOAT_SHARE_UNIT;
-  // once a start, in its log; a service of a terminal has it from the command that started it. The computer's own root
-  // gets no address, so it shares nothing here.
-  if (!terminal && process.geteuid?.() === 0 && !rootOfTheComputer())
+  // once a start, in its log; a service of a terminal has it from the command that started it
+  if (!terminal && process.geteuid?.() === 0)
     console.error(
       'paperboat share: running as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, share as an ordinary user.',
     );
@@ -167,10 +166,13 @@ export async function serve(terminal = false) {
     return front;
   }
 
+  const nearbyPort = () => Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
+  const nearbyAddress = async () => 'http://' + (await localName()) + ':' + nearbyPort();
+
   /** For this network only: served by this computer itself, under its name on the network, over plain http. */
   async function nearby(): Promise<Front> {
-    const port = Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
-    const address = 'http://' + (await localName()) + ':' + port;
+    const port = nearbyPort(),
+      address = await nearbyAddress();
     await renamed('network', address);
     const made = fronts.get('network');
     if (made) return made;
@@ -468,6 +470,8 @@ export async function serve(terminal = false) {
     },
     share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
     address: async (open: Open, name: string) => {
+      // this computer's own name is the network's address: nothing is set up for it, or waited for
+      if (open === 'network') return {state: 'ready', address: await nearbyAddress()};
       clearTimeout(asking.get(open));
       try {
         // someone is at the terminal, on the way to a share

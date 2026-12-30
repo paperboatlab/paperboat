@@ -636,7 +636,7 @@
     {
       "id": "paperboat.msg.share-open",
       "kind": "message",
-      "title": "--open takes anywhere or tailscale, not {open}"
+      "title": "--open takes anywhere, tailscale or network, not {open}"
     },
     {
       "id": "paperboat.msg.share-name",
@@ -651,7 +651,7 @@
     {
       "id": "paperboat.msg.share-say-open",
       "kind": "message",
-      "title": "say who may reach the hub: --open anywhere|tailscale"
+      "title": "say who may reach the hub: --open anywhere|tailscale|network"
     },
     {
       "id": "paperboat.msg.share-not-a-hub",
@@ -699,6 +699,21 @@
       "title": "{file} isn't a list of shared hubs, so nothing was changed"
     },
     {
+      "id": "paperboat.msg.share-unencrypted",
+      "kind": "message",
+      "title": "Not encrypted: others on this network can read what you send."
+    },
+    {
+      "id": "paperboat.msg.share-firewall",
+      "kind": "message",
+      "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+    },
+    {
+      "id": "paperboat.msg.share-name-unanswered",
+      "kind": "message",
+      "title": "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+    },
+    {
       "id": "paperboat.msg.share-old",
       "kind": "message",
       "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
@@ -731,7 +746,7 @@
     {
       "id": "paperboat.msg.share-root-no-address",
       "kind": "message",
-      "title": "as root, Paperboat can't give a hub an address yet: start it as an ordinary user"
+      "title": "as root, Paperboat shares a hub on this network only: add --open network"
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",

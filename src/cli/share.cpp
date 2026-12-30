@@ -368,6 +368,12 @@ bool root_of_the_computer() {
   return ::geteuid() == 0 && (map >> inside >> outside >> count) && inside == 0 && outside == 0 && count == 4294967295ULL;
 }
 
+/** The hub's name as it says it, else its folder's. */
+std::string shown_name(const fs::path& folder) {
+  const std::string said_in_it = hub::name_of(folder);
+  return said_in_it.empty() ? folder.filename().string() : said_in_it;
+}
+
 bool is_hub(const fs::path& folder) {
   std::error_code ec;
   return fs::is_directory(folder, ec) && hub::hub_text(folder).has_value();
@@ -423,6 +429,30 @@ std::pair<bool, std::string> quietly(const std::vector<std::string>& args) {
 }
 
 std::string self() { return (paths::exe_dir() / "paperboat").string(); }
+
+/** For a hub on this network, where a firewall may keep the others out, as Fedora Server's does: the command that lets
+ *  them in, to the port and to the name (mDNS, 5353). An ordinary user may not ask firewalld what is open, only which zone
+ *  is the default one, so it is said for every zone but the two known to let them in. Empty with no firewalld. */
+std::string firewall_hint(const std::string& open, const std::string& address) {
+  if (open != "network") return "";
+  const auto zone = ProcessRunner::run_sync({"firewall-cmd", "--get-default-zone"}, {}, {}, std::chrono::seconds(5));
+  const std::string name = zone.stdout_text.substr(0, zone.stdout_text.find('\n'));
+  if (!zone.ok() || name == "FedoraWorkstation" || name == "trusted") return "";
+  return said::words("paperboat.msg.share-firewall", {{"port", address.substr(address.rfind(':') + 1)}});
+}
+
+/** For a hub on this network, where nothing answers for this computer's name, as on Ubuntu Server: the command that
+ *  installs what does. avahi answers it, else systemd-resolved where mDNS is on for a link. Said only where apt-get is. */
+std::string name_hint(const std::string& open, const std::string& address) {
+  if (open != "network") return "";
+  const auto ran = [](const std::vector<std::string>& argv) { return ProcessRunner::run_sync(argv, {}, {}, std::chrono::seconds(7)); };
+  if (ran({"busctl", "--system", "--timeout=5", "call", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostNameFqdn"}).ok()) return "";
+  const std::string mdns = ran({"resolvectl", "mdns"}).stdout_text;
+  if (mdns.find("Global: yes") != std::string::npos && mdns.find("): yes") != std::string::npos) return "";
+  if (!ran({"apt-get", "--version"}).ok()) return "";
+  const std::string host = address.substr(address.find("//") + 2);
+  return said::words("paperboat.msg.share-name-unanswered", {{"name", host.substr(0, host.rfind(':'))}});
+}
 
 // what a shared hub is served with: the first two are needed, the others are shared where they are
 struct App {
@@ -604,12 +634,14 @@ std::optional<std::string> await_address(const std::string& open, const std::str
 }
 
 /** The address hub `id` loses when it is shared as `open`, or nothing where it keeps it: a hub that is the only one shared
- *  keeps its address, whoever it is open to (service.ts). */
+ *  keeps its address, whoever it is open to (service.ts), but for the network's own, which is another. */
 std::string address_left(const std::string& id, const std::string& open) {
   const auto said = status();
-  if (!said || (*said)["hubs"].size() < 2) return "";
+  if (!said) return "";
   for (const auto& row : (*said)["hubs"])
-    if (text_in(row, "id") == id && text_in(row, "open") != open) return text_in(row, "address");
+    if (const std::string before = text_in(row, "open"); text_in(row, "id") == id && before != open &&
+                                                         ((*said)["hubs"].size() > 1 || open == "network" || before == "network"))
+      return text_in(row, "address");
   return "";
 }
 
@@ -824,29 +856,39 @@ void apps_updated(const fs::path& script, const std::string& apps) {
 }
 
 int share(const fs::path& script, const Asked& asked) {
-  if (asked.open && *asked.open != "anywhere" && *asked.open != "tailscale") throw said::error("paperboat.msg.share-open", {{"open", *asked.open}});
+  if (asked.open && !is_way(*asked.open)) throw said::error("paperboat.msg.share-open", {{"open", *asked.open}});
   std::error_code ec;
   if (asked.folder && !fs::is_directory(*asked.folder, ec)) throw said::error("paperboat.msg.not-a-folder", {{"path", asked.folder->string()}});
   if (asked.name && !hub::valid_hub_name(*asked.name)) throw said::error("paperboat.msg.share-name", {{"name", *asked.name}});
   // before anything is installed or switched on for it
   if (asked.folder && !is_hub(*asked.folder)) throw said::error("paperboat.msg.share-not-a-hub", {{"folder", fs::canonical(*asked.folder).string()}});
-  // before anything is started, asked or warned of: nothing is shared then
-  if (root_of_the_computer()) throw said::error("paperboat.msg.share-root-no-address", {});
   set_environment();
+  // before anything is started, asked or warned of: nothing is shared then. No address from Tailscale can be made for the
+  // computer's own root; on this network alone none is needed
+  if (root_of_the_computer() && asked.open != "network" && (asked.folder || asked.name || asked.open || shared_hubs().empty()))
+    throw said::error("paperboat.msg.share-root-no-address", {});
   const bool terminal = !asked.json && ::isatty(0) && ::isatty(1);
   warn_as_root(terminal);
   if (!asked.folder && !asked.name && !asked.open && !shared_hubs().empty()) return again(script, asked.json);
 
-  // what --name and --open don't say is asked, on a terminal (`share <hub folder>` comes here with --open: main.cpp)
+  // what <hub folder>, --name and --open don't say is asked, on a terminal
   std::optional<std::string> name = asked.name, open = asked.open;
   std::vector<hub::Listed> listed_here;
   if (!asked.folder) listed_here = hub::listed_hubs();
-  if (!asked.folder && (!name || !open)) {
-    if (!terminal) throw said::error(name ? "paperboat.msg.share-say-open" : "paperboat.msg.share-say-name", {});
-    const auto answers = ask({.name = name, .open = open, .proposed = listed_here.size() == 1 ? listed_here.front().name : "", .folder = [&](const std::string& typed) { return with_tilde(folder_of(typed, listed_here)); }});
+  bool questioned = false;
+  if (!open || (!asked.folder && !name)) {
+    if (!terminal) throw said::error(asked.folder || name ? "paperboat.msg.share-say-open" : "paperboat.msg.share-say-name", {});
+    // a folder says which hub: its name stands, and only who may reach it is asked
+    const auto answers = ask({.name = asked.folder ? std::optional(shown_name(fs::canonical(*asked.folder))) : name,
+                              .open = open,
+                              .proposed = listed_here.size() == 1 ? listed_here.front().name : "",
+                              .folder = [&](const std::string& typed) {
+                                return with_tilde(asked.folder ? fs::canonical(*asked.folder) : folder_of(typed, listed_here));
+                              }});
     if (!answers) return 130;
     name = answers->name;
     open = answers->open;
+    questioned = true;
   }
 
   // one share at a time, and from here on a signal takes back what was made and switched on
@@ -874,7 +916,7 @@ int share(const fs::path& script, const Asked& asked) {
   json request;  // what the service was asked to share, once it was
   bool served = false;  // the service said that it serves it
   json shared, link;
-  const std::string said_in_it = hub::name_of(folder), hub_name = said_in_it.empty() ? folder.filename().string() : said_in_it;
+  const std::string hub_name = shown_name(folder);
   const auto take_back = [&] {
     try {
       if (!was) {
@@ -941,12 +983,23 @@ int share(const fs::path& script, const Asked& asked) {
   switching.release();  // it is served: the next command may go ahead
 
   const std::string id = shared.at("id"), said_name = shared.at("name"), address = shared.at("address");
+  // said once: where it was chosen at the questions, it stands above already
+  const bool unsaid = *open == "network" && !questioned;
+  // what keeps others from a hub on this network, each with its command
+  const auto say_hints = [&](std::ostream& out) {
+    for (const std::string& hint : {name_hint(*open, address), firewall_hint(*open, address)})
+      if (!hint.empty()) out << hint << std::endl;
+  };
   if (asked.json) {
     std::cout << row_of(id, said_name, address, link, service).dump(2) << std::endl;
+    if (unsaid) std::cerr << said::words("paperboat.msg.share-unencrypted") << std::endl;
+    say_hints(std::cerr);
   } else {
     if (was_served) std::cout << running_with(said_name, link.value("people", 0)) << "\n";
     else std::cout << "✓ " << address << "\n✓ " << said_name << " is running" << service.how_long() << "\n";
     service.say_lingering();
+    if (unsaid) std::cout << said::words("paperboat.msg.share-unencrypted") << "\n";
+    say_hints(std::cout);
     std::cout << "Open this link on your own computer. It works once and makes you the host.\n\n  " << link.value("link", "") << std::endl;
   }
   return service.stay();

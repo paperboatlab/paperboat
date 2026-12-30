@@ -26,7 +26,7 @@ void warn_as_root(bool terminal);
 // what the command line said; the rest is asked
 struct Asked {
   std::optional<std::filesystem::path> folder;  // `share <hub folder>`
-  std::optional<std::string> name, open;        // --name, --open anywhere|tailscale
+  std::optional<std::string> name, open;        // --name, --open anywhere|tailscale|network
   bool json = false;
 };
 int share(const std::filesystem::path& script, const Asked& asked);

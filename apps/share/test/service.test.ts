@@ -260,7 +260,9 @@ test('a service that runs as root says so once a start, and not for each hub', {
 });
 
 // the computer's own root is user 0 where user ids are the system's own: a namespace stands in for it, with such a map
-test('the computer’s own root is told that no address can be given, and nothing is started for it', {skip: noRoot}, async t => {
+test('the computer’s own root gets no Tailscale address and nothing is started for one, and is warned as any root is', {
+  skip: noRoot,
+}, async t => {
   const s = setup(t);
   const map = join(s.dir, 'uid_map');
   writeFileSync(map, '         0          0 4294967295\n');
@@ -269,7 +271,7 @@ test('the computer’s own root is told that no address can be given, and nothin
   const reply = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'});
   assert.equal(reply.status, 409);
   assert.equal(reply.body.error, 'As root, Paperboat can’t give a hub an address yet. Start it as an ordinary user.');
-  assert.doesNotMatch(service.err(), /guest who may run code/);
+  assert.match(service.err(), /guest who may run code/);
 });
 
 test('a service of a terminal, and one that is not root, say nothing of it', async t => {
@@ -649,7 +651,7 @@ test('the socket takes its own requests and nothing else', async t => {
     assert.equal((await ask(s.socket, 'POST', '/hubs', body, headers ?? {'content-type': 'application/json'})).status, 400);
   for (const body of [
     {open: 'tailscale'},
-    {open: 'network', name: 'Test'},
+    {open: 'public', name: 'Test'},
     {open: 'tailscale', name: ''},
     {open: 'tailscale', name: 'Test', more: 1},
   ])
@@ -666,8 +668,10 @@ test('a hub for this network alone is served by the computer itself, over http, 
   const {port} = free.address() as AddressInfo;
   free.close();
   const service = await s.serve([], {PAPERBOAT_SHARE_PORT: String(port)});
-  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
   const address = `http://${hostname().split('.')[0].toLowerCase()}.local:${port}`;
+  // the command asks for the address first, as for the others: this one is there at once
+  assert.deepEqual((await ask(s.socket, 'POST', '/address', {open: 'network', name: 'Test'})).body, {state: 'ready', address});
+  const share = await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'network'});
   assert.deepEqual([share.status, share.body.address], [200, address]);
   assert.equal(s.net.said('tailscaled.pid'), undefined);
 
