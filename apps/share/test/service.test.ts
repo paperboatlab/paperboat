@@ -192,11 +192,11 @@ test('a code of a hub that is listed and not served is not a wrong one: it is to
   // address of no hub here is refused
   const at = async (hub: string) => (await s.send(here, '/h/' + hub + '/auth/session')).status;
   assert.equal(await at('h_gone'), 503);
-  assert.equal(await at('h_nobody'), 403);
+  assert.equal(await at('h_nobody'), 401);
   // no longer shared: off
   assert.equal((await ask(s.socket, 'DELETE', '/hubs/h_gone')).status, 204);
   assert.deepEqual(await tried('/join/look', gone), [200, {state: 'off'}, null]);
-  assert.equal(await at('h_gone'), 403);
+  assert.equal(await at('h_gone'), 401);
 });
 
 test('an app that can’t be started is said once, and once when it starts again', async t => {
@@ -297,7 +297,7 @@ test('a hub it is asked to share is served, kept in hubs.json, and served again 
   const cookie = (await s.comeIn(here, 'h_test'))!;
   const session = async (address: string) => (await s.send(address, '/h/h_test/auth/session', {cookie})).status;
   assert.equal(await session(here), 200);
-  assert.equal((await s.send(here, '/h/h_other/auth/session', {cookie})).status, 403);
+  assert.equal((await s.send(here, '/h/h_other/auth/session', {cookie})).status, 401);
   // an app that doesn't know each person's right runs code only while all in People may: a guest who may only edit comes
   const {said} = await s.send(here, '/h/h_test/auth/invitations', {cookie, json: {many: false, may: 'edit', days: 7}});
   assert.equal((await s.send(here, '/join', {json: {code: said.link.split('#')[1], name: 'Mika'}})).status, 200);
@@ -819,7 +819,7 @@ test('a hub open to the Tailscale network alone is not reached from the internet
   assert.deepEqual(s.net.serve().AllowFunnel, {['furuta.' + domain + ':8443']: true});
   const cookie = (await s.comeIn(here, 'h_test'))!;
   assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie})).status, 200);
-  assert.equal((await s.send(also, '/h/h_test/auth/session', {cookie})).status, 403);
+  assert.equal((await s.send(also, '/h/h_test/auth/session', {cookie})).status, 401);
   const link: string = (await ask(s.socket, 'POST', '/hubs/h_test/host-link')).body.link;
   assert.deepEqual((await s.send(also, '/join/look', {json: {code: link.split('#')[1]}})).said, {state: 'off'});
   // and the last hub of a way of sharing takes its address away

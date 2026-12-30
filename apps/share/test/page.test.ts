@@ -131,9 +131,9 @@ test('nobody gets neither the page nor a file of it, and no word of the hub', as
     assert.deepEqual([got.status, got.text], [403, shown], path);
     // and anything else is told nothing
     const bare = await ask(path);
-    assert.deepEqual([bare.status, bare.text], [403, ''], path);
+    assert.deepEqual([bare.status, bare.text], [401, '{}'], path);
   }
-  assert.equal((await ask('/h/b/api/launcher/console/exec', {json: {argv: ['about']}})).status, 403);
+  assert.equal((await ask('/h/b/api/launcher/console/exec', {json: {argv: ['about']}})).status, 401);
   // a hub shared with a developer code asks for it, on the kit's page and not the hub's
   const signIn = await ask('/h/a/', {headers: {accept: 'text/html'}});
   assert.equal(signIn.status, 401);
@@ -196,12 +196,12 @@ test('People are read by everybody and changed by the host alone', async t => {
   }
   assert.equal((await ask('/h/b/auth/people/' + ada.id, {cookie: host, method: 'PATCH', json: {may: 'run'}})).status, 200);
   // and nobody at all reads or writes them
-  assert.equal((await ask('/h/b/auth/people')).status, 403);
-  assert.equal((await ask('/h/b/auth/invitations', {json: {many: false, may: 'run', days: 7}})).status, 403);
-  assert.equal((await ask('/h/b/auth/leave', {json: {}})).status, 403);
+  assert.equal((await ask('/h/b/auth/people')).status, 401);
+  assert.equal((await ask('/h/b/auth/invitations', {json: {many: false, may: 'run', days: 7}})).status, 401);
+  assert.equal((await ask('/h/b/auth/leave', {json: {}})).status, 401);
   // Leave and Sign out are a person's own
   assert.equal((await ask('/h/b/auth/leave', {cookie: edit, json: {}})).status, 204);
-  assert.equal((await ask('/h/b/', {cookie: edit})).status, 403);
+  assert.equal((await ask('/h/b/', {cookie: edit})).status, 401);
   assert.equal((await ask('/h/b/auth/sign-out', {cookie: run, method: 'POST'})).status, 303);
 });
 
@@ -217,7 +217,7 @@ test('the page says that somebody is in the hub, and is told who else is', async
   const told = async (cookie: string, app: string) =>
     ((await report(cookie, app)).body.people as Told).map(p => [p.name, p.state, p.document ?? '']).sort();
   // nobody is told nothing and is nowhere
-  assert.equal((await report('', 'launcher')).status, 403);
+  assert.equal((await report('', 'launcher')).status, 401);
   assert.equal((await report(edit, 'malachite', 'flows.md')).status, 200);
   // on the hub's page whoever is connected is here, with the file they have open
   assert.deepEqual(await told(run, 'launcher'), [['Ada', 'here', 'flows.md']]);

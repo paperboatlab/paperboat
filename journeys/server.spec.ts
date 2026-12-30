@@ -320,11 +320,13 @@ test('no results route answers without a sign-in, or to a guest the host took ou
   for (const known of ['GET hello', 'POST roots', 'GET results/thin', 'PUT write/w1/part', 'PATCH file', 'POST import', 'GET events'])
     expect(routes()).toContain(known);
   const stranger = await quiet(await someone());
-  const anywhere = [...mounts(), '/'];
-  expect(await unlike(stranger, 403, anywhere), 'with no sign-in').toEqual([]);
+  // under the hub they are asked to sign in (401); outside it there is nothing to sign in to
+  expect(await unlike(stranger, 401, mounts()), 'with no sign-in').toEqual([]);
+  expect(await unlike(stranger, 403, ['/']), 'with no sign-in, outside the hub').toEqual([]);
   const [real] = await people.guest.context().cookies();
   await stranger.context().addCookies([{...real, value: '0'.repeat(real.value.length)}]);
-  expect(await unlike(stranger, 403, anywhere), 'with a cookie nobody was given').toEqual([]);
+  expect(await unlike(stranger, 401, mounts()), 'with a cookie nobody was given').toEqual([]);
+  expect(await unlike(stranger, 403, ['/']), 'with a cookie nobody was given, outside the hub').toEqual([]);
   await stranger.context().close();
 
   const taken = await quiet(await people.guest.context().newPage());

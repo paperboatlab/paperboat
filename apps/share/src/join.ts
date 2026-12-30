@@ -120,6 +120,8 @@ export type LinkHub = {
   settle: () => void;
   /** Ends a session, and what it has open. */
   end: (hash: string) => void;
+  /** This browser has just come in: a removal it may be told of is over. */
+  cameBack: (req: IncomingMessage) => void;
 };
 
 /** A ticket is good once, and this long. */
@@ -217,6 +219,7 @@ export function linkRequests(
     if (joined === 'used') return sendJson(res, 409, {state: 'used', ...of});
     if (typeof joined === 'string') return sendJson(res, 409, {state: joined});
     if (mine) hub.end(mine.hash);
+    hub.cameBack(req);
     hub.settle();
     res.setHeader('Set-Cookie', hub.cookies(joined.token));
     sendJson(res, 200, {url});
