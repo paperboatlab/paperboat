@@ -192,7 +192,7 @@ jobs:
           IMAGE: ${{ steps.pin.outputs.image }}
         run: |
           set -euo pipefail
-          docker pull -q --platform linux/amd64 "$IMAGE" >/dev/null
+          scripts/image-pull.sh docker --platform linux/amd64 "$IMAGE"
           commit=$(docker image inspect --format '{{ index .Config.Labels "io.paperboat.engine" }}' "$IMAGE")
           [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$IMAGE names no simplicial commit (io.paperboat.engine)"; exit 1; }
           # the toolkits it carries (pb#392), as its build wrote them, are the manifest's [toolkits]
@@ -227,7 +227,7 @@ jobs:
           for arch in amd64 arm64; do
             mkdir -p "out-$arch"
             chmod 777 "out-$arch"
-            docker pull -q --platform "linux/$arch" "$IMAGE"
+            scripts/image-pull.sh docker --platform "linux/$arch" "$IMAGE"
             docker run --rm --platform "linux/$arch" --network none --read-only --tmpfs /tmp:rw,size=512m \
               -v "$PWD/simplicial/engine/tests/module-station:/work/project:ro" -v "$PWD/out-$arch:/work/out" \
               "$IMAGE" sh /opt/pb/build-module.sh
@@ -252,7 +252,7 @@ jobs:
           ls simplicial-main/engine/tests/module-station/domain
           mkdir -p out-main
           chmod 777 out-main
-          docker pull -q --platform linux/amd64 "$IMAGE"
+          scripts/image-pull.sh docker --platform linux/amd64 "$IMAGE"
           docker run --rm --platform linux/amd64 --network none --read-only --tmpfs /tmp:rw,size=512m \
             -v "$PWD/simplicial-main/engine/tests/module-station:/work/project:ro" -v "$PWD/out-main:/work/out" \
             "$IMAGE" sh /opt/pb/build-module.sh \
@@ -337,6 +337,8 @@ jobs:
         run: scripts/changed-test.sh  # what picks the jobs a pull request runs, with macOS's paste
       - if: matrix.shard == 1
         run: scripts/apt-install-test.sh  # the limit and the tries of every job's apt-get (pb#856)
+      - if: matrix.shard == 1
+        run: scripts/image-pull-test.sh  # the tries of every image a workflow starts a container from
       # --no-upgrade: the image has g++-14 and podman, and upgrading the compiler once took 14 minutes on a slow mirror.
       # The jobs that share the linux ccache install alike, so they build with one compiler
       - run: scripts/apt-install.sh --no-upgrade ninja-build g++-14 podman ccache nlohmann-json3-dev  # the system json: no download (pb#218)
