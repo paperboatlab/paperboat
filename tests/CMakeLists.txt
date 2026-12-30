@@ -115,19 +115,21 @@ if(TARGET paperboat-station)
   set(PAPERBOAT_TEST_NAN_MODULE "" CACHE FILEPATH "tests/station-host/nan as station.wasm")
   set(PAPERBOAT_TEST_FILES_MODULE "" CACHE FILEPATH "tests/station-host/files as station.wasm")
   set(PAPERBOAT_TEST_PAGE_DATA_MODULE "" CACHE FILEPATH "tests/station-host/page-data as station.wasm")
+  set(PAPERBOAT_TEST_BOARD "" CACHE PATH "A board's package: Simplicial's made-up one (engine/tests/boards/rover)")
   set(PAPERBOAT_TEST_ABI3_MODULE "" CACHE FILEPATH "Released ABI 3 module without page data exports")
   set(PAPERBOAT_TEST_ABI3_DESCRIPTOR "" CACHE FILEPATH "Released ABI 3 module descriptor")
   if(PAPERBOAT_TEST_STATION_MODULE AND PAPERBOAT_TEST_HUNGRY_MODULE AND PAPERBOAT_TEST_NAN_MODULE AND PAPERBOAT_TEST_FILES_MODULE
-     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI3_MODULE)
+     AND PAPERBOAT_TEST_PAGE_DATA_MODULE AND PAPERBOAT_TEST_ABI2_MODULE AND PAPERBOAT_TEST_ABI3_MODULE AND PAPERBOAT_TEST_BOARD)
     # the host as a process, and its page in this process (what reaches the Records sink)
     add_executable(paperboat_station_host_tests station_host_test.cpp ${PROJECT_SOURCE_DIR}/src/station/module_page.cpp)
     # Keep the SDK's PBR headers ahead of Paperboat's newer PBR headers. The SDK links its pinned PBR library.
     target_include_directories(paperboat_station_host_tests BEFORE PRIVATE
       "${PAPERBOAT_SIMPLICIAL_PBR_INCLUDE_DIR}" ${PROJECT_SOURCE_DIR}/src/station)
-    target_link_libraries(paperboat_station_host_tests PRIVATE paperboat::runtime paperboat::module_host paperboat::core ixwebsocket::ixwebsocket
+    target_link_libraries(paperboat_station_host_tests PRIVATE paperboat::runtime paperboat::module_host paperboat::core paperboat::codegen ixwebsocket::ixwebsocket
                           nlohmann_json::nlohmann_json Catch2::Catch2WithMain paperboat_warnings)
     target_compile_definitions(paperboat_station_host_tests PRIVATE
       PAPERBOAT_STATION_BIN="$<TARGET_FILE:paperboat-station>"
+      PAPERBOAT_TEST_BOARD="${PAPERBOAT_TEST_BOARD}"
       PAPERBOAT_TEST_STATION_MODULE="${PAPERBOAT_TEST_STATION_MODULE}"
       PAPERBOAT_TEST_STATION_DESCRIPTOR="${PAPERBOAT_TEST_STATION_DESCRIPTOR}"
       PAPERBOAT_TEST_ABI2_MODULE="${PAPERBOAT_TEST_ABI2_MODULE}"
