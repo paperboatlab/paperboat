@@ -7,7 +7,7 @@ import {chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync}
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
-import {cliTransport} from '../src/transport.ts';
+import {cliTransport, END_WITH_PIPE} from '../src/transport.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'pb-ends-'));
 after(() => rmSync(dir, {recursive: true, force: true}));
@@ -112,5 +112,59 @@ test('a station’s run and an update go on: the one is a session, the other isn
     } finally {
       stop(started);
     }
+  }
+});
+
+/** The shell beside a command, told the number `pid` (and, the tests' own, when it began), its pipe closed at once. */
+async function closed(pid: number, ...start: string[]) {
+  const shell = spawn('/bin/sh', ['-c', END_WITH_PIPE, 'sh', String(pid), ...start], {stdio: ['pipe', 'ignore', 'inherit']});
+  shell.stdin!.end();
+  assert.equal(await new Promise(r => shell.on('close', r)), 0);
+}
+
+test('a stranger that has the command’s number is left, and its children', async () => {
+  const {file, all} = pids();
+  // a session of its own, as the number's next process may lead one
+  const stranger = spawn(bin, [], {env: {...process.env, PIDS: file}, detached: true, stdio: 'ignore'});
+  const started = await all();
+  try {
+    await closed(stranger.pid!, 'another time'); // there now, and not since the command began
+    await closed(stranger.pid!, ''); // and no command was seen at the start
+    assert.deepEqual(left(started), ALL);
+    await closed(stranger.pid!); // it noted this very process: ended, as a command
+    await until(() => left(started).join() === 'own-session', `left: ${left(started).join()}`);
+  } finally {
+    stop(started);
+  }
+});
+
+test('what a command that has ended left in its group ends with the process that ran it', async () => {
+  const file = join(dir, 'left-behind');
+  const short = join(dir, 'short');
+  // the child holds none of the command's pipes, so the command is done when it exits
+  writeFileSync(short, '#!/bin/sh\nsleep 120 >/dev/null 2>&1 &\necho $! > "$PIDS"\nsleep 1\n');
+  chmodSync(short, 0o755);
+  const transport = new URL('../src/transport.ts', import.meta.url).href;
+  const host = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import {cliTransport} from ${JSON.stringify(transport)};
+      await cliTransport(${JSON.stringify(short)}).call(['build'], undefined, false, undefined, 'you-1');
+      console.log('done');
+      setInterval(() => {}, 1000);`,
+    ],
+    {env: {...process.env, PIDS: file}, stdio: ['ignore', 'pipe', 'inherit']},
+  );
+  await new Promise(r => host.stdout!.once('data', r)); // the command has ended
+  const child = +readFileSync(file, 'utf8');
+  try {
+    assert.ok(alive(child));
+    host.kill('SIGKILL');
+    await until(() => !alive(child), 'what the command left is still there');
+  } finally {
+    host.kill('SIGKILL');
+    if (alive(child)) process.kill(child, 'SIGKILL');
   }
 });

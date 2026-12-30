@@ -14,8 +14,18 @@ const SAID = /^paperboat-msg: (paperboat\.msg\.[a-z0-9-]+)$/;
 /** A command typed in the Console ends with whoever runs it, at the latest, also where that process is killed or
  *  crashes and none of its code runs. So the command leads a group of its own, and this shell beside it reads a pipe
  *  from here, which closes when the command is to end or with this process. Then the shell ends the command ($1) and
- *  what it started. What has a session of its own (`s` in ps) was started to go on: an app's server, paperboatd. */
-const END_WITH_PIPE = `read _
+ *  what it started. What has a session of its own (`s` in ps) was started to go on: an app's server, paperboatd.
+ *
+ *  The command may be long gone by then and its number ($1) another process's, so the shell notes when $1 began and
+ *  ends nothing where one that began at another time has the number now. On Linux that is /proc's ticks since boot:
+ *  \`ps -o lstart\` there is worked out from the clock, and moves when the clock is set. $2, for the tests: the time to
+ *  have noted. */
+export const END_WITH_PIPE = `began() { if [ -d /proc/$$ ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; else ps -o lstart= -p "$1"; fi; }
+if [ $# -gt 1 ]; then start=$2; else start=$(began "$1"); fi
+read _
+[ -n "$start" ] || exit 0
+now=$(began "$1")
+[ -z "$now" ] || [ "$now" = "$start" ] || exit 0
 of() { ps -A -o pid=,ppid=,pgid=,stat= | awk -v c="$1" '{up[$1] = $2; group[$1] = $3; state[$1] = $4}
   END {for (p in up) {for (q = p; q != c && (q in up) && state[q] !~ /s/; q = up[q]); if (q == c || group[p] == c) print p}}'; }
 all=$(of "$1")
