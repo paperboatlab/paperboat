@@ -63,9 +63,12 @@ function endOf(line: ConsoleLine, output: ConsoleEntry['output']): {failed: bool
   const change = line.change;
   if (line.kind === 'failed') {
     if (change && 'why' in change) {
+      const why = String(change.why);
       const note = packageNote({...change, event: 'packages.failed'});
-      const reason = refusalReason(String(change.why));
-      return {failed: true, text: [note?.title, reason].filter(Boolean).join(' · ')};
+      // the sentence has one line of why: where there are more, all of them stand above it, as a terminal says them
+      const words = why.split('\n').flatMap(l => (l.trim() ? [l.replace(/^paperboat: /, '')] : []));
+      if (words.length > 1) output.push(...words.map((text, i) => ({key: `why-${i}`, text, progress: false})));
+      return {failed: true, text: [note?.title, refusalReason(why)].filter(Boolean).join(' · ')};
     }
     return {failed: true, text: line.text || 'stopped'};
   }

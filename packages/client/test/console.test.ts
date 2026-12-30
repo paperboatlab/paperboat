@@ -106,8 +106,33 @@ test('consoleEntries: a refused package says which and why; a command cut off sa
     {stream: 1},
   );
   assert.deepEqual(refused.end, {failed: true, text: "nothing can't be installed · no package nothing"});
+  assert.deepEqual(refused.output, []); // one line of why is the sentence's own
   assert.deepEqual(stopped.end, {failed: true, text: 'stopped'});
   assert.deepEqual(quiet.end, {failed: false, text: 'done'});
+
+  // of several lines the sentence has one: all of them stand above it
+  const why =
+    "rig can't be installed; nothing was changed:\nTheir versions conflict.\nThe conflict is caused by:\n    rig 1.0 needs numerics 2\n";
+  const [conflict] = consoleEntries(
+    [
+      line('d', 'cmd', 'package install rig'),
+      line('d', 'out', 'checking…'),
+      line('d', 'failed', '', {change: {package: 'rig', why, command: 'package install', from: 'terminal'}}),
+    ],
+    [],
+    {stream: 1},
+  );
+  assert.deepEqual(
+    conflict.output.map(l => l.text),
+    [
+      'checking…',
+      "rig can't be installed; nothing was changed:",
+      'Their versions conflict.',
+      'The conflict is caused by:',
+      '    rig 1.0 needs numerics 2',
+    ],
+  );
+  assert.equal(conflict.end!.text, "rig can't be installed · Their versions conflict.");
 });
 
 test('consoleEntries: what was typed here is “you”, is told once, and shows where paperboatd tells nothing', () => {
