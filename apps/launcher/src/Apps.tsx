@@ -310,13 +310,10 @@ export function Apps({
             tags={['the last 200 lines']}
             type="sheet"
             onClose={() => setLogs(null)}
-            actions={
-              <>
-                <Key kind="quiet" onClick={() => void showLogs(logs.id)}>
-                  Refresh
-                </Key>
-                <Key onClick={() => setLogs(null)}>Close</Key>
-              </>
+            quietKey={
+              <Key kind="quiet" onClick={() => void showLogs(logs.id)}>
+                Refresh
+              </Key>
             }
           >
             <pre className="screen tall">{logs.text || 'No output yet.'}</pre>
