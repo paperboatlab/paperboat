@@ -9886,6 +9886,8 @@ const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::
   return nullptr;
 }
 
+FitsHere apps_take();  // (below)
+
 // An example of a package that isn't installed, from the indexes (pb#296): the newest version of <package> that has an
 // example add-on <example>, as {package, version, addons}; none when no index has it.
 std::optional<json> index_example(const std::string& id) {
@@ -10326,6 +10328,7 @@ void with_plans(json& plan, const std::map<std::string, json>& dep_plans) {
 }
 
 int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std::string& again, const Args* own = nullptr);
+void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name);  // (below)
 
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
