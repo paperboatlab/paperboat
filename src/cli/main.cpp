@@ -1221,8 +1221,12 @@ toml::table registry_entry(const std::string& app) {
       return *own;
     }
   std::optional<toml::table> e;
-  if (auto from_index = index_app(app)) e = std::move(from_index->entry);
-  else e = std::move(listed);
+  if (auto from_index = index_app(app)) {
+    e = std::move(from_index->entry);
+    if (listed && (*listed)["repo"].is_string()) e->insert_or_assign("repo", *(*listed)["repo"].value<std::string>());  // as above
+  } else {
+    e = std::move(listed);
+  }
   if (!e) throw say("paperboat.msg.no-app", {{"app", app}}, 2);
   if (here) keep_app_toml(app, *e);
   return *e;
@@ -3013,6 +3017,27 @@ Args as_command(const Args& a, const std::string& id, std::vector<std::string> p
   return sub;
 }
 
+void say_what_waits(const Args& a, const std::string& app, const std::string& next);  // below, with app update
+
+// beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer than
+// the one installed; a package from an index has only releases. False: there is nothing newer there.
+bool install_channel_offer(Args& a, const std::string& app, const toml::table& e, const std::string& ch) {
+  json stale = nullptr;  // GitHub didn't answer: the list kept before has nothing newer, which says nothing of today (as update --check, #623)
+  const std::string repo = e["repo"].value_or(std::string());
+  const auto list = with_build(app, releases_list(repo, {}, &stale));
+  const json rel = release_of(list, channels::offer(ch, installed(app)["version"].get<std::string>(), as_releases(list)));
+  if (rel.is_null() && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
+  if (rel.is_null()) return false;
+  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  say_what_waits(a, app, rel["version"].get<std::string>());
+  install_release(app, rel);
+  write_marker(app, rel["version"].get<std::string>(), "");
+  write_desktop_entry(app, e, false);
+  reinstall_hosted_by(a, app);
+  sync_pins(a, app);
+  return true;
+}
+
 int app_install(Args& a) {
   const std::string spec = need_arg(a, "app");
   const std::string app = spec.substr(0, spec.find('@'));
@@ -3038,6 +3063,14 @@ int app_install(Args& a) {
           StdoutToStderr quiet;
           if (const int code = package_install(sub); code != 0) return code;
         }
+        // beta and dev: a fresh install takes what the channel offers, as one from a release does (owner, 2026-12-13)
+        if (const std::string ch = channel(); want.empty() && ch != "release")
+          try {
+            StdoutToStderr quiet;
+            if (const toml::table e = registry_entry(app); !e["repo"].value_or(std::string()).empty()) install_channel_offer(a, app, e, ch);
+          } catch (const Failure& f) {  // the package's release is installed all the same; app update takes it further
+            std::cerr << "paperboat: " << f.what() << "\n";
+          }
         if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"package", x.package}, {"index", x.index}}), 0;
         std::cout << "installed " << app << " " << installed(app)["version"].get<std::string>() << " (package " << x.package << ", index " << x.index
                   << ") · paperboat app open " << app << "\n";
@@ -3115,21 +3148,10 @@ int app_update(Args& a) {
   json stale = nullptr;  // GitHub didn't answer: the list kept before has nothing newer, which says nothing of today (as update --check, #623)
   // beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer
   // than this one; its package from an index has only releases
-  if (const std::string ch = channel(), repo = e["repo"].value_or(std::string()); ch != "release" && i["from"].get<std::string>().empty() && !repo.empty()) {
-    const auto list = with_build(app, releases_list(repo, {}, &stale));
-    const json rel = release_of(list, channels::offer(ch, i["version"].get<std::string>(), as_releases(list)));
-    if (rel.is_null() && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
-    if (!rel.is_null()) {
-      if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
-      say_what_waits(a, app, rel["version"].get<std::string>());
-      install_release(app, rel);
-      write_marker(app, rel["version"].get<std::string>(), "");
-      write_desktop_entry(app, e, false);
-      reinstall_hosted_by(a, app);
-      sync_pins(a, app);
-    }
-    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", !rel.is_null()}}), 0;
-    std::cout << app << " " << installed(app)["version"].get<std::string>() << (rel.is_null() ? ": nothing newer on " + ch + "\n" : " installed\n");
+  if (const std::string ch = channel(); ch != "release" && i["from"].get<std::string>().empty() && !e["repo"].value_or(std::string()).empty()) {
+    const bool newer = install_channel_offer(a, app, e, ch);
+    if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", newer}}), 0;
+    std::cout << app << " " << installed(app)["version"].get<std::string>() << (newer ? " installed\n" : ": nothing newer on " + ch + "\n");
     return 0;
   }
   // installed from its GitHub release, and an index has its package by now (P9): adopted at its version if the package
