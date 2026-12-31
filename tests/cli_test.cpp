@@ -449,7 +449,7 @@ TEST_CASE("share refuses what it can't share", "[cli]") {
   CHECK(share.run({"share", (share.own / "nowhere").string(), "--open", "anywhere"}).exit_code == 1);
   CHECK_THAT(share.run({"share", (share.own / "home").string(), "--open", "anywhere"}).stderr_text, ContainsSubstring("is not a hub"));
   // without a terminal nothing is asked
-  CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share"));
+  CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share") && ContainsSubstring("--open anywhere|tailscale|network"));
   CHECK_THAT(share.run({"share", "--open", "anywhere"}).stderr_text, ContainsSubstring("say which hub to share"));
   CHECK_THAT(share.run({"share", "--name", "Pendulum"}).stderr_text, ContainsSubstring("say who may reach the hub"));
   CHECK_THAT(share.run({"share", hub}).stderr_text, ContainsSubstring("say who may reach the hub"));
