@@ -20,7 +20,7 @@ target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${
   PAPERBOAT_TEST_SLEEPER="$<TARGET_FILE:paperboat_test_sleeper>")
 
 # Files opened beneath a folder (src/files), in folders of its own.
-add_executable(paperboat_files_tests files_test.cpp)
+add_executable(paperboat_files_tests files_test.cpp drop_test.cpp)
 target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catch2WithMain paperboat_warnings)
 
 # Whose a connection within this computer is (src/local), with connections of its own.
