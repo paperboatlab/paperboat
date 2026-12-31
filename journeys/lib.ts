@@ -161,6 +161,16 @@ export const label = (app: App) => app[0].toUpperCase() + app.slice(1);
 /** The Launcher's own window. */
 export const home = (launcher: ElectronApplication) => launcher.windows().find(w => !/^https?:/.test(w.url()))!;
 
+/** A window on `url` in the running Launcher, as a second start of it opens one (`--open`). */
+export async function openWindow(launcher: ElectronApplication, url: string, title: string, match = /./) {
+  const next = launcher.waitForEvent('window', {predicate: p => match.test(p.url()), timeout: 30_000});
+  execFileSync(launcherBin, ['--no-sandbox', ...gl, '--ozone-platform=x11', '--open', url, '--title', title], {
+    env,
+    timeout: 30_000,
+  });
+  return ready(await next);
+}
+
 /** The window at `match` (an app's page) in the Launcher; a page the CLI sent to the browser instead (after `since`, a
  *  length of browser.log) is opened in the Launcher the way a second start does (`--open`), so the journey can go on:
  *  `viaBrowser` says it happened. */
@@ -179,12 +189,7 @@ export async function windowAt(
       .split('\n')
       .findLast(l => match.test(l));
     if (sent) {
-      const next = launcher.waitForEvent('window', {predicate: p => match.test(p.url()), timeout: 30_000});
-      execFileSync(launcherBin, ['--no-sandbox', ...gl, '--ozone-platform=x11', '--open', sent.trim(), '--title', title], {
-        env,
-        timeout: 30_000,
-      });
-      return {page: await ready(await next), viaBrowser: true};
+      return {page: await openWindow(launcher, sent.trim(), title, match), viaBrowser: true};
     }
     await new Promise(r => setTimeout(r, 250));
   }
@@ -410,9 +415,10 @@ export const test = base.extend<{open: (app: App) => Promise<Page>}, Fixtures>({
         timeout: 60_000,
       });
       await app.firstWindow();
+      const launched = app.process(); // a journey may kill it, and Playwright then has none to give
       await use(app);
       await stopAll();
-      app.process().kill();
+      launched.kill();
     },
     {scope: 'worker', timeout: 90_000},
   ],
