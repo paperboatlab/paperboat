@@ -3,6 +3,7 @@
 // docs/export/launcher/ is as the code makes it, and --check fails when it isn't. F1 itself, in the window:
 // e2e/launcher.spec.ts (help: F1 in the rail, a page or a dialog). And the platform's catalogue, the CLI's words
 // (src/cli/messages.toml), exported to docs/export/paperboat/.
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';

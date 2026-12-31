@@ -21,6 +21,7 @@ import unittest
 import zipfile
 from unittest import mock
 
+import own_folders  # noqa: F401  a run's own folders, never the person's
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'runtimes', 'python', 'lib'))
 

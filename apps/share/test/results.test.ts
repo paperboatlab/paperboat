@@ -1,6 +1,7 @@
 // A guest's results files in a shared hub, end to end: the gateway, an app server behind it with the kit's relay, and
 // the built pbr service (PAPERBOAT_PBR_BIN, else build/paperboat-pbr). What a page on another computer does with a run
 // (docs/pbr/api.md 1.1: opens, plots, edits, downloads, uploads, saves a kept one), and what it can't reach (6).
+import '../../../scripts/own-folders.mts';
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
