@@ -218,6 +218,56 @@ fix = "Stop it (the command it gives), then run this again."
 
 
 [[message]]
+id = "paperboat.msg.reopen-kept"
+title = "{app} was kept open: nothing was updated"
+params = { app = "the app" }
+meaning = "With --reopen the app's windows close before it is updated. One of them was kept open, so nothing changed; the ones that had closed opened again."
+fix = "Save or finish what is open in it, then try again."
+
+[[message]]
+id = "paperboat.msg.reopen-browser"
+title = "{app} is open in a browser, which Paperboat can't close: close it, then try again"
+params = { app = "the app" }
+meaning = "With --reopen the app's windows close before it is updated. A browser tab can't be closed for you, and nothing was updated."
+fix = "Close the app's tabs, then try again."
+
+[[message]]
+id = "paperboat.msg.reopen-no-launcher"
+title = "this needs the Paperboat Launcher, up to date: update Paperboat, or close the app and update it in the Launcher"
+meaning = "An app that asks to be updated while it is open is closed and opened again by the Launcher. There is none running here, or it is an older one. Nothing was updated."
+fix = "Update Paperboat (paperboat update --install), or close the app and run the update in the Launcher or a terminal."
+
+[[message]]
+id = "paperboat.msg.reopen-handed"
+level = "info"
+title = "Paperboat does this in the Launcher, and opens the app again when it is done"
+meaning = "A command with --reopen run inside an app can't end that app and go on, so the Launcher runs it, as one of its jobs."
+fix = "Watch it in the Launcher."
+
+[[message]]
+id = "paperboat.msg.reopen-first"
+title = "{command} takes {flag} only with --reopen"
+params = { command = "the command", flag = "the flag" }
+meaning = "These flags say something about closing an open app and opening it again, which --reopen asks for."
+fix = "Add --reopen, or leave the flag out."
+
+[[message]]
+id = "paperboat.msg.reopen-ends-run"
+level = "info"
+title = "{app} is running {run}; it is ended and not started again"
+params = { app = "the app", run = "what is running" }
+meaning = "Said before an app is updated while it is open: what would be ended that doesn't come back."
+fix = "Wait for it to finish first, or go on."
+
+[[message]]
+id = "paperboat.msg.reopen-ends-server"
+level = "info"
+title = "{app}'s server on {folder} was started by hand; it is stopped and not started again"
+params = { app = "the app", folder = "the folder it serves" }
+meaning = "Said before an app is updated while it is open: a server started from a terminal is not started again."
+fix = "Start it again yourself once the update is in."
+
+[[message]]
 id = "paperboat.msg.no-app-toml"
 title = "{folder} has no app.toml"
 params = { folder = "the folder checked" }

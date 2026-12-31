@@ -42,18 +42,30 @@ group = "Apps"
 id = "app.install"
 name = "app install"
 args = "<app>[@<version>] | <app> --from <folder>"
+also = ["--reopen", "--example", "--dry-run"]
+flags = [
+  "--reopen  For Paperboat's own apps: the app may be open. Its windows close once every file is downloaded and checked, and open again when this is over.",
+  "--example <example>  With --reopen: the example to open afterwards.",
+  "--dry-run  With --reopen: what would end that isn't opened again.",
+]
 desc = "Install an app and the runtimes it uses"
 console = "output"
-told = ["1", "--from"]
+told = ["1", "--from", "--example"]
 group = "Apps"
 
 [[command]]
 id = "app.update"
 name = "app update"
 args = "<app>"
+also = ["--reopen", "--example", "--dry-run"]
+flags = [
+  "--reopen  For Paperboat's own apps: the app may be open. Its windows close once every file is downloaded and checked, and open again when this is over.",
+  "--example <example>  With --reopen: the example to open afterwards.",
+  "--dry-run  With --reopen: what would end that isn't opened again.",
+]
 desc = "Update an app on your channel"
 console = "output"
-told = ["1"]
+told = ["1", "--example"]
 group = "Apps"
 
 [[command]]
@@ -352,10 +364,14 @@ group = "Packages"
 id = "package.install"
 name = "package install"
 args = "<name>[@<range>] | --from <folder>|<file.pbpkg>|<git url>[@<tag>] [--hub <hub folder>] [--dry-run] [--index <index>] [--pre] [--accept-rewrite] [--replace]"
-also = ["--backend"]
+also = ["--backend", "--reopen", "--example"]
+flags = [
+  "--reopen  For Paperboat's own apps: the app may be open. Its windows close once every file is downloaded and checked, and open again when this is over.",
+  "--example <example>  With --reopen: the example to open afterwards.",
+]
 desc = "Install a Paperboat package: each app package where its kind goes"
 console = "output"
-told = ["1", "--from", "--hub", "--index", "--backend"]
+told = ["1", "--from", "--hub", "--index", "--backend", "--example"]
 group = "Packages"
 
 [[command]]
