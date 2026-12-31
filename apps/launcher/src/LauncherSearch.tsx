@@ -94,7 +94,7 @@ export function LauncherSearch({
           adapter={{
             install: () => install(example.pkg, example.version),
             open: async () => {
-              const job = await reopen(client, opened(example.id), example.name);
+              const job = await reopen(client, opened(example.id), example.name, show);
               if (askForApp(job, () => void start(client, show, opened(example.id), example.name))) return; // it asks next
               if (job.state === 'failed') throw new Error(job.error || 'failed');
             },

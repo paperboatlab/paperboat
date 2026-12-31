@@ -39,6 +39,8 @@ export interface PackageStatusItem {
   used_by?: {app: string; label: string}[];
   /** Nothing of it works here yet: what its parts wait for. */
   waits_for?: string;
+  /** Its index says it has left: the sentence that names the package to install instead. */
+  left?: string;
   /** The hub it lives in (installed with --hub, paperboat#259): it updates with the hub; null: not a hub's. */
   hub?: {id: string; name: string; path: string} | null;
 }
@@ -180,7 +182,8 @@ export function packageNote(
     const n = Math.max(e.added.length, e.removed.length);
     // an update reads as the new version installed, as the bell says it
     const title = `${p.label || p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
-    return {title, detail: `${plural(n, 'app package')} · ${hubWords(e.hub)}${from}`, failed: false};
+    // none counted: a package that only waited, installed or removed
+    return {title, detail: `${n ? `${plural(n, 'app package')} · ` : ''}${hubWords(e.hub)}${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];
   return {

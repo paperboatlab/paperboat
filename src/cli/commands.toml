@@ -143,6 +143,14 @@ told = []
 group = "Sessions"
 
 [[command]]
+id = "session.stations"
+name = "session stations"
+desc = "Stations running now, and the session each is in"
+console = "no"
+told = []
+group = "Sessions"
+
+[[command]]
 id = "session.logs"
 name = "session logs"
 args = "<session>"
@@ -165,7 +173,7 @@ group = "Sessions"
 id = "session.stop"
 name = "session stop"
 args = "<session>|--all"
-desc = "Stop one session, or all of them"
+desc = "Stop one session or station, or all sessions"
 console = "output"
 told = ["1"]
 group = "Sessions"

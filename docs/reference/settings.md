@@ -39,7 +39,9 @@ The page with an app's own name is described in its guide.
 | **Automatic updates** | Off, Check and ask | Off | `launcher.updates` |
 | **Update channel** | Release, Beta, Dev | Release | In `config.toml` |
 
-**Check and ask** looks for a newer version at the start and every six hours, and asks before it installs. The row **Version** beside these two has **Check for updates** and the **Release notes**. [[guides/install/channel|Change the update channel]] explains the choice.
+The window shows **Automatic updates** under **Updates**, and the other two under **Channel and version**.
+
+**Check and ask** looks for a newer version at the start and every six hours, and asks before it installs. The row **Version** under **Channel and version** has **Check for updates** and the **Release notes**. [[guides/install/channel|Change the update channel]] explains the choice.
 
 ## Editor
 

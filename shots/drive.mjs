@@ -22,12 +22,15 @@ for (const step of steps) {
       return r.length > 0 && r.every(x => x.state === 'done' || x.state === 'failed');
     });
   else if (kind === 'running') await runs(async () => (await (await fetch('/api/runs')).json()).some(x => x.state === 'running'));
-  else if (kind === 'shot')
+  else if (kind === 'shot') {
+    // off what was clicked last, or its tooltip is photographed with the window
+    await page.mouse.move(120, 600);
+    await page.waitForTimeout(1000);
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({colorScheme});
       await page.waitForTimeout(2000);
       writeFileSync(`${value}-${colorScheme}.b64`, (await page.screenshot()).toString('base64'));
     }
-  else if (kind === 'wait') await page.waitForTimeout(Number(value) * 1000);
+  } else if (kind === 'wait') await page.waitForTimeout(Number(value) * 1000);
 }
 await browser.close();

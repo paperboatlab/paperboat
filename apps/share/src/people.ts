@@ -258,6 +258,17 @@ export class PeopleStore {
     return data && new PeopleStore([folder], data, now).link(code);
   }
 
+  /**
+   * Whether the hub `hub` keeps the sign-in `hash`, for who doesn't hold its people, as `linkIn`. Throws
+   * `PeopleUnreadable`.
+   */
+  static keeps(home: string, hub: string, hash: string, now: () => number = Date.now) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(hub)) return false;
+    const folder = join(home, 'shared', hub);
+    const data = read(join(folder, 'people.json'));
+    return !!data && !!new PeopleStore([folder], data, now).session(hash);
+  }
+
   #beside(name: string) {
     return join(this.#folders[this.#folders.length - 1], name);
   }

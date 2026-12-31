@@ -139,6 +139,11 @@
       "title": "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"
     },
     {
+      "id": "paperboat.msg.app-opens-without",
+      "kind": "message",
+      "title": "{app} opens without {what}: finishing its update failed"
+    },
+    {
       "id": "paperboat.msg.app-running",
       "kind": "message",
       "title": "{app} is running; paperboat app stop {app} first"
@@ -1472,6 +1477,16 @@
       "id": "paperboat.msg.no-installed-package",
       "kind": "message",
       "title": "no package {package} is installed · paperboat package list"
+    },
+    {
+      "id": "paperboat.msg.package-left",
+      "kind": "message",
+      "title": "{package} left its index on {date}: install {instead} instead"
+    },
+    {
+      "id": "paperboat.msg.package-left-replaced",
+      "kind": "message",
+      "title": "{package} left its index on {date}: {instead}, which takes its place, is installed"
     },
     {
       "id": "paperboat.msg.needed-by",

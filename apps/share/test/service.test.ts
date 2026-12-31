@@ -403,6 +403,72 @@ test('two hubs share one address, and stopping one leaves the other', {skip: noA
   assert.deepEqual(readdirSync(join(s.home, 'cache', 'shares')), []);
 });
 
+// A no tells a page that its sign-in is over: it offers to sign in again, and tries no more.
+test('what a signed-in page asks of a hub that is being stopped hears not now, never a no', {skip: noAddress}, async t => {
+  // Malachite takes 6 s to end, so the stop takes as long
+  const s = setup(t, {writes: true});
+  await s.serve();
+  const other = hubFolder(s.dir, 'h_other', 'Other');
+  for (const folder of [s.root, other]) assert.equal((await ask(s.socket, 'POST', '/hubs', {folder, open: 'tailscale'})).status, 200);
+  const cookie = (await s.comeIn(here, 'h_test'))!;
+  const socketPath = s.net.serve().Web![new URL(here).hostname + ':443'].Handlers['/'].Proxy.slice('unix:'.length);
+  const from = {origin: here, 'x-forwarded-host': new URL(here).host};
+
+  /** What a request, a stream's request, a page that is loaded and a socket hear; 0: the socket ends unanswered. */
+  async function hears(cookie: string) {
+    const get = async (path: string, accept: string) =>
+      (await s.net.request(here, '/h/h_test' + path, {headers: {origin: here, cookie, accept}})).status;
+    const socket = new Promise<number>(done => {
+      const headers = {...from, cookie, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-key': 'x'.repeat(22) + '=='};
+      http
+        .request({socketPath, path: '/h/h_test/malachite/api/live/socket?window=page1234', headers, agent: false})
+        .on('upgrade', (_, socket) => {
+          socket.destroy();
+          done(101);
+        })
+        .on('error', () => done(0))
+        .end();
+    });
+    return [
+      await get('/auth/session', '*/*'),
+      await get('/malachite/events', 'text/event-stream'),
+      await get('/malachite/', 'text/html'),
+      await socket,
+    ];
+  }
+
+  // one that the hub has taken and waits for the rest of when the share stops
+  const slow = http.request({
+    socketPath,
+    path: '/h/h_test/auth/workspace',
+    method: 'POST',
+    agent: false,
+    headers: {...from, cookie, 'content-type': 'application/x-www-form-urlencoded'},
+  });
+  const late = new Promise<number>((done, fail) => slow.on('error', fail).on('response', res => done(res.resume().statusCode!)));
+  slow.write('app=malachite');
+  await delay(500);
+  const stopped = ask(s.socket, 'DELETE', '/hubs/h_test');
+  for (let i = 0; (await ask(s.socket, 'GET', '/')).body.hubs.length > 1; i++) {
+    assert.ok(i < 200, 'the hub is not stopped');
+    await delay(20);
+  }
+  const notNow = [503, 426, 503, 0];
+  assert.deepEqual(await hears(cookie), notNow);
+  slow.end('&window=' + 'a'.repeat(36));
+  assert.equal(await late, 503);
+  // all of that while the apps of the hub were still ending
+  assert.equal(s.said('written'), undefined);
+
+  assert.equal((await stopped).status, 204);
+  assert.deepEqual(await hears(cookie), notNow);
+  // who is not signed in hears what they did: no, and a socket that says so
+  for (const none of ['', 'pb_h_test=made-up']) assert.deepEqual(await hears(none), [401, 401, 403, 101]);
+  // shared again, the page goes on with the sign-in it has
+  assert.equal((await ask(s.socket, 'POST', '/hubs', {folder: s.root, open: 'tailscale'})).status, 200);
+  assert.equal((await s.send(here, '/h/h_test/auth/session', {cookie})).status, 200);
+});
+
 test("an app's server that ends is a fault: the service ends with it and says which", {skip: noAddress}, async t => {
   const s = setup(t);
   const service = await s.serve();

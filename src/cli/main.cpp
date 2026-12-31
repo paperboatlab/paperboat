@@ -1796,9 +1796,41 @@ std::vector<json> sessions() {
   return out;
 }
 
+// The stations running or starting now, each with the session it is in: "" for one a person started by hand. An entry
+// carries its session's tag, and the process of one is what it says it was said for, else who holds it.
+std::vector<json> stations() {
+  std::vector<json> out;
+  const json held = ask_daemon("station.list");
+  if (!held.is_array()) return out;
+  const auto ss = sessions();
+  for (const auto& h : held) {
+    if (!h.is_object() || h.value("state", "") == "failed") continue;
+    const int port = h.value("port", 0), pid = h.value("pid", 0);
+    const bool running = h.value("state", "") == "running";
+    const std::string tag = h.value("tag", ""), package = h.value("package", ""), dir = h.value("dir", "");
+    const std::string folder = !package.empty() ? package : !dir.empty() ? dir
+                                                                         : h.value("cwd", "");
+    const auto in = std::ranges::find_if(ss, [&](const json& s) { return !tag.empty() && s.value("tag", "") == tag; });
+    out.push_back({{"id", "station-" + std::to_string(port)},
+                   {"name", h.value("name", "")},
+                   {"port", port},
+                   {"state", h.value("state", "")},
+                   {"folder", folder},
+                   {"session", in == ss.end() ? "" : (*in)["id"].get<std::string>()},
+                   {"started", h.value("started_at_ms", int64_t{0}) / 1000},
+                   {"pid", h.value(running ? "for_pid" : "start_pid", pid)},
+                   {"tag", tag},
+                   {"own", h.value("own", false)}});
+  }
+  std::ranges::sort(out, {}, [](const json& s) { return s["port"].get<int>(); });
+  return out;
+}
+
+// By its id, or by its key: an id is an app and a port, which the next session takes, so who means to end the one it saw
+// (the Launcher, when its window closes) names its key, which no other has and a restart keeps.
 json find_session(const std::string& id) {
   for (auto& s : sessions())
-    if (s["id"] == id) return s;
+    if (s["id"] == id || s.value("key", "") == id) return s;
   throw say("paperboat.msg.no-session", {{"session", id}}, 2);
 }
 
@@ -1896,8 +1928,9 @@ std::optional<ToolMissing> tool_missing(const toml::table& e) {
 // PAPERBOAT_EXAMPLE=<id> (pb#85) and kept in the record; any other session has no PAPERBOAT_EXAMPLE.
 std::set<std::string> kinds_used(const toml::table& e, const std::string& app);
 
+// `key`: the name of the session a restart is of (find_session), else a new one of its own.
 json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "",
-                   bool for_window = false) {
+                   bool for_window = false, const std::string& key = "") {
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
   if (home <= 0) throw say("paperboat.msg.app-no-port", {{"app", app}});
@@ -1952,7 +1985,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
     ProcessRunner::kill_pgid(pid);
     throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", last_lines(log, 20)}});
   }
-  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
+  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}, {"key", key.empty() ? tag : key}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
   return s;
 }
@@ -2144,6 +2177,17 @@ void stop_session(const json& s) {
   ended.get();
   std::error_code ec;
   fs::remove(sessions_dir() / (s["id"].get<std::string>() + ".json"), ec);
+}
+
+// One station's process (its group when it leads one). Its session goes on; what a station started by hand started
+// goes with it.
+void stop_station(const json& s) {
+  if (const int pid = s["pid"].get<int>(); pid > 1 && pid != ::getpid()) {
+    if (::getpgid(pid) == pid) ProcessRunner::kill_pgid(pid, SIGTERM, kStopGraceMs);
+    else ProcessRunner::kill_pid(pid, SIGTERM, kStopGraceMs);
+  }
+  if (const std::string tag = s.value("tag", ""); !tag.empty() && s.value("own", false))
+    ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, kStopGraceMs);
 }
 
 std::vector<json> sessions_of(const std::string& app) {
@@ -3444,13 +3488,14 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
 std::string example_at(const fs::path& folder);
 
 void get_app_for_folder(Args& a, const std::string& example, const std::string& app);  // (below)
+std::string wait_for_update(Args& a, const std::string& app);                          // (below, with what finishes one)
 
 // Open an app on a folder (the current one by default): its running session, or a new one. An example's folder opens
 // as that example (example_at): another app's server morphing into this app on its example (`app open <app> <the
 // example's folder> --no-open`) keeps it one, read-only with its banner, never a plain folder (QA of Morph mode, X3).
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
-  if (may_be_cut_short()) heal_on_the_way(a, true, true);
+  const std::string without = wait_for_update(a, app);  // and what a command cut short had still to do is done
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
   // a folder given with it is kept (QA of 0.7.0, P9): the folder's session, not the Start page
   const bool start = a.has("--start") && a.arg(1).empty();
@@ -3459,7 +3504,8 @@ int app_open(Args& a) {
   bool fresh = false;
   const std::string example = start ? "" : example_at(project);
   if (!example.empty()) get_app_for_folder(a, example, app);
-  const json s = open_app(a, app, project, fresh, "", example);
+  json s = open_app(a, app, project, fresh, "", example);
+  if (!without.empty()) s["warning"] = without;
   say_cannot_run(registry_entry(app), runtimes_that_cannot(a, registry_entry(app)));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
@@ -3577,12 +3623,36 @@ int app_stop(Args& a) {
 int session_list(Args& a) {
   const auto ss = sessions();
   if (a.json_out) return print_json(ss), 0;
-  if (ss.empty()) return std::cout << "Nothing is running.\n", 0;
+  const auto held = stations();
+  if (ss.empty() && held.empty()) return std::cout << "Nothing is running.\n", 0;
+  const auto up = [](std::time_t since) { return since ? fmt_secs(static_cast<double>(std::time(nullptr) - since)) : std::string(); };
   std::vector<std::vector<std::string>> rows;
-  for (const auto& s : ss)
+  // each session's stations under it, then those a person started
+  const auto its = [&](const std::string& session) {
+    for (const auto& s : held)
+      if (s["session"] == session)
+        rows.push_back({s["id"], "station " + s["name"].get<std::string>(), "ws://127.0.0.1:" + std::to_string(s["port"].get<int>()),
+                        up(s["started"].get<std::time_t>()), s["folder"]});
+  };
+  for (const auto& s : ss) {
     rows.push_back({s["id"], s["app"], s.contains("run") ? "run " + s["run"].get<std::string>() : s["url"].get<std::string>(),
-                    fmt_secs(static_cast<double>(std::time(nullptr) - s["started"].get<std::time_t>())), s["project"]});
+                    up(s["started"].get<std::time_t>()), s["project"]});
+    its(s["id"]);
+  }
+  its("");
   print_table({"SESSION", "APP", "URL", "UP", "FOLDER"}, rows);
+  return 0;
+}
+
+// What the Launcher's Stations page shows beside `session list`.
+int session_stations(Args& a) {
+  const auto held = stations();
+  if (a.json_out) return print_json(held), 0;
+  if (held.empty()) return std::cout << "No stations running.\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& s : held)
+    rows.push_back({s["id"], s["name"], s["state"], s["session"], s["folder"]});
+  print_table({"STATION", "NAME", "STATE", "SESSION", "FOLDER"}, rows);
   return 0;
 }
 
@@ -3608,7 +3678,7 @@ int session_restart(Args& a) {
   if (old.contains("run")) throw say("paperboat.msg.run-not-restarted", {{"session", id}}, 2);
   stop_session(old);
   const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""),
-                               old.value("for_window", false));
+                               old.value("for_window", false), old.value("key", ""));
   if (a.json_out) return print_json(s), 0;
   std::cout << "restarted " << s["id"].get<std::string>() << " · " << s["url"].get<std::string>() << "\n";
   return 0;
@@ -3617,7 +3687,19 @@ int session_restart(Args& a) {
 int session_stop(Args& a) {
   std::vector<json> ss;
   if (a.has("--all")) ss = sessions();
-  else ss.push_back(find_session(need_arg(a, "session")));
+  else {
+    const std::string id = need_arg(a, "session");
+    // a station is stopped alone, its session goes on
+    std::vector<json> named;
+    for (auto& s : stations())
+      if (s["id"] == id) named.push_back(std::move(s));
+    if (!named.empty()) {
+      for (const auto& s : named) stop_station(s);
+      if (a.json_out) return print_json({{"stopped", named}}), 0;
+      return std::cout << "stopped " << id << "\n", 0;
+    }
+    ss.push_back(find_session(id));
+  }
   for (const auto& s : ss) {
     const AppLock lock(s["app"].get<std::string>());  // as app stop
     stop_session(s);
@@ -4051,12 +4133,14 @@ std::string url_escape(const std::string& v) {
 // shows the kit's ExampleBanner (pb#75).
 int example_open(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
+  const std::string without = wait_for_update(a, ex["app"].get<std::string>());
   get_app_for(a, ex["id"], ex["name"], ex["app"]);
   std::string query = "?example=" + url_escape(ex["id"]) + "&name=" + url_escape(ex["name"]);
   if (a.has("--to")) query += "&to=" + url_escape(to_folder(a).string());
   bool fresh = false;
   ex["session"] = open_app(a, ex["app"], ex["path"].get<std::string>(), fresh, query, ex["id"].get<std::string>());
   ex["url"] = ex["session"]["url"].get<std::string>() + query;
+  if (!without.empty()) ex["warning"] = without;
   if (a.json_out) return print_json(ex), 0;
   std::cout << ex["path"].get<std::string>() << "\n";
   return 0;
@@ -4068,12 +4152,17 @@ int example_copy(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
   const fs::path from = ex["path"].get<std::string>(), to = to_folder(a) / from.filename();
   if (fs::exists(to)) throw say("paperboat.msg.folder-taken", {{"folder", to.string()}}, 2);
-  if (a.has("--open")) get_app_for(a, ex["id"], ex["name"], ex["app"]);  // before the copy: one that can't open leaves nothing
+  std::string without;
+  if (a.has("--open")) {  // before the copy: one that can't open leaves nothing
+    without = wait_for_update(a, ex["app"].get<std::string>());
+    get_app_for(a, ex["id"], ex["name"], ex["app"]);
+  }
   copy_example(from, to);
   set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
   bool fresh = false;
   if (a.has("--open")) ex["session"] = open_app(a, ex["app"], to, fresh);
+  if (!without.empty()) ex["warning"] = without;
   if (a.json_out) return print_json(ex), 0;
   std::cout << to.string() << "\n";
   return 0;
@@ -7558,6 +7647,11 @@ fs::path update_journal(const std::string& name);
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 fs::path kept_source(const std::string& name, const std::string& version);
 std::vector<std::string> indexes_needing_newer();  // below, with the indexes
+// What is said of an installed package whose index says it has left (left.toml), and the command that answers it.
+struct Departure {
+  std::string words, fix;
+};
+std::map<std::string, Departure> departures(const State& s);  // below, with the indexes
 
 // What a change that was killed left half in among a runtime's packages, for every folder (an older Paperboat's: since
 // 0.17.0 a change is made on a copy where the runtime has user_change). Asked of the runtimes that have packages of
@@ -7642,6 +7736,7 @@ int package_doctor(Args& a) {
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
   for (const auto& what : indexes_needing_newer()) notes.push_back({{"what", what}, {"fix", "update Paperboat"}});
+  for (const auto& [name, gone] : departures(load_all())) notes.push_back({{"what", gone.words}, {"fix", gone.fix}});
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
     std::vector<std::string> apps;
@@ -8988,7 +9083,11 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
 // An index read for use: a signed one checked first, its entries that don't match its signature dropped.
 Index checked_index(const IndexSource& s, const std::string& only) {
   const fs::path dir = index_dir(s);
-  if (s.key.empty()) return load_index(dir, only);
+  if (s.key.empty()) {
+    Index i = load_index(dir, only);
+    if (only.empty()) paperboat::read_left(i);
+    return i;
+  }
   const auto sums = verified_sums(s, dir);
   Index i = load_index(dir, only, {}, true);
   if (i.serial <= 0) throw say("paperboat.msg.index-no-serial", {{"index", s.name}}, 2);
@@ -9017,6 +9116,11 @@ Index checked_index(const IndexSource& s, const std::string& only) {
       else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
     }
   std::error_code ec;
+  // signed only since sign_index.py lists it: an index signed before says nothing about who left
+  if (const auto it = sums.find(paperboat::kIndexLeft); only.empty() && it != sums.end() && fs::is_regular_file(fs::symlink_status(dir / paperboat::kIndexLeft, ec))) {
+    if (it->second == update::sha256_file(dir / paperboat::kIndexLeft)) paperboat::read_left(i);
+    else i.warnings.push_back(std::string(paperboat::kIndexLeft) + " doesn't match its signature: skipped");
+  }
   for (const auto& [rel, sum] : sums)  // taken away since it was signed
     if ((only.empty() || rel.find("/" + only + "/") != std::string::npos) && !fs::exists(fs::symlink_status(dir / rel, ec)))
       i.warnings.push_back(rel + " is signed but isn't there");
@@ -9084,6 +9188,42 @@ std::vector<std::string> indexes_needing_newer() {
   std::vector<std::string> out;
   for (const auto& li : load_indexes(false, false))
     if (const std::size_t n = packages_passed_over(li.index).size(); n > 0) out.push_back("index " + li.source.name + ": " + need_newer(n));
+  return out;
+}
+
+std::optional<Departure> departure(const Index& i, const std::string& name, const State& s) {
+  const auto it = i.left.find(name);
+  if (it == i.left.end()) return std::nullopt;
+  const auto& [date, instead] = it->second;
+  const bool have = std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == instead; });
+  return Departure{said::words(have ? "paperboat.msg.package-left-replaced" : "paperboat.msg.package-left", {{"package", name}, {"date", date}, {"instead", instead}}),
+                   "paperboat package " + (have ? "remove " + name : "install " + instead)};
+}
+
+// Each installed package that has left the index it came from, by name. Read from the copies here, and only where a
+// copy's left.toml names one, so that the everyday `package status` reads no index.
+std::map<std::string, Departure> departures(const State& s) {
+  std::map<std::string, std::string> named;  // package → its index, for those a left.toml here names
+  const auto sources = index_sources();
+  for (const auto& r : s.packages) {
+    const std::string name = r["name"].value_or(std::string()), source = r["source"].value_or(std::string());
+    if (!source.starts_with("index:")) continue;
+    const std::string idx = source.substr(6, source.find(' ') - 6);
+    for (const auto& x : sources) {
+      std::error_code ec;
+      if (x.name != idx || !fs::is_regular_file(index_dir(x) / paperboat::kIndexLeft, ec)) continue;
+      try {
+        if (toml::parse_file((index_dir(x) / paperboat::kIndexLeft).string()).contains(name)) named[name] = idx;
+      } catch (const toml::parse_error&) {  // said by the commands that read the index
+      }
+    }
+  }
+  std::map<std::string, Departure> out;
+  if (named.empty()) return out;
+  for (const auto& li : load_indexes(false, false))
+    for (const auto& [name, idx] : named)
+      if (li.source.name == idx)
+        if (auto d = departure(li.index, name, s)) out.emplace(name, std::move(*d));
   return out;
 }
 
@@ -11720,6 +11860,7 @@ json finish_unfinished(Args& a, bool fix) {
       out.push_back({{"what", what}, {"fix", "any package command finishes it (paperboat package list)"}});
       continue;
     }
+    test_hold("finishing");  // a test opens the app meanwhile
     std::vector<std::string> left;
     bool later = false;
     g_unfinished = &u;  // what goes out from here on is written in the same note
@@ -11752,17 +11893,66 @@ std::string finishing_line() {
   for (const auto& f : fs::directory_iterator(Unfinished::folder(), ec)) try {
       const Unfinished u = Unfinished::read(f.path());
       if (u.running() || u.failed) continue;
-      if (!u.app.empty()) return "Finishing " + app_label(u.app) + "'s update";
+      if (!u.app.empty()) return "Finishing the update of " + app_label(u.app) + "…";
       addons = true;
     } catch (const std::exception&) {  // it ended meanwhile
     }
   for (const auto& f : fs::directory_iterator(packages_root() / "updating", ec)) try {
       const std::string name = f.path().stem().string();
       if (f.path().extension() != ".toml" || !PackageLock(name, false).held) continue;  // its update still runs
-      if (!toml::parse_file(f.path().string())["failed"].value_or(false)) return "Finishing " + name + "'s update";
+      if (!toml::parse_file(f.path().string())["failed"].value_or(false)) return "Finishing the update of " + name + "…";
     } catch (const std::exception&) {
     }
   return addons ? "Finishing the add-ons' install" : "";
+}
+
+// The notes of `app`'s updates that another command wrote: under way, cut short, or failed (Unfinished).
+std::vector<Unfinished> updates_of(const std::string& app) {
+  std::vector<Unfinished> out;
+  std::error_code ec;
+  for (const auto& f : fs::directory_iterator(Unfinished::folder(), ec)) try {
+      if (f.path().extension() != ".toml") continue;
+      if (Unfinished u = Unfinished::read(f.path()); u.app == app && !(u.pid == ::getpid() && u.boot == paths::boot_id())) out.push_back(std::move(u));
+    } catch (const std::exception&) {  // it ended meanwhile
+    }
+  return out;
+}
+
+// An app opened while it is being updated, or while an update of it that was cut short is being finished, opens when
+// that is done (paperboat#1305): every open goes through here, so whatever opens an app after updating it waits the same
+// way. One cut short that nobody is on is finished here. Returns the sentence about what the finishing couldn't bring
+// back, said already, or "".
+std::string wait_for_update(Args& a, const std::string& app) {
+  if (!may_be_cut_short()) return "";
+  const bool under_way = !updates_of(app).empty();
+  std::vector<Unfinished> notes;
+  for (bool said = false;; std::this_thread::sleep_for(std::chrono::milliseconds(200))) {
+    // whoever else holds the write lock may be the one finishing it, as the Launcher's `app list` does
+    const bool busy = writes_held() == 0 && TryLock(write_lock_file()).fd < 0;
+    if (!busy) heal_on_the_way(a, true, !said);
+    notes = updates_of(app);
+    if (std::ranges::none_of(notes, [&](const Unfinished& u) { return u.running() || (busy && !u.failed); })) break;
+    if (!said) std::cerr << "Finishing the update of " << app_label(app) << "…" << std::endl;
+    said = true;
+  }
+  // a note that hasn't failed is put off: the app runs already, and its parts go in once it is closed
+  if (!under_way || std::ranges::any_of(notes, [](const Unfinished& u) { return !u.failed; })) return "";
+  std::set<std::string> gone;
+  for (const auto& u : notes)
+    for (const auto& r : u.out)
+      if (!package_record(name_of_package(r))) gone.insert(name_of_package(r));
+  for (const auto& s : stale_hosted(app)) gone.insert(s.name);
+  if (gone.empty()) return "";
+  std::string what;
+  for (std::size_t i = 0; const auto& name : gone) {
+    what += (i == 0 ? "" : i + 1 == gone.size() ? " and "
+                                                : ", ") +
+            name;
+    ++i;
+  }
+  const std::string sentence = said::words("paperboat.msg.app-opens-without", {{"app", app_label(app)}, {"what", what}});
+  std::cerr << "paperboat: " << sentence << "\n";
+  return sentence;
 }
 
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
@@ -11975,7 +12165,8 @@ int package_update(Args& a) {
       if (!newer.is_null() && !a.has("caller-says")) (a.json_out ? std::cerr : std::cout) << newer["words"].get<std::string>() << "\n";
       if (stays) {
         if (!a.has("caller-says")) {  // `app update` says it itself, with the app
-          if (waiting) std::cout << waits_words(*waiting) << "\n";
+          if (const auto gone = departure(indexes.front().index, name, s)) (a.json_out ? std::cerr : std::cout) << gone->words << "\n";
+          else if (waiting) std::cout << waits_words(*waiting) << "\n";
           else if (newer.is_null()) std::cout << name << " " << version << " is the newest\n";
         }
         continue;
@@ -14249,6 +14440,7 @@ int package_status(Args& a) {
     if (installed(app).is_null()) continue;
     users.emplace_back(app, e["label"].value_or(app), kinds_used(e, app));
   }
+  const auto left = departures(state);
   const auto package_entry = [&](const toml::table& r) {
     const std::string name = r["name"].value_or(std::string());
     json p = {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"installed", r["installed"].value_or(std::string())}, {"dependencies", json::object()}, {"addons", json::array()}};
@@ -14278,6 +14470,7 @@ int package_status(Args& a) {
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);
     if (const std::string needs = nothing_works(name, true).first; !needs.empty()) p["waits_for"] = needs;
+    if (const auto gone = left.find(name); gone != left.end()) p["left"] = gone->second.words;
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});
@@ -14887,6 +15080,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.check", app_check},
       {"app.stop", app_stop},
       {"session.list", session_list},
+      {"session.stations", session_stations},
       {"session.logs", session_logs},
       {"session.restart", session_restart},
       {"session.stop", session_stop},

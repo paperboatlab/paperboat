@@ -99,6 +99,18 @@ export interface AppAction {
   primary?: boolean;
 }
 
+/** A station running or starting now (`session stations`). */
+export interface RunningStation {
+  id: string;
+  name: string;
+  port: number;
+  state: string; // "running", else where its start is ("building", "starting")
+  folder: string; // its package file, else its folder
+  session: string; // the session it is in; '' for one started in a terminal
+  started: number;
+  pid: number;
+}
+
 /** An app server paperboat started on a folder. */
 export interface Session {
   id: string;

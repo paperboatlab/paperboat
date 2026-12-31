@@ -58,6 +58,15 @@ test('an event in words: what changed, how many app packages, where it started',
     failed: false,
   });
   assert.equal(packageNote({...changed, from: 'tui:4242'})!.detail, '1 app package · from the terminal'); // the TUI is a terminal too
+  // one that only waited has no app package here: nothing is counted
+  assert.deepEqual(
+    packageNote({...changed, packages: [{name: 'pond', label: 'Pond', version: '', was: '0.1.0'}], added: [], removed: []}),
+    {
+      title: 'Pond removed',
+      detail: 'from the Launcher',
+      failed: false,
+    },
+  );
   assert.deepEqual(
     packageNote({...changed, packages: [], added: [{kind: 'toolkit', name: 'my-blocks', version: '', owners: []}], from: 'julix'}),
     {title: 'my-blocks added', detail: 'toolkit · from julix', failed: false},

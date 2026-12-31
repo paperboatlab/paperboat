@@ -22,7 +22,7 @@ const STEPS: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^downloading \S+$/, () => 'downloading'],
   [/^paperboat: waiting for /, () => 'waiting'],
   // `app open` after an update that was cut short, which may not be of the app being opened
-  [/^Finishing (.+'s update|the add-ons' install)$/, m => `finishing ${m[1]}`],
+  [/^Finishing (the update of .+?|the add-ons' install)…?$/, m => `finishing ${m[1]}`],
 ];
 
 export interface Step {

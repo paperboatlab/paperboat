@@ -3842,6 +3842,19 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(run({"app", "stop", "demo"}).ok());
   CHECK(json::parse(run({"sessions", "--json"}).stdout_text).empty());
   CHECK_FALSE(ProcessRunner::is_alive(left[0]["pid"].get<int>()));
+  // a session's key is its own, where its id (the app and the port) is the next one's too: a restart keeps it, and a
+  // stop by the key of one that has gone ends nothing (the Launcher's, run late for a window just closed)
+  const auto gone = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text);
+  const std::string key = gone["key"];
+  CHECK(json::parse(run({"session", "restart", "demo-27210", "--json"}).stdout_text)["key"] == key);
+  CHECK(run({"session", "stop", key}).ok());
+  const auto next = json::parse(run({"app", "open", "demo", p1.string(), "--port", "27210", "--no-open", "--json"}).stdout_text);
+  CHECK(next["id"] == gone["id"]);
+  CHECK(next["key"] != key);
+  CHECK(run({"session", "stop", key}).exit_code == 2);
+  CHECK(ProcessRunner::is_alive(next["pid"].get<int>()));
+  CHECK(run({"session", "stop", next["key"].get<std::string>()}).ok());
+  CHECK_FALSE(ProcessRunner::is_alive(next["pid"].get<int>()));
   // two Opens at once (a double click): one server, the other reuses it; never a server with no record (pb#110)
   json twice[2];
   std::thread other([&] { twice[1] = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text); });
@@ -15970,6 +15983,72 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
 }
 
 // pb#1118: with no ssh-keygen the signature can't be checked, which is not the signature being wrong
+TEST_CASE("a package that left its index says so: update, doctor and status name the one to install, only from a signed line", "[cli][index]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("mid", "1.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+
+  const auto leave = [&](const std::string& date) {
+    std::ofstream(d.index / "left.toml") << "base = { date = " << date << ", instead = \"mid\" }\n";
+  };
+  const auto status_left = [&] {
+    const json s = json::parse(d.run({"package", "status", "--json"}).stdout_text);
+    for (const auto& p : s["packages"])
+      if (p["name"] == "base") return p.value("left", std::string());
+    return std::string("base isn't there");
+  };
+  const auto says = [&](const std::string& words, const std::string& fix) {
+    auto r = d.run({"package", "update"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring(words));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("base 1.0.0 is the newest"));
+    CHECK_THAT(d.run({"package", "update", "base"}).stdout_text, ContainsSubstring(words));
+    r = d.run({"package", "doctor"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());  // news, not a problem
+    CHECK_THAT(r.stdout_text, ContainsSubstring(words + "\n    " + fix));
+    CHECK(status_left() == words);
+  };
+  const auto says_nothing = [&](const std::string& warning = "") {
+    const auto r = d.run({"package", "update"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("base 1.0.0 is the newest"));
+    if (warning.empty()) CHECK_THAT(r.stderr_text, !ContainsSubstring("left"));
+    else CHECK_THAT(r.stderr_text, ContainsSubstring(warning));
+    CHECK_THAT(d.run({"package", "doctor"}).stdout_text, !ContainsSubstring("left its index"));
+    CHECK(status_left().empty());
+  };
+
+  // still there: a line of left.toml says nothing about a name that has an entry
+  leave("2026-12-31");
+  says_nothing();
+  fs::remove_all(d.index / "packages" / "base");
+  says("base left its index on 2026-12-31: install mid instead", "paperboat package install mid");
+
+  // a signed index: one signed before left.toml was listed stays as it is, without a word
+  const fs::path key = kHome / "keys" / "left";
+  const std::string pub = test_key(key);
+  std::ofstream(d.data / "indexes.toml") << "[[index]]\nname = \"deps\"\nsource = \"" << d.index.generic_string() << "\"\nkey = \"" << pub << "\"\n";
+  fs::remove(d.index / "left.toml");
+  REQUIRE(sign(d.index, key).ok());
+  leave("2026-12-31");
+  says_nothing();
+  REQUIRE(sign(d.index, key).ok());
+  CHECK_THAT(slurp(d.index / "SHA256SUMS"), ContainsSubstring("  left.toml\n"));
+  says("base left its index on 2026-12-31: install mid instead", "paperboat package install mid");
+  leave("2026-12-30");  // changed since it was signed
+  says_nothing("left.toml doesn't match its signature");
+  REQUIRE(sign(d.index, key).ok());
+
+  // the new one installed: the old copy stays as it is, and nothing is moved over
+  REQUIRE(d.run({"package", "install", "mid"}).ok());
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"mid", "1.0.0"}});
+  says("base left its index on 2026-12-30: mid, which takes its place, is installed", "paperboat package remove base");
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"mid", "1.0.0"}});
+}
+
 TEST_CASE("a signed index on a system without ssh-keygen: said, with what to install", "[cli][index]") {
   const fs::path idx = index_folder("no-keygen"), key = kHome / "keys" / "no-keygen", bin = kHome / "no-keygen-bin";
   const std::string pub = test_key(key);
@@ -18886,7 +18965,7 @@ TEST_CASE("app update cut short at any step: the next command finishes it or put
   REQUIRE(cli({"app", "update", "demoapp"}, data, web()).exit_code == 137);
   auto r = cli({"app", "open", "nothere"}, data, web());
   INFO(r.stderr_text);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("Finishing Demo ") && ContainsSubstring("'s update\n"));  // its label: "Demo <version>"
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Finishing the update of Demo ") && ContainsSubstring("…\n"));  // its label: "Demo <version>"
   CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
   CHECK_THAT(slurp(kHome / "demoapp-kits"), ContainsSubstring("blink") && ContainsSubstring("speed"));
   r = cli({"app", "open", "nothere"}, data, web());
@@ -18953,6 +19032,63 @@ TEST_CASE("app update from GitHub cut short: the old version stays whole, or the
     INFO(doctor.stdout_text);
     CHECK(json::parse(doctor.stdout_text)["problems"] == json::array());
   }
+  empty_home();
+}
+
+// The Launcher's `app list` finishes a cut update and holds the write lock meanwhile: an open waits for it, where it
+// only tried the lock and started the app without what was still to go back in.
+TEST_CASE("an app opened while its cut update is being finished waits for it, and says what stayed out (#1305)", "[cli][app][package-install][install-cut-short]") {
+  const fs::path data = kHome / "data", have = kHome / "demo-have", app = kHome / "apps" / "demo", go = kHome / "go-finishing", p1 = kHome / "p1";
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "file://" + (kHome / "github").string()},
+                                                             {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"},
+                                                             {"PAPERBOAT_BACKENDS", "native"}};
+  // an update of demo from 1.0.0, killed once its app is in and before the kits it takes are in it again
+  const auto cut = [&] {
+    empty_home();
+    fs::create_directories(p1);
+    publish_demo_release(data, "1.0.0");
+    REQUIRE(cli({"app", "install", "demo"}, data, env).ok());
+    REQUIRE(cli({"package", "install", "--from", package_folder("tools", kKit).string()}, data, env).ok());
+    publish_demo_release(data, "1.1.0");
+    auto killed = env;
+    killed.emplace_back("PAPERBOAT_TEST_DIE_AFTER", "release-recorded");
+    REQUIRE(cli({"app", "update", "demo"}, data, killed).exit_code == 137);
+    std::ofstream(app / "bin" / "serve") << "#!/bin/sh\nexec python3 '" STAND_IN_SERVER "' \"$3\" \"$1\"\n";
+    fs::permissions(app / "bin" / "serve", fs::perms::owner_all);  // one that answers, for the open
+    std::ofstream(have) << "";  // as the new version has it: without the kit
+  };
+  const auto open = [&] { return cli({"app", "open", "demo", p1.string(), "--no-open", "--json"}, data, env); };
+
+  cut();
+  auto holding = env;
+  holding.emplace_back("PAPERBOAT_TEST_HOLD_AFTER", "finishing:" + go.string());
+  auto list = std::async(std::launch::async, [&] { return cli({"package", "list", "--json"}, data, holding); });
+  for (int i = 0; i < 600 && !fs::exists(go.string() + ".held"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  REQUIRE(fs::exists(go.string() + ".held"));
+  auto opening = std::async(std::launch::async, open);
+  CHECK(opening.wait_for(std::chrono::seconds(2)) == std::future_status::timeout);  // waits
+  std::ofstream(go) << "";
+  REQUIRE(list.get().ok());
+  auto r = opening.get();
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(r.stderr_text == "Finishing the update of demo…\n");
+  CHECK_THAT(slurp(have), ContainsSubstring("kit-a"));
+  CHECK_FALSE(json::parse(r.stdout_text).contains("warning"));
+  REQUIRE(cli({"app", "stop", "demo"}, data, env).ok());
+
+  // nobody is on it: the open finishes it itself, and where a part can't go back in, says which and opens all the same
+  cut();
+  std::ofstream(app / "bin" / "kits") << "#!/bin/sh\ncase \"$2\" in list) echo '[]' ;; *) exit 1 ;; esac\n";
+  r = open();
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  const json out = json::parse(r.stdout_text);
+  CHECK_THAT(out.value("warning", ""), ContainsSubstring("demo opens without ") && ContainsSubstring(": finishing its update failed"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat: " + out.value("warning", "") + "\n"));
+  CHECK(out.contains("url"));
+  REQUIRE(cli({"app", "stop", "demo"}, data, env).ok());
+  cli({"daemon", "stop"}, data, env);
   empty_home();
 }
 

@@ -76,7 +76,7 @@ $ paperboat settings set '{"keepMinutes": 30}'
 Opens the Launcher, if you like on a certain page.
 
 ```sh
-paperboat launcher [--page <page>] [--runtime <runtime>] [--hubs]
+paperboat launcher [--page <page>] [--runtime <runtime>] [--hubs] [--update]
 ```
 
 | Option | What it does |
@@ -84,6 +84,7 @@ paperboat launcher [--page <page>] [--runtime <runtime>] [--hubs]
 | `--page <page>` | `apps`, `stations`, `packages`, `runtimes` or `console` |
 | `--runtime <runtime>` | On the page **Runtimes**, chooses this one |
 | `--hubs` | Opens the window **Hubs** |
+| `--update` | Looks for a newer Paperboat, and offers it with the key that installs it |
 
 ## daemon
 
