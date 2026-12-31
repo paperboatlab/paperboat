@@ -145,8 +145,20 @@ export async function serve(terminal = false) {
     return running.error ? 'failed' : 'starting';
   };
 
+  // A hub that is stopped, or goes with the service, signs nobody out. One that is shared another way is not reached here,
+  // and whoever asks for it hears no.
+  const kept = (open: Open) => (id: string, hash: string) => {
+    const running = hubs.get(id);
+    if (running && running.entry.open !== open) return false;
+    try {
+      return PeopleStore.keeps(home, id, hash);
+    } catch {
+      return false; // a file that can't be read knows nobody
+    }
+  };
+
   const gatewayAt = (open: Open, address: string) =>
-    gateway([], address, {away: away(open), unserved: unserved(open), make: (name, maker) => make(open, name, maker)});
+    gateway([], address, {away: away(open), unserved: unserved(open), kept: kept(open), make: (name, maker) => make(open, name, maker)});
 
   /** A gateway at `address`, on the socket of its own that Tailscale hands on to. */
   async function listening(open: Open, address: string): Promise<Front> {
