@@ -14223,6 +14223,227 @@ std::string installable_offer_index(const fs::path& index) {
 
 }  // namespace
 
+// ── a package in [dependencies] that you have, too old (paperboat#1254) ──
+
+namespace {
+
+// An index "deps" of kit packages, each version one app package of demo's named after it, and `data`'s indexes.toml
+// naming it.
+struct DepsIndex {
+  fs::path data = kHome / "deps-data", index, log;
+  std::string sha;
+  DepsIndex() {
+    empty_home();
+    log = handler_app("demo-kit");
+    index = index_folder("deps");
+    const fs::path tree = kHome / "deps-tree";
+    fs::remove_all(tree);
+    for (const char* name : {"base-kit", "mid-kit", "top-kit", "keeper-kit", "units-kit", "breaks"}) {
+      fs::create_directories(tree / "suite" / name);
+      std::ofstream(tree / "suite" / name / "kit.toml") << "name = \"" << name << "\"\n";
+    }
+    sha = publish("deps-suite.tar.gz", tree, {"suite"});
+    fs::remove_all(data);
+    fs::create_directories(data);
+    std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"deps\"\nsource = \"" << index.generic_string() << "\"\n";
+  }
+  // one version of a package; `kit`: its app package, the package's name with "-kit" unless another
+  void entry(const std::string& name, const std::string& version, const std::string& deps = "", std::string kit = "") const {
+    if (kit.empty()) kit = name + "-kit";
+    fs::create_directories(index / "packages" / name);
+    std::ofstream(index / "packages" / name / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"A test package\"\n"
+        << (deps.empty() ? "" : "[dependencies]\n" + deps) << url_addon("demo-kit", kit, "deps-suite.tar.gz", sha, kit);
+  }
+  ProcessResult run(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& extra = {}) const {
+    auto env = web();
+    env.insert(env.end(), extra.begin(), extra.end());
+    return cli(args, data, env);
+  }
+  // every installed package: its name to its version
+  std::map<std::string, std::string> have() const {
+    std::map<std::string, std::string> out;
+    for (const auto& r : json::parse(run({"package", "list", "--json"}).stdout_text)) out[r["name"]] = r["version"];
+    return out;
+  }
+};
+using Have = std::map<std::string, std::string>;
+
+}  // namespace
+
+TEST_CASE("package install: a needed package that is too old is updated in the same step, and the plan says both versions", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "2.0.0");
+
+  auto r = d.run({"package", "install", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package base >=2.0.0: 1.0.0 → 2.0.0, updated first"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}});
+  const json plan = json::parse(d.run({"package", "install", "top", "--dry-run", "--json"}).stdout_text);
+  REQUIRE(plan["updates"].size() == 1);
+  CHECK(plan["updates"][0]["name"] == "base");
+  CHECK(plan["updates"][0]["from"] == "1.0.0");
+  CHECK(plan["updates"][0]["to"] == "2.0.0");
+
+  r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a chain of too-old packages is updated dependencies first, and what needs one comes back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("mid", "1.0.0", "base = \"^1.0.0\"\n");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "mid"}).ok());
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("mid", "2.0.0", "base = \">=2.0.0\"\n");
+  d.entry("top", "1.0.0", "mid = \">=2.0.0\"\n");
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated mid 1.0.0 → 2.0.0"));
+  CHECK(r.stdout_text.find("updated base") < r.stdout_text.find("updated mid"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"keeper", "1.0.0"}, {"mid", "2.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: an update that would break another package changes nothing, and says what stops it", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \"^1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("keeper needs base ^1.0.0: 2.0.0 doesn't fit, so base stays at 1.0.0"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+  const auto dry = d.run({"package", "install", "top", "--dry-run"});
+  CHECK_FALSE(dry.ok());
+  CHECK_THAT(dry.stderr_text, ContainsSubstring("so base stays at 1.0.0"));
+  remove_app("demo");
+}
+
+TEST_CASE("package install: newer than what a package needs is never stepped back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "2.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \"^1.0.0\"\n");
+  const auto r = d.run({"package", "install", "top"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top needs base ^1.0.0, and 2.0.0 is installed"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}});
+  remove_app("demo");
+}
+
+TEST_CASE("package install: if one goes wrong, the updated packages are back as they were", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n", "breaks");  // demo's install of a kit called breaks exits 3
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: cut short while updating what it needs, the next command puts the old versions back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  // with the old ones out, and with the new one in
+  for (const char* at : {"install-out", "install-each"}) SECTION(std::string("cut short at ") + at) {
+      const auto killed = d.run({"package", "install", "top"}, {{"PAPERBOAT_TEST_DIE_AFTER", at}});
+      CHECK(killed.exit_code == 137);
+      CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});  // a command that only reads says them as they were
+      const auto r = d.run({"package", "doctor", "--fix"});
+      INFO(r.stdout_text << r.stderr_text);
+      CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+      CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+    }
+  remove_app("demo");
+}
+
+TEST_CASE("package update: what the newer version needs is installed or updated in the same step", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "top"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("units", "1.0.0");
+  d.entry("top", "2.0.0", "base = \">=2.0.0\"\nunits = \">=1.0.0\"\n");
+
+  auto r = d.run({"package", "update", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package base >=2.0.0: 1.0.0 → 2.0.0, updated first"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package units: 1.0.0 goes in first"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"top", "1.0.0"}});
+
+  r = d.run({"package", "update", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated top 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"top", "2.0.0"}, {"units", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package update: if the new version can't go in, what it updated is back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "top"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "2.0.0", "base = \">=2.0.0\"\n", "breaks");
+
+  const auto r = d.run({"package", "update", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top 1.0.0 is back"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package search says what installing would update", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+  const json found = json::parse(d.run({"package", "search", "top", "--json"}).stdout_text);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["updates"] == json::array({{{"name", "base"}, {"from", "1.0.0"}, {"to", "2.0.0"}}}));
+  remove_app("demo");
+}
+
 TEST_CASE("direct app component installs report package offers without prompting when there is no TTY", "[cli][index][package-offer]") {
   const fs::path log = direct_component_app();
 
@@ -18343,9 +18564,10 @@ TEST_CASE("app update: what it would switch off is said one line for each packag
   REQUIRE(cli({"package", "install", "--from", package_folder("more", part + "\"dive\"\n" + part + "\"glide\"\n").string()}, data, web()).ok());
   kit_app_entry(lab, "1.1.0");
   const json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
-  CHECK(app["leaves"]["words"] == "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
-                                  "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
-                                  "Everything else stays.");
+  CHECK(app["leaves"]["words"] ==
+        "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
+        "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
+        "Everything else stays.");
   empty_home();
 }
 
@@ -18412,7 +18634,8 @@ void kit_package_entry(const fs::path& index, const std::string& version, const 
   std::ofstream(index / "packages" / "behind" / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"behind\"\nversion = \"" << version << "\"\ndescription = \"Blink\"\n"
       << "repo = \"https://example.org/behind\"\n"
-      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n" << (host.empty() ? "" : "host = \"" + host + "\"\n")
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n"
+      << (host.empty() ? "" : "host = \"" + host + "\"\n")
       << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
 }
 
@@ -18481,11 +18704,10 @@ TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is o
   app_entry(lab, "rigapp", "0.14.0", 27285);
 
   // with no such app here: the package goes in and works, and not a word of the rig's need anywhere
-  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"},
-                                              {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"},
-                                              {"example", "list", "--json"}, {"app", "list", "--json"}}) {
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"}, {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"}, {"example", "list", "--json"}, {"app", "list", "--json"}}) {
     const auto r = run(args);
-    INFO(args[0] << " " << args[1] << "\n" << r.stdout_text << r.stderr_text);
+    INFO(args[0] << " " << args[1] << "\n"
+                 << r.stdout_text << r.stderr_text);
     CHECK(r.ok());
     CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("0.15.0"));
     if (args[1] == "doctor") CHECK(json::parse(r.stdout_text)["problems"] == json::array());

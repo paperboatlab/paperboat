@@ -68,6 +68,8 @@ export interface IndexPackage {
   addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
   /** Its newer version that waits for a newer Paperboat (`package search`). */
   waits?: Waits | null;
+  /** What installing it would update, of the packages you have; `to` empty when it can't. */
+  updates?: {name: string; from: string; to: string}[];
 }
 
 export interface PackagesChanged extends RuntimeEvent {

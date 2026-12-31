@@ -459,6 +459,8 @@ function Detail({
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {})
     .map(([n, range]) => {
       const have = items.find(x => x.name === n);
+      const update = !p && e?.updates?.find(u => u.name === n);
+      if (update) return `${n} ${range} (${update.to ? `updates ${update.from} → ${update.to}` : `${update.from} installed`})`;
       return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
     })
     .join(', ');
