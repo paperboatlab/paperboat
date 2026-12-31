@@ -5128,6 +5128,16 @@ void remove_app(const std::string& name) {
   fs::remove_all(kHome / "apps" / name);
   fs::remove(kHome / "apps" / (name + ".toml"));
 }
+// An installed app that uses `runtime`, so a package's part for that language has somewhere to be used (paperboat#1254).
+void app_using(const std::string& runtime) {
+  fs::create_directories(kHome / "apps" / "scribe" / "bin");
+  std::ofstream(kHome / "apps" / "scribe" / "bin" / "serve") << "#!/bin/sh\n";  // app.toml names a program that is there
+  fs::permissions(kHome / "apps" / "scribe" / "bin" / "serve", fs::perms::owner_all);
+  std::ofstream(kHome / "apps" / "scribe.toml") << "version = \"1.0.0\"\nfrom = \"\"\n";
+  std::ofstream(kHome / "apps" / "scribe" / "app.toml") << "name = \"scribe\"\nlabel = \"Scribe\"\ndescription = \"Writes\"\n"
+                                                           "launch = \"bin/serve\"\nport = 27262\nruntimes = [\""
+                                                        << runtime << "\"]\n";
+}
 const json& addon(const json& plan, const std::string& name) {
   for (const auto& a : plan["addons"])
     if (a["name"] == name) return a;
@@ -5151,7 +5161,9 @@ TEST_CASE("package info --from reads a package's manifest", "[cli][package]") {
 
 TEST_CASE("package install --dry-run: each add-on goes to whoever declares its kind, or waits", "[cli][package]") {
   // no app takes toolkits: that add-on waits; the julia runtime declares julia-package in its runtime.toml (for every
-  // folder, pb#257) and adds a repository at a commit (add_url_rev): JulixOptim, from git, installs (pb#260)
+  // folder, pb#257) and adds a repository at a commit (add_url_rev): JulixOptim, from git, installs (pb#260), an app here
+  // using Julia (paperboat#1254)
+  app_using("julia@1.11");
   auto j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(j["ok"] == true);
   CHECK(j["dry_run"] == true);
@@ -5202,6 +5214,7 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
   CHECK(addon(j, "optimization")["state"] == "pending");
   remove_app("demo");
+  remove_app("scribe");
 }
 
 TEST_CASE("package install --dry-run: the platform's kinds, paid add-ons and Paperboat's own range", "[cli][package]") {
@@ -6285,10 +6298,101 @@ TEST_CASE("addon kinds: a runtime's kind says what it is, its runtime is in by",
   CHECK_THAT(julia["by"].get<std::string>(), !ContainsSubstring("Julia package"));
   CHECK(kind_row("python-package")["label"] == "Python package");
   CHECK(kind_row("modelica-library")["label"] == "Modelica library");
-  // where it goes is still said where an add-on is placed: the runtime, with its version
+  // where it goes is still said where an add-on is placed: the runtime, with its version (an app here using Julia)
+  app_using("julia@1.11");
   const auto plan = cli({"package", "install", "--from", package_folder("jl", "[[addon]]\nkind = \"julia-package\"\nname = \"Crayons\"\nsource = { registry = \"General\", version = \"4.2.0\" }\n").string(), "--dry-run"});
   INFO(plan.stdout_text << plan.stderr_text);
   CHECK_THAT(plan.stdout_text, ContainsSubstring("runtime"));
+  remove_app("scribe");
+}
+
+// paperboat#1254: a part for a language that nothing here uses waits, so nothing is fetched for it. The stand-in's
+// program stands for the language's image: absent, it would have to be got.
+TEST_CASE("package install: a language no app here uses is not fetched; its part waits and goes in with an app that does",
+          "[cli][package-install]") {
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  const fs::path tool = kHome / "tongue" / "tongue-tool", file = kHome / "src" / "tongue.runtime.toml";
+  fs::remove_all(tool.parent_path());
+  fs::create_directories(tool.parent_path());
+  fs::create_directories(file.parent_path());
+  std::ofstream(file) << "name = \"tongue\"\nlabel = \"Tongue\"\nversion = \"1.0\"\nprotocol = \"paperboat-runtime/0\"\nmodes = [\"exec\"]\n"
+                         "[native]\nrequires = \""
+                      << tool.string()
+                      << "\"\n[packages]\nkind = \"tongue-lib\"\nrun = [\"sh\", \"-c\", \"{script}\"]\n"
+                         "start = 'L=\"$PAPERBOAT_DEPS/tongue\"; mkdir -p \"$L\"; '\nuser_start = 'L=\"$PAPERBOAT_DEPS/tongue\"; mkdir -p \"$L\"; '\n"
+                         "user_check = ''\nuser_check_end = 'true'\nadd = 'touch \"$L/{name}\"; '\nadd_version = 'touch \"$L/{name}\"; '\n"
+                         "remove = 'rm -f \"$L/{name}\"; '\nlist = 'for f in \"$L\"/*; do [ -e \"$f\" ] && echo \"PKG ${f##*/} 1\"; done; true'\n";
+  REQUIRE(cli({"addon", "add", "runtime", file.string()}, {}, kNative).ok());
+  const auto part = [](const std::string& name) { return "[[addon]]\nkind = \"tongue-lib\"\nname = \"" + name + "\"\nsource = { registry = \"Libs\", version = \"1\" }\n"; };
+  const fs::path words = package_folder("words", part("Words")), verses = package_folder("verses", part("Verses"));
+  const auto step = [&](const fs::path& package) {
+    const auto r = cli({"package", "install", "--from", package.string(), "--dry-run", "--json"}, {}, kNative);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text)["addons"][0];
+  };
+
+  // no app uses it: the plan says it waits, the install does, and nothing flags it
+  CHECK(step(words)["state"] == "pending");
+  CHECK(step(words)["why"] == "waits for an app that uses Tongue");
+  auto r = cli({"package", "install", "--from", words.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("tongue-lib Words waits: waits for an app that uses Tongue"));
+  CHECK(record("Words")["state"] == "pending");
+  r = cli({"package", "doctor"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 0);
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("Words"));
+
+  // an app that uses it, installed: the part goes in with it (the language itself is got as the app's)
+  std::ofstream(tool) << "#!/bin/sh\n";
+  fs::permissions(tool, fs::perms::owner_all);
+  const fs::path app = app_folder("poet", 27257, "runtimes = [\"tongue@1\"]\n");
+  r = cli({"app", "install", "poet", "--from", app.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("installed the waiting app package tongue-lib Words"));
+  CHECK(record("Words")["state"] != "pending");
+
+  // the app alone is enough, with no part of the language in and its program not there
+  REQUIRE(cli({"package", "remove", "words"}, {}, kNative).ok());
+  REQUIRE(cli({"daemon", "stop"}).ok());  // it remembers a program it has seen
+  fs::remove(tool);
+  CHECK(step(verses)["state"] == "install");
+  REQUIRE(cli({"app", "uninstall", "poet"}, {}, kNative).ok());
+  CHECK(step(verses)["state"] == "pending");
+
+  // one who has the language already, by hand or from a command line: its part goes in, app or none
+  std::ofstream(tool) << "#!/bin/sh\n";
+  fs::permissions(tool, fs::perms::owner_all);
+  CHECK(step(verses)["state"] == "install");
+  r = cli({"package", "install", "--from", verses.string()}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  // and stays theirs: with its program gone again, another of the kind is still taken for theirs
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  fs::remove(tool);
+  CHECK(step(words)["state"] == "install");
+  std::ofstream(tool) << "#!/bin/sh\n";
+  fs::permissions(tool, fs::perms::owner_all);
+  REQUIRE(cli({"package", "remove", "verses"}, {}, kNative).ok());
+
+  // a package that brings an app and a part for its language has both in when it is done
+  REQUIRE(cli({"daemon", "stop"}).ok());
+  fs::remove(tool);
+  fs::create_symlink(kHome / "apps" / "bard" / "bin" / "serve", tool);  // there once the app is, as its image would be
+  const fs::path bard = package_folder("bard", "[[addon]]\nkind = \"app\"\nname = \"bard\"\nsource = { path = \"app\" }\n" + part("Odes"));
+  fs::copy(app_folder("bard", 27258, "runtimes = [\"tongue@1\"]\n"), bard / "app", fs::copy_options::recursive);
+  r = cli({"package", "install", "--from", bard.string(), "--json"}, {}, kNative);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["pending"].empty());
+  CHECK(record("Odes")["state"] != "pending");
+
+  REQUIRE(cli({"package", "remove", "bard"}, {}, kNative).ok());
+  fs::remove(tool);
+  REQUIRE(cli({"addon", "remove", "runtime", "tongue"}, {}, kNative).ok());
 }
 
 // A made package (paperboat#259): a runtime's add-on from a path installs through its [packages] add_path, by the add-on's

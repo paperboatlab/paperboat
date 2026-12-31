@@ -193,6 +193,8 @@ struct Args {
   std::string arg(std::size_t i) const { return i < pos.size() ? pos[i] : ""; }
 };
 
+Args* g_command = nullptr;  // the running command's, for what a plan has to ask paperboatd
+
 const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init", "--guest"};
 
 // Whether the flag `s` takes `next` as its value, after the plain words `plain`: a valued flag takes the next word, never
@@ -5240,10 +5242,64 @@ std::string made_from(const std::string& type, const std::string& sha256, const 
   return what.empty() || subdir.empty() ? what : what + "#" + subdir;
 }
 
+// The runtimes whose parts are in as this command first asks, before it takes anything out: an update takes a package's
+// parts out and puts the new version's in, and the language is still theirs.
+const std::set<std::string>& runtimes_in() {
+  static const std::set<std::string> in = [] {
+    std::set<std::string> out;
+    for (const auto& r : load_state())
+      if (const std::string by = r["by"].value_or(std::string()); by.starts_with("runtime ") && r["state"].value_or(std::string()) != "pending")
+        out.insert(by.substr(8));
+    return out;
+  }();
+  return in;
+}
+
+// Whether `runtime`'s language is here: an installed app uses it (its runtimes), a part of its kind is in, or it runs with
+// nothing to fetch (its image is here, or natively its program). Else a package's part of its kind waits, so nobody is
+// given a language that nothing they use would run (paperboat#1254). `paperboat addon add` by hand still fetches it.
+bool runtime_here(const std::string& runtime) {
+  if (runtimes_in().contains(runtime)) return true;
+  std::error_code ec;
+  for (const auto& f : fs::directory_iterator(paths::home() / "apps", ec)) {
+    if (f.path().extension() != ".toml") continue;
+    try {
+      const toml::table app = registry_entry(f.path().stem().string());
+      if (const auto* rts = app["runtimes"].as_array())
+        for (const auto& r : *rts)
+          if (const std::string id = r.value_or(std::string()); id.substr(0, id.find('@')) == runtime) return true;
+    } catch (const std::exception&) {  // an app nothing says anything of uses no language
+    }
+  }
+  try {  // where paperboatd would run it, and whether that has to pull first
+    const Catalog catalog = default_catalog();
+    const Manifest* m = catalog.resolve(runtime);
+    if (!m) return false;
+    const json listed = daemon(*g_command).call("runtimes.list", {{"runtime", m->id()}});  // this one's images alone
+    for (const auto& rt : listed.at("runtimes"))
+      if (rt.value("id", "") == m->id())
+        if (const std::string b = where_it_runs(listed, rt); !b.empty()) return rt["backends"][b].value("ready", false);
+  } catch (const std::exception&) {  // nothing to ask: it isn't known to be here
+  }
+  return false;
+}
+
+std::string waits_for_runtime(const std::string& runtime) {
+  const Catalog catalog = default_catalog();
+  const Manifest* m = catalog.resolve(runtime);
+  return "waits for an app that uses " + (m ? m->label : runtime);
+}
+
 // What a plan is made against: the kinds taken here and the record. Read once for many plans in a row.
 struct Here {
   std::vector<KindHandler> kinds = declared_kinds();
   std::vector<toml::table> rows = load_state();
+  mutable std::map<std::string, bool> runtimes;  // runtime_here, each asked once
+  bool has_runtime(const std::string& runtime) const {
+    const auto [at, first] = runtimes.try_emplace(runtime, false);
+    if (first) at->second = runtime_here(runtime);
+    return at->second;
+  }
 };
 
 // `again`: the command that tries this package again, said after a conflict's way out.
@@ -5280,6 +5336,7 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
                                                                                                                                    : "a repository's subdir") +
                                " isn't installed: " + by[0]->runtime + " takes no folder (no [packages] add_path); add it yourself, paperboat addon add " + a.kind;
     else if (a.source.type == "registry" && by[0]->runtime.empty()) state = "unsupported", why = "a registry source is for a runtime's kind";
+    else if (!by[0]->runtime.empty() && !here.has_runtime(by[0]->runtime)) state = "pending", why = waits_for_runtime(by[0]->runtime);
     else state = "install", why = "→ " + by[0]->goes();
     if (state == "install" && g_take_over.has(p.name, a.kind, a.name)) why += ", in place of the one you added";
     else if (state == "install") {
@@ -5412,6 +5469,11 @@ const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std:
 }
 
 const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::string& kind);
+// What a waiting add-on of `kind` can go into now: taker_now, a runtime's only where its language is here.
+const KindHandler* takes_waiting(const std::vector<KindHandler>& kinds, const std::string& kind) {
+  const KindHandler* h = taker_now(kinds, kind);
+  return h && (h->runtime.empty() || runtime_here(h->runtime)) ? h : nullptr;
+}
 fs::path state_file() { return packages_root() / "installed.toml"; }
 
 // The record: [[addon]] (what is where, and whose) and [[package]] (the packages installed: name, version, source,
@@ -6787,7 +6849,7 @@ void refuse_if_waits(const Args& a, const State& s, const std::string& name) {
   for (const auto& r : s.addons) {
     const auto owners = owners_of(r);
     if (r["state"].value_or(std::string()) != "pending" || std::ranges::find(owners, name) == owners.end() ||
-        !taker_now(kinds, r["kind"].value_or(std::string())))
+        !takes_waiting(kinds, r["kind"].value_or(std::string())))
       continue;
     const std::string failed = r["failed"].value_or(std::string());
     const said::Values v = {{"package", name}, {"kind", r["kind"].value_or(std::string())}, {"name", r["name"].value_or(std::string())}, {"error", failed}};
@@ -7364,7 +7426,7 @@ int package_doctor(Args& a) {
   {
     std::vector<std::pair<std::string, std::string>> due;  // what each waits for: its owner, why
     for (const auto& r : load_state())
-      if (r["state"].value_or(std::string()) == "pending" && taker_now(kinds, r["kind"].value_or(std::string())))
+      if (r["state"].value_or(std::string()) == "pending" && takes_waiting(kinds, r["kind"].value_or(std::string())))
         due.emplace_back(r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()), r["owner"].value_or(std::string()));
     if (fix && !due.empty()) {
       for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
@@ -7413,7 +7475,7 @@ int package_doctor(Args& a) {
     } else {
       for (const auto& r : load_state()) {
         const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
-        const KindHandler* h = r["state"].value_or(std::string()) == "pending" ? taker_now(kinds, kind) : nullptr;
+        const KindHandler* h = r["state"].value_or(std::string()) == "pending" ? takes_waiting(kinds, kind) : nullptr;
         if (!h) continue;
         const std::string failed = r["failed"].value_or(std::string());
         problem(kind + " " + name + " of package " + r["owner"].value_or(std::string()) + " still waits, though " + h->by + " takes " + kind +
@@ -9450,6 +9512,16 @@ int package_install(Args& a) {
   keep_source(dir, p.name, p.version);
   under_way.done();
 
+  // an app this package brought may use the language a part of it waits for: it goes in now, not with the next app
+  if (!pending.empty() && std::ranges::any_of(installed, [](const Done& d) { return d.kind == "app"; }))
+    for (const auto& w : try_waiting(a))
+      for (std::size_t i = 0; w.error.empty() && i < pending.size(); ++i)
+        if (pending[i]["kind"] == w.kind && pending[i]["name"] == w.name) {
+          installed.push_back({w.kind, w.name, "", ""});
+          pending.erase(i);
+          break;
+        }
+
   json done = json::array();
   for (const auto& d : installed) done.push_back({{"kind", d.kind}, {"name", d.name}});
   for (const auto& d : adopted) done.push_back({{"kind", d.kind}, {"name", d.name}, {"adopted", true}});
@@ -9468,6 +9540,7 @@ int package_install(Args& a) {
 // installed package needs it.
 int removed_before_kill = 0;  // the tests' kill point counts removals
 int remove_package(Args& a, const std::string& name, bool check_dependents) {
+  runtimes_in();  // noted before anything goes: an update puts the next version in after
   State s = load_all();
   const auto it = std::ranges::find_if(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == name; });
   if (it == s.packages.end()) throw say("paperboat.msg.no-installed-package", {{"package", name}}, 2);
@@ -10994,7 +11067,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
     if (r["state"].value_or(std::string()) != "pending") continue;
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string());
     const auto owners = owners_of(r);
-    const KindHandler* taker = taker_now(kinds, kind);
+    const KindHandler* taker = takes_waiting(kinds, kind);
     if (!taker) continue;
     const KindHandler& h = *taker;
     try {
@@ -11716,10 +11789,14 @@ json check_need(const json& need, const State& s, const std::vector<LoadedIndex>
     if (!paperboat::needed(PAPERBOAT_VERSION, found.manifest->paperboat).empty() && !(r && at == best->second)) {
       why = waits_words(*found.manifest);  // no version in the range fits this Paperboat
     } else if (r && at == best->second) {
-      const bool waits = std::ranges::any_of(s.addons, [&](const toml::table& x) {
+      const auto waits = std::ranges::find_if(s.addons, [&](const toml::table& x) {
         return x["kind"].value_or(std::string()) == kind && x["state"].value_or(std::string()) == "pending" && owned_by(x, best->first);
       });
-      why = best->first + " " + at + " is installed" + (waits ? ": its " + kind + " waits for an app that takes " + kind : " already");
+      why = best->first + " " + at + " is installed";
+      if (waits == s.addons.end()) why += " already";
+      else if (const std::string held = (*waits)["why"].value_or(std::string()); held.starts_with("waits for an app that uses "))
+        why += ": its " + kind + " " + held;
+      else why += ": its " + kind + " waits for an app that takes " + kind;
     } else if (r && compare_versions(at, best->second) > 0) {
       why = best->first + " " + at + " is installed, newer than the " + best->second + " that has it: no step back is offered";
     } else if (!r) {
@@ -13622,6 +13699,7 @@ int main(int argc, char** argv) {
   const std::string of = run_of ? run_of : "";
   ::unsetenv("PAPERBOAT_RUN");
   Args a = parse(argc, argv);
+  g_command = &a;
   try {
     // a share that still runs the version before says nothing of itself: the next command does. Not to what a share runs,
     // which nobody reads (it has PAPERBOAT_SHARE_VERSION), and not by `share`, which sees to its own
