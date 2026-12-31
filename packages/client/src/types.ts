@@ -73,6 +73,8 @@ export interface App {
   launchUrl?: string;
   /** Its index's newer version that waits for a newer Paperboat, past what is installed. A Paperboat before 0.20.0 gives none. */
   waits?: Waits | null;
+  /** What an update to that version would leave waiting of the installed packages, in the CLI's words; null: nothing. */
+  leaves?: {version: string; words: string} | null;
 }
 
 /** What an app can do, one of its app.toml's `[[actions]]`. Paperboat only lists them. */

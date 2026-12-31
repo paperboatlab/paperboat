@@ -675,6 +675,20 @@
       "fix": "Nothing to do."
     },
     {
+      "id": "paperboat.msg.hosted-waits",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} doesn't work with {app} {now}: it waits, and its package stays",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "The app's version changed, and the app package says it doesn't work with the new one. It was taken out of the app; its package stays, and it goes in again with a version of the package or of the app that fits.",
+      "fix": "Nothing to do. paperboat package update gets a version of the package that fits, when there is one."
+    },
+    {
       "id": "paperboat.msg.hosted-not-reinstalled",
       "level": "warning",
       "from": "server",
@@ -1394,6 +1408,27 @@
       },
       "meaning": "Installing an update asks first, and there is no terminal to ask on.",
       "fix": "Add --yes to install without asking."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves",
+      "level": "warning",
+      "from": "server",
+      "title": "{app} {version} leaves {parts} waiting until a version fits; the rest stays",
+      "params": {
+        "app": "the app",
+        "version": "the version it would be updated to",
+        "parts": "each app package that doesn't work with that version, with its package"
+      },
+      "meaning": "Some of what your packages installed for this app says which versions of it it works with, and the new one isn't among them. Updating takes only those parts out; their packages and everything else in them stay, and a part comes back with a version that fits.",
+      "fix": "Update if you can do without those parts for now, else keep the version you have."
+    },
+    {
+      "id": "paperboat.msg.app-update-declined",
+      "level": "error",
+      "from": "server",
+      "title": "not updated: nothing changed",
+      "meaning": "You said no to the update.",
+      "fix": "Nothing to do."
     },
     {
       "id": "paperboat.msg.update-declined",
