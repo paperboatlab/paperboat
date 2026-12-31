@@ -2116,6 +2116,22 @@ meaning = "No installed package has the name."
 fix = "Check with paperboat package list."
 
 [[message]]
+id = "paperboat.msg.package-left"
+title = "{package} left its index on {date}: install {instead} instead"
+level = "info"
+params = { package = "the installed package", date = "the day it left", instead = "the package that takes its place" }
+meaning = "The index no longer has the package. Your copy keeps working and gets no more updates."
+fix = "Install the package the sentence names. Nothing moves over by itself."
+
+[[message]]
+id = "paperboat.msg.package-left-replaced"
+title = "{package} left its index on {date}: {instead}, which takes its place, is installed"
+level = "info"
+params = { package = "the installed package", date = "the day it left", instead = "the package that takes its place" }
+meaning = "The index no longer has the package, and the one that takes its place is installed already."
+fix = "Remove the old package when you no longer need it (paperboat package remove)."
+
+[[message]]
 id = "paperboat.msg.needed-by"
 title = "{needer} needs it: paperboat package remove {needer} first"
 params = { needer = "the package that needs it" }

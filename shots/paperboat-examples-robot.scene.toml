@@ -26,8 +26,26 @@ click = { text = "Commander", nth = 1 }
 [[step]]
 sleep = 5
 
+# the Board taller, so its plot with the row of signals above it is whole
+[[step]]
+eval = "document.querySelector('.split-handle[aria-orientation=horizontal]').focus()"
+
+[[step]]
+press = "Shift+ArrowUp Shift+ArrowUp"
+
+[[step]]
+sleep = 2
+
 [[step]]
 eval = "document.activeElement.blur()"
+
+[[step]]
+sleep = 1
+
+# the console under the plot would show as a strip at the foot
+[[step]]
+eval = "{ let n = document.elementFromPoint(760, 862); if (n && !n.closest('.split-handle')) { const top = n.getBoundingClientRect().top; while (n.parentElement && n.parentElement.getBoundingClientRect().top >= top - 40) n = n.parentElement; n.style.visibility = 'hidden'; } }"
+
 
 # nearer to the robot, so it reads in a small picture too
 [[step]]

@@ -26,6 +26,16 @@ click = { text = "Commander", nth = 1 }
 [[step]]
 sleep = 5
 
+# the Board taller, so its plot with the row of signals above it is whole
+[[step]]
+eval = "document.querySelector('.split-handle[aria-orientation=horizontal]').focus()"
+
+[[step]]
+press = "Shift+ArrowUp Shift+ArrowUp"
+
+[[step]]
+sleep = 2
+
 [[step]]
 eval = "document.activeElement.blur()"
 

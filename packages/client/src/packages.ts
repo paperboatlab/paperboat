@@ -39,6 +39,8 @@ export interface PackageStatusItem {
   used_by?: {app: string; label: string}[];
   /** Nothing of it works here yet: what its parts wait for. */
   waits_for?: string;
+  /** Its index says it has left: the sentence that names the package to install instead. */
+  left?: string;
   /** The hub it lives in (installed with --hub, paperboat#259): it updates with the hub; null: not a hub's. */
   hub?: {id: string; name: string; path: string} | null;
 }

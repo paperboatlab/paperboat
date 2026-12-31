@@ -17,7 +17,7 @@ Changing the channel only changes what is offered. Nothing is installed or remov
 ## Switch in the Launcher
 
 1. Press {kbd}`Ctrl ,` for the settings and open the page **Launcher**.
-2. Under **Updates**, set **Update channel** to **Release**, **Beta** or **Dev**.
+2. Under **Channel and version**, set **Update channel** to **Release**, **Beta** or **Dev**.
 
 The version button in the bar shows the channel in front of the version, and looks for a newer version at once. An app that has a newer version on this channel gets an **Update** key on its card.
 

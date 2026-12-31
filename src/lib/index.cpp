@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <regex>
+#include <sstream>
 
 namespace paperboat {
 
@@ -168,6 +169,36 @@ Index load_index(const fs::path& root, const std::string& only, const IndexLimit
     return a.name() != b.name() ? a.name() < b.name() : compare_versions(a.version(), b.version()) < 0;
   });
   return i;
+}
+
+void read_left(Index& i, const IndexLimits& limits) {
+  const fs::path file = i.root / kIndexLeft;
+  std::error_code ec;
+  const auto status = fs::symlink_status(file, ec);
+  if (!fs::exists(status)) return;
+  const auto skip = [&](const std::string& why) { i.warnings.push_back(std::string(kIndexLeft) + " " + why); };
+  if (fs::is_symlink(status)) return skip("is a link: skipped (links are never followed)");
+  if (!fs::is_regular_file(status) || fs::file_size(file, ec) > limits.entry_bytes) return skip("is no file of an entry's size: skipped");
+  toml::table t;
+  try {
+    t = toml::parse_file(file.string());
+  } catch (const toml::parse_error& e) {
+    return skip("doesn't read (" + std::string(e.description()) + "): skipped");
+  }
+  const auto has = [&](const std::string& name) {
+    return std::ranges::any_of(i.entries, [&](const IndexEntry& e) { return e.name() == name; }) ||
+           std::ranges::any_of(i.newer, [&](const NewerEntry& e) { return e.package == name; });
+  };
+  for (const auto& [key, line] : t) {
+    const std::string name(key.str());
+    const auto* row = line.as_table();
+    const auto date = row ? (*row)["date"].value<toml::date>() : std::nullopt;
+    const std::string instead = row ? (*row)["instead"].value_or(std::string()) : std::string();
+    if (!date || has(name) || !has(instead)) continue;
+    std::ostringstream on;
+    on << *date;
+    i.left[name] = {on.str(), instead};
+  }
 }
 
 }  // namespace paperboat

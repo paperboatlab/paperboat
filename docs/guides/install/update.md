@@ -19,7 +19,7 @@ On the channels **Beta** and **Dev** an installed app updates from its own relea
 1. Stop the app if it runs, with **Stop** on its card. An app can't be replaced while it works.
 2. Press **Update** on its card. Until it is done, the card says what is going on, such as *downloading*.
 
-The packages that belong to the app are updated with it. Your projects stay as they are.
+The packages that belong to the app are updated with it, and a package of yours that has a newer version waiting for this app gets that too. Your projects stay as they are.
 
 A package that you installed stays too. Where a part of one doesn't work with the new version yet, the Launcher asks before it updates, and names the part: it is switched off until the package has a version that fits, and everything else stays. `paperboat app update` asks the same in a terminal.
 

@@ -25,6 +25,8 @@ A station that you started with **Run** on the [[guides/launcher/stations|Statio
 
 Closing the last window of an app ends its session. Simplicial also ends every station that it started, its [scratchpad](pb:simplicial/concepts/flows-and-stations) among them, within half a minute, and asks first when something still runs. A reload, a connection that is lost for a moment and a computer that sleeps end nothing. After a crash of the app, nothing that it started is left running either.
 
+A browser tab, which is what you get where the Launcher isn't installed, isn't the same for every app. Simplicial ends about 20 seconds after you close its last tab. Another app can go on: end its session with `paperboat session stop`.
+
 A station that you started with **Run** on the Stations page, or with `paperboat run` in a terminal, goes on until you stop it. A window on a [[concepts/hubs|hub]] that somebody shares is different too: closing it ends nothing there.
 
 ## See what computes
@@ -47,7 +49,7 @@ A session that is stopped in a terminal or in the [[guides/launcher/console|Cons
 
 ## Tips
 
-- Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
+- Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes while the window stays open, so that you can come back to it at once. **Active sessions** still lists it meanwhile. Closing the window ends that app too, unless another window has gone on from it.
 - When you quit the Launcher, the app windows close and their sessions end. A change that isn't saved [[reference/launcher#closing-an-app-with-unsaved-changes|is asked about]] first. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
 
 ## See also
