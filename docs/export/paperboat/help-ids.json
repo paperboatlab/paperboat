@@ -1739,6 +1739,11 @@
       "title": "paperboatd is stopping (it was idle, an update replaced it, or it was asked to): connect again"
     },
     {
+      "id": "paperboat.msg.hold-form",
+      "kind": "message",
+      "title": "{op} needs the entry's id or port, from a process of this computer"
+    },
+    {
       "id": "paperboat.msg.no-backend",
       "kind": "message",
       "title": "{runtime} can't run here, as {why}"
