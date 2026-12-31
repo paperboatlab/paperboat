@@ -4,7 +4,7 @@
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {connect, type AddressInfo} from 'node:net';
 import {createServer, type Server} from 'node:http';
@@ -545,6 +545,72 @@ test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl
   await expect(entry.locator('.bad')).toHaveCount(0);
   await expect(entry).toContainText('stations got: run 02-cart-pole');
   await page.keyboard.press('Alt+1');
+});
+
+// What runs, on the Stations page (simplicial#1157): each entry is held by a process of its own, as a server and a
+// station hold theirs in paperboatd's list
+test('stations: what runs is listed by session, whoever started it, and Stop ends each', async () => {
+  const holds: ChildProcess[] = [];
+  const hold = async (op: 'session.hold' | 'station.hold', args: object) => {
+    const script =
+      "const c = require('node:net').connect(process.argv[1], () => c.write(process.argv[2] + '\\n'));" +
+      "c.once('data', () => console.log('held')); c.on('close', () => process.exit())";
+    const child = spawn(process.execPath, ['-e', script, join(home, 'run/control.sock'), JSON.stringify({id: 1, op, args})], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    holds.push(child);
+    await once(child.stdout!, 'data');
+    return child;
+  };
+  const gone = (child: ChildProcess) => expect.poll(() => child.exitCode !== null || child.signalCode !== null).toBe(true);
+  const started = Math.floor(Date.now() / 1000);
+  try {
+    const server = await hold('session.hold', {
+      id: 'demo-30901',
+      app: 'demo',
+      project,
+      port: 30901,
+      url: 'http://127.0.0.1:30901/',
+      log: '',
+      started,
+      tag: 'held-session',
+    });
+    const station = (port: number, name: string, more: object) => ({port, name, dir: join(home, 'stations', name), state: 'running', ...more});
+    const rig = await hold('station.hold', station(30902, 'rig', {tag: 'held-session'}));
+    const bench = await hold('station.hold', station(30903, 'bench', {tag: 'hand-1', own: true}));
+
+    await page.keyboard.press('Alt+2');
+    const running = page.getByRole('region', {name: 'Running'});
+    const row = (address: string) => running.getByRole('row').filter({hasText: address});
+    await expect(row('127.0.0.1:30901')).toContainText('Demo');
+    await expect(row('127.0.0.1:30902')).toContainText('rig');
+    await expect(row('127.0.0.1:30903')).toContainText('bench');
+    // its own under its session, one started in a terminal under that
+    const texts = await running.getByRole('row').allTextContents();
+    const at = (word: string) => texts.findIndex(t => t.includes(word));
+    expect(at('30901')).toBeLessThan(at('30902'));
+    expect(at('30902')).toBeLessThan(at('Started in a terminal'));
+    expect(at('Started in a terminal')).toBeLessThan(at('30903'));
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate(t => (document.documentElement.dataset.theme = t), theme);
+      await page.waitForTimeout(600); // the theme's transition, for the pictures
+      await shot(`stations-running-${theme}`);
+    }
+
+    await row('127.0.0.1:30902').getByRole('button', {name: 'Stop'}).click();
+    await gone(rig);
+    await expect(row('127.0.0.1:30902')).toHaveCount(0);
+    await expect(row('127.0.0.1:30901')).toBeVisible(); // its session goes on
+    await row('127.0.0.1:30903').getByRole('button', {name: 'Stop'}).click();
+    await gone(bench);
+    await expect(running.getByText('Started in a terminal')).toHaveCount(0);
+    await row('127.0.0.1:30901').getByRole('button', {name: 'Stop'}).click();
+    await gone(server);
+    await expect(row('127.0.0.1:30901')).toHaveCount(0);
+  } finally {
+    for (const child of holds) child.kill('SIGKILL');
+    await page.keyboard.press('Alt+1');
+  }
 });
 
 test('a failure says why: no release to install', async () => {

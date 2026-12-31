@@ -61,6 +61,9 @@ html[data-window="darwin"] .launcher-logo { margin-left: calc(80px - var(--space
 .pages { min-height: 0; min-width: 0; display: flex; flex-direction: column; padding-right: var(--gutter); }
 .pages > .bay, .pages > .main { flex: 1; }
 .bay { display: flex; flex-direction: column; } .bay > .panel { flex: 1; }
+/* Stations: what runs, above the station's own page; as tall as its rows, up to half */
+.bay > .panel.running { flex: 0 1 auto; max-height: 50%; display: flex; flex-direction: column; margin-bottom: var(--gutter); }
+.running td.in { padding-inline-start: calc(var(--panel-pad) + 20px); }  /* a station, under its session */
 .main { display: grid; grid-template-columns: 312px 1fr; min-height: 0; }
 .main > .panel:first-child { background: none; border-color: transparent; border-radius: 0; }  /* the list is the frame */
 .main > .panel:first-child .item-list { --item-pad: var(--space-2); }  /* Runtimes and Stations: a page's own list, its rows roomier than a dialog's */
