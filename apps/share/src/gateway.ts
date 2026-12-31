@@ -99,8 +99,7 @@ const post = (at: string) => `POST ${at}(join|steps|save|keep|here|leave)`;
 // eventSocket), which holds none of the six connections its browser has to the hub's address.
 const streams = {
   malachite: /^\/(events|__paperboat\/pbr\/events)$/,
-  // its window socket too, by which its server counts the windows on it: a person in the hub is one
-  simplicial: /^\/__paperboat\/(pbr\/events|window)$/,
+  simplicial: /^\/__paperboat\/pbr\/events$/,
   julix: /^\/(events|api\/events|__paperboat\/pbr\/events)$/,
   articula: /^\/(live\/events|__paperboat\/pbr\/events)$/,
 };
