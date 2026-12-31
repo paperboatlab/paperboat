@@ -39,6 +39,7 @@ kind = "number"
 n = 2
 on = { css = ".pb-person" }
 place = "left"
+dx = -26
 
 [[mark]]
 kind = "number"
