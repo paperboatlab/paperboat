@@ -33,10 +33,11 @@ modelica-standard-library needs Modelica 4.0.0+maint.om, and you have 4.1.0+main
 
 ### What it needs
 
-The packages in `[dependencies]` that you don't have come from the indexes, with what they need themselves. They are planned and installed together with the package, also with `--from`: either all of them are in at the end, or none. It is refused, and nothing is fetched, if
+The packages in `[dependencies]` that you don't have, or have too old, come from the indexes, with what they need themselves. They are planned with the package, and installed or updated with it, also with `--from` and by `package update`. The plan says both versions of an update. Either all of it is in at the end, or everything is as it was. It is refused, and nothing is fetched, if
 
 - no index has one of them, or an index can't be read,
-- you have one at a version outside the range. Paperboat never moves it by itself,
+- you have one that the package doesn't take and that can't be updated here: it is newer than the range (Paperboat never steps back), it didn't come from an index, or it came with an app and updates with that,
+- a package you have takes only the old version of one that would be updated,
 - the package comes from a hub (`--hub`). Opening a hub doesn't install anything from an index, so the message names the command that does.
 
 ## The installation
