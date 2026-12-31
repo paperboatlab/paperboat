@@ -58,8 +58,8 @@ The list isn't there in a browser, or while a remote hub is in use. In a termina
 
 ```text
 $ paperboat session stations
-STATION        NAME              STATE    SESSION  FOLDER
-station-51302  02-cart-pole-cpp  running           /home/mei/cart/02-cart-pole-cpp
+STATION        NAME    STATE    SESSION  FOLDER
+station-51302  spring  running           /home/mei/spring
 $ paperboat session stop station-51302
 stopped station-51302
 ```

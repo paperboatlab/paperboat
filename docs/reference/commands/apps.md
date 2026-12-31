@@ -124,9 +124,9 @@ paperboat session list
 ```
 
 ```text
-SESSION        APP                       URL                      UP   FOLDER
-julix-30473    julix                     http://127.0.0.1:30473/  23s  /home/mei/pendulum
-station-51302  station 02-cart-pole-cpp  ws://127.0.0.1:51302     12s  /home/mei/cart/02-cart-pole-cpp
+SESSION        APP             URL                      UP   FOLDER
+julix-30473    julix           http://127.0.0.1:30473/  23s  /home/mei/pendulum
+station-51302  station spring  ws://127.0.0.1:51302     12s  /home/mei/spring
 ```
 
 The stations that an app started stand under its session, and those that were started in a terminal at the end. A station that you started with **Run** in the Launcher is a session, with `run` and its name in place of an address. It can be stopped but not restarted. `--json` gives the sessions only.
@@ -140,8 +140,8 @@ paperboat session stations
 ```
 
 ```text
-STATION        NAME              STATE    SESSION  FOLDER
-station-51302  02-cart-pole-cpp  running           /home/mei/cart/02-cart-pole-cpp
+STATION        NAME    STATE    SESSION  FOLDER
+station-51302  spring  running           /home/mei/spring
 ```
 
 ## session logs
