@@ -544,7 +544,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
                         body: (
                           <>
                             <AppSettings app="launcher" settings={shared} set={set} />
-                            <SettingsSection title="Updates">
+                            <SettingsSection title="Channel and version">
                               <SettingRow
                                 setting={CHANNEL_SETTING.key}
                                 label={CHANNEL_SETTING.label}
