@@ -85,12 +85,13 @@ type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
 const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
-// `paperboat launcher --page <page> [--runtime <name>] [--hubs]`: the query of a new window (electron/main.ts)
+// `paperboat launcher --page <page> [--runtime <name>] [--hubs] [--update]`: the query of a new window (electron/main.ts)
 const query = new URLSearchParams(location.search);
 const first: Goto = {
   page: pageOf(query.get('page') ?? 'apps')!,
   runtime: query.get('runtime') ?? undefined,
   hubs: query.get('hubs') === '1' || undefined,
+  update: query.get('update') === '1' || undefined,
 };
 // Settings' pages with settings of their own to find
 const GENERAL = {id: 'general', label: 'General', icon: 'settings-gear'} as const;
@@ -264,18 +265,26 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
       }),
     [show],
   );
-  // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
+  // a second `paperboat launcher --page …`, `--hubs` or `--update`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(
     () =>
       bridge().onGoto(to => {
         if (to.hubs) setHubManagerOpen(true);
+        if (to.update) void updates.check('asked');
         if (!to.page) return;
         const p = pageOf(to.page);
         if (isPage(p)) setPage(p), setWant(to);
       }),
-    [],
+    [updates.check],
   );
+  // a new window opened with `--update` checks once: what it finds is offered with its key
+  const checkedForLink = useRef(false);
+  useEffect(() => {
+    if (!first.update || checkedForLink.current) return;
+    checkedForLink.current = true;
+    void updates.check('asked');
+  }, [updates.check]);
 
   // the invitation of a link being asked about (electron/join.ts), and the hub a link led to
   const [invitation, setInvitation] = useState<Invitation | null>(null);
