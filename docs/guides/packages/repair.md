@@ -48,6 +48,8 @@ $ paperboat package doctor
 
 Where that version can't be had any more, for example because the folder it came from is gone, `--fix` installs nothing, keeps its note and says what else you can run. A runtime that can't be asked is named, with a line such as *julia's packages weren't checked* and the reason.
 
+A package that has [[guides/packages/update-remove#a-package-that-has-left-its-index|left its index]] is named too, with what to install instead.
+
 ## Your own copy of a package
 
 A package that you added yourself from an address or a folder stays in the place of the one that a Paperboat package brings. `paperboat package list` says so under its table, and **Doctor** does too, with the command that removes your copy and puts the package's back.
