@@ -47,7 +47,7 @@ A session that is stopped in a terminal or in the [[guides/launcher/console|Cons
 
 ## Tips
 
-- Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes, so that you can come back to it at once. **Active sessions** still lists it meanwhile.
+- Turning a window into another app, with the [[guides/organise/switch-app|app switcher]], keeps the first app running for ten minutes while the window stays open, so that you can come back to it at once. **Active sessions** still lists it meanwhile. Closing the window ends that app too, unless another window has gone on from it.
 - When you quit the Launcher, the app windows close and their sessions end. A change that isn't saved [[reference/launcher#closing-an-app-with-unsaved-changes|is asked about]] first. Closing only the Launcher's own window leaves the apps open. A station that you started with **Run** goes on in both cases, until you stop it.
 
 ## See also
