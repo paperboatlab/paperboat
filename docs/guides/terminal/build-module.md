@@ -31,7 +31,7 @@ simplicial running paperboat-station on ws://localhost:51302
 [02-cart-pole-cpp] simplicial station (02-cart-pole-cpp) on ws://localhost:51302
 ```
 
-Open Simplicial and choose **02-cart-pole-cpp** under **Choose a station**: its diagram opens. {kbd}`Ctrl C` in the terminal stops the station. `run` also builds a module that is missing or older than the code, so for a station that you only want to use, this one command is enough.
+Open Simplicial, press **Choose a station…** and choose **02-cart-pole-cpp** in the list: its diagram opens. In a window that shows a flow, the list is in {menu}`Run > Choose a station…`. {kbd}`Ctrl C` in the terminal stops the station. `run` also builds a module that is missing or older than the code, so for a station that you only want to use, this one command is enough.
 
 ## See which toolkits it uses
 

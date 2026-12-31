@@ -104,7 +104,7 @@ $ paperboat package update step-tools
 updated step-tools 0.1.0 → 0.2.0
 ```
 
-Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated: the message has the two commands that put a newer file in its place. Packages that come with an app follow the app.
+Each is looked for where it came from: an index, a repository or a folder. A package from a `.pbpkg` file isn't updated: the message has the two commands that put a newer file in its place. Packages that come with an app follow the app. For a package that has left its index, the line says since when and what to install instead.
 
 `--dry-run` says what would change, and changes nothing. `--pre` also takes versions that are still being tested.
 
@@ -148,6 +148,8 @@ Nothing to fix: every app package is where its record says.
 ```
 
 `--fix` puts back what is gone, at the version that was there, and takes out what an install left that was cut short. A runtime that can't be asked is named as not checked. [[guides/packages/repair|Repair packages]] shows it with an example.
+
+A package that has left its index is named with what to install instead, or, once that is installed, with the command that removes the old one.
 
 ## package check
 

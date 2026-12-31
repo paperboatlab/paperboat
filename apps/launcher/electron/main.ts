@@ -1000,10 +1000,10 @@ ipcMain.handle('win:pdf', e => {
 
 // an app's page names its files with unsaved work, and says how the save it was asked for went (window-preload.ts)
 const fromAppPage = (e: IpcMainEvent) => appPages.has(e.sender.id) && !!e.senderFrame && !e.senderFrame.parent;
-ipcMain.on('win:unsaved', (e, files: unknown, keys: unknown) => {
+ipcMain.on('win:unsaved', (e, files: unknown, keys: unknown, running?: unknown) => {
   if (!fromAppPage(e)) return;
   if (typeof keys === 'number' && keys >= 0 && keys <= 64) keysInset.set(e.sender.id, keys);
-  closes.declare(e.sender.id, readFiles(files));
+  closes.declare(e.sender.id, readFiles(files), running === true);
 });
 ipcMain.on('win:saved', (e, n: unknown, why: unknown) => {
   if (fromAppPage(e) && typeof n === 'number') closes.saved(e.sender.id, n, why === undefined ? undefined : readWhy(why));

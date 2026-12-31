@@ -57,6 +57,7 @@ commands    = []
 opens       = ["jl", "mx"]
 views       = ["pbr"]
 uses        = ["julia-package"]
+packages    = { julixplot = "0.2.5", julixbase = "0.5.1" }
 
 [[apps]]
 name        = "articula"
@@ -71,8 +72,6 @@ opens       = ["mo", "fmu"]
 views       = ["pbr"]
 uses        = ["modelica-library"]
 
-# Its release carries bin/simplicial and the engine (Linux x86_64); `station`, `run`, `pack` and the rest come with
-# its commands.toml (every first word it adds is listed here). Its stations use 51301 and up.
 [[apps]]
 name        = "simplicial"
 label       = "Simplicial"

@@ -10,6 +10,7 @@ packages/<name>/<version>.toml                      the package file of that ver
 packages/<name>/<version>/paperboat-package.toml    or here, in a folder of its own
 packages/<name>/<version>/app.toml                  for an app: its app.toml
 packages-2/…                                        read in the same way
+left.toml                                           the packages that have left
 ```
 
 To publish a version, copy its [[develop/packages|package file]] to its place. The packages themselves aren't in the index, only where they are. So every source in an entry is a repository, an archive or a registry, never a `path`.
@@ -35,6 +36,16 @@ In the index of Paperboat Lab, the entries of apps are in `packages-2`. An older
 | Less, or nothing | `paperboat-package = 1` |
 
 A Paperboat before 0.20.0 passes over an entry with a 2 and takes the newest version with a 1. So it isn't offered a version that it can't install. `scripts/index_entry.py` writes the number for an app's release by itself.
+
+## A package that leaves
+
+When one package takes the place of another, delete all the entries of the old one and say so in `left.toml`, a line for each:
+
+```toml
+step-tools = { date = 2026-12-31, instead = "step-kit" }
+```
+
+Whoever has `step-tools` installed keeps it, and is told to [[guides/packages/update-remove#a-package-that-has-left-its-index|install `step-kit`]]. A line counts only when the index has no entry of the old name and has the package in `instead`. The old name stays taken. In a [[develop/package-signing|signed index]], sign again: the file is read only where the signature covers it.
 
 ## Use one
 

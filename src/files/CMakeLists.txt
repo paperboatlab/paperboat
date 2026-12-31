@@ -6,14 +6,16 @@ cmake_minimum_required(VERSION 3.25)
 project(paperboat_files LANGUAGES CXX)
 include(GNUInstallDirs)
 
-# Its header, copied to the build so a project that builds it sees it and no other of paperboat's.
+# Its headers, copied to the build so a project that builds it sees them and no other of paperboat's.
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../../include/paperboat/files/files.hpp"
   "${CMAKE_CURRENT_BINARY_DIR}/include/paperboat/files/files.hpp" COPYONLY)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/../../include/paperboat/files/drop.hpp"
+  "${CMAKE_CURRENT_BINARY_DIR}/include/paperboat/files/drop.hpp" COPYONLY)
 
 if(NOT DEFINED PAPERBOAT_LIB_TYPE)
   set(PAPERBOAT_LIB_TYPE STATIC)
 endif()
-add_library(paperboat_files ${PAPERBOAT_LIB_TYPE} files.cpp)
+add_library(paperboat_files ${PAPERBOAT_LIB_TYPE} files.cpp drop.cpp)
 if(NOT TARGET paperboat::files)  # a build that also finds Simplicial's SDK has that one's
   add_library(paperboat::files ALIAS paperboat_files)
 endif()

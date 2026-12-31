@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "launcher",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "ids": [
     {
       "id": "launcher.panel.rail",
@@ -487,6 +487,21 @@
       "id": "kit.msg.package-not-saved",
       "kind": "message",
       "title": "Can't save {file}"
+    },
+    {
+      "id": "kit.msg.example-copied",
+      "kind": "message",
+      "title": "Copied {name}"
+    },
+    {
+      "id": "kit.msg.example-in-hub",
+      "kind": "message",
+      "title": "Copied {name}"
+    },
+    {
+      "id": "kit.msg.example-not-copied",
+      "kind": "message",
+      "title": "Couldn't copy {name}"
     },
     {
       "id": "kit.msg.launcher-not-opened",

@@ -20,7 +20,7 @@ target_compile_definitions(paperboat_tests PRIVATE PAPERBOAT_SOURCE_RUNTIMES="${
   PAPERBOAT_TEST_SLEEPER="$<TARGET_FILE:paperboat_test_sleeper>")
 
 # Files opened beneath a folder (src/files), in folders of its own.
-add_executable(paperboat_files_tests files_test.cpp)
+add_executable(paperboat_files_tests files_test.cpp drop_test.cpp)
 target_link_libraries(paperboat_files_tests PRIVATE paperboat_files Catch2::Catch2WithMain paperboat_warnings)
 
 # Whose a connection within this computer is (src/local), with connections of its own.
@@ -35,9 +35,9 @@ target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_
 
 # What runs (src/daemon/holds.cpp, src/session): a paperboatd of each case's own, and stand-ins that hold their entries.
 add_executable(paperboat_test_holder holder.cpp)
-target_link_libraries(paperboat_test_holder PRIVATE paperboat::session paperboat_warnings)
+target_link_libraries(paperboat_test_holder PRIVATE paperboat_session paperboat_warnings)
 add_executable(paperboat_holds_tests holds_test.cpp)
-target_link_libraries(paperboat_holds_tests PRIVATE paperboat::session paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
+target_link_libraries(paperboat_holds_tests PRIVATE paperboat_session paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
 target_compile_definitions(paperboat_holds_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboatd>"
   PAPERBOAT_TEST_HOLDER="$<TARGET_FILE:paperboat_test_holder>")
 add_dependencies(paperboat_holds_tests paperboat_test_holder paperboatd paperboat)

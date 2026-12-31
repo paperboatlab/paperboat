@@ -117,18 +117,32 @@ Without a folder it checks the one you are in.
 
 ## session list
 
-Lists what is running, with its address and its folder. `paperboat sessions` does the same.
+Lists what is running, with its address and its folder: the sessions, and the stations. `paperboat sessions` does the same.
 
 ```sh
 paperboat session list
 ```
 
 ```text
-SESSION      APP    URL                      UP   FOLDER
-julix-30473  julix  http://127.0.0.1:30473/  23s  /home/mei/pendulum
+SESSION        APP             URL                      UP   FOLDER
+julix-30473    julix           http://127.0.0.1:30473/  23s  /home/mei/pendulum
+station-51302  station spring  ws://127.0.0.1:51302     12s  /home/mei/spring
 ```
 
-A station that you started with **Run** in the Launcher is a row too, with `run` and its name in place of an address. It can be stopped but not restarted. One that you started in a terminal isn't here, because it ends there with {kbd}`Ctrl C`.
+The stations that an app started stand under its session, and those that were started in a terminal at the end. A station that you started with **Run** in the Launcher is a session, with `run` and its name in place of an address. It can be stopped but not restarted. `--json` gives the sessions only.
+
+## session stations
+
+Lists the stations that are running or starting, each with the session it is in. The session is empty for a station that was started in a terminal.
+
+```sh
+paperboat session stations
+```
+
+```text
+STATION        NAME    STATE    SESSION  FOLDER
+station-51302  spring  running           /home/mei/spring
+```
 
 ## session logs
 
@@ -165,6 +179,8 @@ paperboat session stop <session> | --all
 $ paperboat session stop --all
 stopped julix-30473
 ```
+
+In place of a session you can name a station, as [`session list`](#session-list) shows it, such as `station-51302`. It ends alone, and the session that started it goes on. `--all` leaves the stations that were started in a terminal.
 
 ## See also
 

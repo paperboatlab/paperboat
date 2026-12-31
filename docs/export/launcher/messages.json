@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "launcher",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "messages": [
     {
       "id": "launcher.msg.command-running",
@@ -943,6 +943,45 @@
       },
       "meaning": "Packing the package into a .pbpkg file failed.",
       "fix": "Read the reason (a folder that isn't writable), then Save as .pbpkg… again."
+    },
+    {
+      "id": "kit.msg.example-copied",
+      "level": "done",
+      "from": "kit",
+      "title": "Copied {name}",
+      "detail": "to {path}, opening in a new window",
+      "params": {
+        "name": "the example",
+        "path": "where it went"
+      },
+      "meaning": "The example is copied to a folder of yours, where it can change.",
+      "fix": "Nothing to do; work in the new window."
+    },
+    {
+      "id": "kit.msg.example-in-hub",
+      "level": "done",
+      "from": "kit",
+      "title": "Copied {name}",
+      "detail": "into this hub, at {path}",
+      "params": {
+        "name": "the example",
+        "path": "the new folder in the hub"
+      },
+      "meaning": "The example is copied into a new folder of the shared hub, where it can change.",
+      "fix": "Nothing to do."
+    },
+    {
+      "id": "kit.msg.example-not-copied",
+      "level": "error",
+      "from": "kit",
+      "title": "Couldn't copy {name}",
+      "detail": "{error}",
+      "params": {
+        "name": "the example",
+        "error": "why"
+      },
+      "meaning": "The example isn't copied.",
+      "fix": "Read the reason (a folder in the way, or one you can't write), then copy it again."
     },
     {
       "id": "kit.msg.launcher-not-opened",

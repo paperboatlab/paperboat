@@ -94,9 +94,11 @@ An app can also hold its window without naming a file, while it computes for exa
 
 The programs that Simplicial's diagrams run in, in groups at the left. Without a hub these are **Built-in**, **Installed**, **Examples** and **Packages**. With one they are **Built-in**, **Examples & packages** and **In this hub**.
 
-![The Stations page with its groups at the left and the page of the Cart-Pole station at the right.](../shots/paperboat-launcher-stations-light.webp)
+![The Stations page with its groups at the left, and at the right the list Running above the page of the Cart-Pole station.](../shots/paperboat-launcher-stations-light.webp)
 
-*The groups (1), and for the chosen station what you can do (2), what it is (3) and where it is (4).*
+*The groups (1), and for the chosen station what you can do (2), what it is (3) and where it is (4). **Running**, above it, lists what runs on your computer.*
+
+**Running** shows each session with its folder and address, the stations that it started under it, and then the stations [[guides/launcher/stations#see-which-stations-run|started in a terminal]]. Each row has **Stop**. It isn't there in a browser, or while a remote hub is in use.
 
 | Key | What it does |
 | --- | --- |
