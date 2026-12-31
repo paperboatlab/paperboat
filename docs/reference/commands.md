@@ -34,9 +34,10 @@ The Console of the Launcher takes the same commands without the word `paperboat`
 | [[reference/commands/apps#app-stop\|app stop]] | Ends every session of an app |
 | [[reference/commands/apps#app-check\|app check]] | Checks an app that you write |
 | [[reference/commands/apps#session-list\|session list]] | Lists what is running |
+| [[reference/commands/apps#session-stations\|session stations]] | Lists the stations that run |
 | [[reference/commands/apps#session-logs\|session logs]] | Shows what a session writes |
 | [[reference/commands/apps#session-restart\|session restart]] | Starts a session again |
-| [[reference/commands/apps#session-stop\|session stop]] | Ends a session, or all |
+| [[reference/commands/apps#session-stop\|session stop]] | Ends a session or a station, or all sessions |
 
 ## Examples
 

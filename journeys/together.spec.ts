@@ -82,13 +82,24 @@ test('k = 2.5 in Julix shows in Simplicial with no station running', async ({ope
     timeout: 60_000,
     old: new Set(launcher.windows()),
   });
-  expect(sh(['session', 'list']), 'a station runs').not.toMatch(/scratchpad/);
+  // Simplicial 0.19+ starts and keeps its own scratchpad for every window (and Paperboat 0.21.1+ lists stations in
+  // `session list`), so only older Simplicial starts with no scratchpad. Here the flow itself opens without a station
+  // (?nostation=1), and no other station runs.
+  if (atMost(versionOf('simplicial'), '0.18.999')) expect(sh(['session', 'list']), 'a station runs').not.toMatch(/scratchpad/);
   // the flow without a station: what its splash's "Open without a station" opens
   await page.goto(new URL('/?open=:live.psf&nostation=1', page.url()).href);
   // without a station a flow's blocks are unknown (no params to bind): k is listed From Julix, read-only
   const fromJulix = page.locator('.var-group[aria-label="From Julix"]');
   await expect(fromJulix).toContainText('k', {timeout: 60_000});
   await expect(fromJulix).toContainText('2.5');
+  if (!atMost(versionOf('paperboat'), '0.20.999'))
+    expect(
+      (await list('station.list')).filter(s => s.state !== 'failed' && s.name !== 'scratchpad'),
+      'another station runs',
+    ).toEqual([]);
+  await page.getByRole('button', {name: /^Notifications/}).click();
+  await expect(page.locator('.popover.notifications')).toContainText('Opened live.psf without a station');
+  await page.keyboard.press('Escape');
   await shot(page, info);
 });
 

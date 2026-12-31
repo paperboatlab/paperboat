@@ -39,6 +39,8 @@ INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
 
 With Simplicial, closing the last window also [[guides/launcher/sessions#close-the-last-window|ends every station that it started]]. A browser tab [[guides/launcher/sessions#close-the-last-window|doesn't end every app]].
 
+A station that an app started belongs to its session. One that you started with `paperboat run` belongs to none, and goes on until you stop it. [[guides/launcher/stations#see-which-stations-run|The list **Running**]] shows both.
+
 Your files are not part of the session. What you saved stays, whatever ends. For what isn't saved when you close a window, see [[reference/launcher#closing-an-app-with-unsaved-changes|Closing an app with unsaved changes]].
 
 The ten minutes let you go back and forth between two apps without starting Julia each time. [[reference/settings|Settings]] has a value for them.

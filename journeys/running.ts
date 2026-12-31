@@ -4,7 +4,7 @@ import net from 'node:net';
 import {join} from 'node:path';
 import {env} from './lib.ts';
 
-export type Entry = {port: number; pid: number; app?: string; state?: string; windows?: number; dir?: string};
+export type Entry = {port: number; pid: number; app?: string; name?: string; state?: string; windows?: number; dir?: string};
 
 /** paperboatd's list, as the Launcher reads it. */
 export function list(op: 'session.list' | 'station.list') {
