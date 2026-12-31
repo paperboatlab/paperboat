@@ -15940,6 +15940,72 @@ TEST_CASE("a signed index: its signature checked against the recorded key; an en
 }
 
 // pb#1118: with no ssh-keygen the signature can't be checked, which is not the signature being wrong
+TEST_CASE("a package that left its index says so: update, doctor and status name the one to install, only from a signed line", "[cli][index]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("mid", "1.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+
+  const auto leave = [&](const std::string& date) {
+    std::ofstream(d.index / "left.toml") << "base = { date = " << date << ", instead = \"mid\" }\n";
+  };
+  const auto status_left = [&] {
+    const json s = json::parse(d.run({"package", "status", "--json"}).stdout_text);
+    for (const auto& p : s["packages"])
+      if (p["name"] == "base") return p.value("left", std::string());
+    return std::string("base isn't there");
+  };
+  const auto says = [&](const std::string& words, const std::string& fix) {
+    auto r = d.run({"package", "update"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring(words));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("base 1.0.0 is the newest"));
+    CHECK_THAT(d.run({"package", "update", "base"}).stdout_text, ContainsSubstring(words));
+    r = d.run({"package", "doctor"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());  // news, not a problem
+    CHECK_THAT(r.stdout_text, ContainsSubstring(words + "\n    " + fix));
+    CHECK(status_left() == words);
+  };
+  const auto says_nothing = [&](const std::string& warning = "") {
+    const auto r = d.run({"package", "update"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("base 1.0.0 is the newest"));
+    if (warning.empty()) CHECK_THAT(r.stderr_text, !ContainsSubstring("left"));
+    else CHECK_THAT(r.stderr_text, ContainsSubstring(warning));
+    CHECK_THAT(d.run({"package", "doctor"}).stdout_text, !ContainsSubstring("left its index"));
+    CHECK(status_left().empty());
+  };
+
+  // still there: a line of left.toml says nothing about a name that has an entry
+  leave("2026-12-31");
+  says_nothing();
+  fs::remove_all(d.index / "packages" / "base");
+  says("base left its index on 2026-12-31: install mid instead", "paperboat package install mid");
+
+  // a signed index: one signed before left.toml was listed stays as it is, without a word
+  const fs::path key = kHome / "keys" / "left";
+  const std::string pub = test_key(key);
+  std::ofstream(d.data / "indexes.toml") << "[[index]]\nname = \"deps\"\nsource = \"" << d.index.generic_string() << "\"\nkey = \"" << pub << "\"\n";
+  fs::remove(d.index / "left.toml");
+  REQUIRE(sign(d.index, key).ok());
+  leave("2026-12-31");
+  says_nothing();
+  REQUIRE(sign(d.index, key).ok());
+  CHECK_THAT(slurp(d.index / "SHA256SUMS"), ContainsSubstring("  left.toml\n"));
+  says("base left its index on 2026-12-31: install mid instead", "paperboat package install mid");
+  leave("2026-12-30");  // changed since it was signed
+  says_nothing("left.toml doesn't match its signature");
+  REQUIRE(sign(d.index, key).ok());
+
+  // the new one installed: the old copy stays as it is, and nothing is moved over
+  REQUIRE(d.run({"package", "install", "mid"}).ok());
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"mid", "1.0.0"}});
+  says("base left its index on 2026-12-30: mid, which takes its place, is installed", "paperboat package remove base");
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"mid", "1.0.0"}});
+}
+
 TEST_CASE("a signed index on a system without ssh-keygen: said, with what to install", "[cli][index]") {
   const fs::path idx = index_folder("no-keygen"), key = kHome / "keys" / "no-keygen", bin = kHome / "no-keygen-bin";
   const std::string pub = test_key(key);

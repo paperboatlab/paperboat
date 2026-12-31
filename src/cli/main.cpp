@@ -7422,6 +7422,11 @@ fs::path update_journal(const std::string& name);
 std::string rewritten(const std::string& source, const std::string& name, const std::string& version);
 fs::path kept_source(const std::string& name, const std::string& version);
 std::vector<std::string> indexes_needing_newer();  // below, with the indexes
+// What is said of an installed package whose index says it has left (left.toml), and the command that answers it.
+struct Departure {
+  std::string words, fix;
+};
+std::map<std::string, Departure> departures(const State& s);  // below, with the indexes
 
 // What a change that was killed left half in among a runtime's packages, for every folder (an older Paperboat's: since
 // 0.17.0 a change is made on a copy where the runtime has user_change). Asked of the runtimes that have packages of
@@ -7506,6 +7511,7 @@ int package_doctor(Args& a) {
     else problem(d.what, d.fix);
   for (const auto& d : apps_off_their_index()) problem(d.what, d.fix);
   for (const auto& what : indexes_needing_newer()) notes.push_back({{"what", what}, {"fix", "update Paperboat"}});
+  for (const auto& [name, gone] : departures(load_all())) notes.push_back({{"what", gone.words}, {"fix", gone.fix}});
   {  // an installed app whose folder isn't there (QA of 0.6.0, N1): a checkout moved or deleted, a link to nothing
     std::error_code aec;
     std::vector<std::string> apps;
@@ -8852,7 +8858,11 @@ std::map<std::string, std::string> verified_sums(const IndexSource& s, const fs:
 // An index read for use: a signed one checked first, its entries that don't match its signature dropped.
 Index checked_index(const IndexSource& s, const std::string& only) {
   const fs::path dir = index_dir(s);
-  if (s.key.empty()) return load_index(dir, only);
+  if (s.key.empty()) {
+    Index i = load_index(dir, only);
+    if (only.empty()) paperboat::read_left(i);
+    return i;
+  }
   const auto sums = verified_sums(s, dir);
   Index i = load_index(dir, only, {}, true);
   if (i.serial <= 0) throw say("paperboat.msg.index-no-serial", {{"index", s.name}}, 2);
@@ -8881,6 +8891,11 @@ Index checked_index(const IndexSource& s, const std::string& only) {
       else if (it->second != update::sha256_file(e.app_toml)) i.warnings.push_back(rel + " doesn't match its signature: its app isn't read from the index"), e.app_toml.clear();
     }
   std::error_code ec;
+  // signed only since sign_index.py lists it: an index signed before says nothing about who left
+  if (const auto it = sums.find(paperboat::kIndexLeft); only.empty() && it != sums.end() && fs::is_regular_file(fs::symlink_status(dir / paperboat::kIndexLeft, ec))) {
+    if (it->second == update::sha256_file(dir / paperboat::kIndexLeft)) paperboat::read_left(i);
+    else i.warnings.push_back(std::string(paperboat::kIndexLeft) + " doesn't match its signature: skipped");
+  }
   for (const auto& [rel, sum] : sums)  // taken away since it was signed
     if ((only.empty() || rel.find("/" + only + "/") != std::string::npos) && !fs::exists(fs::symlink_status(dir / rel, ec)))
       i.warnings.push_back(rel + " is signed but isn't there");
@@ -8948,6 +8963,42 @@ std::vector<std::string> indexes_needing_newer() {
   std::vector<std::string> out;
   for (const auto& li : load_indexes(false, false))
     if (const std::size_t n = packages_passed_over(li.index).size(); n > 0) out.push_back("index " + li.source.name + ": " + need_newer(n));
+  return out;
+}
+
+std::optional<Departure> departure(const Index& i, const std::string& name, const State& s) {
+  const auto it = i.left.find(name);
+  if (it == i.left.end()) return std::nullopt;
+  const auto& [date, instead] = it->second;
+  const bool have = std::ranges::any_of(s.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == instead; });
+  return Departure{said::words(have ? "paperboat.msg.package-left-replaced" : "paperboat.msg.package-left", {{"package", name}, {"date", date}, {"instead", instead}}),
+                   "paperboat package " + (have ? "remove " + name : "install " + instead)};
+}
+
+// Each installed package that has left the index it came from, by name. Read from the copies here, and only where a
+// copy's left.toml names one, so that the everyday `package status` reads no index.
+std::map<std::string, Departure> departures(const State& s) {
+  std::map<std::string, std::string> named;  // package → its index, for those a left.toml here names
+  const auto sources = index_sources();
+  for (const auto& r : s.packages) {
+    const std::string name = r["name"].value_or(std::string()), source = r["source"].value_or(std::string());
+    if (!source.starts_with("index:")) continue;
+    const std::string idx = source.substr(6, source.find(' ') - 6);
+    for (const auto& x : sources) {
+      std::error_code ec;
+      if (x.name != idx || !fs::is_regular_file(index_dir(x) / paperboat::kIndexLeft, ec)) continue;
+      try {
+        if (toml::parse_file((index_dir(x) / paperboat::kIndexLeft).string()).contains(name)) named[name] = idx;
+      } catch (const toml::parse_error&) {  // said by the commands that read the index
+      }
+    }
+  }
+  std::map<std::string, Departure> out;
+  if (named.empty()) return out;
+  for (const auto& li : load_indexes(false, false))
+    for (const auto& [name, idx] : named)
+      if (li.source.name == idx)
+        if (auto d = departure(li.index, name, s)) out.emplace(name, std::move(*d));
   return out;
 }
 
@@ -11611,7 +11662,8 @@ int package_update(Args& a) {
       if (!newer.is_null() && !a.has("caller-says")) (a.json_out ? std::cerr : std::cout) << newer["words"].get<std::string>() << "\n";
       if (stays) {
         if (!a.has("caller-says")) {  // `app update` says it itself, with the app
-          if (waiting) std::cout << waits_words(*waiting) << "\n";
+          if (const auto gone = departure(indexes.front().index, name, s)) (a.json_out ? std::cerr : std::cout) << gone->words << "\n";
+          else if (waiting) std::cout << waits_words(*waiting) << "\n";
           else if (newer.is_null()) std::cout << name << " " << version << " is the newest\n";
         }
         continue;
@@ -13885,6 +13937,7 @@ int package_status(Args& a) {
     if (installed(app).is_null()) continue;
     users.emplace_back(app, e["label"].value_or(app), kinds_used(e, app));
   }
+  const auto left = departures(state);
   const auto package_entry = [&](const toml::table& r) {
     const std::string name = r["name"].value_or(std::string());
     json p = {{"name", name}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"installed", r["installed"].value_or(std::string())}, {"dependencies", json::object()}, {"addons", json::array()}};
@@ -13914,6 +13967,7 @@ int package_status(Args& a) {
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);
     if (const std::string needs = nothing_works(name, true).first; !needs.empty()) p["waits_for"] = needs;
+    if (const auto gone = left.find(name); gone != left.end()) p["left"] = gone->second.words;
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});

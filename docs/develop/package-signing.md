@@ -15,7 +15,7 @@ scripts/sign_index.py ~/lab-index index-key
 
 | File | What it has |
 | --- | --- |
-| `SHA256SUMS` | The checksum of `index.toml` and of every entry |
+| `SHA256SUMS` | The checksum of `index.toml`, of `left.toml` and of every entry |
 | `SHA256SUMS.sig` | The signature of that file |
 
 It also raises `serial` in `index.toml`. Sign again after every change, best in the CI of the repository, where only it has the private key.

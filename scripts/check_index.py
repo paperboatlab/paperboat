@@ -55,7 +55,7 @@ from check_toolkits import tag_commits
 
 
 TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat before 0.15.0 reads only packages/
-LEFT = "left.toml"  # the packages that have left the index; paperboat itself never reads it
+LEFT = "left.toml"  # the packages that have left the index; paperboat reads it where it is signed
 FORMAT = 2  # the latest paperboat-package number of an entry
 FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
 EXAMPLE_HOST_SINCE = (0, 21, 0)  # the first that reads an example's `host` as its app's versions (paperboat#1254)

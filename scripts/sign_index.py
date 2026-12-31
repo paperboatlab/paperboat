@@ -4,7 +4,7 @@
 Raises index.toml's `serial` (past the last one, at least the time), which the signature covers: paperboat refuses a
 serial lower than one it has seen, so an old signed snapshot can't be replayed.
 
-Writes SHA256SUMS (one "<sha256>  <path>" line for index.toml and, in packages/ and packages-2/ (the folder a Paperboat
+Writes SHA256SUMS (one "<sha256>  <path>" line for index.toml, for left.toml where there is one, and, in packages/ and packages-2/ (the folder a Paperboat
 before 0.15.0 never reads) alike, each <name>/<version>.toml, each <name>/<version>/paperboat-package.toml (an entry a
 Paperboat before 0.6.0 never reads) and each app's <name>/<version>/app.toml, sorted) and
 SHA256SUMS.sig, made with `ssh-keygen -Y sign -n paperboat-index` and the Ed25519 key: what paperboat checks against
@@ -22,6 +22,9 @@ from pathlib import Path
 
 def files(root: Path) -> list[Path]:
     out = [root / "index.toml"]
+    left = root / "left.toml"  # the packages that have left: paperboat names the one to install instead
+    if left.exists() or left.is_symlink():
+        out.append(left)
     trees = [root / t for t in ("packages", "packages-2")]
     for tree in trees:
         if tree.is_symlink():
