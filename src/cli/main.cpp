@@ -11801,8 +11801,8 @@ std::string wait_for_update(Args& a, const std::string& app) {
   const bool under_way = !updates_of(app).empty();
   std::vector<Unfinished> notes;
   for (bool said = false;; std::this_thread::sleep_for(std::chrono::milliseconds(200))) {
-    // whoever holds the write lock may be the one finishing it, as the Launcher's `app list` does
-    const bool busy = TryLock(write_lock_file()).fd < 0;
+    // whoever else holds the write lock may be the one finishing it, as the Launcher's `app list` does
+    const bool busy = writes_held() == 0 && TryLock(write_lock_file()).fd < 0;
     if (!busy) heal_on_the_way(a, true, !said);
     notes = updates_of(app);
     if (std::ranges::none_of(notes, [&](const Unfinished& u) { return u.running() || (busy && !u.failed); })) break;
