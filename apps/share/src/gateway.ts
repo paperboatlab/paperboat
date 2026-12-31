@@ -209,6 +209,9 @@ export function gateway(
   const files = pageFiles(page);
   const expected = new URL(origin);
   if (expected.origin !== origin) throw Error('Expected an exact origin');
+  // Whether the sign-in page may leave unsaid that the connection isn't encrypted. A request to 127.0.0.1 crosses no
+  // network as it is: what brings somebody else's browser here is their tunnel, which SSH encrypts.
+  const encrypted = expected.protocol === 'https:' || expected.hostname === '127.0.0.1';
   const contexts = new Map<string, ReturnType<typeof context>>();
   const ports = new Set<number>();
   // one count for every hub and both ways in: a page of a link and the developer code
@@ -646,7 +649,7 @@ export function gateway(
           headers: {'referrer-policy': 'same-origin'},
           hubName: hub.name,
           action: login,
-          encrypted: expected.protocol === 'https:',
+          encrypted,
           next: intents.has(next) ? next : undefined,
           displayName: name ?? '',
           nameMaxLength: 30,
@@ -700,7 +703,7 @@ export function gateway(
           hubName: hub.name,
           action: login,
           next,
-          encrypted: expected.protocol === 'https:',
+          encrypted,
           nameMaxLength: 30,
         });
       }

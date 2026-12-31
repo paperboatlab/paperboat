@@ -1,5 +1,6 @@
 // Stand-ins for the installed apps, in a home of their own, that say what they were given: for the tests of the real
 // entry (main.test.ts, service.test.ts).
+import '../../../scripts/own-folders.mts';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';

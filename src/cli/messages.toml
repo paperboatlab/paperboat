@@ -944,7 +944,7 @@ fix = "Give a name such as --name \"Furuta Lab\"."
 
 [[message]]
 id = "paperboat.msg.share-say-name"
-title = "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+title = "say which hub to share: paperboat share --name <name> --open anywhere|tailscale|network"
 meaning = "paperboat share asks for the hub and who may reach it, which it can only do on a terminal."
 fix = "Give --name and --open, or run paperboat share in a terminal."
 

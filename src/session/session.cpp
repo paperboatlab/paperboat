@@ -126,6 +126,10 @@ struct Holder::State {
     (void)args;
 #endif
   }
+  bool holds() {
+    const std::lock_guard lock(mutex);
+    return !session.is_null() || !stations.empty();
+  }
   json session_now() const {
     json out = session;
     out["windows"] = windows;
@@ -141,7 +145,8 @@ struct Holder::State {
     while (!ending) {
       const int at = dial(daemon.socket);
       if (at < 0) {
-        if (!wait_for_one && daemon.start && steady_clock::now() - started > std::chrono::seconds(5)) {
+        // none is started for nothing: who dropped all it held isn't told that paperboatd was stopped
+        if (!wait_for_one && daemon.start && holds() && steady_clock::now() - started > std::chrono::seconds(5)) {
           started = steady_clock::now();
           daemon.start();
         }

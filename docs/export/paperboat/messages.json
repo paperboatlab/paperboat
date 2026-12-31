@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -1520,7 +1520,7 @@
       "id": "paperboat.msg.share-say-name",
       "level": "error",
       "from": "server",
-      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale|network",
       "meaning": "paperboat share asks for the hub and who may reach it, which it can only do on a terminal.",
       "fix": "Give --name and --open, or run paperboat share in a terminal."
     },

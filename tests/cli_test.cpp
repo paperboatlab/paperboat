@@ -449,7 +449,7 @@ TEST_CASE("share refuses what it can't share", "[cli]") {
   CHECK(share.run({"share", (share.own / "nowhere").string(), "--open", "anywhere"}).exit_code == 1);
   CHECK_THAT(share.run({"share", (share.own / "home").string(), "--open", "anywhere"}).stderr_text, ContainsSubstring("is not a hub"));
   // without a terminal nothing is asked
-  CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share"));
+  CHECK_THAT(share.run({"share"}).stderr_text, ContainsSubstring("say which hub to share") && ContainsSubstring("--open anywhere|tailscale|network"));
   CHECK_THAT(share.run({"share", "--open", "anywhere"}).stderr_text, ContainsSubstring("say which hub to share"));
   CHECK_THAT(share.run({"share", "--name", "Pendulum"}).stderr_text, ContainsSubstring("say who may reach the hub"));
   CHECK_THAT(share.run({"share", hub}).stderr_text, ContainsSubstring("say who may reach the hub"));
@@ -16150,6 +16150,48 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
 }
 
+// pb#1254: an entry added since --base says enough of what it needs; a published one stays as it is
+TEST_CASE("scripts/check_index.py: a new entry names each toolkit's Simplicial and each dependency's versions", "[cli][index]") {
+  const fs::path idx = kHome / "check-says";
+  fs::remove_all(idx);
+  fs::create_directories(idx);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", idx.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  const auto commit = [&] {
+    git({"add", "-A"});
+    git({"commit", "-q", "-m", "publish"});
+  };
+  const auto entry = [&](const std::string& name, const std::string& host, const std::string& deps) {
+    fs::create_directories(idx / "packages" / name);
+    std::ofstream(idx / "packages" / name / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n"
+        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name << "\"\n"
+        << (host.empty() ? "" : "host = \"" + host + "\"\n")
+        << "source = { url = \"https://example.org/" << name << ".tar.gz\", sha256 = \"" << std::string(64, 'a') << "\" }\n";
+  };
+  const auto check = [&] {
+    return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--base", "HEAD~1"}, {}, {}, std::chrono::seconds(60));
+  };
+  git({"init", "-q", "-b", "main"});
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"says\"\n";
+  entry("base", "", "");  // published before this was asked
+  commit();
+  entry("control", "", "[dependencies]\nbase = \"*\"\n");
+  commit();
+  auto r = check();
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/control/1.0.0.toml: toolkit control: say the Simplicial it works with"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/control/1.0.0.toml: dependency base = \"*\" takes any version"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("packages/base/"));
+  git({"reset", "-q", "--hard", "HEAD~1"});
+  entry("control", ">=0.20.0", "[dependencies]\nbase = \"^1.0.0\"\n");
+  commit();
+  CHECK(check().ok());
+}
+
 TEST_CASE("scripts/check_index.py: a package leaves the index only as a whole, and only when left.toml says so", "[cli][index]") {
   const fs::path idx = kHome / "check-left";
   fs::remove_all(idx);
@@ -19445,6 +19487,50 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
 }
 
 // ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
+
+// On beta and dev a fresh install takes what the channel offers (the owner: "a fresh install takes the same pick"), for
+// an app from an index as for one from its releases: the package, then the newest there. app list names that version.
+TEST_CASE("apps through the index: a fresh install takes what the channel offers", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab"), gh = kHome / "github";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demoapp\"\nrepo = \"x/demoapp\"\nlaunch = \"bin/serve\"\nport = 27274\n";
+  app_entry(lab, "demoapp", "1.0.0", 27274);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const std::string night = "1.0.1-nightly.202612130215.g1a2b3c4";  // GitHub has a nightly past the index's release
+  app_release("demoapp", night, 27274);
+  const fs::path tgz = kHome / "rel" / ("demoapp-" + night + ".tar.gz");
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", (kHome / "rel").string(), "demoapp-" + night}).ok());
+  fs::create_directories(gh / "repos" / "x" / "demoapp");
+  std::ofstream(gh / "repos" / "x" / "demoapp" / "releases")
+      << json::array({{{"tag_name", "nightly"}, {"name", night}, {"prerelease", true}, {"html_url", "u"}, {"assets", {{{"name", tgz.filename().string()}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}).dump();
+  auto env = web();
+  env.emplace_back("PAPERBOAT_GITHUB_API", "file://" + gh.string());
+  const auto listed = [&] {
+    const auto r = cli({"app", "list", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text)[0];
+  };
+  CHECK(listed()["available"] == "1.0.0");
+  REQUIRE(cli({"channel", "dev"}, data).ok());
+  CHECK(listed()["available"] == night);
+  auto r = cli({"app", "install", "demoapp"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demoapp " + night));
+  CHECK(listed()["installed"]["version"] == night);
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  // GitHub out of reach, with nothing kept: the package's release is installed all the same, and why is said
+  fs::remove_all(gh);
+  fs::remove_all(kHome / "cache");
+  r = cli({"app", "install", "demoapp"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demoapp 1.0.0"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("releases of x/demoapp"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
+  fs::remove_all(kHome);
+}
 
 TEST_CASE("a version for a newer Paperboat is never tried: install and update take the newest that fits, and say what waits", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
