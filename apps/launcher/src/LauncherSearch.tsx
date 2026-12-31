@@ -15,6 +15,7 @@ import {
 import {quoteWord as q, type IndexPackage, type Job} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {openApp, reopen, start} from './Apps.tsx';
+import {askForApp} from './ExampleApp.tsx';
 import type {Show} from './act.ts';
 import {HELP, toast} from './docs.ts';
 import {listen} from './listen.ts';
@@ -94,6 +95,7 @@ export function LauncherSearch({
             install: () => install(example.pkg, example.version),
             open: async () => {
               const job = await reopen(client, opened(example.id), example.name);
+              if (askForApp(job, () => void start(client, show, opened(example.id), example.name))) return; // it asks next
               if (job.state === 'failed') throw new Error(job.error || 'failed');
             },
           }}

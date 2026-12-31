@@ -5182,10 +5182,12 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
   CHECK_THAT(text.stdout_text, ContainsSubstring("nothing is installed"));
   CHECK_THAT(text.stdout_text, ContainsSubstring("demo toolkits"));
 
-  // too old for the add-on's host range: incompatible
+  // too old for the add-on's host range: it waits for the app's update
   fake_app("demo", "0.0.9", "toolkit");
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
-  CHECK(addon(j, "optimization")["state"] == "incompatible");
+  CHECK(j["ok"] == true);
+  CHECK(addon(j, "optimization")["state"] == "pending");
+  CHECK_THAT(addon(j, "optimization")["why"].get<std::string>(), ContainsSubstring("waits for "));
 
   // two installed apps declaring one kind: a conflict, never both
   fake_app("demo", "0.1.6", "toolkit");
@@ -6057,7 +6059,7 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // what the app has, asked first
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
-  CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("later-kind"));  // what waits is said on the package's page
   // what a package brings the apps is "app packages" wherever the CLI says it (the table's head, the status line)
   const auto listed = cli({"package", "list"});
   CHECK_THAT(listed.stdout_text, ContainsSubstring("APP PACKAGES"));
@@ -6092,6 +6094,36 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
 }
 
 // Release QA (pb#322): an add-on waiting for its kind is not a problem: nothing takes the kind yet, as designed.
+// paperboat#1254: a part whose app is too old waits, quietly, as one whose app is missing does
+TEST_CASE("package install: a part whose app is too old waits; one sentence only when nothing of the package works here", "[cli][package-install]") {
+  empty_home();
+  handler_app("demo-kit");  // demo 0.1.6
+  const std::string newer = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-new\"\nhost = \">=0.2.0\"\nsource = { path = \"kits/kit-a\" }\n";
+
+  SECTION("beside a part that fits: nothing said of it") {
+    const auto r = cli({"package", "install", "--from", package_folder("both", kKit + newer).string()});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("kit-new"));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("nothing of it works"));
+    CHECK(record("kit-new")["state"] == "pending");
+  }
+  SECTION("alone: said once, with the key that updates the app, and it goes in with the update") {
+    std::ofstream(kHome / "demo-list.json") << "[]";  // what the app says it has: doctor asks it
+    const auto r = cli({"package", "install", "--from", package_folder("alone", newer).string()});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring("alone is installed, and nothing of it works here yet: it waits for demo 0.2.0 · paperboat app update demo"));
+    REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+    CHECK(record("kit-new")["state"] == "pending");  // never into a version it doesn't take
+    std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";
+    std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-new"}])";
+    REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+    CHECK(record("kit-new")["state"] == "installed");
+  }
+  remove_app("demo");
+}
+
 TEST_CASE("package doctor: an add-on waiting for its kind is not a problem (pb#322)", "[cli][package-install]") {
   handler_app("demo-kit");
   const fs::path dir = package_folder("waiter", kKit + kWaits);
@@ -6342,7 +6374,7 @@ TEST_CASE("package install: a language no app here uses is not fetched; its part
   auto r = cli({"package", "install", "--from", words.string()}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("tongue-lib Words waits: waits for an app that uses Tongue"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("words is installed, and nothing of it works here yet: it waits for an app that uses Tongue"));
   CHECK(record("Words")["state"] == "pending");
   r = cli({"package", "doctor"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
@@ -8660,6 +8692,27 @@ fs::path app_release(const std::string& name, const std::string& version, int po
   return dir;
 }
 }  // namespace
+
+// pb#1254: a part with no build for this computer is left out; the package is refused only when nothing else of it is for here
+TEST_CASE("package install: a part with no build for this computer is left out when another part works", "[cli][package-install]") {
+  empty_home();
+  handler_app("demo-kit");
+  const fs::path tree = kHome / "tree";
+  fs::create_directories(tree / "mac");
+  std::ofstream(tree / "mac" / "kit.toml") << "name = \"mac-only\"\n";
+  const std::string sha = publish("mac-only.tar.gz", tree, {"mac"});
+  const std::string mac = "[[addon]]\nkind = \"demo-kit\"\nname = \"mac-only\"\nsource = { url = \"https://example.org/mac-only.tar.gz\", sha256 = \"" + sha +
+                          "\", platforms = [\"darwin-arm64\"] }\n";
+  auto r = cli({"package", "install", "--from", package_folder("both", kKit + mac).string()}, {}, web("linux-x86_64"));
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("mac-only skipped: no build for linux-x86_64"));
+  CHECK(record("kit-a")["state"] == "installed");
+  r = cli({"package", "install", "--from", package_folder("alone", mac).string()}, {}, web("linux-x86_64"));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-kit mac-only: no build for linux-x86_64"));
+  remove_app("demo");
+}
 
 TEST_CASE("archive sources: a wrong SHA-256, two top folders, a path out and a link out are refused, nothing installed", "[cli][package-install][archive]") {
   fs::remove_all(kHome);
@@ -14223,6 +14276,277 @@ std::string installable_offer_index(const fs::path& index) {
 
 }  // namespace
 
+// ── a package in [dependencies] that you have, too old (paperboat#1254) ──
+
+namespace {
+
+// An index "deps" of kit packages, each version one app package of demo's named after it, and `data`'s indexes.toml
+// naming it.
+struct DepsIndex {
+  fs::path data = kHome / "deps-data", index, log;
+  std::string sha;
+  DepsIndex() {
+    empty_home();
+    log = handler_app("demo-kit");
+    // the app says what it has, as a real one does: doctor asks it
+    const fs::path kits = kHome / "demo-kits";
+    std::ofstream{kits};  // nothing yet
+    std::ofstream(kHome / "apps" / "demo" / "bin" / "demo")
+        << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nkits='" << kits.string() << "'\n"
+        << "case \"$2\" in\n"
+        << "  install) [ \"$3\" = breaks ] && exit 3; echo \"$3\" >> \"$kits\";;\n"
+        << "  uninstall) grep -vx \"$3\" \"$kits\" > \"$kits.left\"; mv \"$kits.left\" \"$kits\";;\n"
+        << "  list) printf '['; sep=; while read -r kit; do printf '%s{\"name\":\"%s\"}' \"$sep\" \"$kit\"; sep=,; done < \"$kits\"; printf ']';;\n"
+        << "esac\nexit 0\n";
+    index = index_folder("deps");
+    const fs::path tree = kHome / "deps-tree";
+    fs::remove_all(tree);
+    for (const char* name : {"base-kit", "mid-kit", "top-kit", "keeper-kit", "units-kit", "breaks"}) {
+      fs::create_directories(tree / "suite" / name);
+      std::ofstream(tree / "suite" / name / "kit.toml") << "name = \"" << name << "\"\n";
+    }
+    sha = publish("deps-suite.tar.gz", tree, {"suite"});
+    fs::remove_all(data);
+    fs::create_directories(data);
+    std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"deps\"\nsource = \"" << index.generic_string() << "\"\n";
+  }
+  // one version of a package; `kit`: its app package, the package's name with "-kit" unless another
+  void entry(const std::string& name, const std::string& version, const std::string& deps = "", std::string kit = "") const {
+    if (kit.empty()) kit = name + "-kit";
+    fs::create_directories(index / "packages" / name);
+    std::ofstream(index / "packages" / name / (version + ".toml"))
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"" << version << "\"\ndescription = \"A test package\"\n"
+        << (deps.empty() ? "" : "[dependencies]\n" + deps) << url_addon("demo-kit", kit, "deps-suite.tar.gz", sha, kit);
+  }
+  ProcessResult run(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& extra = {}) const {
+    auto env = web();
+    env.insert(env.end(), extra.begin(), extra.end());
+    return cli(args, data, env);
+  }
+  // every installed package: its name to its version
+  std::map<std::string, std::string> have() const {
+    std::map<std::string, std::string> out;
+    for (const auto& r : json::parse(run({"package", "list", "--json"}).stdout_text)) out[r["name"]] = r["version"];
+    return out;
+  }
+};
+using Have = std::map<std::string, std::string>;
+
+}  // namespace
+
+TEST_CASE("package install: a needed package that is too old is updated in the same step, and the plan says both versions", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "2.0.0");
+
+  auto r = d.run({"package", "install", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package base >=2.0.0: 1.0.0 → 2.0.0, updated first"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}});
+  const json plan = json::parse(d.run({"package", "install", "top", "--dry-run", "--json"}).stdout_text);
+  REQUIRE(plan["updates"].size() == 1);
+  CHECK(plan["updates"][0]["name"] == "base");
+  CHECK(plan["updates"][0]["from"] == "1.0.0");
+  CHECK(plan["updates"][0]["to"] == "2.0.0");
+
+  r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: a chain of too-old packages is updated dependencies first, and what needs one comes back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("mid", "1.0.0", "base = \"^1.0.0\"\n");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "mid"}).ok());
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("mid", "2.0.0", "base = \">=2.0.0\"\n");
+  d.entry("top", "1.0.0", "mid = \">=2.0.0\"\n");
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated mid 1.0.0 → 2.0.0"));
+  CHECK(r.stdout_text.find("updated base") < r.stdout_text.find("updated mid"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"keeper", "1.0.0"}, {"mid", "2.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: an update that would break another package changes nothing, and says what stops it", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \"^1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("keeper needs base ^1.0.0: 2.0.0 doesn't fit, so base stays at 1.0.0"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+  const auto dry = d.run({"package", "install", "top", "--dry-run"});
+  CHECK_FALSE(dry.ok());
+  CHECK_THAT(dry.stderr_text, ContainsSubstring("so base stays at 1.0.0"));
+  remove_app("demo");
+}
+
+TEST_CASE("package install: newer than what a package needs is never stepped back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "2.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \"^1.0.0\"\n");
+  const auto r = d.run({"package", "install", "top"});
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top needs base ^1.0.0, and 2.0.0 is installed"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}});
+  remove_app("demo");
+}
+
+TEST_CASE("package install: if one goes wrong, the updated packages are back as they were", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n", "breaks");  // demo's install of a kit called breaks exits 3
+
+  const auto r = d.run({"package", "install", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package install: cut short while updating what it needs, the next command puts the old versions back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  // with the old ones out, and with the new one in
+  for (const char* at : {"install-out", "install-each"}) SECTION(std::string("cut short at ") + at) {
+      const auto killed = d.run({"package", "install", "top"}, {{"PAPERBOAT_TEST_DIE_AFTER", at}});
+      CHECK(killed.exit_code == 137);
+      CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});  // a command that only reads says them as they were
+      const auto r = d.run({"package", "doctor", "--fix"});
+      INFO(r.stdout_text << r.stderr_text);
+      CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+      CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+    }
+  remove_app("demo");
+}
+
+TEST_CASE("package update: what the newer version needs is installed or updated in the same step", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \"^1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "top"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("units", "1.0.0");
+  d.entry("top", "2.0.0", "base = \">=2.0.0\"\nunits = \">=1.0.0\"\n");
+
+  auto r = d.run({"package", "update", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package base >=2.0.0: 1.0.0 → 2.0.0, updated first"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("needs package units: 1.0.0 goes in first"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"top", "1.0.0"}});
+
+  r = d.run({"package", "update", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated top 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"top", "2.0.0"}, {"units", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package update: if the new version can't go in, what it updated is back", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("top", "1.0.0", "base = \">=1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "top"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "2.0.0", "base = \">=2.0.0\"\n", "breaks");
+
+  const auto r = d.run({"package", "update", "top"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("top 1.0.0 is back"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"top", "1.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package update: a package that takes only the old version of what is updated comes along", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \"^1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  // no version of keeper takes base 2.0.0 yet: base waits, and the sentence says for whom
+  auto r = d.run({"package", "update", "base"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("keeper needs base ^1.0.0: 2.0.0 doesn't fit, so base stays at 1.0.0"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+
+  d.entry("keeper", "2.0.0", "base = \"^2.0.0\"\n");
+  const std::string line = "package keeper needs base ^1.0.0: 1.0.0 → 2.0.0, updated too";
+  r = d.run({"package", "update", "base", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  r = d.run({"package", "install", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  const json found = json::parse(d.run({"package", "search", "top", "--json"}).stdout_text);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["updates"] == json::array({{{"name", "base"}, {"from", "1.0.0"}, {"to", "2.0.0"}}}));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+
+  r = d.run({"package", "update", "base"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated keeper 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"keeper", "2.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
+TEST_CASE("package search says what installing would update", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  REQUIRE(d.run({"package", "install", "base"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+  const json found = json::parse(d.run({"package", "search", "top", "--json"}).stdout_text);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["updates"] == json::array({{{"name", "base"}, {"from", "1.0.0"}, {"to", "2.0.0"}}}));
+  remove_app("demo");
+}
+
 TEST_CASE("direct app component installs report package offers without prompting when there is no TTY", "[cli][index][package-offer]") {
   const fs::path log = direct_component_app();
 
@@ -15637,6 +15961,39 @@ TEST_CASE("a part a package leaves out on this system is neither offered nor tak
   CHECK(r.stderr_text.empty());
   CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-b\n"));
   REQUIRE(cli({"package", "remove", "part-left-out"}).ok());
+  remove_app("demo");
+}
+
+// paperboat#1254: a part that waits for a newer app is said at that app's own offer, its package installed or not
+TEST_CASE("an app's offer says a part that waits for the app's update", "[cli][index][package-offer]") {
+  empty_home();
+  const fs::path log = direct_component_app(), data = kHome / "offer-waits-data", index = index_folder("offers-waits");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-waits\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-suite", "1.0.0",
+                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nhost = \">=0.2.0\"\n"
+                      "source = { url = \"https://example.org/kit-suite.tar.gz\", sha256 = \"" +
+                          sha + "\", subdir = \"kit-a\" }\n");
+  const std::string said = "demo-suite 1.0.0 needs demo 0.2.0: paperboat app update demo gets it";
+  const auto offer = [&] { return json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}, data).stdout_text); };
+  json found = offer();
+  CHECK(found["already_installed"] == false);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["problems"] == json::array({said}));
+
+  REQUIRE(cli({"package", "install", "demo-suite"}, data, web()).ok());
+  found = offer();
+  CHECK(found["already_installed"] == false);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["problems"] == json::array({said}));
+  // the app's own install: said, and the words go on to the app
+  const auto r = cli({"kit", "install", "kit-a"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(r.stderr_text == "paperboat: " + said + "\n");
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a\n"));
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
   remove_app("demo");
 }
 
@@ -18325,7 +18682,7 @@ TEST_CASE("app update never takes a package away: a part the new version doesn't
 
   // before the update: by name, on the app's row for the Launcher, and asked on a terminal
   kit_app_entry(lab, "1.1.0");
-  const std::string leaves = "leaves demo-kit blink of behind waiting until a version fits; the rest stays";
+  const std::string leaves = "yet: demo-kit blink. It is switched off until behind has a version that fits. Everything else stays.";
   json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
   CHECK(app["leaves"]["version"] == "1.1.0");
   CHECK_THAT(app["leaves"]["words"].get<std::string>(), ContainsSubstring(leaves));
@@ -18378,6 +18735,20 @@ TEST_CASE("app update never takes a package away: a part the new version doesn't
   empty_home();
 }
 
+TEST_CASE("app update: what it would switch off is said one line for each package", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  REQUIRE(cli({"package", "install", "--from", behind_package("<1.1.0").string()}, data, web()).ok());
+  const std::string part = "[[addon]]\nkind = \"demo-kit\"\nhost = \"<1.1.0\"\nsource = { path = \"kits/kit-a\" }\nname = ";
+  REQUIRE(cli({"package", "install", "--from", package_folder("more", part + "\"dive\"\n" + part + "\"glide\"\n").string()}, data, web()).ok());
+  kit_app_entry(lab, "1.1.0");
+  const json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
+  CHECK(app["leaves"]["words"] ==
+        "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
+        "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
+        "Everything else stays.");
+  empty_home();
+}
+
 TEST_CASE("app update never takes a package away: a part that fails to go into the new version waits, and doctor --fix tries it again", "[cli][app][index-apps][package-install]") {
   const fs::path lab = demoapp_installed(), data = kHome / "data", have = kHome / "demoapp-kits";
   REQUIRE(cli({"package", "install", "--from", behind_package("").string()}, data, web()).ok());
@@ -18424,6 +18795,248 @@ TEST_CASE("a part that waits for an app goes into no version of it outside its h
   REQUIRE(r.ok());
   CHECK_FALSE(waits_of("blink"));
   CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+// ── a package newer than the app (paperboat#1254): the newest the apps here take ──
+
+namespace {
+
+// `behind` in the index, a kit for demoapp from an archive; `host`: the versions of demoapp it works with
+void kit_package_entry(const fs::path& index, const std::string& version, const std::string& host) {
+  const fs::path dir = kHome / "rel" / ("behind-" + version);
+  fs::create_directories(dir);
+  std::ofstream(dir / "kit.toml") << "name = \"blink\"\n";
+  const std::string file = "behind-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {"behind-" + version});
+  fs::create_directories(index / "packages" / "behind");
+  std::ofstream(index / "packages" / "behind" / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"behind\"\nversion = \"" << version << "\"\ndescription = \"Blink\"\n"
+      << "repo = \"https://example.org/behind\"\n"
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n"
+      << (host.empty() ? "" : "host = \"" + host + "\"\n")
+      << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
+}
+
+}  // namespace
+
+TEST_CASE("package install and update: the newest version the apps here take, and one sentence on the newer one", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "1.0.0", "");
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  const std::string newer = "behind 2.0.0 needs Demo 1.0.0 1.1.0: paperboat app update demoapp gets it";
+  const auto row = [&] { return package_named(json::parse(cli({"package", "search", "behind", "--json"}, data, web()).stdout_text), "behind"); };
+  CHECK(row()["version"] == "1.0.0");
+  CHECK(row()["waits"]["app"] == "demoapp");
+  CHECK(row()["waits"]["words"] == newer);
+
+  auto r = cli({"package", "install", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed behind 1.0.0") && ContainsSubstring(newer));
+  r = cli({"package", "update", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(newer) && !ContainsSubstring("is the newest"));
+
+  // updating the app takes it along: that one command, and nothing more is said
+  kit_app_entry(lab, "1.1.0");
+  r = cli({"app", "update", "demoapp", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["updated"] == true);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("updated behind 1.0.0 → 2.0.0"));
+  CHECK(row()["version"] == "2.0.0");
+  CHECK(row()["waits"].is_null());
+  CHECK(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind")["version"] == "2.0.0");
+  r = cli({"package", "update", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("needs Demo") && ContainsSubstring("is the newest"));
+  empty_home();
+}
+
+// ── an example's host (paperboat#1254): its app's versions, asked for when it is opened ──
+
+namespace {
+
+// `arduino` in the index: Blink, a kit for demoapp, and the example Motor rig, which opens with `rigapp` from `host` on
+void arduino_entry(const fs::path& index, const std::string& host) {
+  const fs::path dir = kHome / "rel" / "arduino-1.0.0";
+  fs::create_directories(dir / "motor-rig");
+  std::ofstream(dir / "kit.toml") << "name = \"blink\"\n";
+  std::ofstream(dir / "motor-rig" / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Motor rig\"\n";
+  const std::string file = "arduino-1.0.0.tar.gz", sha = publish(file, kHome / "rel", {"arduino-1.0.0"});
+  fs::create_directories(index / "packages" / "arduino");
+  std::ofstream(index / "packages" / "arduino" / "1.0.0.toml")
+      << "paperboat-package = 2\n[package]\nname = \"arduino\"\nversion = \"1.0.0\"\ndescription = \"Arduino\"\npaperboat = \">=0.20.0\"\n"
+      << "repo = \"https://example.org/arduino\"\n"
+      << url_addon("demo-kit", "blink", file, sha)
+      << "[[addon]]\nkind = \"example\"\nname = \"motor-rig\"\ndescription = \"Motor rig\"\napp = \"rigapp\"\nhost = \"" << host
+      << "\"\nsource = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\", subdir = \"motor-rig\" }\n";
+}
+
+}  // namespace
+
+TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is opened, and nowhere else", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const std::vector<std::string> open = {"example", "open", "arduino/motor-rig", "--no-open", "--json"};
+  const auto version_here = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "rigapp")["installed"]; };
+  arduino_entry(lab, ">=0.15.0");
+  app_entry(lab, "rigapp", "0.14.0", 27285);
+
+  // with no such app here: the package goes in and works, and not a word of the rig's need anywhere
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"}, {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"}, {"example", "list", "--json"}, {"app", "list", "--json"}}) {
+    const auto r = run(args);
+    INFO(args[0] << " " << args[1] << "\n"
+                 << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("0.15.0"));
+    if (args[1] == "doctor") CHECK(json::parse(r.stdout_text)["problems"] == json::array());
+  }
+  CHECK(slurp(kHome / "demoapp-kits") == "blink\n");
+  CHECK_FALSE(waits_of("arduino/motor-rig"));
+
+  // no version that opens it is out: said, with nothing to press
+  auto r = run(open);
+  CHECK(r.exit_code == 2);
+  CHECK(json::parse(r.stdout_text)["error"] == "arduino/motor-rig opens with Demo 0.14.0 0.15.0, which isn't out yet");
+  CHECK_FALSE(json::parse(r.stdout_text).contains("needs_app"));
+
+  // it is out: opening the rig offers the install
+  app_entry(lab, "rigapp", "0.15.0", 27285);
+  r = run(open);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  json said = json::parse(r.stdout_text);
+  CHECK(said["needs_app"]["app"] == "rigapp");
+  CHECK(said["needs_app"]["action"] == "install");
+  CHECK(said["needs_app"]["needed"] == "0.15.0");
+  CHECK(said["needs_app"]["command"] == "paperboat app install rigapp");
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("which isn't installed: paperboat app install rigapp"));
+  CHECK(version_here().is_null());
+
+  // an old one: the update
+  REQUIRE(run({"app", "install", "rigapp@0.14.0"}).ok());
+  r = run(open);
+  INFO(r.stdout_text << r.stderr_text);
+  said = json::parse(r.stdout_text);
+  CHECK(said["needs_app"]["action"] == "update");
+  CHECK(said["needs_app"]["have"] == "0.14.0");
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("and 0.14.0 is installed: paperboat app update rigapp"));
+  // opened by its folder too, as another app's server does
+  const fs::path folder = kHome / "examples" / "arduino" / "motor-rig";
+  CHECK(json::parse(run({"app", "open", "rigapp", folder.string(), "--no-open", "--json"}).stdout_text)["needs_app"]["action"] == "update");
+  CHECK(json::parse(run({"session", "list", "--json"}).stdout_text).empty());
+
+  // on a terminal it asks: no changes nothing, yes updates the app and opens the rig
+  auto t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "n\n");
+  CHECK(t.exit_code != 0);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("Update it and open the example? [y/N]"));
+  CHECK(version_here()["version"] == "0.14.0");
+  t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK(version_here()["version"] == "0.15.0");
+  const json sessions = json::parse(run({"session", "list", "--json"}).stdout_text);
+  REQUIRE(sessions.size() == 1);
+  CHECK(sessions[0]["example"] == "arduino/motor-rig");
+  REQUIRE(run({"session", "stop", sessions[0]["id"].get<std::string>()}).ok());
+  CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  empty_home();
+}
+
+TEST_CASE("package install: where nothing would work until an app is updated, one yes does both", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const std::string line = "1.0.0 → 1.1.0, offered with the install";
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const auto app_version = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"]; };
+
+  // the plan says the step, and the Launcher's row has it
+  auto r = run({"package", "install", "behind", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  const json plan = json::parse(run({"package", "install", "behind", "--dry-run", "--json"}).stdout_text);
+  REQUIRE(plan["app_updates"].size() == 1);
+  CHECK(plan["app_updates"][0]["app"] == "demoapp");
+  CHECK(plan["app_updates"][0]["from"] == "1.0.0");
+  CHECK(plan["app_updates"][0]["to"] == "1.1.0");
+  CHECK(package_named(json::parse(run({"package", "search", "behind", "--json"}).stdout_text), "behind")["app_update"]["to"] == "1.1.0");
+
+  // with nobody to ask it installs as before, and names the key
+  r = run({"package", "install", "behind"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing of it works here yet") && ContainsSubstring("paperboat app update demoapp") && !ContainsSubstring("[y/N]"));
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(run({"package", "remove", "behind"}).ok());
+
+  // asked: with no it is installed and waits, with yes the app is updated and it goes in
+  auto t = cli_tty({"package", "install", "behind"}, data, "n\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("1.0.0 → 1.1.0 with it? [y/N]"));
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(run({"package", "remove", "behind"}).ok());
+  t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK(app_version() == "1.1.0");
+  CHECK_THAT(t.stdout_text, !ContainsSubstring("nothing of it works"));
+  CHECK(slurp(kHome / "demoapp-kits") == "blink\n");
+  CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  empty_home();
+}
+
+TEST_CASE("package install: an app update that needs a newer Paperboat is named as the first step", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const fs::path entry = lab / "packages" / "demoapp" / "1.1.0.toml";
+  std::string text = slurp(entry);
+  text.insert(text.find("repo = "), "paperboat = \">=99.0.0\"\n");
+  std::ofstream(entry) << text;
+
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  auto t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK_THAT(t.stdout_text, !ContainsSubstring("[y/N]") && ContainsSubstring("paperboat update --install first, then paperboat app update demoapp"));
+  CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  // and at the app's own offer of the part that waits
+  const json offered = json::parse(run({"package", "offer", "demo-kit", "blink", "--json"}).stdout_text);
+  REQUIRE(offered["offers"].size() == 1);
+  CHECK_THAT(offered["offers"][0]["problems"].at(0).get<std::string>(),
+             ContainsSubstring("needs Paperboat 99.0.0: paperboat update --install first, then paperboat app update demoapp"));
+
+  // the same for an example that wants such an app
+  arduino_entry(lab, ">=0.15.0");
+  app_entry(lab, "rigapp", "0.14.0", 27285);
+  app_entry(lab, "rigapp", "0.15.0", 27285);
+  const fs::path rig = lab / "packages" / "rigapp" / "0.15.0.toml";
+  text = slurp(rig);
+  text.insert(text.find("repo = "), "paperboat = \">=99.0.0\"\n");
+  std::ofstream(rig) << text;
+  REQUIRE(run({"package", "install", "arduino"}).ok());
+  const auto r = run({"example", "open", "arduino/motor-rig", "--no-open"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("which needs Paperboat 99.0.0: paperboat update --install first, then paperboat app install rigapp"));
+  empty_home();
+}
+
+TEST_CASE("an example's host: an app newer than it stays, and the rig says which versions it opens with", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  arduino_entry(lab, "<1.0.0");
+  app_entry(lab, "rigapp", "1.0.0", 27286);
+  REQUIRE(cli({"package", "install", "arduino"}, data, web()).ok());
+  REQUIRE(cli({"app", "install", "rigapp"}, data, web()).ok());
+  const auto r = cli({"example", "open", "arduino/motor-rig", "--no-open"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("arduino/motor-rig opens with Demo 1.0.0 <1.0.0, and 1.0.0 is installed"));
   empty_home();
 }
 
@@ -18573,6 +19186,50 @@ TEST_CASE("apps through the index: an app that goes takes the package that came 
   CHECK(cli({"package", "remove", "plots"}, data).ok());
   remove_app("demo");
   fs::remove_all(kHome);
+}
+
+// pb#1254: a Paperboat before 0.21.0 reads an example's host as its own version, so such a package asks for 0.21.0
+TEST_CASE("an example with a host asks for the Paperboat that reads it: package check and check_index.py", "[cli][index][package-install]") {
+  empty_home();
+  const std::string said = "a Paperboat before 0.21.0 reads";
+  const auto check = [&](const std::string& paperboat, const std::string& app) {
+    const fs::path dir = package_folder("rigs",
+                                        "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\n" + app + "host = \">=0.15.0\"\nsource = { path = \"rig\" }\n",
+                                        paperboat);
+    fs::create_directories(dir / "rig");
+    std::ofstream(dir / "rig" / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Rig\"\n";
+    return cli({"package", "check", dir.string()}, no_apps());
+  };
+  for (const std::string paperboat : {"", "paperboat = \">=0.20.0\"\n"}) {
+    const auto r = check(paperboat, "app = \"rigapp\"\n");
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(out_of(r), ContainsSubstring(said) && ContainsSubstring("paperboat = \">=0.21.0\""));
+  }
+  auto r = check("paperboat = \">=0.21.0\"\n", "app = \"rigapp\"\n");
+  INFO(out_of(r));
+  CHECK(r.ok());
+  CHECK_THAT(out_of(check("paperboat = \">=0.21.0\"\n", "")), ContainsSubstring("name it too"));
+
+  // the index's own check says it of the entry
+  const fs::path idx = index_folder("rigs");
+  const fs::path rel = kHome / "rel" / "rigs-1.0.0";
+  fs::create_directories(rel);
+  std::ofstream(rel / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Rig\"\n";
+  const std::string file = "rigs-1.0.0.tar.gz", sha = publish(file, kHome / "rel", {"rigs-1.0.0"});
+  fs::create_directories(idx / "packages" / "rigs");
+  const auto entry = [&](const std::string& paperboat) {
+    std::ofstream(idx / "packages" / "rigs" / "1.0.0.toml")
+        << "paperboat-package = 2\n[package]\nname = \"rigs\"\nversion = \"1.0.0\"\npaperboat = \"" << paperboat << "\"\n"
+        << "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\napp = \"rigapp\"\nhost = \">=0.15.0\"\n"
+        << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
+  };
+  entry(">=0.20.0");
+  r = check_index(idx);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(out_of(r), ContainsSubstring("example rig: " + said));
+  entry(">=0.21.0");
+  CHECK_THAT(out_of(check_index(idx)), !ContainsSubstring(said));
+  empty_home();
 }
 
 // pb#415: an app built per machine lists one archive per build; each is checked as the one archive is

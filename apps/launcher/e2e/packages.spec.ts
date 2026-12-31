@@ -81,7 +81,7 @@ test.beforeAll(async () => {
   kit('control', '0.3.1', 'Controllers and observers');
   kit('plots', '0.4.1', 'Plots for demo');
   kit('optim', '0.2.0', 'Optimizers');
-  // an app package of a kind nothing takes: it waits, so the Waiting tab has a count (pb#327)
+  // an app package of a kind nothing takes: it waits, which only its row and its page say (paperboat#1254)
   mkdirSync(join(lab, 'packages', 'later'), {recursive: true});
   writeFileSync(
     join(lab, 'packages', 'later', '1.0.0.toml'),
@@ -231,14 +231,17 @@ test('Updates: Update all stands over the list', async () => {
 test('with counts on the tabs, Developer is whole inside the list column (pb#327)', async () => {
   cli('package', 'install', 'later');
   const tabs = page.getByRole('tablist', {name: 'Packages'});
-  await expect(tabs.getByRole('tab', {name: /Waiting/})).toContainText('1');
+  await expect(tabs.getByRole('tab', {name: /Waiting/})).toHaveCount(0); // a waiting part counts nowhere
   await expect(tabs.getByRole('tab', {name: /Installed/})).toContainText('4');
+  const later = page.locator('.pp-row', {hasText: 'later'});
+  await expect(later).toContainText('1.0.0 · waits for an app or runtime that takes nobody-takes'); // nothing of it works here
+  await expect(later.locator('.pp-end')).toHaveCount(0);
   const strip = (await tabs.boundingBox())!,
     last = (await tabs.getByRole('tab', {name: /Developer/}).boundingBox())!;
   expect(last.x + last.width).toBeLessThanOrEqual(strip.x + strip.width);
   expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await shot('tabs');
-  // two-digit counts on Installed, Updates and Waiting still fit
+  // two-digit counts on Installed and Updates still fit
   expect(
     await tabs.evaluate(el => {
       for (const b of el.querySelectorAll('button'))

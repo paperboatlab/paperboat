@@ -25,6 +25,8 @@ export interface Waits {
   paperboat: string;
   /** The sentence the CLI says of it. */
   words: string;
+  /** The app it needs newer than the one here (`paperboat` is then "", unless that app version needs a newer Paperboat first): its name. */
+  app?: string;
   /** The version that is taken meanwhile; null: none in the index fits this Paperboat, so none can be installed. */
   instead: string | null;
 }

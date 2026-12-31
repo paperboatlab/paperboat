@@ -16,10 +16,8 @@ import {
   PackageFacts,
   PackageHead,
   PackageList,
-  PackageRow,
   PinnedNote,
   UsedBy,
-  kindLabel,
   licenceWords,
   packageSummary,
   packageTabs,
@@ -46,6 +44,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
+import {UpdateQuestion} from './UpdateQuestion.tsx';
 import type {Goto} from '../electron/bridge.ts';
 import {availableEmpty, indexFoot, indexInUse, indexSentence, type IndexRow} from './indexes.ts';
 import {expectEvent, settle} from './notes.ts';
@@ -98,8 +97,14 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
   });
 }
 
-/** A row's second line, in the kit's words ("the app", what waits, "1 app package"), its examples counted apart. */
+/** A package as its row has it: a part that waits for an app is said on the package's page, never in a list. */
+const working = (p: Item): Item => ({...p, addons: p.addons.filter(a => a.state !== 'pending')});
+
+/** A row's second line, in the kit's words ("the app", "1 app package"), its examples counted apart; a package nothing
+ *  of which works here yet says what it waits for. */
 function rowWords(p: Item) {
+  const waits = p.status?.waits_for;
+  if (waits) return `${p.version} · waits for ${waits}`;
   const examples = p.addons.filter(a => a.kind === 'example').length;
   return packageSummary({...p, addons: p.addons.filter(a => a.kind !== 'example'), examples: examples || undefined});
 }
@@ -109,12 +114,15 @@ export function Packages({
   show,
   want,
   onApp,
+  onExample,
   onOpenHubs,
 }: {
   client: Client;
   show: Show;
   want?: Goto;
   onApp: (app: string) => void;
+  /** Opens an installed example in its app, asking for the app first where it wants one. */
+  onExample: (id: string, name: string) => void;
   onOpenHubs?: () => void;
 }) {
   const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
@@ -186,9 +194,6 @@ export function Packages({
     opened.current = opened.current || tab === 'available';
   }, [tab, isRemote]);
 
-  // the Waiting tab goes with the last thing that waited
-  useEffect(() => void (tab === 'waiting' && status && !status.waiting.length && setTab('installed')), [tab, status]);
-
   const items = useMemo(() => installedItems(status, index, busy, apps), [status, index, busy, apps]);
   const installed = new Set(items.map(p => p.name));
   const available: Item[] = useMemo(
@@ -248,7 +253,6 @@ export function Packages({
   };
 
   const updates = updatable(items);
-  const waiting = status?.waiting ?? [];
   const list: Item[] = tab === 'available' ? available : tab === 'updates' ? updates : items;
   const chosen = list.find(p => p.name === pick) ?? list[0];
   // one Available lists that is installed is shown as installed: its own version, and the key that updates it
@@ -279,8 +283,8 @@ export function Packages({
             label="Packages"
             value={tab}
             onChange={t => (setTab(t), setPick(''))}
-            tabs={packageTabs({installed: items, waiting: waiting.length})
-              .filter(t => t.id !== 'waiting' || t.count)
+            tabs={packageTabs({installed: items, waiting: 0})
+              .filter(t => t.id !== 'waiting')
               .map(t => ({value: t.id, label: t.label, count: t.count || undefined}))}
           />
           {!isRemote && (
@@ -331,7 +335,7 @@ export function Packages({
           )}
           {(tab === 'installed' || tab === 'updates') && (
             <PackageList
-              packages={list}
+              packages={list.map(working)}
               selected={chosen?.name}
               onSelect={p => setPick(p.name)}
               groups={tab === 'installed'}
@@ -353,7 +357,7 @@ export function Packages({
               end={p =>
                 installed.has(p.name) ? (
                   <Tag>installed</Tag>
-                ) : isRemote || p.step ? undefined : (
+                ) : isRemote || p.step || p.entry?.app_update ? undefined : ( // that one is installed from its page, which says why
                   <Key
                     size="sm"
                     kind="primary"
@@ -372,7 +376,6 @@ export function Packages({
               }
             />
           )}
-          {tab === 'waiting' && <Waiting waiting={waiting} />}
           {tab === 'developer' && <Loose status={status} run={run} remote={isRemote} />}
         </div>
         <div className="foot">
@@ -400,6 +403,7 @@ export function Packages({
             items={items}
             status={status}
             run={run}
+            openExample={onExample}
             onApp={onApp}
             remote={isRemote}
           />
@@ -420,6 +424,7 @@ function Detail({
   items,
   status,
   run,
+  openExample,
   onApp,
   remote,
 }: {
@@ -429,6 +434,7 @@ function Detail({
   items: Item[];
   status: PackageStatus;
   run: (line: string, title: string, name?: string, step?: string) => Promise<Job>;
+  openExample: (id: string, name: string) => void;
   onApp: (app: string) => void;
   remote?: boolean;
 }) {
@@ -439,13 +445,26 @@ function Detail({
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
   const appEntry = app ? apps.find(a => a.name === app) : undefined;
+  // nothing of it would work until an app is updated (`package search`'s app_update): one key does both
+  const step = installed ? undefined : e?.app_update;
+  const stepApp = step ? apps.find(a => a.name === step.app) : undefined;
+  // the app a newer version of this package waits for: its update is offered here, asked as on its card
+  const needsApp = stepApp ?? (pkg.waits?.app && !pkg.waits.paperboat ? apps.find(a => a.name === pkg.waits?.app) : undefined);
+  const [asking, setAsking] = useState(false);
+  const updateApp = () => run(`app update ${needsApp?.name}`, `Updating ${needsApp?.label}`, pkg.name, 'updating its app…');
+  const install = () => run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name);
+  const updateAndInstall = () => updateApp().then(j => void (j.state === 'done' && install()));
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
+  // its id is <package>/<name>; an index's entry names it without the package
+  const open = (name: string) => openExample(name.includes('/') ? name : `${pkg.name}/${name}`, name);
   const parts = pkg.addons.filter(a => a.kind !== 'example');
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {})
     .map(([n, range]) => {
       const have = items.find(x => x.name === n);
+      const update = !p && e?.updates?.find(u => u.name === n);
+      if (update) return `${n} ${range} (${update.to ? `updates ${update.from} → ${update.to}` : `${update.from} installed`})`;
       return `${n} ${range}${have ? ` ✓ ${have.version}` : ' (not installed)'}`;
     })
     .join(', ');
@@ -480,9 +499,9 @@ function Detail({
       icon="cloud-download"
       disabled={tooNew(pkg)}
       title={tooNew(pkg) ? pkg.waits!.words : undefined}
-      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
+      onClick={() => (stepApp ? (stepApp.leaves ? setAsking(true) : void updateAndInstall()) : void install())}
     >
-      Install
+      {stepApp ? `Install and update ${stepApp.label}` : 'Install'}
     </Key>
   );
   return (
@@ -534,6 +553,21 @@ function Detail({
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
+          {step && <p className="pp-desc">{step.words}</p>}
+          {needsApp?.installed && !stepApp && !remote && !pkg.step && (
+            <div>
+              <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
+                Update {needsApp.label}
+              </Key>
+            </div>
+          )}
+          {asking && needsApp && (
+            <UpdateQuestion
+              app={needsApp}
+              onClose={() => setAsking(false)}
+              onUpdate={() => void (stepApp ? updateAndInstall() : updateApp())}
+            />
+          )}
           {pkg.pinnedBy && (
             <div className="detail-card">
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />
@@ -563,7 +597,7 @@ function Detail({
                   example={x}
                   actions={
                     installed ? (
-                      <Key size="sm" onClick={() => void run(`example open ${q(x.name)}`, `Opening ${x.name}`)}>
+                      <Key size="sm" onClick={() => open(x.name)}>
                         Open
                       </Key>
                     ) : (
@@ -573,7 +607,7 @@ function Detail({
                         title={tooNew(pkg) ? pkg.waits!.words : undefined}
                         onClick={() =>
                           void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
-                            j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),
+                            j => void (j.state === 'done' && open(x.name)),
                           )
                         }
                       >
@@ -630,21 +664,6 @@ function Detail({
         </div>
       </div>
     </section>
-  );
-}
-
-function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
-  return (
-    <div className="pp-list" role="listbox" aria-label="Waiting">
-      {waiting.map(a => (
-        <PackageRow
-          key={`${a.kind}/${a.name}`}
-          pkg={{name: a.owners[0] ?? a.name, version: '', addons: [addon(a)]}}
-          sub={<span title={`Its kind: ${a.kind}`}>{`${kindLabel(a.kind)} ${a.name} waits for an app that can use it`}</span>}
-          end={<span className="pp-end">waiting</span>}
-        />
-      ))}
-    </div>
   );
 }
 

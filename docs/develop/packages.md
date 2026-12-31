@@ -94,7 +94,7 @@ One table for each part. Kind and name together are used once in a package.
 | `description` | One line, 500 letters at most, which the search looks through |
 | `alias` | Other words, as for the package |
 | `blocks` | [Words for single blocks](#blocks) of a toolkit |
-| `host` | The versions of the app or runtime that the part works with |
+| `host` | The versions of the app or runtime that the part works with; while it is at another, the part waits. For an example, [of the app it opens in](#an-example-that-wants-a-newer-app) |
 | `optional` | With `true`, the package installs even if this part can't |
 | `app` | For an example, the app it opens in |
 | `plugin` | A toolkit that is built already, one file for all systems |
@@ -211,6 +211,26 @@ source = { path = "examples/lqr-cart" }
 - An update replaces the folder. Copies that people made are theirs and never touched.
 
 People find it before they install the package, because an index lists the parts of each package: in the search of the app, and with `paperboat example search … --index`. Opening it then offers to install the package. In a script, `example open --json` answers with the command in `install` instead.
+
+### An example that wants a newer app
+
+An example can name the versions of its app that it opens with:
+
+```toml
+[package]
+paperboat = ">=0.21.0"  # one before it reads an example's host as its own version
+
+[[addon]]
+kind   = "example"
+name   = "motor-rig"
+app    = "articula"
+host   = ">=0.15.0"
+source = { path = "examples/motor-rig" }
+```
+
+Only opening that example looks at it. Installing and updating the package, `package doctor` and the Launcher's pages say nothing of it, and the package's other parts work without that app. Where the app is missing or older, opening the example offers to install or update it, and then opens. In a script, `example open --json` answers with `needs_app`.
+
+Such a package needs `paperboat = ">=0.21.0"` and `paperboat-package = 2` in an index. `paperboat package check` and the index's check refuse it otherwise.
 
 [[develop/examples|Write an example]] describes `example.toml` and how to test an example.
 

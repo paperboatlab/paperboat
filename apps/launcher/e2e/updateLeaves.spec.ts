@@ -1,6 +1,7 @@
-// An app update that leaves a part of a package waiting (paperboat#1254), on Electron against the real CLI
-// (build/paperboat): Update asks first and names it, Cancel changes nothing, and after the update the package is still
-// there with that part waiting.
+// What a package needs of an app (paperboat#1254), on Electron against the real CLI (build/paperboat). An update that
+// would leave a part of a package waiting asks first and names it: Cancel changes nothing, and after the update the
+// package is still there with that part waiting. A package whose newest version needs a newer app is listed at the one
+// the app takes, with the sentence on the newer one and the key that updates the app.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -76,6 +77,25 @@ function patio(version: string) {
   writeFileSync(join(lab, 'packages/patio', version, 'app.toml'), manifest);
 }
 
+// a version of the package `pond` in the index, a kit for Patio; `host`: the versions of Patio it works with
+function pond(version: string, host: string) {
+  const top = `pond-${version}`,
+    dir = join(home, 'rel', top),
+    file = join(web, 'example.org', `${top}.tar.gz`);
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(join(dir, 'kit.toml'), 'name = "lily"\n');
+  execFileSync('tar', ['czf', file, '-C', join(home, 'rel'), top]);
+  const sha = createHash('sha256').update(readFileSync(file)).digest('hex');
+  mkdirSync(join(lab, 'packages/pond'), {recursive: true});
+  writeFileSync(
+    join(lab, 'packages/pond', `${version}.toml`),
+    `paperboat-package = 1\n[package]\nname = "pond"\nversion = "${version}"\ndescription = "A lily pond for Patio"\n` +
+      'license = "MIT"\nrepo = "https://example.org/pond"\n' +
+      `[[addon]]\nkind = "patio-kit"\nname = "lily"\n${host && `host = "${host}"\n`}` +
+      `source = { url = "https://example.org/${top}.tar.gz", sha256 = "${sha}" }\n`,
+  );
+}
+
 const kits = () => readFileSync(join(home, 'patio-kits'), 'utf8');
 
 test.beforeAll(async () => {
@@ -96,6 +116,8 @@ test.beforeAll(async () => {
   );
   cli('package', 'install', '--from', garden);
   patio('0.2.0'); // published since
+  pond('1.0.0', '');
+  pond('2.0.0', '>=0.2.0');
 
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
@@ -118,12 +140,29 @@ test('Update asks first and names what would wait; Cancel changes nothing', asyn
   const card = page.locator('.acard.app-patio');
   await card.getByRole('button', {name: 'Update', exact: true}).click();
   const asked = page.getByRole('dialog', {name: 'Update Patio?'});
-  await expect(asked).toContainText('Patio 0.2.0 leaves patio-kit path of garden waiting until a version fits; the rest stays');
+  await expect(asked).toContainText(
+    "Part of garden doesn't work with Patio 0.2.0 yet: patio-kit path. It is switched off until garden has a version that fits. Everything else stays.",
+  );
   await shot('asked');
   await asked.getByRole('button', {name: /^Cancel/}).click();
   await expect(asked).toHaveCount(0);
   await expect(card.getByRole('button', {name: 'Update', exact: true})).toBeVisible();
   expect(kits()).toBe('path\nfence\n');
+});
+
+test('a package page says what its newer version needs, with the key that updates the app', async () => {
+  await page.getByRole('button', {name: 'Packages', exact: true}).click();
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await page.getByRole('option', {name: /^pond/}).click();
+  const detail = page.getByRole('region', {name: 'pond'});
+  await expect(detail).toContainText('pond 2.0.0 needs Patio 0.2.0: paperboat app update patio gets it');
+  await expect(detail).toContainText('1.0.0');
+  await shot('needs');
+  await detail.getByRole('button', {name: 'Update Patio'}).click();
+  const asked = page.getByRole('dialog', {name: 'Update Patio?'});
+  await expect(asked).toContainText("Part of garden doesn't work with Patio 0.2.0 yet");
+  await asked.getByRole('button', {name: /^Cancel/}).click();
+  await page.getByRole('button', {name: 'Apps', exact: true}).click();
 });
 
 test('Update goes on, and the package stays with that part waiting', async () => {
@@ -136,4 +175,12 @@ test('Update goes on, and the package stays with that part waiting', async () =>
   const garden = (JSON.parse(cli('package', 'list', '--json')) as {name: string; pending: number}[]).find(p => p.name === 'garden');
   expect(garden?.pending).toBe(1);
   expect((JSON.parse(cli('package', 'doctor', '--json')) as {problems: unknown[]}).problems).toEqual([]);
+  // with Patio updated, pond's newest is the one listed, and nothing more is said
+  await page.getByRole('button', {name: 'Packages', exact: true}).click();
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await page.getByRole('option', {name: /^pond/}).click();
+  const detail = page.getByRole('region', {name: 'pond'});
+  await expect(detail).toContainText('2.0.0');
+  await expect(detail).not.toContainText('needs Patio');
+  await expect(detail.getByRole('button', {name: 'Update Patio'})).toHaveCount(0);
 });

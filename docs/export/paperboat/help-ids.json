@@ -439,6 +439,36 @@
       "title": "{example} is an example in package {package} {version}, which isn't installed: {command}"
     },
     {
+      "id": "paperboat.msg.example-app-missing",
+      "kind": "message",
+      "title": "{example} opens with {app}, which isn't installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-old",
+      "kind": "message",
+      "title": "{example} opens with {app}, and {have} is installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-newer",
+      "kind": "message",
+      "title": "{example} opens with {app} {range}, and {have} is installed"
+    },
+    {
+      "id": "paperboat.msg.example-app-checkout",
+      "kind": "message",
+      "title": "{example} opens with {app}, and your checkout {folder} is {have}: update it there"
+    },
+    {
+      "id": "paperboat.msg.example-app-after-paperboat",
+      "kind": "message",
+      "title": "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-not-out",
+      "kind": "message",
+      "title": "{example} opens with {app}, which isn't out yet"
+    },
+    {
       "id": "paperboat.msg.not-installed-install",
       "kind": "message",
       "title": "not installed: {command} installs it"
@@ -609,9 +639,34 @@
       "title": "paperboat update --install --yes installs Paperboat {version} without asking"
     },
     {
+      "id": "paperboat.msg.newer-needs-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
+    },
+    {
+      "id": "paperboat.msg.newer-needs-app-after-paperboat",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}, which needs Paperboat {paperboat}: paperboat update --install first, then paperboat app update {id}"
+    },
+    {
+      "id": "paperboat.msg.install-with-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}. Update {app} {from} → {to} with it?"
+    },
+    {
       "id": "paperboat.msg.app-update-leaves",
       "kind": "message",
-      "title": "{app} {version} leaves {parts} waiting until a version fits; the rest stays"
+      "title": "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves-parts",
+      "kind": "message",
+      "title": "Parts of {package} don't work with {app} {version} yet: {parts}. They are switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-rest",
+      "kind": "message",
+      "title": "Everything else stays."
     },
     {
       "id": "paperboat.msg.app-update-declined",
@@ -1377,6 +1432,11 @@
       "id": "paperboat.msg.needs-first",
       "kind": "message",
       "title": "{package} {version} needs {needed}: from the indexes, installed first"
+    },
+    {
+      "id": "paperboat.msg.nothing-works-yet",
+      "kind": "message",
+      "title": "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}"
     },
     {
       "id": "paperboat.msg.needs-unpackaged",
