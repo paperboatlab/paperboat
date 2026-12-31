@@ -1,6 +1,6 @@
 # Update and remove packages
 
-Paperboat looks for newer versions in the indexes and shows them on the **Packages** page. It installs them when you say so. Apps that are open take up the change; the table below says how.
+Paperboat looks for newer versions in the indexes and shows them on the **Packages** page. It installs them when you say so, and takes the newest version that runs with your Paperboat. A newer one that needs a newer Paperboat is named, such as *Lab hello 0.2.0 needs Paperboat 0.30.0: update Paperboat first*, and isn't offered. Apps that are open take up the change; the table below says how.
 
 ## Update
 

@@ -16,7 +16,7 @@ A beta has a part after a hyphen, such as `2.4.0-beta.1`. Nightly versions also 
 
 ## The rule
 
-A channel offers its newest version, and only when that is newer than yours. Suppose the newest release is 2.3.0 and the newest beta is 2.4.0-beta.1:
+A channel offers its newest version, and only when that is newer than yours and runs with your Paperboat. Suppose the newest release is 2.3.0 and the newest beta is 2.4.0-beta.1:
 
 | You have | On Release you are offered | On Beta you are offered |
 | --- | --- | --- |

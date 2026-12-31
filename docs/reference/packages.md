@@ -9,6 +9,7 @@ The rules that packages follow when they are installed, changed and removed. How
 | Everything | On this computer, for you, in every folder and hub |
 | A Julia package | Also there in a folder with a `Project.toml` of its own. The versions of that file come first |
 | A package that a hub brings | For you, like the others, once you install it. `paperboat package check <hub folder>` says what the hub needs and what you have |
+| A tool | In `~/.local/share/paperboat/tools/<name>`, read-only, for the app that runs its programs. Nothing is added to your `PATH` |
 | A part whose app or language you don't have | Nowhere yet. It waits, and goes in with the app |
 
 ## When an install is refused
@@ -19,9 +20,17 @@ Before anything changes, Paperboat checks that the new package fits those you ha
 - a part of it has the name of one that you have from another package,
 - something in it isn't what its checksum or commit says,
 - its app is a version that it doesn't support,
+- it needs a newer Paperboat than yours,
+- a tool in it has the name of one that you have from another source,
 - a toolkit in it is built on your computer, and CMake or a compiler is missing.
 
 The message names what disagrees. Nothing was changed.
+
+## Which version is installed
+
+An install and an update take the newest version that runs with your Paperboat. A newer one that needs a newer Paperboat is named and not offered. A version that you name yourself is installed only if it fits.
+
+While a hub is in use, an install from the Launcher, or with `--hub` in a terminal, also adds the package to the list in the hub's `hub.toml`.
 
 ## One change at a time
 

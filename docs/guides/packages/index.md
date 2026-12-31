@@ -2,7 +2,7 @@
 
 Add toolkits, libraries, examples and apps, and make packages of your own.
 
-There are two kinds of package here. A **Paperboat package** can hold anything the apps use: a toolkit of blocks for Simplicial, a Modelica library, a Julia package, a set of examples, or a whole app. You find them in an index, a published list of packages, and the Launcher's **Packages** page installs them. A **runtime package** belongs to a language: a Julia package from Julia's own registry, a Python package from PyPI, or a Modelica library. You add those on the **Runtimes** page.
+There are two kinds of package here. A **Paperboat package** can hold anything the apps use: a toolkit of blocks for Simplicial, a Modelica library, a Julia package, a set of examples, the programs that one of these needs, or a whole app. You find them in an index, a published list of packages, and the Launcher's **Packages** page installs them. A **runtime package** belongs to a language: a Julia package from Julia's own registry, a Python package from PyPI, or a Modelica library. You add those on the **Runtimes** page.
 
 Both are installed once, for you. Every folder, hub and app on your computer then has them.
 
