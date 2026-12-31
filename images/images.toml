@@ -24,9 +24,9 @@ base     = "docker.io/openmodelica/openmodelica:v1.27.1-minimal@sha256:ac9a0223e
 # newest the package index lists), a toolkit after those it needs; their dependencies are simplicial's
 # scripts/build_wasm_deps.sh's.
 [wasm-build]
-version    = "0.19.0"
+version    = "0.19.1"
 revision   = 1
 base       = "docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
 file       = "images/wasm-build.Containerfile"
-simplicial = "3f3ae51992ad9bf39a7c9b40fb09a8ccb1a7ab68"  # v0.19.0
+simplicial = "345b4f50cb72c29d19c4ad47edb8f305da81b79d"  # v0.19.1
 toolkits   = "optimization=20f7e9d87a134a35939f4833ffda5b9ccfcb51ca control=fe4d53c10f7f49f5b2f4cc29138abca8297a24fd opencv=e1399927de7c8693d6a167f5182f1c10092163b9"  # v0.3.0, v0.4.0, v0.2.5
