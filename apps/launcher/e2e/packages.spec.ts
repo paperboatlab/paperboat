@@ -143,11 +143,15 @@ test('nothing installed yet; Available lists the index, searched', async () => {
   await expect(page.getByRole('tab', {name: /Waiting/})).toHaveCount(0); // nothing waits
   await page.getByRole('tab', {name: /Available/}).click();
   await expect(page.locator('.pp-row')).toHaveCount(5);
-  await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('observ');
+  const search = page.getByRole('searchbox', {name: 'Search packages and examples'});
+  await search.fill('observ');
   await expect(page.locator('.pp-row')).toHaveCount(1);
   await expect(page.locator('.pp-row')).toContainText('control');
   await expect(page.locator('.foot')).toContainText('lab · 5 packages');
   await shot('available');
+  await search.press('Escape'); // takes the words out, the list whole again
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.pp-row')).toHaveCount(5);
 });
 
 test('install from the page: one toast, with the words paperboatd sent back', async () => {
@@ -203,7 +207,7 @@ test('a change from the terminal: the bell says so and the list follows', async 
 
 test('a refused install says why, and Details has every line of what the CLI said', async () => {
   await page.getByRole('tab', {name: /Available/}).click();
-  await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('swingup');
+  await page.getByRole('searchbox', {name: 'Search packages and examples'}).fill('swingup');
   await page.locator('.pp-row', {hasText: 'swingup'}).getByRole('button', {name: 'Install'}).click();
   const refused = page.locator('.toast.failed', {hasText: "swingup can't be installed"});
   await expect(refused).toContainText(`${CONFLICT[0]} · nothing was changed · from the Launcher`);
@@ -567,7 +571,7 @@ test('with a hub in use, Install puts the package in for you and lists it in the
   await page.getByRole('button', {name: 'Packages', exact: true}).click();
   await page.getByRole('tab', {name: /Available/}).click();
   await page.getByRole('button', {name: 'Update index'}).click();
-  await page.getByRole('textbox', {name: 'Search packages and examples'}).fill('levelview');
+  await page.getByRole('searchbox', {name: 'Search packages and examples'}).fill('levelview');
   await page.locator('.pp-row', {hasText: 'levelview'}).getByRole('button', {name: 'Install'}).click();
   // the message calls it by its label
   await expect(page.locator('.toast', {hasText: 'Level view 1.0.0 installed'})).toContainText('added to Tank study');

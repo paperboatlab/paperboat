@@ -606,7 +606,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await expect(page.locator('.pk-results')).toContainText('DifferentialEquations'); // the shelf
   await expect(page.locator('.pk-heading')).toHaveText('Suggested');
   await expect(page.locator('.pk')).not.toContainText(/General|to start with|name@version|offline/); // no chips under the field
-  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('data');
+  await page.getByRole('searchbox', {name: 'Search Julia packages'}).fill('data');
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
   await expect(page.locator('.pk-heading')).toHaveText(/^\d+ packages found$/);
   await expect(page.locator('.pk-results')).toContainText('For a certain version, type DataFrames@1.6');
@@ -656,7 +656,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   rmSync(refuse);
   // nothing matches; then General out of reach and its copy two days old: the sentence under the field, gone once it answers
   await page.getByRole('tab', {name: TABS.add}).click();
-  const find = page.getByRole('textbox', {name: 'Search Julia packages'});
+  const find = page.getByRole('searchbox', {name: 'Search Julia packages'});
   await find.fill('zzz');
   await expect(page.locator('.pk-results')).toHaveText('No package matches “zzz”.');
   await expect(page.locator('.pk-notice')).toHaveCount(0);
@@ -690,7 +690,7 @@ test('runtimes: the catalog, where they run, a runtime in detail', async () => {
   await page.getByRole('tab', {name: /Packages/}).click();
   await page.getByRole('tab', {name: TABS.add}).click();
   await expect(page.locator('.pk-results')).toBeEmpty();
-  await page.getByRole('textbox', {name: 'Type a package name'}).fill('numpy');
+  await page.getByRole('searchbox', {name: 'Type a package name'}).fill('numpy');
   await expect(page.locator('.pk-row')).toContainText('numpy');
   await expect(page.locator('.pk-heading')).toHaveCount(0);
 
@@ -833,7 +833,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   // searching and reading General, adding and removing a package
   await page.getByRole('tab', {name: TABS.add}).click();
   slow('package search', 3);
-  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('data');
+  await page.getByRole('searchbox', {name: 'Search Julia packages'}).fill('data');
   await expect(waiting('searching…', '.pk-busy').locator('.spinner')).toBeVisible();
   slow('package search', null);
   await expect(page.locator('.pk-results')).toContainText('DataStructures');
@@ -842,7 +842,7 @@ test('runtimes: every other wait has the folding paper next to its words too, an
   await expect(waiting('reading DataFrames…', '.pk-busy').locator('.spinner')).toBeVisible();
   slow('package info', null);
   await expect(page.locator('.pk-card')).toContainText('In-memory tabular data');
-  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill('');
+  await page.getByRole('searchbox', {name: 'Search Julia packages'}).fill('');
   slow('package add', 3);
   await page.locator('.pk-row', {hasText: 'Plots'}).getByRole('button', {name: 'Add'}).click();
   await expect(waiting('adding Plots…', '.pk-busy').locator('.spinner')).toBeVisible();

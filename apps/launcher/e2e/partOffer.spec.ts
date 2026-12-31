@@ -103,7 +103,7 @@ test.afterAll(async () => {
 });
 
 const add = async (name: string) => {
-  await page.getByRole('textbox', {name: 'Search Julia packages'}).fill(name);
+  await page.getByRole('searchbox', {name: 'Search Julia packages'}).fill(name);
   await page.locator('.pk-row', {hasText: name}).getByRole('button', {name: 'Add'}).click();
 };
 const offer = () => page.getByRole('dialog');
