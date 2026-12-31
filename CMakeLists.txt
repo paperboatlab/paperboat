@@ -174,10 +174,12 @@ add_subdirectory(src/trash)
 # The running share of a hub, for those servers to pass a page's live requests on to (src/shares; paperboat::shares in
 # paperboat-devel).
 add_subdirectory(src/shares)
+# The entry a server or station holds in paperboatd's list of what runs (src/session; paperboat::session)
+add_subdirectory(src/session)
 # nlohmann_json puts its release in the name of its namespace, so a library built with one doesn't link into a program that
-# has another, though paperboat-devel takes 3.11 or newer (built with 3.11.3, linked on Fedora 45 with 3.12.0). The two
+# has another, though paperboat-devel takes 3.11 or newer (built with 3.11.3, linked on Fedora 45 with 3.12.0). The
 # libraries with its json in their headers leave the release out of the name, and their targets tell who links them to.
-foreach(target paperboat_runtime paperboat_trash)
+foreach(target paperboat_runtime paperboat_session paperboat_trash)
   target_compile_definitions(${target} PUBLIC NLOHMANN_JSON_NAMESPACE_NO_VERSION=1)
 endforeach()
 
@@ -200,7 +202,7 @@ target_link_libraries(paperboat-pbr PRIVATE paperboat_pbr_service paperboat::run
 file(READ src/cli/messages.toml PAPERBOAT_MESSAGES)
 configure_file(src/cli/messages.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/cli/messages.toml)
-add_executable(paperboatd src/daemon/main.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp)
+add_executable(paperboatd src/daemon/main.cpp src/daemon/holds.cpp ${CMAKE_CURRENT_BINARY_DIR}/messages.cpp)
 target_include_directories(paperboatd PRIVATE src/cli)
 target_compile_definitions(paperboatd PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
 target_link_libraries(paperboatd PRIVATE paperboat::runtime tomlplusplus::tomlplusplus paperboat_warnings)
@@ -220,7 +222,7 @@ add_custom_target(paperboat_commit
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp VERBATIM)
 add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
-target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
+target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat::session paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
 if(APPLE)  # a file's name with its accents composed (hub.cpp)
   target_link_libraries(paperboat PRIVATE "-framework CoreFoundation")
 endif()
@@ -246,7 +248,7 @@ endif()
 
 include(CMakePackageConfigHelpers)
 set(PAPERBOAT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/paperboat)
-install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_shares paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
+install(TARGETS paperboat_runtime paperboat_files paperboat_local paperboat_pbr paperboat_session paperboat_shares paperboat_trash EXPORT paperboatTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT devel)
 install(DIRECTORY docs/pbr/kinds/ DESTINATION ${CMAKE_INSTALL_DATADIR}/paperboat/pbr/kinds COMPONENT devel FILES_MATCHING PATTERN "*.toml")
 install(DIRECTORY include/paperboat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT devel)
 install(EXPORT paperboatTargets NAMESPACE paperboat:: DESTINATION ${PAPERBOAT_CMAKE_DIR} COMPONENT devel)
@@ -278,7 +280,7 @@ set(CPACK_COMPONENT_CLI_DISPLAY_NAME "Paperboat CLI")
 set(CPACK_COMPONENT_CLI_DESCRIPTION "paperboat and paperboatd, the runtimes and the registries, and paperboat-station (Simplicial's station host)")
 set(CPACK_COMPONENT_CLI_DEPENDS devel)
 set(CPACK_COMPONENT_DEVEL_DISPLAY_NAME "Paperboat development files")
-set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local, paperboat::shares and paperboat::trash")
+set(CPACK_COMPONENT_DEVEL_DESCRIPTION "Headers, libraries and CMake package for paperboat::runtime, paperboat::pbr, paperboat::files, paperboat::local, paperboat::session, paperboat::shares and paperboat::trash")
 # rpm: paperboat-cli and paperboat-devel. The CLI requires no other package of ours: a server installs that one downloaded
 # file (pb#445), and no repository has paperboat-devel to take it from. Nothing the CLI runs uses devel
 set(CPACK_RPM_COMPONENT_INSTALL ON)

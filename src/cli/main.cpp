@@ -27,6 +27,7 @@
 #include "paperboat/package.hpp"
 #include "paperboat/paths.hpp"
 #include "paperboat/process.hpp"
+#include "paperboat/session/session.hpp"
 #include "paperboat/version.hpp"
 #include "said.hpp"
 #include "secrets.hpp"
@@ -1742,8 +1743,23 @@ bool app_on_offer(const toml::table& e) {
   throw say("paperboat.msg.app-not-installed", {{"app", app}}, 2);
 }
 
-// A session: an app server paperboat started, one record in <runtime dir>/sessions.
+// A session: an app server, held in paperboatd's list while it runs (docs/control.md, "What runs"). One paperboat
+// started has a record in <runtime dir>/sessions too, for a server that doesn't hold its entry.
 fs::path sessions_dir() { return paths::runtime_dir() / "sessions"; }
+
+fs::path control_socket_here() { return g_command ? g_command->socket() : paths::control_socket(); }
+
+// What a running paperboatd answers to a request that only reads or says something; none is started for it. Null when
+// none runs, or an older one doesn't know `op`.
+json ask_daemon(const std::string& op, const json& args = json::object()) {
+  try {
+    ControlClient c(control_socket_here(), false);
+    c.timeout(2000);
+    return c.call(op, args);
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+}
 
 // The sessions still running; the record of one that ended is dropped (its log stays).
 std::vector<json> sessions() {
@@ -1760,6 +1776,18 @@ std::vector<json> sessions() {
     if (ProcessRunner::is_alive(s["pid"].get<int>())) out.push_back(std::move(s));
     else fs::remove(f.path(), ec);
   }
+  if (json held = ask_daemon("session.list"); held.is_array())
+    for (json& h : held) {
+      if (!h.is_object() || !h.contains("id") || !h.contains("app")) continue;
+      for (const auto& [key, unsaid] : {std::pair<const char*, json>{"project", ""}, {"example", ""}, {"port", 0}, {"url", ""}, {"log", ""}, {"tag", ""}, {"started", std::time(nullptr)}})
+        h.emplace(key, unsaid);
+      const auto it = std::ranges::find_if(out, [&](const json& s) { return s["id"] == h["id"]; });
+      if (it == out.end()) out.push_back(std::move(h));
+      else if (it->value("tag", "") != h.value("tag", "")) *it = std::move(h);  // a record an earlier server on that port left
+      else
+        for (const char* key : {"windows", "for_window", "ending"})  // its pid stays the record's: the group's leader
+          if (h.contains(key)) (*it)[key] = h[key];
+    }
   std::ranges::sort(out, {}, [](const json& s) { return s["id"].get<std::string>(); });
   return out;
 }
@@ -1811,9 +1839,15 @@ std::string session_tag(const std::string& id) {
   return tag.str();
 }
 
+// What a session's server marks what it starts with, besides its tag (paperboat::session).
+constexpr const char* kOwnedVar = "PAPERBOAT_OWNED";
+
 // A Launcher or a browser the CLI starts for a session's server outlives that session: never started with its tag.
 // (A paperboatd drops it itself: an app may start it without the CLI.)
-void not_the_sessions() { ::unsetenv(kSessionVar); }
+void not_the_sessions() {
+  ::unsetenv(kSessionVar);
+  ::unsetenv(kOwnedVar);
+}
 
 // The first program of an app's `needs` that isn't here, or is older than it needs: its words after "{app} needs …"
 // ({why}, {install}), for app-needs-tool and app-installed-needs-tool; none when everything it needs is here.
@@ -1858,7 +1892,8 @@ std::optional<ToolMissing> tool_missing(const toml::table& e) {
 // PAPERBOAT_EXAMPLE=<id> (pb#85) and kept in the record; any other session has no PAPERBOAT_EXAMPLE.
 std::set<std::string> kinds_used(const toml::table& e, const std::string& app);
 
-json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "") {
+json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "",
+                   bool for_window = false) {
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
   if (home <= 0) throw say("paperboat.msg.app-no-port", {{"app", app}});
@@ -1885,7 +1920,9 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
   ::unsetenv("PAPERBOAT_EXAMPLE");  // ours, if paperboat was run by an example's server: never handed on
   ::unsetenv("PAPERBOAT_ACTIVE_HUB");  // the Launcher's hub for this one command: the server outlives a move or another choice (#752)
   const std::string tag = session_tag(id);
-  std::vector<std::pair<std::string, std::string>> env{{kSessionVar, tag}};
+  ::unsetenv(kOwnedVar);  // the server marks what it starts itself
+  // for_window: it ends when its last window has closed; else a person started it, and it stays
+  std::vector<std::pair<std::string, std::string>> env{{kSessionVar, tag}, {"PAPERBOAT_SESSION_WINDOW", for_window ? "1" : ""}};
   if (!example.empty()) env.emplace_back("PAPERBOAT_EXAMPLE", example);
   // the package changes it starts are "from" it in the bell, and it acts on the changes to the kinds it uses (pb#258)
   env.emplace_back("PAPERBOAT_FROM", app);
@@ -2092,7 +2129,9 @@ std::string app_label(const std::string& app);
 // tags has only its group.
 void stop_session(const json& s) {
   auto ended = std::async(std::launch::async, [&s] {
-    ProcessRunner::kill_pgid(s["pid"].get<int>(), SIGTERM, kStopGraceMs);
+    // one a shell script or a person started may share its group with what isn't the session's
+    if (const int pid = s["pid"].get<int>(); pid > 1 && ::getpgid(pid) == pid) ProcessRunner::kill_pgid(pid, SIGTERM, kStopGraceMs);
+    else if (pid > 1 && pid != ::getpid()) ProcessRunner::kill_pid(pid, SIGTERM, kStopGraceMs);
     if (const std::string tag = s.value("tag", ""); !tag.empty())
       ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, kStopGraceMs);
   });
@@ -2124,7 +2163,22 @@ int run_as_session(const Command& c, const std::vector<std::string>& raw) {
   ::setpgid(0, 0);            // stop_session ends a session by its process group
   ::signal(SIGPIPE, SIG_IGN);  // nobody reads once the Launcher has closed
   const char* hub = std::getenv("PAPERBOAT_ACTIVE_HUB");  // a hub in use lists the sessions of its folders
-  std::ofstream(record) << json{{"id", id}, {"app", c.app}, {"run", run}, {"project", hub ? hub : ""}, {"port", 0}, {"url", ""}, {"pid", ::getpid()}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}}.dump(2);
+  json session = {{"id", id}, {"app", c.app}, {"run", run}, {"project", hub ? hub : ""}, {"port", 0}, {"url", ""}, {"log", log.string()}, {"started", std::time(nullptr)}};
+  json recorded = session;
+  recorded["pid"] = ::getpid();
+  recorded["tag"] = tag;
+  std::ofstream(record) << recorded.dump(2);
+  // held while this process lives: killed, paperboatd ends what the run started
+  ::setenv(kSessionVar, tag.c_str(), 1);
+  const fs::path socket = control_socket_here();
+  paperboat::session::Holder holder({socket, [socket] {
+                                       try {
+                                         const ControlClient start(socket, true);
+                                       } catch (const std::exception&) {
+                                       }
+                                     }});
+  session["for_window"] = false;  // it ends when its run does
+  holder.session(session);
   std::vector<std::string> argv{c.exec.string()};
   argv.insert(argv.end(), raw.begin(), raw.end());
   const auto say_line = [&](std::string_view stream, std::string_view line) {
@@ -3214,13 +3268,22 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
               const std::string& example = "") {
   registry_entry(app);
   if (installed(app).is_null()) app_missing(app);
+  // opened for a window (ours, the Launcher's or another app's), not by a person who asked for no window
+  const bool for_window = !a.has("--no-open") || std::getenv("PAPERBOAT_FROM");
   json s = nullptr;
   {
     const AppLock lock(app);
     for (const auto& x : sessions_of(app))
       if (!x.contains("run") && (project.empty() || (x["project"] == project.string() && x.value("example", "") == example))) s = x;
+    // a window is coming to the one that runs; one that paperboatd is just ending is waited out
+    if (!s.is_null() && s.contains("windows"))
+      if (const json expected = ask_daemon("session.expect", {{"id", s["id"]}}); expected.is_object() && expected.value("ending", false)) {
+        const auto running = [&] { return std::ranges::any_of(sessions_of(app), [&](const json& x) { return x["id"] == s["id"]; }); };
+        for (int i = 0; i < 300 && running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        s = nullptr;
+      }
     fresh = s.is_null();
-    if (fresh) s = start_session(app, project, a.has("--port") ? std::stoi(a.get("--port")) : 0, example);
+    if (fresh) s = start_session(app, project, a.has("--port") ? std::stoi(a.get("--port")) : 0, example, for_window);
   }
   if (!a.has("--no-open")) open_url(s["url"].get<std::string>() + query, registry_entry(app)["label"].value_or(app));
   return s;
@@ -3387,7 +3450,8 @@ int session_restart(Args& a) {
   const json old = find_session(id);  // under the lock: a restart that just finished has replaced it
   if (old.contains("run")) throw say("paperboat.msg.run-not-restarted", {{"session", id}}, 2);
   stop_session(old);
-  const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""));
+  const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""),
+                               old.value("for_window", false));
   if (a.json_out) return print_json(s), 0;
   std::cout << "restarted " << s["id"].get<std::string>() << " · " << s["url"].get<std::string>() << "\n";
   return 0;
