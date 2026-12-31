@@ -9340,8 +9340,8 @@ struct FoundPackage {
   std::string index;
   PackageManifest manifest;
   fs::path entry;
-  std::string have;   // installed at this version, too old for `range`: the plan updates it
-  std::string range;  // what the package that needs it takes
+  std::string have{};   // installed at this version, too old for `range`: the plan updates it
+  std::string range{};  // what the package that needs it takes
 };
 
 // `package install --from`: what the package needs and you don't have, from the indexes, dependencies first. They are read
