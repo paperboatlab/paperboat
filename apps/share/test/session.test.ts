@@ -98,8 +98,8 @@ async function start(
       if (lost(socket)) return;
       upgrades.push(req);
       socket.on('error', () => socket.destroy());
-      // an event stream's socket is taken, and says one text frame; the others are refused
-      if (!/\/(api\/|live\/|__paperboat\/pbr\/)?events(\?|$)/.test(req.url!))
+      // an event stream's socket is taken, as is Simplicial's window socket, and says one text frame; the others are refused
+      if (!/\/(api\/|live\/|__paperboat\/pbr\/)?events(\?|$)|^\/__paperboat\/window$/.test(req.url!))
         return void socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       const accept = createHash('sha1')
         .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
@@ -453,6 +453,7 @@ test('each event stream of an app goes over a socket, with what its request carr
     ['malachite', '/events?window=' + window, a.ports.malachite],
     ['malachite', '/__paperboat/pbr/events?dir=runs&last-event-id=7', a.ports.malachite],
     ['simplicial', '/__paperboat/pbr/events?path=a.pbr', a.ports.simplicial],
+    ['simplicial', '/__paperboat/window', a.ports.simplicial],
     ['julix', '/events?window=' + window + '&actor=someone', a.julix!.port],
     ['julix', '/api/events?actor=someone', a.julix!.port],
     ['julix', '/__paperboat/pbr/events?dir=runs', a.julix!.port],
