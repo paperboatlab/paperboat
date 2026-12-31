@@ -2556,6 +2556,10 @@ std::map<std::string, std::pair<json, json>> releases_together(const std::vector
 
 // `--refresh`: the Launcher on open, and its Check for update, ask GitHub again (a 304 to the kept ETag keeps the list);
 // a poll takes what is under an hour old. GitHub out of reach or at its limit: the kept list, as `stale` says.
+// The parts installed for `app` that its version `next` doesn't take (their package's `host`), as said:
+// "toolkit blink of arduino and …"; "" when it takes them all, or nothing says.
+std::string left_waiting_by(const std::string& app, const std::string& next);
+
 // `--kept`: what this computer has, however old, never the network (paperboat#994): what is shown before anything is
 // asked, and the answer to what is installed.
 int app_list(Args& a) {
@@ -2612,6 +2616,13 @@ int app_list(Args& a) {
     if (!inst.is_null()) named.push_back(inst["version"]);
     if (newest.is_object())
       for (const auto& v : newest) named.push_back(v);
+    // what an update to the newest would leave waiting, in the words said before it
+    json leaves = nullptr;
+    if (!inst.is_null() && inst["from"].get<std::string>().empty() && available.is_string() &&
+        compare_versions(available.get<std::string>(), inst["version"].get<std::string>()) > 0)
+      if (const std::string parts = left_waiting_by(name, available.get<std::string>()); !parts.empty())
+        leaves = {{"version", available},
+                  {"words", said::words("paperboat.msg.app-update-leaves", {{"app", e["label"].value_or(name)}, {"version", available.get<std::string>()}, {"parts", parts}})}};
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
     const json types = app_types_json(e), actions = app_actions_json(e);
@@ -2623,7 +2634,7 @@ int app_list(Args& a) {
     for (const auto& ext : opens)
       if (const auto [it, fresh] = owner.emplace(ext.get<std::string>(), name); !fresh)
         throw say("paperboat.msg.apps-toml-opens-twice", {{"ext", ext.get<std::string>()}, {"first", it->second}, {"second", name}});
-    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}, {"waits", waits_json(waiting, waiting ? from_index->version : "")}});
+    out.push_back({{"name", name}, {"label", e["label"].value_or(std::string())}, {"description", e["description"].value_or(std::string())}, {"installed", inst}, {"sessions", std::ranges::count_if(running, [&](const json& s) { return s["app"] == name; })}, {"runtimes", rts}, {"opens", opens}, {"views", views}, {"types", types}, {"actions", actions}, {"alias", alias}, {"uses", uses}, {"packages", pins}, {"repo", repo}, {"available", available}, {"newest", newest}, {"no_build", no_build}, {"release_pages", release_pages(list, named)}, {"platform", host_platform()}, {"platform_name", platform_words()}, {"stale", stale}, {"package", origin["package"]}, {"source", origin["source"]}, {"index", origin["index"]}, {"signed", origin["signed"]}, {"icon", app_icon(name, e, inst)}, {"waits", waits_json(waiting, waiting ? from_index->version : "")}, {"leaves", leaves}});
   }
   if (a.json_out) return print_json(out), 0;
   if (out.empty()) return std::cout << "No apps in the registry yet.\n", 0;
@@ -2953,6 +2964,8 @@ Args as_command(const Args& a, const std::string& id, std::vector<std::string> p
   return sub;
 }
 
+void say_what_waits(const Args& a, const std::string& app, const std::string& next);  // below, with app update
+
 // beta and dev: the channel's offer (channel.hpp), the newest of the app's GitHub releases on it when that is newer than
 // the one installed; a package from an index has only releases. False: there is nothing newer there.
 bool install_channel_offer(Args& a, const std::string& app, const toml::table& e, const std::string& ch) {
@@ -2963,6 +2976,7 @@ bool install_channel_offer(Args& a, const std::string& app, const toml::table& e
   if (rel.is_null() && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
   if (rel.is_null()) return false;
   if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  say_what_waits(a, app, rel["version"].get<std::string>());
   install_release(app, rel);
   write_marker(app, rel["version"].get<std::string>(), "");
   write_desktop_entry(app, e, false);
@@ -3052,6 +3066,19 @@ void refuse_update_version(const Args& a) {
       throw say("paperboat.msg.update-takes-no-version", {{"command", a.cmd ? a.cmd->name : std::string("update")}, {"name", w.substr(0, at)}, {"version", w.substr(at + 1)}}, 2);
 }
 
+// What `app update` says before it goes to `next`, and on a terminal asks: an app update never takes a package away, but
+// a part its new version doesn't take waits. Throws when you say no.
+void say_what_waits(const Args& a, const std::string& app, const std::string& next) {
+  const std::string parts = left_waiting_by(app, next);
+  if (parts.empty()) return;
+  std::cerr << "paperboat: " << said::words("paperboat.msg.app-update-leaves", {{"app", app_label(app)}, {"version", next}, {"parts", parts}}) << "\n";
+  if (a.json_out || !::isatty(0) || !::isatty(1)) return;
+  std::cout << "Update " << app_label(app) << " to " << next << "? [y/N] " << std::flush;
+  std::string yes;
+  std::getline(std::cin, yes);
+  if (yes != "y" && yes != "Y" && yes != "yes") throw say("paperboat.msg.app-update-declined", {}, 1, {{"cancelled", true}});
+}
+
 // `app update` of an app newer than its index's newest: it stays, since an update never puts an app back.
 int app_newer_than_index(Args& a, const std::string& app, const IndexApp& x) {
   if (a.json_out) return print_json({{"name", app}, {"installed", installed(app)}, {"updated", false}, {"package", x.package}}), 0;
@@ -3083,6 +3110,7 @@ int app_update(Args& a) {
       if (app_package(app).empty()) {
         if (compare_versions(i["version"].get<std::string>(), x->version) > 0) return app_newer_than_index(a, app, *x);
         if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+        say_what_waits(a, app, x->version);
         auto rows = load_state();
         const auto rec = std::ranges::find_if(rows, [&](const toml::table& r) { return r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app; });
         std::optional<toml::table> loose;
@@ -3116,6 +3144,7 @@ int app_update(Args& a) {
       if (const auto rec = package_record(package); rec && (*rec)["source"].value_or(std::string()).starts_with("index:"))
         return app_newer_than_index(a, app, *x);
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+    if (const auto x = index_app(app); x && x->package == package && compare_versions(x->version, was) > 0) say_what_waits(a, app, x->version);
     Args sub = as_command(a, "package.update", {package});
     sub.opt["caller-says"] = "1";  // what waits for a newer Paperboat is said here, with the app
     {
@@ -3143,6 +3172,7 @@ int app_update(Args& a) {
   const bool newer = !rel.is_null();
   if (newer) {
     if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+    say_what_waits(a, app, rel["version"].get<std::string>());
     install_release(app, rel);
     write_marker(app, rel["version"].get<std::string>(), "");
     write_desktop_entry(app, e, false);
@@ -5310,6 +5340,25 @@ std::string waits_for_runtime(const std::string& runtime) {
   return "waits for an app that uses " + (m ? m->label : runtime);
 }
 
+// A package put back as it was (restore_package): a part that no longer fits waits with it, instead of the package not
+// going back. Put back after its app changed (reinstall_packages), one that fails to go in waits too: an app update
+// never takes a package away.
+bool g_restoring = false, g_failures_wait = false;
+struct Holding {
+  bool& flag;
+  const bool was;
+  explicit Holding(bool& f) : flag(f), was(f) { flag = true; }
+  Holding(const Holding&) = delete;
+  ~Holding() { flag = was; }
+};
+
+// Why a part waits whose app or runtime is here at a version its `host` doesn't take
+std::string waits_for_fit(const KindHandler& h, const std::string& host) {
+  const std::string label = h.by.starts_with("app ") ? app_label(h.by.substr(4)) : h.by.substr(h.by.find(' ') + 1);
+  const std::string wanted = paperboat::needed(h.version, host);
+  return wanted.empty() ? "waits for a version made for " + label + " " + h.version : "waits for " + label + " " + wanted;
+}
+
 // What a plan is made against: the kinds taken here and the record. Read once for many plans in a row.
 struct Here {
   std::vector<KindHandler> kinds = declared_kinds();
@@ -5342,8 +5391,9 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
       for (const auto& src : a.sources)
         for (const auto& plat : platforms_of(src)) offered += (offered.empty() ? "" : ", ") + plat;
       state = "no-build", why = "no build for " + host_platform() + "; it is built for " + offered;
-    } else if (by.size() > 1) state = "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
+    } else if (by.size() > 1) state = g_restoring ? "pending" : "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
+    else if (!fits(by[0]->version, a.host) && g_restoring) state = "pending", why = waits_for_fit(*by[0], a.host);
     else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime).what();
     // a runtime adds by name or URL, and a folder through add_path, which a runtime that takes files (`make`) has: a
@@ -5417,7 +5467,7 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
       if (const BuildNeeds needs = build_needs(by[0]->builds); !needs.all.empty()) {
         why += ", built on this computer with " + needs.all;
         if (!needs.missing.empty()) why += "; " + needs.missing;
-        if (!needs.missing.empty() && !a.optional)
+        if (!needs.missing.empty() && !a.optional && !g_failures_wait)
           problems.push_back(a.kind + " " + a.name + " is built on this computer, and " + needs.missing + (needs.install.empty() ? "" : ": " + needs.install));
       }
     if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
@@ -5489,10 +5539,11 @@ const KindHandler& the_handler(const std::vector<KindHandler>& kinds, const std:
 }
 
 const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::string& kind);
-// What a waiting add-on of `kind` can go into now: taker_now, a runtime's only where its language is here.
-const KindHandler* takes_waiting(const std::vector<KindHandler>& kinds, const std::string& kind) {
-  const KindHandler* h = taker_now(kinds, kind);
-  return h && (h->runtime.empty() || runtime_here(h->runtime)) ? h : nullptr;
+// What a waiting add-on (`row`) can go into now: taker_now, at a version its `host` takes; a runtime's only where its
+// language is here.
+const KindHandler* takes_waiting(const std::vector<KindHandler>& kinds, const toml::table& row) {
+  const KindHandler* h = taker_now(kinds, row["kind"].value_or(std::string()));
+  return h && fits(h->version, row["host"].value_or(std::string())) && (h->runtime.empty() || runtime_here(h->runtime)) ? h : nullptr;
 }
 fs::path state_file() { return packages_root() / "installed.toml"; }
 
@@ -6869,7 +6920,7 @@ void refuse_if_waits(const Args& a, const State& s, const std::string& name) {
   for (const auto& r : s.addons) {
     const auto owners = owners_of(r);
     if (r["state"].value_or(std::string()) != "pending" || std::ranges::find(owners, name) == owners.end() ||
-        !takes_waiting(kinds, r["kind"].value_or(std::string())))
+        !takes_waiting(kinds, r))
       continue;
     const std::string failed = r["failed"].value_or(std::string());
     const said::Values v = {{"package", name}, {"kind", r["kind"].value_or(std::string())}, {"name", r["name"].value_or(std::string())}, {"error", failed}};
@@ -6914,6 +6965,31 @@ void wait_again(const toml::table& part);  // below, with what waits
 fs::path kept_source(const std::string& name, const std::string& version);
 void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit);
 int addon_add(Args& a);
+
+std::string left_waiting_by(const std::string& app, const std::string& next) {
+  std::vector<std::string> left;
+  for (const auto& r : load_state()) {
+    if (r["state"].value_or(std::string()) == "pending" || r["by"].value_or(std::string()) != "app " + app) continue;
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+    for (const auto& owner : owners_of(r)) {
+      const auto package = package_record(owner);
+      if (!package) continue;
+      try {
+        const PackageManifest m = package_from((kept_source(owner, (*package)["version"].value_or(std::string())) / "paperboat-package.toml").string());
+        if (std::ranges::none_of(m.addons, [&](const Addon& x) { return x.kind == kind && x.name == name && !fits(next, x.host); })) continue;
+      } catch (const std::exception&) {  // nothing says what it works with
+        continue;
+      }
+      left.push_back(kind + " " + name + " of " + owner);
+      break;
+    }
+  }
+  std::string out;
+  for (std::size_t i = 0; i < left.size(); ++i) out += (i == 0 ? "" : i + 1 == left.size() ? " and "
+                                                                                           : ", ") +
+                                                       left[i];
+  return out;
+}
 
 // Installs a loose stale add-on again, for the app as it is now, from where it came. "" once done, else why not.
 std::string reinstall_loose(Args& a, const StaleHosted& s) {
@@ -7033,6 +7109,7 @@ std::map<std::string, std::string> reinstall_packages(Args& a, const std::vector
     return why;
   }
 
+  const Holding waiting(g_failures_wait);  // what comes back may meet another version of its app than it went in for
   std::vector<toml::table> out;  // taken out, in that order
   std::map<std::string, TakeOver> taken;
   for (const auto& r : order) {
@@ -7080,6 +7157,13 @@ struct Reinstalled {
   std::vector<std::string> others;
 };
 
+// Its record, when it waits now: its package is back without it (nullopt: it is in)
+std::optional<toml::table> waiting_now(const StaleHosted& s) {
+  for (const auto& r : load_state())
+    if (same_addon(r, s.kind, s.name) && r["state"].value_or(std::string()) == "pending") return r;
+  return std::nullopt;
+}
+
 // Installs them again, for their apps as they are now: a package's add-ons with their package, a loose one from where it
 // came.
 Reinstalled reinstall_hosted(Args& a, const std::vector<StaleHosted>& stale) {
@@ -7095,7 +7179,13 @@ Reinstalled reinstall_hosted(Args& a, const std::vector<StaleHosted>& stale) {
   Reinstalled done;
   std::set<std::string> said_of;
   for (const auto& s : stale) {
-    if (s.owner == "loose") done.said.emplace_back(s, reinstall_loose(a, s));
+    if (s.owner == "loose") {
+      done.said.emplace_back(s, reinstall_loose(a, s));
+      continue;
+    }
+    // one that waits is said by itself; of the rest, a package's once
+    const auto waits = why[s.owner].empty() ? waiting_now(s) : std::nullopt;
+    if (waits) done.said.emplace_back(s, (*waits)["failed"].value_or(std::string()));
     else if (said_of.insert(s.owner).second) done.said.emplace_back(s, why[s.owner]);
   }
   for (const auto& [name, w] : why)
@@ -7105,6 +7195,8 @@ Reinstalled reinstall_hosted(Args& a, const std::vector<StaleHosted>& stale) {
 
 // What is said of one installed again, or not; a form of its own when the version it went in for wasn't noted
 std::string hosted_reinstalled(const StaleHosted& s) {
+  if (waiting_now(s))  // its app's version isn't one it works with
+    return said::words("paperboat.msg.hosted-waits", {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"now", s.now}});
   return said::words(s.was.empty() ? "paperboat.msg.hosted-unnoted-reinstalled" : "paperboat.msg.hosted-reinstalled",
                      {{"kind", s.kind}, {"name", s.name}, {"app", app_label(s.app)}, {"was", s.was}, {"now", s.now}});
 }
@@ -7116,6 +7208,7 @@ std::string hosted_not_reinstalled(const StaleHosted& s, const std::string& why)
 // After an app's update: each add-on of its kinds that went in for its old version, installed again for this one, and
 // said (each package once).
 void reinstall_hosted_by(Args& a, const std::string& app) {
+  install_waiting(a);  // one that waited for this version of it goes in
   const auto done = reinstall_hosted(a, stale_hosted(app));
   for (const auto& [s, why] : done.said) std::cerr << "paperboat: " << (why.empty() ? hosted_reinstalled(s) : hosted_not_reinstalled(s, why)) << "\n";
   for (const auto& what : done.others) std::cerr << "paperboat: " << what << "\n";
@@ -7446,7 +7539,7 @@ int package_doctor(Args& a) {
   {
     std::vector<std::pair<std::string, std::string>> due;  // what each waits for: its owner, why
     for (const auto& r : load_state())
-      if (r["state"].value_or(std::string()) == "pending" && takes_waiting(kinds, r["kind"].value_or(std::string())))
+      if (r["state"].value_or(std::string()) == "pending" && takes_waiting(kinds, r))
         due.emplace_back(r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()), r["owner"].value_or(std::string()));
     if (fix && !due.empty()) {
       for (const auto& w : try_waiting(a, false)) {  // doctor says what it did
@@ -7495,7 +7588,7 @@ int package_doctor(Args& a) {
     } else {
       for (const auto& r : load_state()) {
         const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
-        const KindHandler* h = r["state"].value_or(std::string()) == "pending" ? takes_waiting(kinds, kind) : nullptr;
+        const KindHandler* h = r["state"].value_or(std::string()) == "pending" ? takes_waiting(kinds, r) : nullptr;
         if (!h) continue;
         const std::string failed = r["failed"].value_or(std::string());
         problem(kind + " " + name + " of package " + r["owner"].value_or(std::string()) + " still waits, though " + h->by + " takes " + kind +
@@ -8935,6 +9028,8 @@ std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix) {
     };
   };
   for (const auto& app : apps) {
+    // one this command is putting in place is its package's by the end: its record isn't written yet
+    if (std::ranges::any_of(g_app_swaps, [&](const AppSwap& s) { return s.app == app; })) continue;
     const json inst = installed(app);
     if (inst.is_null()) continue;
     const std::string version = inst["version"].get<std::string>(), from = inst["from"].get<std::string>();
@@ -9123,9 +9218,11 @@ std::vector<AppAdoption> apps_off_their_index() {
         for (const auto& e : li.index.entries)
           if (e.name() == package && e.version() == version && !e.app_toml.empty())
             for (const Addon& x : e.manifest.addons)
-              // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it
+              // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it.
+              // One past its package's version (a beta or a nightly that `app update` took) has its own
               if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
                                        fs::is_regular_file(app_dir(x.name) / "app.toml", aec) && app_behind_package(x.name, package).empty() &&
+                                       compare_versions(app_copy_version(x.name), addon_version(x, e.manifest)) <= 0 &&
                                        !read_file(app_dir(x.name) / "app.toml").starts_with(kWrittenAppToml) &&
                                        read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
                 out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,
@@ -9147,10 +9244,12 @@ void require_dependencies(const PackageManifest& p, const std::vector<toml::tabl
   }
 }
 
-// The record of an add-on that waits: {kind, name, why, from, addon_version?}, and where its package was.
+// The record of an add-on that waits: {kind, name, why, from, addon_version?, host?, failed?}, and where its package was.
 toml::table waiting_row(const json& x, const std::string& source) {
   toml::table row{{"kind", x["kind"].get<std::string>()}, {"name", x["name"].get<std::string>()}, {"state", "pending"}, {"why", x["why"].get<std::string>()}, {"source", source}, {"from", from_table(x["from"])}, {"added", now_utc()}};
   if (const std::string v = x.value("addon_version", ""); !v.empty()) row.insert("addon_version", v);  // for when it installs (QA's N2)
+  if (const std::string host = x.value("host", ""); !host.empty()) row.insert("host", host);  // it goes into no version outside it
+  if (const std::string failed = x.value("failed", ""); !failed.empty()) row.insert("failed", failed), row.insert("tried", now_utc());
   return row;
 }
 
@@ -9165,7 +9264,7 @@ void wait_again(const toml::table& part) {
   const PackageManifest m = package_from((kept / "paperboat-package.toml").string());
   const auto x = std::ranges::find_if(m.addons, [&](const Addon& one) { return one.kind == kind && one.name == name; });
   if (x == m.addons.end()) throw std::runtime_error("package " + owner + " " + version + " has none");
-  json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", addon_from(*x)}, {"addon_version", addon_version(*x, m)}};
+  json item = {{"kind", kind}, {"name", name}, {"why", "it was gone"}, {"from", addon_from(*x)}, {"addon_version", addon_version(*x, m)}, {"host", x->host}};
   fs::path source = kept;
   if (const fs::path repo = kept_addon(owner, version, kind, name, x->source.commit); x->source.type == "git" && fs::is_directory(repo))
     // the kept copy stands for the repository; the rest stays, as its ready plugin (simplicial#412) is where it was
@@ -9328,7 +9427,12 @@ int package_install(Args& a) {
           for_everyone[k.runtime].push_back(x.source.type == "git" ? PackageAdd{x.source.git, x.source.commit, true} : PackageAdd{x.name, x.source.version, false});
     }
     StdoutToStderr quiet;
-    for (const auto& [runtime, adds] : for_everyone) check_for_every_folder(a, with_packages(runtime), adds);
+    try {
+      for (const auto& [runtime, adds] : for_everyone) check_for_every_folder(a, with_packages(runtime), adds);
+    } catch (const std::exception&) {
+      if (!g_failures_wait) throw;
+      for_everyone.clear();  // each is checked as it goes in, and the one that fails waits
+    }
   }
 
   struct Done {
@@ -9339,6 +9443,31 @@ int package_install(Args& a) {
   std::vector<toml::table> replaced_apps;  // your app's record, when its copy gives way: put back as it was if the install fails
   std::vector<toml::table> taken;  // your record of one the package builds its own over (g_take_over): yours is built again if the install fails
   json pending = json::array(), skipped = json::array();
+  // what installing a part later needs: the add-on's own source, the version it has in its package, and what it works with
+  const auto to_wait = [&](const Addon& x, const json& why) {
+    json item = {{"kind", x.kind}, {"name", x.name}, {"state", "pending"}, {"why", why}, {"from", addon_from(x)}, {"addon_version", addon_version(x, p)}};
+    if (!x.host.empty()) item["host"] = x.host;
+    return item;
+  };
+  // yours again, built from where you added it (`r`, your record): the app's install may have taken it out
+  const auto build_yours = [&](const toml::table& r) {
+    const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
+    Args sub = a;
+    sub.pos = {kind, r["source"].value_or(std::string())};
+    sub.opt = {{"--name", name}};
+    sub.json_out = false;
+    std::string why;
+    try {
+      if (const int code = addon_add(sub); code != 0) why = "exit " + std::to_string(code);
+    } catch (const std::exception& x) {
+      why = x.what();
+    }
+    auto rows = load_state();  // else no record: the version put back installs its own
+    std::erase_if(rows, [&](const toml::table& t) { return same_addon(t, kind, name); });
+    if (why.empty()) rows.push_back(r);
+    save_state(rows);
+    return why;
+  };
   // an app whose copy gives way to the package's: never while it runs, as `app update` refuses it, and before any download
   for (std::size_t i = 0; i < p.addons.size(); ++i)
     if (const Addon& x = p.addons[i]; plan["addons"][i]["state"] == "replace" && x.source.type != "registry" && !sessions_of(x.name).empty())
@@ -9359,66 +9488,76 @@ int package_install(Args& a) {
           continue;
         }
         if (state != "install" && state != "replace") {
-          json item = {{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}};
-          if (state == "pending") {  // what installing it later needs: the add-on's own source, and where the package was
-            item["from"] = addon_from(x);
-            item["addon_version"] = addon_version(x, p);  // the version it has in its package, for when it installs
-          }
-          (state == "pending" ? pending : skipped).push_back(std::move(item));
+          if (state == "pending") pending.push_back(to_wait(x, step["why"]));
+          else skipped.push_back({{"kind", x.kind}, {"name", x.name}, {"state", state}, {"why", step["why"]}});
           continue;
         }
-        std::string src, recorded = source, pin;
-        Cleanup addon_stage;
-        if (x.source.type == "path") {
-          src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
-          if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
-        } else if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) {  // the runtime fetches it, at the pinned commit (pb#260)
-          src = x.source.git, pin = x.source.commit;
-          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
-        } else if (x.source.type == "git") {
-          std::tie(src, pin) = package_git_addon(p, x, addon_stage.p);
-          src = in_subdir(src, x.source.subdir);
-          recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
-        } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
-          src = in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive");
-          recorded = x.source.url + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
-        } else {  // registry: a runtime's kind, name@version
-          src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
+        try {
+          std::string src, recorded = source, pin;
+          Cleanup addon_stage;
+          if (x.source.type == "path") {
+            src = (dir / x.source.path).string(), recorded = (fs::path(source) / x.source.path).string();
+            if (!commit.empty()) recorded = source + "#" + x.source.path;  // in a repository: the repository and the path in it
+          } else if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) {  // the runtime fetches it, at the pinned commit (pb#260)
+            src = x.source.git, pin = x.source.commit;
+            recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag);
+          } else if (x.source.type == "git") {
+            std::tie(src, pin) = package_git_addon(p, x, addon_stage.p);
+            src = in_subdir(src, x.source.subdir);
+            recorded = x.source.git + (x.source.tag.empty() ? "" : "@" + x.source.tag) + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
+          } else if (x.source.type == "url") {  // an archive, fetched once for all its add-ons (P9)
+            src = in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive");
+            recorded = x.source.url + (x.source.subdir.empty() ? "" : "#" + x.source.subdir);
+          } else {  // registry: a runtime's kind, name@version
+            src = x.name + "@" + x.source.version, recorded = x.source.registry + " " + x.name + "@" + x.source.version;
+          }
+          Args sub = a;
+          sub.pos = {x.kind, src};
+          sub.opt["--name"] = x.name;
+          if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
+          sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
+          sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
+          sub.opt["made-from"] = made_from(x.source.type, x.source.sha256, x.source.commit, x.source.subdir);
+          // an app from an archive, or from a .pbpkg or a repository unpacked or fetched for this install (QA of 0.6.0, N1:
+          // that folder goes when the install ends): a copy, never a link; one from a package's folder is linked
+          if (x.source.type == "url" || (x.source.type == "path" && !package_stage.p.empty())) sub.opt["copy"] = "1";
+          sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
+          if (!x.plugin.url.empty()) sub.opt["addon-plugin"] = fetch_plugin(x.plugin.url, x.plugin.sha256).string();  // simplicial#412
+          sub.json_out = false;
+          if (!for_everyone.empty()) sub.opt["checked"] = "1";  // checked above, with the package's others
+          sub.opt["for-package"] = p.name;
+          if (state == "replace")  // the version you had, kept to put back: the add removes it as it replaces its record
+            for (const auto& r : load_state())
+              if (same_addon(r, x.kind, x.name)) {
+                if (x.source.type == "registry") replaced.push_back({x.kind, x.name, r["version"].value_or(std::string()), ""});
+                else replaced_apps.push_back(r);  // an app: its copy is put aside, and put_back_apps brings it back
+                if (g_note) g_note->replaced.push_back(r);
+              }
+          if (g_take_over.has(p.name, x.kind, x.name))
+            for (const auto& r : load_state())
+              if (same_addon(r, x.kind, x.name)) taken.push_back(r);
+          if (g_note && !runtime_kind) {  // a runtime's kind says what it had itself (addon_add)
+            std::string unread;
+            const auto have = installed_by(the_handler(declared_kinds(), x.kind), unread);
+            note_adding(x.kind, x.name, false, have && !have->contains(x.name), {});
+            test_die("install-adding");
+          }
+          if (const int code = addon_add(sub); code != 0) throw say("paperboat.msg.addon-step-failed", {{"kind", x.kind}, {"name", x.name}, {"code", std::to_string(code)}}, code);
+          test_die("install-one");
+          installed.push_back({x.kind, x.name, recorded, pin.empty() ? commit : pin});
+        } catch (const std::exception& e) {
+          if (!g_failures_wait || state == "replace") throw;
+          // the package goes back without it: it waits, and is tried again as what waits is. One you had added before the
+          // package took it over is built again from where you added it, and is the package's too, as it was
+          if (const auto mine = std::ranges::find_if(taken, [&](const toml::table& r) { return same_addon(r, x.kind, x.name); });
+              mine != taken.end() && build_yours(*mine).empty()) {
+            adopted.push_back({x.kind, x.name, "", ""});
+            continue;
+          }
+          json item = to_wait(x, std::string("its install failed: ") + e.what());
+          item["failed"] = e.what();
+          pending.push_back(std::move(item));
         }
-        Args sub = a;
-        sub.pos = {x.kind, src};
-        sub.opt["--name"] = x.name;
-        if (x.source.type == "git" && runtime_kind && x.source.subdir.empty()) sub.opt["rev"] = x.source.commit, sub.opt["checked"] = "1";  // checked above
-        sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
-        sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
-        sub.opt["made-from"] = made_from(x.source.type, x.source.sha256, x.source.commit, x.source.subdir);
-        // an app from an archive, or from a .pbpkg or a repository unpacked or fetched for this install (QA of 0.6.0, N1:
-        // that folder goes when the install ends): a copy, never a link; one from a package's folder is linked
-        if (x.source.type == "url" || (x.source.type == "path" && !package_stage.p.empty())) sub.opt["copy"] = "1";
-        sub.opt["addon-version"] = addon_version(x, p);  // an app's kind: recorded at it, and told the app (QA's N2)
-        if (!x.plugin.url.empty()) sub.opt["addon-plugin"] = fetch_plugin(x.plugin.url, x.plugin.sha256).string();  // simplicial#412
-        sub.json_out = false;
-        if (!for_everyone.empty()) sub.opt["checked"] = "1";  // checked above, with the package's others
-        sub.opt["for-package"] = p.name;
-        if (state == "replace")  // the version you had, kept to put back: the add removes it as it replaces its record
-          for (const auto& r : load_state())
-            if (same_addon(r, x.kind, x.name)) {
-              if (x.source.type == "registry") replaced.push_back({x.kind, x.name, r["version"].value_or(std::string()), ""});
-              else replaced_apps.push_back(r);  // an app: its copy is put aside, and put_back_apps brings it back
-              if (g_note) g_note->replaced.push_back(r);
-            }
-        if (g_take_over.has(p.name, x.kind, x.name))
-          for (const auto& r : load_state())
-            if (same_addon(r, x.kind, x.name)) taken.push_back(r);
-        if (g_note && !runtime_kind) {  // a runtime's kind says what it had itself (addon_add)
-          std::string unread;
-          const auto have = installed_by(the_handler(declared_kinds(), x.kind), unread);
-          note_adding(x.kind, x.name, false, have && !have->contains(x.name), {});
-          test_die("install-adding");
-        }
-        if (const int code = addon_add(sub); code != 0) throw say("paperboat.msg.addon-step-failed", {{"kind", x.kind}, {"name", x.name}, {"code", std::to_string(code)}}, code);
-        test_die("install-one");
-        installed.push_back({x.kind, x.name, recorded, pin.empty() ? commit : pin});
       }
     } catch (const std::exception& e) {
       std::string undone;
@@ -9447,23 +9586,9 @@ int package_install(Args& a) {
           undone += " your " + r.kind + " " + r.name + " " + r.source + " (could not be put back: " + x.what() + ");", whole = false;
         }
       }
-      for (const auto& r : taken) {  // yours again, built from where you added it: the app's install may have taken it out
-        const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
-        Args sub = a;
-        sub.pos = {kind, r["source"].value_or(std::string())};
-        sub.opt = {{"--name", name}};
-        sub.json_out = false;
-        std::string why;
-        try {
-          if (const int code = addon_add(sub); code != 0) why = "exit " + std::to_string(code);
-        } catch (const std::exception& x) {
-          why = x.what();
-        }
-        auto rows = load_state();  // else no record: the version put back installs its own
-        std::erase_if(rows, [&](const toml::table& t) { return same_addon(t, kind, name); });
-        if (why.empty()) rows.push_back(r);
-        save_state(rows);
-        undone += " your " + kind + " " + name + (why.empty() ? " put back;" : " (could not be put back: " + why + ");");
+      for (const auto& r : taken) {
+        const std::string why = build_yours(r);
+        undone += " your " + r["kind"].value_or(std::string()) + " " + r["name"].value_or(std::string()) + (why.empty() ? " put back;" : " (could not be put back: " + why + ");");
       }
       undone += put_back_apps(a, swaps);
       if (!replaced_apps.empty()) {
@@ -9533,7 +9658,7 @@ int package_install(Args& a) {
   under_way.done();
 
   // an app this package brought may use the language a part of it waits for: it goes in now, not with the next app
-  if (!pending.empty() && std::ranges::any_of(installed, [](const Done& d) { return d.kind == "app"; }))
+  if (!g_failures_wait && !pending.empty() && std::ranges::any_of(installed, [](const Done& d) { return d.kind == "app"; }))
     for (const auto& w : try_waiting(a))
       for (std::size_t i = 0; w.error.empty() && i < pending.size(); ++i)
         if (pending[i]["kind"] == w.kind && pending[i]["name"] == w.name) {
@@ -10221,6 +10346,7 @@ void restore_package(Args& a, const std::string& name, const std::string& versio
   back.json_out = false;
   {
     StdoutToStderr quiet;
+    const Holding restoring(g_restoring);
     package_install(back);
   }
   State now = load_all();
@@ -10406,11 +10532,17 @@ int package_remove(Args& a) {
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
-  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
+  // one whose app is gone (an uninstall up to 0.20 left it behind) is yours to remove
+  if (const auto r = package_record(name); r && !pinned_by(*r).empty() && !installed(pinned_by(*r)).is_null())
     throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*r))}}, 2);
+  std::vector<std::string> apps;  // the apps it brought: what comes with them goes with them, as `app uninstall` of any app
+  for (const auto& r : load_state())
+    if (r["kind"].value_or(std::string()) == "app" && owned_by(r, name)) apps.push_back(r["name"].value_or(std::string()));
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(packages_root() / "src" / name, ec);
+  for (const auto& app : apps)
+    if (installed(app).is_null()) drop_pins(a, app);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
   return 0;
@@ -11087,7 +11219,7 @@ std::vector<WaitedFor> try_waiting(Args& a, bool loud) {
     if (r["state"].value_or(std::string()) != "pending") continue;
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string()), owner = r["owner"].value_or(std::string());
     const auto owners = owners_of(r);
-    const KindHandler* taker = takes_waiting(kinds, kind);
+    const KindHandler* taker = takes_waiting(kinds, r);
     if (!taker) continue;
     const KindHandler& h = *taker;
     try {
@@ -12969,8 +13101,8 @@ int package_status(Args& a) {
       if (owned_by(x, name)) p["addons"].push_back(addon(x)), its.insert(x["kind"].value_or(std::string()));
     const std::string app = pinned_by(r);
     const json app_installed = app.empty() ? json() : installed(app);
-    p["pinned_by"] = app.empty() ? json(nullptr)
-                                 : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
+    p["pinned_by"] = app_installed.is_null() ? json(nullptr)
+                                             : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed["version"].get<std::string>()}};
     p["yours"] = r["yours"].value_or(false);
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);

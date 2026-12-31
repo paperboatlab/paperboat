@@ -131,6 +131,8 @@ export function Apps({
   // what the cards' Package lines say (M1): an installed package's add-ons, an index's for one not installed
   const [index, setIndex] = useState<IndexPackage[]>([]);
   const [logs, setLogs] = useState<{id: string; text: string} | null>(null);
+  // the app whose update leaves something of a package waiting, while that is asked
+  const [leaving, setLeaving] = useState<App | null>(null);
   useEffect(() => {
     setIndex([]);
     if (isRemote && connectivity !== 'available') return;
@@ -181,6 +183,7 @@ export function Apps({
     const job = await reopen(client, s, s.app);
     if (job.state === 'failed') show({...jobFailed('launcher.msg.session-not-opened', job, {session: s.id})});
   }
+  const update = (a: App) => act(`app update ${a.name}`, `Updating ${a.label}`);
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
     if (folder) await act(`app install ${a.name} --from ${q(folder)}`, `Installing ${a.label} from ${home(folder)}`);
@@ -222,7 +225,7 @@ export function Apps({
                   onFrom={() => void from(a)}
                   onOpen={() => void openApp(a, {client, scope, localHubMissing, show})}
                   onStop={() => void stop({app: a.name}, `app stop ${a.name}`, `Stopping ${a.label}`)}
-                  onUpdate={() => void act(`app update ${a.name}`, `Updating ${a.label}`)}
+                  onUpdate={() => (a.leaves ? setLeaving(a) : void update(a))}
                   onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)}
                 />
               ))}
@@ -323,6 +326,31 @@ export function Apps({
             }
           >
             <pre className="screen tall">{plainText(logs.text) || 'No output yet.'}</pre>
+          </Dialog>
+        )}
+        {leaving?.leaves && (
+          <Dialog
+            type="question"
+            title={`Update ${leaving.label}?`}
+            onClose={() => setLeaving(null)}
+            actions={
+              <>
+                <Key shortcut="Esc" onClick={() => setLeaving(null)}>
+                  Cancel
+                </Key>
+                <Key
+                  kind="primary"
+                  onClick={() => {
+                    setLeaving(null);
+                    void update(leaving);
+                  }}
+                >
+                  Update
+                </Key>
+              </>
+            }
+          >
+            <p>{leaving.leaves.words}</p>
           </Dialog>
         )}
       </section>

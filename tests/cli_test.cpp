@@ -6001,30 +6001,34 @@ TEST_CASE("add-ons of two packages where one needs the other: what can't be take
     CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
   }
 
-  SECTION("the needed one can't be put back: the one that needs it waits, and the commands said put both in") {
+  SECTION("the needed one's part fails to go in again: both packages stay, it waits, and doctor --fix puts it in") {
     const fs::path log = needing_packages();
     std::ofstream(kHome / "refuse-install") << "base-kit\n";
     fs::remove(log);
     const auto r = cli({"package", "doctor", "--fix", "--json"});
     INFO(r.stdout_text << r.stderr_text);
+    CHECK_THAT(json::parse(r.stdout_text)["problems"].dump(),
+               ContainsSubstring("demo-kit base-kit went in for demo 0.1.6, and couldn't be installed again for 0.2.0"));
+    CHECK(packages_installed().size() == 2);
+    CHECK(record("base-kit")["state"] == "pending");
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("top-kit") && !ContainsSubstring("base-kit"));
+    fs::remove(kHome / "refuse-install");
+    CHECK(cli({"package", "doctor", "--fix"}).ok());
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit"));
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+
+  SECTION("the needed one's kept copy is gone: the one that needs it isn't installed over a missing one") {
+    const fs::path log = needing_packages();
+    const fs::path kept = kHome / "packages" / "src" / "base";
+    fs::remove_all(kept);
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
     const auto j = json::parse(r.stdout_text);
-    REQUIRE(j["problems"].size() == 2);
     CHECK(slurp(log).find("kit install top-kit") == std::string::npos);
     CHECK(packages_installed().empty());
     CHECK_THAT(j.dump(), ContainsSubstring("it needs base, which isn't back"));
-    // as said: base first, then top
-    fs::remove(kHome / "refuse-install");
-    std::vector<std::string> said;
-    for (const auto& p : j["problems"]) {
-      const std::string what = p["what"].get<std::string>(), words = "paperboat package install --from ";
-      const auto at = what.find(words);
-      REQUIRE(at != std::string::npos);
-      said.push_back(what.substr(at + words.size()));
-    }
-    std::ranges::sort(said);  // .../base/... before .../top/...
-    for (const auto& from : said) CHECK(cli({"package", "install", "--from", from}).ok());
-    CHECK(packages_installed().size() == 2);
-    CHECK(cli({"package", "doctor"}).ok());
   }
   fs::remove_all(kHome);
 }
@@ -18209,6 +18213,219 @@ cli = "demoapp-word run {file} {hub} {port}"
   fs::remove_all(kHome);
 }
 
+// ── an app update never takes a package away (paperboat#1254) ──
+
+namespace {
+
+// demoapp from the index, taking demo-kits: <home>/demoapp-kits has those it has, one a line. One named in
+// <home>/demoapp-refuses is refused, as a toolkit that doesn't build for this version of the app is.
+void kit_app_entry(const fs::path& index, const std::string& version) {
+  const fs::path rel = app_release("demoapp", version, 27272);
+  std::ofstream(rel / "commands.toml") << "cli = \"bin/kits\"\n";
+  std::ofstream(rel / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\nscope = \"user\"\n"
+                                        "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\n"
+                                        "remove = [\"kit\", \"uninstall\", \"{name}\"]\nlist = [\"kit\", \"list\", \"--json\"]\n";
+  std::ofstream(rel / "bin" / "kits") << "#!/bin/sh\nat='" << kHome.string() << "'\n"
+                                      << R"(have="$at/demoapp-kits"; touch "$have"
+case "$2" in
+install) grep -qx "$3" "$at/demoapp-refuses" 2>/dev/null && { echo "$3 doesn't build" >&2; exit 3; }; echo "$3" >> "$have" ;;
+uninstall) grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
+esac
+)";
+  fs::permissions(rel / "bin" / "kits", fs::perms::owner_all);
+  const std::string file = "demoapp-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {"demoapp-" + version});
+  fs::create_directories(index / "packages" / "demoapp" / version);
+  std::ofstream(index / "packages" / "demoapp" / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"demoapp\"\nversion = \"" << version << "\"\ndescription = \"The demo app\"\n"
+      << "repo = \"https://example.org/demoapp\"\n"
+      << url_addon("app", "demoapp", file, sha);
+  fs::copy_file(rel / "app.toml", index / "packages" / "demoapp" / version / "app.toml", fs::copy_options::overwrite_existing);
+}
+
+// A package of your own with two kits for demoapp and an example; blink says which versions of the app it works with
+fs::path behind_package(const std::string& blink_host) {
+  const std::string host = blink_host.empty() ? "" : "host = \"" + blink_host + "\"\n";
+  const fs::path dir = package_folder("behind", "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n" + host + "source = { path = \"kits/kit-a\" }\n" +
+                                                    "[[addon]]\nkind = \"demo-kit\"\nname = \"speed\"\nsource = { path = \"kits/kit-a\" }\n" +
+                                                    "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\napp = \"demoapp\"\nsource = { path = \"rig\" }\n");
+  fs::create_directories(dir / "rig");
+  std::ofstream(dir / "rig" / "example.toml") << "kind = \"flow\"\napp = \"demoapp\"\nname = \"Rig\"\n";
+  return dir;
+}
+
+// The index `lab` with demoapp 1.0.0, installed from it
+fs::path demoapp_installed() {
+  empty_home();
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  kit_app_entry(lab, "1.0.0");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+  return lab;
+}
+
+bool waits_of(const std::string& name) { return record(name).value("state", "") == "pending"; }
+
+json package_named(const json& packages, const std::string& name) {
+  for (const auto& p : packages)
+    if (p["name"] == name) return p;
+  return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("app update never takes a package away: a part the new version doesn't take waits, said before, and comes back", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data", have = kHome / "demoapp-kits";
+  const fs::path dir = behind_package("<1.1.0"), example = kHome / "examples" / "behind" / "rig" / "example.toml";
+  REQUIRE(cli({"package", "install", "--from", dir.string()}, data, web()).ok());
+  REQUIRE(slurp(have) == "blink\nspeed\n");
+  REQUIRE(fs::is_regular_file(example));
+
+  // before the update: by name, on the app's row for the Launcher, and asked on a terminal
+  kit_app_entry(lab, "1.1.0");
+  const std::string leaves = "leaves demo-kit blink of behind waiting until a version fits; the rest stays";
+  json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
+  CHECK(app["leaves"]["version"] == "1.1.0");
+  CHECK_THAT(app["leaves"]["words"].get<std::string>(), ContainsSubstring(leaves));
+  auto t = cli_tty({"app", "update", "demoapp"}, data, "n\n");
+  CHECK(t.exit_code == 1);
+  CHECK_THAT(t.stdout_text, ContainsSubstring(leaves) && ContainsSubstring("to 1.1.0? [y/N]") && ContainsSubstring("nothing changed"));
+  CHECK(slurp(have) == "blink\nspeed\n");
+  CHECK(app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+
+  // the update: the package stays, with everything else of it
+  auto r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring(leaves));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-kit blink doesn't work with") && ContainsSubstring("it waits, and its package stays"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("is removed") && !ContainsSubstring("installed demo-kit blink again"));
+  const json behind = package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind");
+  REQUIRE_FALSE(behind.is_null());
+  CHECK(behind["version"] == "1.0.0");
+  CHECK(behind["source"] == fs::absolute(dir).string());  // as it was recorded
+  CHECK(slurp(have) == "speed\n");
+  CHECK_FALSE(waits_of("speed"));
+  CHECK(waits_of("blink"));
+  CHECK(fs::is_regular_file(example));
+
+  // and nothing calls it a fault, or puts it into the version it doesn't take
+  app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
+  CHECK(app["installed"]["version"] == "1.1.0");
+  CHECK(app["leaves"].is_null());
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "doctor", "--json"}, {"package", "doctor", "--fix", "--json"}}) {
+    r = cli(args, data, web());
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(json::parse(r.stdout_text)["problems"] == json::array());
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("blink"));
+  }
+  CHECK(slurp(have) == "speed\n");
+  CHECK_THAT(cli({"package", "install", "--from", dir.string()}, data, web()).stderr_text, ContainsSubstring("behind 1.0.0 is installed"));
+
+  // a version of the package that fits brings it back
+  std::string manifest = slurp(dir / "paperboat-package.toml");
+  manifest.replace(manifest.find("version = \"1.0.0\""), 17, "version = \"1.1.0\"");
+  manifest.replace(manifest.find("host = \"<1.1.0\""), 15, "host = \"<2.0.0\"");
+  std::ofstream(dir / "paperboat-package.toml") << manifest;
+  r = cli({"package", "update", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_FALSE(waits_of("blink"));
+  CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+TEST_CASE("app update never takes a package away: a part that fails to go into the new version waits, and doctor --fix tries it again", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data", have = kHome / "demoapp-kits";
+  REQUIRE(cli({"package", "install", "--from", behind_package("").string()}, data, web()).ok());
+  kit_app_entry(lab, "1.1.0");
+  std::ofstream(kHome / "demoapp-refuses") << "blink\n";
+  auto r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-kit blink went in for") && ContainsSubstring("couldn't be installed again for 1.1.0"));
+  CHECK_FALSE(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind").is_null());
+  CHECK(slurp(have) == "speed\n");
+  CHECK(waits_of("blink"));
+  CHECK_FALSE(waits_of("speed"));
+  CHECK(fs::is_regular_file(kHome / "examples" / "behind" / "rig" / "example.toml"));
+
+  fs::remove(kHome / "demoapp-refuses");
+  r = cli({"package", "doctor", "--fix", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_FALSE(waits_of("blink"));
+  CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+TEST_CASE("a part that waits for an app goes into no version of it outside its host", "[cli][app][index-apps][package-install]") {
+  empty_home();
+  const fs::path data = no_apps(), lab = index_folder("lab"), have = kHome / "demoapp-kits";
+  REQUIRE(cli({"package", "install", "--from", behind_package(">=1.1.0").string()}, data, web()).ok());  // no app takes its kits yet
+  REQUIRE(waits_of("blink"));
+  kit_app_entry(lab, "1.0.0");
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  auto r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(slurp(have) == "speed\n");  // the one that names no host
+  CHECK(waits_of("blink"));
+  r = cli({"package", "doctor", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(json::parse(r.stdout_text)["problems"] == json::array());
+
+  kit_app_entry(lab, "1.1.0");
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_FALSE(waits_of("blink"));
+  CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+// The package that comes with an app is installed while the app's own package is going in: that install must not take the
+// app, in place and not yet recorded, for one installed from a release and install its package once more.
+TEST_CASE("apps through the index: an app that comes with a package is recorded once, installed and updated", "[cli][app][index-apps][app-pins]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  const auto pinning = [&](const std::string& version, const std::string& kit) {
+    kit_entry(lab, "plots", kit);
+    keep_kit("plots", kit);
+    app_entry(lab, "demoapp", version, 27274, "commands = [\"demoapp-word\"]\n[packages]\nplots = \"" + kit + "\"\n");
+  };
+  pinning("1.0.0", "0.5.0");
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const auto once = [&](const std::string& app_version, const std::string& kit_version) {
+    std::vector<std::string> said;
+    for (const auto& p : packages_installed()) said.push_back(p["name"].get<std::string>() + " " + p["version"].get<std::string>());
+    std::ranges::sort(said);
+    CHECK(said == std::vector<std::string>{"demoapp " + app_version, "plots " + kit_version});
+    const auto doctor = cli({"package", "doctor"}, data);
+    INFO(doctor.stdout_text << doctor.stderr_text);
+    CHECK(doctor.ok());
+  };
+
+  auto r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
+  once("1.0.0", "0.5.0");
+
+  pinning("1.1.0", "0.6.0");  // a new version that comes with a newer one: the package moves while the app goes in
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
+  once("1.1.0", "0.6.0");
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("apps through the index: offline with a cached index, and with none cached app list says so", "[cli][app][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), remote = index_folder("remote-apps");
@@ -18278,6 +18495,43 @@ void replace_in(const fs::path& f, const std::string& from, const std::string& t
   std::ofstream(f) << t;
 }
 }  // namespace
+
+// An app from an index takes what came with it when it goes, as one from a release does: by `app uninstall` and by
+// `package remove`. A package you had installed yourself stays.
+TEST_CASE("apps through the index: an app that goes takes the package that came with it", "[cli][app][index-apps][app-pins]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  kit_entry(lab, "plots", "0.5.0");
+  app_entry(lab, "demoapp", "1.0.0", 27274, "commands = [\"demoapp-word\"]\n[packages]\nplots = \"0.5.0\"\n");
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const auto names = [&] {
+    std::vector<std::string> out;
+    for (const auto& p : packages_installed()) out.push_back(p["name"].get<std::string>());
+    std::ranges::sort(out);
+    out.erase(std::ranges::unique(out).begin(), out.end());
+    return out;
+  };
+  for (const std::vector<std::string>& goes : std::vector<std::vector<std::string>>{{"app", "uninstall", "demoapp"}, {"package", "remove", "demoapp"}}) {
+    INFO(goes[0] << " " << goes[1]);
+    keep_kit("plots", "0.5.0");  // the kept source goes with the package, as package remove's does
+    REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+    REQUIRE(names() == std::vector<std::string>{"demoapp", "plots"});
+    const auto r = cli(goes, data);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(names().empty());
+  }
+  keep_kit("plots", "0.5.0");
+  REQUIRE(cli({"package", "install", "plots"}, data).ok());
+  REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK(names() == std::vector<std::string>{"plots"});
+  CHECK(cli({"package", "remove", "plots"}, data).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
 
 // pb#415: an app built per machine lists one archive per build; each is checked as the one archive is
 TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive checked", "[cli][index][index-apps]") {
@@ -19046,7 +19300,11 @@ TEST_CASE("an app newer than the index's: no update puts it back, and it says so
   CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.2.0 is newer than the 1.1.0 of demoapp 1.1.0: it stays"));
   CHECK(app_version("demoapp") == "1.2.0");
   CHECK(packages_installed()[0]["version"] == "1.0.0");
-  CHECK(cli({"package", "doctor"}, data).ok());
+  // the newer build's app.toml is its own, not the 1.0.0 one's: doctor leaves it
+  std::ofstream(kHome / "apps" / "demoapp" / "app.toml") << "name = \"demoapp\"\nlabel = \"Demo 1.2.0\"\nlaunch = \"bin/serve\"\nport = 30475\n";
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
   // a version past it is taken
   app_entry(lab, "demoapp", "1.3.0", 30475);
   r = cli({"app", "update", "demoapp"}, data, web());

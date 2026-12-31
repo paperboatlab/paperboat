@@ -12,7 +12,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `adopt` | You had added it by itself. It isn't installed again, and stays yours when the package goes |
 | `share` | Another package brought it. It goes with the last package that needs it |
 | `replace` | With `--replace`: the package's version takes the place of one that you added |
-| `pending` | Nothing takes its kind yet, or it is for a language that isn't here. It waits, and is installed when an app comes that takes it |
+| `pending` | Nothing takes its kind yet, or it is for a language that isn't here. It waits, and is installed when an app comes that takes it, at a version the part's `host` takes |
 | `skipped` | Its runtime can't install packages for you |
 | `incompatible` | The app or runtime has a version outside the part's `host` |
 | `conflict` | You have it at another version than the package pins, or two apps claim its kind |
@@ -95,6 +95,7 @@ A commit in place of the tag works too. Without either, it is the state of the m
 | `source`, `commit`, `version` | Where it came from, exactly |
 | `there_before` | It was on the disk already, so removing it here leaves it there |
 | `host_version` | The version of the app it was installed for |
+| `host` | The versions of the app or runtime that a waiting part works with |
 | `failed` | Why a waiting part couldn't be installed |
 
 A copy of every installed package is kept in `packages/src`, so that an update can be undone without a network.
@@ -117,6 +118,12 @@ Removing a package takes its name off its parts. A part goes from the disk only 
 Versions such as `1.2.0-beta.1` count with `--pre` only. The new version must fit the packages that need this one, and its plan must have no problem. Otherwise everything stays.
 
 An update first writes down what it is about to do, in `packages/updating`. Then it removes the old version and installs the new one. If that fails, the old version comes back from its copy. If the update is cut off, the next command that changes packages completes it, or puts the old version back as a whole.
+
+## When an app is updated
+
+A part is built for the app version it went in for, so `app update` installs those parts again, with their packages. It never takes a package away: a part waits if its `host` doesn't take the new version, or if it fails to go in again. The package, its other parts and its examples stay.
+
+Where a part's `host` ends before the new version, `app update` names it before it changes anything, and on a terminal it asks. `app list --json` has the same sentence in `leaves`, which the Launcher asks with. A waiting part goes in with a version of the package or of the app that fits it, and `package doctor --fix` tries a failed one again.
 
 ## One change at a time
 
