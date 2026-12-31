@@ -11594,8 +11594,10 @@ int package_update(Args& a) {
       }
       if (!newer.is_null() && !a.has("caller-says")) (a.json_out ? std::cerr : std::cout) << newer["words"].get<std::string>() << "\n";
       if (stays) {
-        if (!waiting && newer.is_null()) std::cout << name << " " << version << " is the newest\n";
-        else if (waiting && !a.has("caller-says")) std::cout << waits_words(*waiting) << "\n";
+        if (!a.has("caller-says")) {  // `app update` says it itself, with the app
+          if (waiting) std::cout << waits_words(*waiting) << "\n";
+          else if (newer.is_null()) std::cout << name << " " << version << " is the newest\n";
+        }
         continue;
       }
       stage.p = stage_entry(*from_index);
@@ -11606,7 +11608,7 @@ int package_update(Args& a) {
       const auto [url, tag] = git_tag(source);
       const std::string newest = newest_tag(url, a.has("--pre"));
       if (newest.empty() || newest == tag) {
-        std::cout << name << " " << version << " is the newest\n";
+        if (!a.has("caller-says")) std::cout << name << " " << version << " is the newest\n";
         continue;
       }
       stage.p = paths::home() / "cache" / "packages" / ("update-" + std::to_string(::getpid()));
@@ -11615,7 +11617,7 @@ int package_update(Args& a) {
       from = url + "@" + newest, next = package_from(stage.p.string());
     }
     if (compare_versions(next->version, version) <= 0) {
-      std::cout << name << " " << version << " is the newest\n";
+      if (!a.has("caller-says")) std::cout << name << " " << version << " is the newest\n";
       continue;
     }
     if (next->name != name) throw say("paperboat.msg.package-renamed", {{"source", from}, {"name", next->name}, {"package", name}}, 2);

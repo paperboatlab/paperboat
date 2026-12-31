@@ -19076,6 +19076,12 @@ TEST_CASE("apps through the index: an app that comes with a package is recorded 
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
   once("1.1.0", "0.6.0");
+
+  r = cli({"app", "update", "demoapp"}, data, web());  // nothing newer: said for the app, not for its package too
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp 1.1.0 is the newest (package demoapp)"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("is the newest"));
   CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
   remove_app("demo");
   fs::remove_all(kHome);
