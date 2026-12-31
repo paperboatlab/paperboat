@@ -72,6 +72,8 @@ export interface IndexPackage {
   waits?: Waits | null;
   /** What installing it would update, of the packages you have; `to` empty when it can't. */
   updates?: {name: string; from: string; to: string}[];
+  /** Nothing of it would work until this app is updated: installing it offers that too, said in `words`. */
+  app_update?: {app: string; from: string; to: string; words: string};
 }
 
 export interface PackagesChanged extends RuntimeEvent {

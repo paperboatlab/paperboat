@@ -9371,6 +9371,64 @@ void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, cons
 
 // When every part of `package` that somebody could use here waits: what they wait for, and the command that updates the
 // app (or ""); {"", ""} while something of it works, or nothing of it waits. An example counts once its app is here.
+// An app update that a part waits for: the app, its version here, the one the update takes it to, the oldest the part
+// takes, and the Paperboat that this app version needs first ("" where this one will do).
+struct AppStep {
+  std::string app, from, to, needed, paperboat{};
+};
+
+std::optional<AppStep> app_step(const std::string& app, const std::string& host) {
+  const json i = installed(app);
+  if (i.is_null() || !i["from"].get<std::string>().empty()) return std::nullopt;
+  const std::string from = i["version"].get<std::string>(), needed = paperboat::needed(from, host);
+  if (needed.empty()) return std::nullopt;
+  const auto next = index_app(app);
+  if (!next) return std::nullopt;
+  if (compare_versions(next->version, from) > 0 && fits(next->version, host)) return AppStep{app, from, next->version, needed};
+  if (next->held && fits(next->held->version, host))
+    return AppStep{app, from, next->held->version, needed, paperboat::needed(PAPERBOAT_VERSION, next->held->paperboat)};
+  return std::nullopt;
+}
+
+// The first of `p`'s parts that an app update would let in.
+std::optional<AppStep> app_step(const PackageManifest& p) {
+  const auto kinds = declared_kinds();
+  for (const Addon& x : p.addons) {
+    if (x.optional || x.host.empty() || x.kind == "example") continue;
+    if (const KindHandler* h = taker_now(kinds, x.kind); h && h->by.starts_with("app "))
+      if (auto step = app_step(h->by.substr(4), x.host)) return step;
+  }
+  return std::nullopt;
+}
+
+// The step of an install: offered with it where `p` was asked for by version, or nothing of it works here without it.
+std::optional<AppStep> offered_app_step(const PackageManifest& p, const std::string& range, const std::string& again) {
+  auto step = app_step(p);
+  if (!step || !range.empty()) return step;
+  const json plan = package_plan(p, again);
+  for (const auto& x : plan["addons"]) {
+    const std::string state = x.value("state", std::string());
+    if (state != "install" && state != "adopt" && state != "share" && state != "replace") continue;
+    if (x.value("kind", std::string()) != "example") return std::nullopt;
+    for (const Addon& e : p.addons)
+      if (e.kind == "example" && e.name == x.value("name", std::string()) && (e.app.empty() || !installed(e.app).is_null())) return std::nullopt;
+  }
+  return step;
+}
+
+std::string app_step_command(const AppStep& step) {
+  const std::string update = "paperboat app update " + step.app;
+  return step.paperboat.empty() ? update : "paperboat update --install first, then " + update;
+}
+
+// The step as a plan's row and the Launcher get it, with the line that says it.
+json app_step_row(const AppStep& step) {
+  const std::string label = app_label(step.app), needs = "needs " + label + " " + step.needed;
+  const std::string words = step.paperboat.empty() ? needs + ": " + step.from + " → " + step.to + ", offered with the install"
+                                                   : needs + ", which needs Paperboat " + step.paperboat + ": paperboat update --install first";
+  return {{"app", step.app}, {"label", label}, {"from", step.from}, {"to", step.to}, {"needed", step.needed}, {"paperboat", step.paperboat}, {"words", words}};
+}
+
 std::pair<std::string, std::string> nothing_works(const std::string& package) {
   const auto kinds = declared_kinds();
   const auto examples = example_kinds();
@@ -9394,8 +9452,11 @@ std::pair<std::string, std::string> nothing_works(const std::string& package) {
     if (!why.starts_with(kWaits)) return {};  // one that failed to install: said as that
     if (const std::string need = why.substr(kWaits.size()); std::ranges::find(needs, need) == needs.end()) needs.push_back(need);
     const std::string host = r["host"].value_or(std::string());
-    if (const KindHandler* h = taker_now(kinds, kind); way.empty() && h && h->by.starts_with("app ") && !paperboat::needed(h->version, host).empty())
-      way = " · paperboat app update " + h->by.substr(4);
+    if (const KindHandler* h = taker_now(kinds, kind); way.empty() && h && h->by.starts_with("app ") && !paperboat::needed(h->version, host).empty()) {
+      const std::string app = h->by.substr(4);
+      const auto step = app_step(app, host);
+      way = " · " + (step ? app_step_command(*step) : "paperboat app update " + app);
+    }
   }
   std::string all;
   for (const auto& need : needs) all += (all.empty() ? "" : " or ") + need;
@@ -9498,6 +9559,7 @@ int package_install(Args& a) {
       plan["problems"].push_back(e.what()), plan["ok"] = false;
     }
     if (a.has("updates")) plan["updates"] = json::parse(a.get("updates"));  // install_in_order's, of the whole plan
+    if (a.has("app_updates")) plan["app_updates"] = json::parse(a.get("app_updates"));  // install_from_index's
     if (a.has("blocked"))
       for (const auto& b : json::parse(a.get("blocked"))) plan["problems"].push_back(b), plan["ok"] = false;
     const int plan_code = dry_run_with_needed(plan, needed, again);
@@ -9512,6 +9574,7 @@ int package_install(Args& a) {
                 << std::setw(14) << x["state"].get<std::string>() << x["why"].get<std::string>() << "\n";
     const json updates = plan.value("updates", json::array());
     for (const auto& u : updates) std::cout << update_line(u) << "\n";
+    for (const auto& s : plan.value("app_updates", json::array())) std::cout << s["words"].get<std::string>() << "\n";
     for (const auto& d : plan["dependencies"])
       if (std::ranges::none_of(updates, [&](const json& u) { return u["name"] == d["name"]; }))
         std::cout << "needs package " << d["name"].get<std::string>() << " " << d["range"].get<std::string>()
@@ -10005,10 +10068,14 @@ json newer_for_a_newer_app(const LoadedIndex& li, const std::string& name, const
       if (k.kind != x.kind || !k.by.starts_with("app ")) continue;
       const std::string needed = paperboat::needed(k.version, x.host), app = k.by.substr(4);
       if (needed.empty()) continue;
+      const auto step = app_step(app, x.host);
+      const std::string first = step ? step->paperboat : "";
+      said::Values v = {{"package", name}, {"version", top->version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}};
+      if (!first.empty()) v["paperboat"] = first;
       return {{"version", top->version},
-              {"paperboat", ""},
+              {"paperboat", first},
               {"app", app},
-              {"words", said::words("paperboat.msg.newer-needs-app", {{"package", name}, {"version", top->version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}})},
+              {"words", said::words(first.empty() ? "paperboat.msg.newer-needs-app" : "paperboat.msg.newer-needs-app-after-paperboat", v)},
               {"instead", taken}};
     }
   }
@@ -10324,6 +10391,7 @@ void with_plans(json& plan, const std::map<std::string, json>& dep_plans) {
 }
 
 int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std::string& again, const Args* own = nullptr);
+int app_update_with_packages(Args& a);
 
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
@@ -10341,12 +10409,34 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   bring_needers(order, indexes, s, a.has("--pre"), name);
   g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
-  if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
+  const std::string again = "paperboat package install " + name;
+  std::optional<AppStep> step;
+  if (!a.has("asked")) step = offered_app_step(order.back().manifest, range, again);
+  if (step && step->paperboat.empty() && !a.has("--dry-run") && !a.json_out && ::isatty(0) && ::isatty(1)) {
+    if (const std::string leaves = left_waiting_by(step->app, app_label(step->app), step->to); !leaves.empty()) std::cout << leaves << "\n";
+    std::cout << said::words("paperboat.msg.install-with-app", {{"package", name}, {"version", order.back().manifest.version}, {"app", app_label(step->app)}, {"needed", step->needed}, {"from", step->from}, {"to", step->to}})
+              << " [y/N] " << std::flush;
+    std::string yes;
+    std::getline(std::cin, yes);
+    if (yes == "y" || yes == "Y" || yes == "yes") {
+      Args update = as_command(a, "app.update", {step->app});
+      update.opt["asked"] = "1";  // said and agreed to already
+      if (const int code = app_update_with_packages(update); code != 0) return code;
+    }
+    Args anew = a;  // asked: the plan again, for the apps as they are now
+    anew.opt["asked"] = "1";
+    return install_from_index(anew, spec_text, chain, indexes);
+  }
+  if (step && a.has("--dry-run")) a.opt["app_updates"] = json::array({app_step_row(*step)}).dump();
+  if (!a.has("--dry-run")) refuse_stopped(order, again, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
-  const int code = install_in_order(a, order, "paperboat package install " + name);
+  const int code = install_in_order(a, order, again);
   if (code == 0 && !a.has("--dry-run")) {
     say_updated(a.json_out ? std::cerr : std::cout, order, name);
     say_if_nothing_works(a.json_out ? std::cerr : std::cout, name);
+    // asked for by version and one part waits for an app that needs a newer Paperboat: that is named first
+    if (step && !step->paperboat.empty() && nothing_works(name).first.empty())
+      (a.json_out ? std::cerr : std::cout) << said::words("paperboat.msg.newer-needs-app-after-paperboat", {{"package", name}, {"version", taken.version}, {"app", app_label(step->app)}, {"needed", step->needed}, {"id", step->app}, {"paperboat", step->paperboat}}) << "\n";
   }
   if (const LoadedIndex* li = owner_of(indexes, name, a.get("--index")); li && code == 0 && range.empty() && !a.has("caller-says")) {  // the newest
     if (const PackageManifest* h = li->index.held(name, taken.version, PAPERBOAT_VERSION))
@@ -10530,6 +10620,7 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         sub.opt["--from"] = stage.p.string();
       }
       sub.opt["again"] = again;
+      if (f.manifest.name != name) sub.opt.erase("app_updates");
       if (dry && f.manifest.name == name && !updates.empty()) sub.opt["updates"] = updates.dump(), sub.opt["blocked"] = json(breaks(order, load_all())).dump();
       sub.json_out = sub.json_out && (f.manifest.name == name || dry_json);
       std::optional<TakingOver> taking;  // an update takes over what the old version had taken over from you
@@ -11933,6 +12024,8 @@ int package_index_search(Args& a) {
           updates.push_back({{"name", dep}, {"from", (*rec)["version"].value_or(std::string())}, {"to", to}});
         }
       out.push_back({{"name", m->name}, {"version", m->version}, {"description", m->description}, {"alias", m->alias}, {"index", li.source.name}, {"paid", m->paid()}, {"shadowed", owner != &li}, {"label", m->label}, {"license", m->license}, {"publisher", m->publisher}, {"dependencies", m->dependencies}, {"addons", addons}, {"signed", !li.source.key.empty()}, {"waits", waiting ? waits_json(waiting, m->version) : newer_for_a_newer_app(li, n, m->version)}, {"updates", updates}});
+      if (!package_record(n))  // installing it would find nothing until this app is updated: offered with Install
+        if (const auto step = offered_app_step(*m, "", ""); step && step->paperboat.empty()) out.back()["app_update"] = app_step_row(*step);
     }
   }
   if (a.json_out) return print_json(out), 0;

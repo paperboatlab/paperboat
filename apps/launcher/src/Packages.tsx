@@ -357,7 +357,7 @@ export function Packages({
               end={p =>
                 installed.has(p.name) ? (
                   <Tag>installed</Tag>
-                ) : isRemote || p.step ? undefined : (
+                ) : isRemote || p.step || p.entry?.app_update ? undefined : ( // that one is installed from its page, which says why
                   <Key
                     size="sm"
                     kind="primary"
@@ -445,10 +445,15 @@ function Detail({
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
   const appEntry = app ? apps.find(a => a.name === app) : undefined;
+  // nothing of it would work until an app is updated (`package search`'s app_update): one key does both
+  const step = installed ? undefined : e?.app_update;
+  const stepApp = step ? apps.find(a => a.name === step.app) : undefined;
   // the app a newer version of this package waits for: its update is offered here, asked as on its card
-  const needsApp = pkg.waits?.app ? apps.find(a => a.name === pkg.waits?.app) : undefined;
+  const needsApp = stepApp ?? (pkg.waits?.app && !pkg.waits.paperboat ? apps.find(a => a.name === pkg.waits?.app) : undefined);
   const [asking, setAsking] = useState(false);
   const updateApp = () => run(`app update ${needsApp?.name}`, `Updating ${needsApp?.label}`, pkg.name, 'updating its app…');
+  const install = () => run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name);
+  const updateAndInstall = () => updateApp().then(j => void (j.state === 'done' && install()));
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
@@ -494,9 +499,9 @@ function Detail({
       icon="cloud-download"
       disabled={tooNew(pkg)}
       title={tooNew(pkg) ? pkg.waits!.words : undefined}
-      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
+      onClick={() => (stepApp ? (stepApp.leaves ? setAsking(true) : void updateAndInstall()) : void install())}
     >
-      Install
+      {stepApp ? `Install and update ${stepApp.label}` : 'Install'}
     </Key>
   );
   return (
@@ -548,12 +553,19 @@ function Detail({
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
-          {needsApp?.installed && !remote && !pkg.step && (
+          {step && <p className="pp-desc">{step.words}</p>}
+          {needsApp?.installed && !stepApp && !remote && !pkg.step && (
             <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
               Update {needsApp.label}
             </Key>
           )}
-          {asking && needsApp && <UpdateQuestion app={needsApp} onClose={() => setAsking(false)} onUpdate={() => void updateApp()} />}
+          {asking && needsApp && (
+            <UpdateQuestion
+              app={needsApp}
+              onClose={() => setAsking(false)}
+              onUpdate={() => void (stepApp ? updateAndInstall() : updateApp())}
+            />
+          )}
           {pkg.pinnedBy && (
             <div className="detail-card">
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />

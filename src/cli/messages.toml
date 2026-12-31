@@ -913,7 +913,23 @@ level = "info"
 title = "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
 params = { package = "the package", version = "its newer version", app = "the app it needs newer", needed = "the oldest version of that app it takes", id = "the app's name on the command line" }
 meaning = "A newer version of the package has parts for a newer version of an app than you have, so the newest one your apps take is the one installed or kept."
-fix = "Update the app, then the package."
+fix = "Update the app: the package comes with it."
+
+[[message]]
+id = "paperboat.msg.newer-needs-app-after-paperboat"
+level = "info"
+title = "{package} {version} needs {app} {needed}, which needs Paperboat {paperboat}: paperboat update --install first, then paperboat app update {id}"
+params = { package = "the package", version = "its version", app = "the app it needs newer", needed = "the oldest version of that app it takes", id = "the app's name on the command line", paperboat = "the oldest Paperboat that app version runs on" }
+meaning = "The app version the package asks for needs a newer Paperboat than you have."
+fix = "Update Paperboat, then the app."
+
+[[message]]
+id = "paperboat.msg.install-with-app"
+level = "info"
+title = "{package} {version} needs {app} {needed}. Update {app} {from} → {to} with it?"
+params = { package = "the package", version = "its version", app = "the app it needs newer", needed = "the oldest version of that app it takes", from = "the version you have", to = "the version the update takes it to" }
+meaning = "Nothing of the package would work here, or not the version asked for, until this app is updated."
+fix = "Say y to do both. With no, the package is installed and waits."
 
 [[message]]
 id = "paperboat.msg.app-update-leaves"

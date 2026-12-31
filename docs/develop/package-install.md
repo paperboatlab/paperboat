@@ -30,6 +30,10 @@ modelica-standard-library needs Modelica 4.0.0+maint.om, and you have 4.1.0+main
 (added by you): paperboat addon remove modelica-library Modelica, then paperboat package …
 ```
 
+### When an app is older than the package asks
+
+A part whose app is older than its `host` waits until the app is updated. Where nothing of the package would work without that, or you named a version that asks for it, `package install` offers to update the app with it, one yes for both: the dry run says the step, and `package search --json` has it for the Launcher as `app_update`. With nobody to ask, the package is installed and says `paperboat app update <app>`. Where that app version needs a newer Paperboat, `paperboat update --install` is named first, and no install runs it for you.
+
 ### What it needs
 
 The packages in `[dependencies]` that you don't have, or have too old, come from the indexes, with what they need themselves. They are planned with the package, and installed or updated with it, also with `--from` and by `package update`. The plan says both versions of an update. Either all of it is in at the end, or everything is as it was. It is refused, and nothing is fetched, if

@@ -639,6 +639,16 @@
       "title": "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
     },
     {
+      "id": "paperboat.msg.newer-needs-app-after-paperboat",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}, which needs Paperboat {paperboat}: paperboat update --install first, then paperboat app update {id}"
+    },
+    {
+      "id": "paperboat.msg.install-with-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}. Update {app} {from} → {to} with it?"
+    },
+    {
       "id": "paperboat.msg.app-update-leaves",
       "kind": "message",
       "title": "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits."
