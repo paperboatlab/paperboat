@@ -169,3 +169,35 @@ test('closing a window gives back at once what it had gone on from', async () =>
     .toEqual([`session stop alpha-${ports.alpha}`, `session stop beta-${ports.beta}`]);
   expect(app.windows().length).toBeGreaterThan(0);
 });
+
+test('the time over, a server that still counts a window is left running until it no longer does', async () => {
+  settings({keepMinutes: 0.02}); // 1.2 s
+  const listed = join(home, 'listed');
+  const say = (windows: number) =>
+    writeFileSync(
+      listed,
+      JSON.stringify([
+        {id: `alpha-${ports.alpha}`, app: 'alpha', port: ports.alpha, windows},
+        {id: `beta-${ports.beta}`, app: 'beta', port: ports.beta},
+      ]),
+    );
+  say(1);
+  writeFileSync(
+    cli,
+    `#!/bin/sh\ncase "$1 $2" in\n  "session list") cat '${listed}' ;;\n  *) echo "$*" >> '${stops}'; echo '{}' ;;\nesac\n`,
+  );
+  const next = app.waitForEvent('window');
+  await app.evaluate(
+    ({app}, to) => app.emit('second-instance', {}, [], '/', {argv: ['electron', '--open', to, '--title', 'Alpha']}),
+    url('alpha'),
+  );
+  const w = await next;
+  await expect(w).toHaveTitle('lab · Alpha');
+  writeFileSync(stops, '');
+  await w.evaluate(to => location.assign(to), url('beta'));
+  await expect(w).toHaveTitle('lab · Beta');
+  await new Promise(r => setTimeout(r, 4000)); // well past its time
+  expect(stopped()).toBe('');
+  say(0); // what ran there is done
+  await expect.poll(stopped, {timeout: 20_000}).toBe(`session stop alpha-${ports.alpha}\n`);
+});

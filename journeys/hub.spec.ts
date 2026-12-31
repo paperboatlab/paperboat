@@ -48,6 +48,9 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     });
     await page.goto(new URL('/?open=:watering.psf', page.url()).href);
     await expect(banner(page)).toContainText('read-only', {timeout: 60_000});
+    // the page may load again on the flow's station, which closes the notch and keeps Run off until the flow is there:
+    // go on once the flow has been asked for, when the address has no ?open= any more
+    await page.waitForURL(url => !url.searchParams.has('open'), {timeout: 60_000});
     // Run is in the run notch from simplicial#204 (an older build has the key in its dock): focus on the notch's key opens
     // it. Not the pointer: from paperboat-ui#548 a press that comes as the pointer arrives only keeps the notch open
     const notch = page.getByRole('button', {name: 'Run controls'});

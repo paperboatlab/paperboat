@@ -3,7 +3,22 @@
 import {execFileSync} from 'node:child_process';
 import {accessSync, constants, existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {browserLog, examples, expect, label, needsMachineToItself, pick, root, shot, test, treeFile, windowAt, type App} from './lib.ts';
+import {
+  atMost,
+  browserLog,
+  examples,
+  expect,
+  label,
+  needsMachineToItself,
+  pick,
+  root,
+  shot,
+  test,
+  treeFile,
+  versionOf,
+  windowAt,
+  type App,
+} from './lib.ts';
 import type {ElectronApplication, Page} from '@playwright/test';
 
 /** The example each app opens, and how a user would try to change it. */
@@ -21,13 +36,19 @@ test.beforeEach(() => {
 });
 const example = /[?&]example=/;
 
-/** Simplicial starts on its station picker: the user picks the station there (on a fresh install, the scratchpad
- *  Simplicial started), then has the app's window. The other apps are there at once. The stations are options of a
- *  listbox up to Simplicial 0.13, and buttons in a region of the same name from 0.14. */
+/** Whether this Simplicial's window with no file asks which station: up to 0.18. From 0.19 it opens on its own
+ *  scratchpad's Station page (simplicial#1157). */
+const asksStation = () => atMost(versionOf('simplicial'), '0.18.999');
+
+/** Simplicial up to 0.18 starts on its station picker: the user picks the station there (on a fresh install, the
+ *  scratchpad Simplicial started), then has the app's window. Later ones, and the other apps, are there at once. The
+ *  stations are options of a listbox up to Simplicial 0.13, and buttons in a region of the same name from 0.14. */
 async function started(page: Page) {
   if (app() !== 'simplicial') return page;
-  const option = page.getByRole('listbox', {name: 'Stations'}).getByRole('option');
-  await page.getByRole('region', {name: 'Stations'}).getByRole('button').or(option).first().click();
+  if (asksStation()) {
+    const option = page.getByRole('listbox', {name: 'Stations'}).getByRole('option');
+    await page.getByRole('region', {name: 'Stations'}).getByRole('button').or(option).first().click();
+  } else await expect(page.getByRole('region', {name: 'Scratchpad, the station'})).toBeVisible({timeout: 60_000});
   await expect(page.getByRole('menubar')).toBeVisible({timeout: 60_000});
   return page;
 }
@@ -43,10 +64,14 @@ async function openExample(launcher: ElectronApplication, page: Page) {
 
 test('with no file, the app opens on its Start page', async ({open}, info) => {
   const page = await open(app());
-  if (app() === 'simplicial') {
-    const picker = page.getByRole('dialog', {name: 'Choose a station'});
+  const picker = page.getByRole('dialog', {name: 'Choose a station'});
+  if (app() === 'simplicial' && asksStation()) {
     await expect(picker).toBeVisible();
     await expect(picker.getByRole('button', {name: /Open .*\.pst/})).toBeVisible();
+  } else if (app() === 'simplicial') {
+    const station = page.getByRole('region', {name: 'Scratchpad, the station'});
+    await expect(station.getByRole('button', {name: /Open .*\.pst/})).toBeVisible({timeout: 60_000});
+    await expect(picker).toHaveCount(0);
   } else {
     await expect(page.getByRole('heading', {name: 'Open something to work on'})).toBeVisible({timeout: 60_000});
     await expect(page.getByText('Nothing opened yet')).toBeVisible();

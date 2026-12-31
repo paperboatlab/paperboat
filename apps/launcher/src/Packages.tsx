@@ -6,7 +6,7 @@
 // hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {composing, Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {composing, Dialog, FindField, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -311,13 +311,12 @@ export function Packages({
         </div>
         {tab === 'available' && (
           <div className="pp-find">
-            <input
-              className="well"
-              aria-label="Search packages and examples"
+            <FindField
+              label="Search packages and examples"
               placeholder="Search packages and examples…"
               autoFocus
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={setQuery}
             />
           </div>
         )}
@@ -551,6 +550,7 @@ function Detail({
       <div className="scroll">
         <div className="dbody">
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
+          {p?.left && <p className="pp-desc">{p.left}</p>}
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {step && <p className="pp-desc">{step.words}</p>}

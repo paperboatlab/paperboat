@@ -164,7 +164,7 @@ when the connection goes, and says all of it again.
   (`for_window`: `paperboat app open`) ends 20 seconds after the last one has gone, and one whose window never came, 5
   minutes after it started. One a person started stays; its holder is told `session.idle`. Time the computer slept does
   not count. A server counts a window that turned into another app among its windows for the settings' `keepMinutes`,
-  so that coming back finds it.
+  and past them while something still runs there, so that coming back finds it.
 - **Its server dies** (killed, a crash, out of memory): everything started with its tag ends.
 - **`paperboatd` was gone** when a server died: 10 seconds after it starts, it ends what is marked `PAPERBOAT_OWNED`
   with a tag nobody holds. What a person started in a terminal has no such mark.
