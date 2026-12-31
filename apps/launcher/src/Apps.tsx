@@ -211,7 +211,8 @@ export function Apps({
     if (askForApp(job, () => void reopen(client, s, s.app, show))) return;
     if (job.state === 'failed') show({...jobFailed('launcher.msg.session-not-opened', job, {session: s.id})});
   }
-  const update = (a: App) => act(`app update ${a.name}`, `Updating ${a.label}`);
+  // on this computer an app that is open is closed for its update and opened again, as one that asks for itself
+  const update = (a: App) => act(`app update ${a.name}${web || isRemote ? '' : ' --reopen'}`, `Updating ${a.label}`);
   async function from(a: App) {
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
     if (folder) await act(`app install ${a.name} --from ${q(folder)}`, `Installing ${a.label} from ${home(folder)}`);

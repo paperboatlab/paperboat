@@ -21,6 +21,11 @@ const unsaid: [string, Record<string, string>][] = [];
 let sayTo: ((id: string, values: Record<string, string>) => void) | null = null;
 ipcRenderer.on('launcher:say', (_e, id: string, values: Record<string, string>) => (sayTo ? sayTo(id, values) : unsaid.push([id, values])));
 
+// a --reopen command for the page to run, kept the same way
+const unrun: string[][] = [];
+let runTo: ((words: string[]) => void) | null = null;
+ipcRenderer.on('launcher:job', (_e, words: string[]) => (runTo ? runTo(words) : unrun.push(words)));
+
 // the hub a link led to, kept until the page listens, as a toast is
 let joined: RemoteHubConnection | null = null;
 const joinedTo = new Set<(hub: RemoteHubConnection) => void>();
@@ -96,6 +101,11 @@ const bridge: Bridge = {
     for (const [id, values] of unsaid.splice(0)) fn(id, values);
     sayTo = fn;
     return () => void (sayTo === fn && (sayTo = null));
+  },
+  onJob(fn) {
+    for (const words of unrun.splice(0)) fn(words);
+    runTo = fn;
+    return () => void (runTo === fn && (runTo = null));
   },
   onGoto(fn) {
     const on = (_e: unknown, to: Goto) => fn(to);

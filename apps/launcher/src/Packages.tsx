@@ -42,7 +42,7 @@ import {
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
-import {bridge} from './bridge.ts';
+import {bridge, isBrowser} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
 import {UpdateQuestion} from './UpdateQuestion.tsx';
 import type {Goto} from '../electron/bridge.ts';
@@ -450,7 +450,10 @@ function Detail({
   // the app a newer version of this package waits for: its update is offered here, asked as on its card
   const needsApp = stepApp ?? (pkg.waits?.app && !pkg.waits.paperboat ? apps.find(a => a.name === pkg.waits?.app) : undefined);
   const [asking, setAsking] = useState(false);
-  const updateApp = () => run(`app update ${needsApp?.name}`, `Updating ${needsApp?.label}`, pkg.name, 'updating its app…');
+  // on this computer an app that is open is closed for its update and opened again, as on its card
+  const here = !remote && !isBrowser();
+  const updateApp = () =>
+    run(`app update ${needsApp?.name}${here ? ' --reopen' : ''}`, `Updating ${needsApp?.label}`, pkg.name, 'updating its app…');
   const install = () => run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name);
   const updateAndInstall = () => updateApp().then(j => void (j.state === 'done' && install()));
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
