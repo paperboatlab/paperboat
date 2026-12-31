@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -320,6 +321,32 @@ TEST_CASE("a station is in the list while its holder lives, and goes when droppe
   station.say("station 30012 running");
   station.kill9();
   CHECK(eventually([&] { return d.list("station.list").empty(); }));
+}
+
+TEST_CASE("a start on a port where a station runs is listed beside it, and takes nothing of it") {
+  Daemon d;
+  Holding station(d), start(d);
+  station.say("station 30013 running");
+  const auto states = [&] {
+    std::map<int, std::string> out;
+    for (const json& one : d.list("station.list")) out[one["pid"].get<int>()] = one["state"].get<std::string>();
+    return out;
+  };
+  const std::map<int, std::string> alone = {{station.pid, "running"}};
+  start.say("station 30013 starting");
+  CHECK(states() == std::map<int, std::string>{{station.pid, "running"}, {start.pid, "starting"}});
+  start.say("station 30013 failed");
+  CHECK(states() == std::map<int, std::string>{{station.pid, "running"}, {start.pid, "failed"}});
+  start.say("drop 30013");
+  CHECK(states() == alone);
+  // a start that takes the port over, once the station has gone: one entry
+  start.say("station 30013 starting");
+  station.kill9();
+  CHECK(eventually([&] { return states() == std::map<int, std::string>{{start.pid, "starting"}}; }));
+  start.say("station 30013 running");
+  CHECK(states() == std::map<int, std::string>{{start.pid, "running"}});
+  start.say("drop 30013");
+  CHECK(states().empty());
 }
 
 TEST_CASE("after paperboatd is killed a server says again what it holds, to the next one") {
