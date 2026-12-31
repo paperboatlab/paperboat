@@ -57,7 +57,7 @@ paperboat app install <app> --from <folder>
 $ paperboat app install malachite
 pulling julia@1.11…
 pulling python@3.12…
-installed malachite 0.15.4 · paperboat app open malachite
+installed malachite 0.19.1 · paperboat app open malachite
 ```
 
 ## app update
@@ -97,6 +97,8 @@ paperboat app stop <app>
 $ paperboat app stop julix
 stopped julix
 ```
+
+The command doesn't ask about unsaved changes. An app has up to 15 seconds to finish a file that it is writing, and after 3 seconds the command says what it waits for. **Stop** in the Launcher [[guides/launcher/sessions#use-the-keys-of-a-row|closes the windows first]], with their questions.
 
 ## app check
 
@@ -153,7 +155,7 @@ restarted julix-30473 · http://127.0.0.1:30473/
 
 ## session stop
 
-Ends a session with everything that it started, or all sessions with `--all`.
+Ends a session with everything that it started, or all sessions with `--all`. It waits and asks as [`app stop`](#app-stop) does.
 
 ```sh
 paperboat session stop <session> | --all

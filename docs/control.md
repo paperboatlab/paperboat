@@ -259,7 +259,8 @@ station = ["julia", "--startup-file=no", "--threads=2", "{lib}/serve.jl", "{ipc}
 [mounts]                           # defaults shown
 project = "/work/project"
 deps    = "/work/deps"
-shared_deps = "/work/shared-deps"  # a read-only lease of a [deps] shared runtime: the shared volume, read-only
+shared_deps = "/work/shared-deps"  # a read-only lease, read-only: the shared volume of a [deps] shared runtime, else
+                                   # the folder's volume
 user    = "/work/user"             # the runtime's user volume, read-only (a scope "user" lease has it as deps too); none
                                    # in a [deps] shared runtime, whose shared volume is the user volume (natively: dropped)
 source  = "/work/source"           # a user-scope lease's source folder, read-only: a made package's files (paperboat#259)

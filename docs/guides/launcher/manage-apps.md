@@ -30,7 +30,7 @@ The address at the end is where the app runs on your computer. You can open it i
 
 ## Stop an app
 
-**Stop** on the card ends the app in every folder it is open in. To end it in one folder only, use its row under [[guides/launcher/sessions|Active sessions]]. **Stop** doesn't ask about unsaved work, so save first. Closing a window of the app ends that session too. Before that, the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|may ask]] about a change that isn't saved.
+**Stop** on the card ends the app in every folder it is open in. To end it in one folder only, use its row under [[guides/launcher/sessions|Active sessions]]. Closing a window of the app ends that session too. Either way the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|asks first]] about a change that isn't saved, and you can keep the window open.
 
 ## Update or remove an app
 

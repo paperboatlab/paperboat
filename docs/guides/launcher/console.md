@@ -20,7 +20,7 @@ Open **Console** and type, for example, `app list`. While you type, a list shows
 
 What the command prints appears above the line. `help` lists every command, `help app install` explains one, and `clear` empties the page.
 
-If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. In a remote hub only commands that read something run.
+If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. While that hub's folder is missing, a command that would add or remove an app package is refused. In a remote hub only commands that read something run.
 
 ## Find a command by your own words
 
