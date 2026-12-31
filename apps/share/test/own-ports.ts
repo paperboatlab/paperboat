@@ -2,6 +2,7 @@
 // get the same. The share has the system pick free ports and lets them go before the apps listen on them
 // (../src/ports.ts), and another test can be given one in between. The blocks are below the ports a system picks from by
 // itself; a block is a process's while it holds the block's first port.
+import '../../../scripts/own-folders.mts';
 import {once} from 'node:events';
 import net from 'node:net';
 
