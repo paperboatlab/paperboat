@@ -575,7 +575,13 @@ test('stations: what runs is listed by session, whoever started it, and Stop end
       started,
       tag: 'held-session',
     });
-    const station = (port: number, name: string, more: object) => ({port, name, dir: join(home, 'stations', name), state: 'running', ...more});
+    const station = (port: number, name: string, more: object) => ({
+      port,
+      name,
+      dir: join(home, 'stations', name),
+      state: 'running',
+      ...more,
+    });
     const rig = await hold('station.hold', station(30902, 'rig', {tag: 'held-session'}));
     const bench = await hold('station.hold', station(30903, 'bench', {tag: 'hand-1', own: true}));
 
