@@ -5,6 +5,7 @@
 
 #include "paperboat/control.hpp"
 #include "service.hpp"
+#include "shared.hpp"  // source_state_of
 
 #include "../lib/posix.hpp"
 #include "../pbr/internal.hpp"  // Sha256
@@ -240,6 +241,13 @@ std::optional<std::pair<fs::path, std::string>> in_hub(const std::string& file) 
   return std::nullopt;
 }
 
+// The folder that keeps `file` under its .paperboat/, as an app keeps its runs there, or none.
+std::optional<fs::path> keeper(const std::string& file) {
+  for (fs::path dir = fs::absolute(file).lexically_normal(); dir != dir.parent_path(); dir = dir.parent_path())
+    if (dir.filename() == ".paperboat") return dir.parent_path();
+  return std::nullopt;
+}
+
 std::string text(const ojson& j) {
   if (j.is_string()) return j.get<std::string>();
   if (j.is_null()) return "-";
@@ -260,10 +268,18 @@ void table(const std::vector<std::string>& head, const std::vector<std::vector<s
   for (const auto& r : rows) line(r);
 }
 
-int inspect(Client& c, const std::string& path, const std::string& shown, bool json_out) {
+int inspect(Client& c, const std::string& path, const std::string& file, const std::string& shown, bool json_out) {
   const ojson head = c.get("head", {{"path", path}});
   const ojson parts = c.get("parts", {{"path", path}});
-  const ojson state = c.get("state", {{"path", path}});
+  ojson state = c.get("state", {{"path", path}});
+  // A kept file's source has its path from the folder that keeps it (container.md 2.3). That folder is no root to read the
+  // file from, since a request names nothing hidden: the source is looked at here.
+  if (const auto folder = keeper(file); folder && state.contains("source"))
+    for (const auto& s : c.get("sources", {{"path", path}})["sources"])
+      if (s["path"] == state["source"]["path"] && s["role"] == state["source"]["role"]) {
+        state["stale"] = pbrd::source_state_of({.id = {}, .dir = *folder}, s["path"].get<std::string>(), s["sha256"].get<std::string>(), {});
+        break;
+      }
   const ojson edits = c.get("edits", {{"path", path}});
   if (json_out) {
     std::cout << ojson{{"head", head},
@@ -593,7 +609,7 @@ int run(const std::string& sub, const std::vector<std::string>& args, const Opti
     if (const auto hub = in_hub(first)) std::tie(root, path) = *hub;
   c.open_root(root, sub == "edit");
   if (sub == "edit") return edit(c, path, opt, args.size() > 1 ? args[1] : std::string(), json_out);
-  if (sub == "inspect") return inspect(c, path, shown, json_out);
+  if (sub == "inspect") return inspect(c, path, first, shown, json_out);
   if (sub == "export") return export_file(c, path, first, opt, json_out);
   return check(c, path, json_out);
 }
