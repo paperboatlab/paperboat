@@ -6001,30 +6001,34 @@ TEST_CASE("add-ons of two packages where one needs the other: what can't be take
     CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
   }
 
-  SECTION("the needed one can't be put back: the one that needs it waits, and the commands said put both in") {
+  SECTION("the needed one's part fails to go in again: both packages stay, it waits, and doctor --fix puts it in") {
     const fs::path log = needing_packages();
     std::ofstream(kHome / "refuse-install") << "base-kit\n";
     fs::remove(log);
     const auto r = cli({"package", "doctor", "--fix", "--json"});
     INFO(r.stdout_text << r.stderr_text);
+    CHECK_THAT(json::parse(r.stdout_text)["problems"].dump(),
+               ContainsSubstring("demo-kit base-kit went in for demo 0.1.6, and couldn't be installed again for 0.2.0"));
+    CHECK(packages_installed().size() == 2);
+    CHECK(record("base-kit")["state"] == "pending");
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("top-kit") && !ContainsSubstring("base-kit"));
+    fs::remove(kHome / "refuse-install");
+    CHECK(cli({"package", "doctor", "--fix"}).ok());
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit"));
+    CHECK(cli({"package", "doctor"}).ok());
+  }
+
+  SECTION("the needed one's kept copy is gone: the one that needs it isn't installed over a missing one") {
+    const fs::path log = needing_packages();
+    const fs::path kept = kHome / "packages" / "src" / "base";
+    fs::remove_all(kept);
+    fs::remove(log);
+    const auto r = cli({"package", "doctor", "--fix", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
     const auto j = json::parse(r.stdout_text);
-    REQUIRE(j["problems"].size() == 2);
     CHECK(slurp(log).find("kit install top-kit") == std::string::npos);
     CHECK(packages_installed().empty());
     CHECK_THAT(j.dump(), ContainsSubstring("it needs base, which isn't back"));
-    // as said: base first, then top
-    fs::remove(kHome / "refuse-install");
-    std::vector<std::string> said;
-    for (const auto& p : j["problems"]) {
-      const std::string what = p["what"].get<std::string>(), words = "paperboat package install --from ";
-      const auto at = what.find(words);
-      REQUIRE(at != std::string::npos);
-      said.push_back(what.substr(at + words.size()));
-    }
-    std::ranges::sort(said);  // .../base/... before .../top/...
-    for (const auto& from : said) CHECK(cli({"package", "install", "--from", from}).ok());
-    CHECK(packages_installed().size() == 2);
-    CHECK(cli({"package", "doctor"}).ok());
   }
   fs::remove_all(kHome);
 }
