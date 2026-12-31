@@ -1,7 +1,7 @@
 // What a package needs, checked where it is used (paperboat#1254), on Electron against the real CLI (build/paperboat):
 // somebody with one app installs a package from the index, one of whose examples opens with a newer version of an app
 // they don't have. Nothing says so until that example is opened; then one key installs the app, or updates it, and the
-// example opens.
+// example opens. A package nothing of which would work until their own app is newer says so on its page, with one key.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
 import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -103,6 +103,15 @@ function arduino() {
   );
 }
 
+// `pond`: one kit, which only Patio 1.1.0 or later takes
+function pond() {
+  const top = 'pond-1.0.0',
+    dir = join(home, 'rel', top);
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(join(dir, 'kit.toml'), 'name = "duck"\n');
+  entry('pond', '1.0.0', `[[addon]]\nkind = "patio-kit"\nname = "duck"\nhost = ">=1.1.0"\nsource = { ${archive(top)} }\n`);
+}
+
 type Listed = {name: string; installed: {version: string} | null};
 const rigVersion = () => (JSON.parse(cli('app', 'list', '--json')) as Listed[]).find(a => a.name === 'rig')?.installed?.version ?? '';
 const opened = () => (JSON.parse(cli('session', 'list', '--json')) as {id: string; example: string}[]).filter(s => s.example);
@@ -113,11 +122,13 @@ test.beforeAll(async () => {
   mkdirSync(join(lab, 'packages'), {recursive: true});
   writeFileSync(join(lab, 'index.toml'), 'paperboat-index = 1\nname = "lab"\ndescription = "The tests\' index"\n');
   release('patio', 'Patio', 30481, '1.0.0', true);
+  release('patio', 'Patio', 30481, '1.1.0', true);
+  pond();
   release('rig', 'Rig', 30482, '0.1.0');
   release('rig', 'Rig', 30482, '0.2.0');
   arduino();
   cli('index', 'add', 'lab', lab);
-  cli('app', 'install', 'patio');
+  cli('app', 'install', 'patio@1.0.0');
 
   app = await electron.launch({
     args: [join(here, '..'), ...(process.env.CI ? ['--no-sandbox', '--disable-gpu'] : [])],
@@ -178,4 +189,19 @@ test('with an older one, the update', async () => {
   await asked.getByRole('button', {name: 'Update and open'}).click();
   await expect.poll(() => opened().map(s => s.example), {timeout: 90_000}).toEqual(['arduino/motor-rig']);
   expect(rigVersion()).toBe('0.2.0');
+});
+
+test('a package nothing of which would work yet: one key updates its app and installs it', async () => {
+  cli('session', 'stop', '--all');
+  const row = page.getByRole('option', {name: /^pond/});
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await expect(row.getByRole('button')).toHaveCount(0); // it is installed from its page, which says why
+  await row.click();
+  const pond = page.getByRole('region', {name: 'pond'});
+  await expect(pond).toContainText('needs Patio 1.1.0: 1.0.0 → 1.1.0, offered with the install');
+  await shot('one-key');
+  await pond.getByRole('button', {name: 'Install and update Patio'}).click();
+  await expect(pond.getByRole('button', {name: 'Remove'})).toBeVisible({timeout: 90_000});
+  expect(readFileSync(join(home, 'patio-kits'), 'utf8')).toContain('duck\n');
+  expect((JSON.parse(cli('app', 'list', '--json')) as Listed[]).find(a => a.name === 'patio')?.installed?.version).toBe('1.1.0');
 });
