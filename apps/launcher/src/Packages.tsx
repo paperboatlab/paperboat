@@ -555,9 +555,11 @@ function Detail({
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {step && <p className="pp-desc">{step.words}</p>}
           {needsApp?.installed && !stepApp && !remote && !pkg.step && (
-            <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
-              Update {needsApp.label}
-            </Key>
+            <div>
+              <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
+                Update {needsApp.label}
+              </Key>
+            </div>
           )}
           {asking && needsApp && (
             <UpdateQuestion
