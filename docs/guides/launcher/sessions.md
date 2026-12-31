@@ -21,6 +21,12 @@ A station that you started with **Run** on the [[guides/launcher/stations|Statio
 
 **Stop** and **Stop all** first close the windows of the app, one at a time, as their own close button does. A window with a change that isn't saved, or one that is still working, [[reference/launcher#closing-an-app-with-unsaved-changes|asks about it]], and with **Cancel** or **Keep open** that window and its session stay. An app then has up to 15 seconds to finish a file that it is writing.
 
+## Close the last window
+
+Closing the last window of an app ends its session. Simplicial also ends every station that it started, its [scratchpad](pb:simplicial/concepts/flows-and-stations) among them, within half a minute, and asks first when something still runs. A reload, a connection that is lost for a moment and a computer that sleeps end nothing. After a crash of the app, nothing that it started is left running either.
+
+A station that you started with **Run** on the Stations page, or with `paperboat run` in a terminal, goes on until you stop it. A window on a [[concepts/hubs|hub]] that somebody shares is different too: closing it ends nothing there.
+
 ## See what computes
 
 An app's window and the Julia, Python or OpenModelica that computes for it are two separate programs. That's why you can stop a long computation without closing the app. The key **Running runtimes** in the bar shows how many of them run on every page; press it for the list, and there **Interrupt** to stop a computation. The [[guides/launcher/runtimes|Runtimes page]] shows them with their use of processor and memory.

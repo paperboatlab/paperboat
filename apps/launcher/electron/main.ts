@@ -236,7 +236,7 @@ async function closeWindowsOn(port: number) {
 
 // Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
 // settings' keepMinutes, so coming back is quick (`app open` hands back the running session); then, if no window
-// has come back to it, it stops as on close. Quitting stops what is left at once.
+// has come back to it, it stops as on close. Closing that window, or quitting, stops what is left at once.
 const PAPERBOAT_HOME =
   process.env.PAPERBOAT_HOME ||
   (process.platform === 'win32' && process.env.LOCALAPPDATA
@@ -260,12 +260,24 @@ const look = (): {theme: 'light' | 'dark' | 'system'; scale: number} => {
   };
 };
 const leftBehind = new Map<string, NodeJS.Timeout>(); // origin → its delayed stop
+const goneOnFrom = new Map<number, Set<string>>(); // app windows: webContents id → the origins it has left
+function stopLeft(origin: string) {
+  clearTimeout(leftBehind.get(origin));
+  leftBehind.delete(origin);
+  lastClosed(origin);
+}
 function morphedAway(origin: string) {
   clearTimeout(leftBehind.get(origin));
-  const stop = () => (leftBehind.delete(origin), lastClosed(origin));
   const ms = keepMinutes() * 60_000;
-  if (ms <= 0) return stop();
-  leftBehind.set(origin, setTimeout(stop, ms));
+  if (ms <= 0) return stopLeft(origin);
+  leftBehind.set(origin, setTimeout(stopLeft, ms, origin));
+}
+// a window closed while another app: what was kept for it to come back to is given back now, unless another window
+// went on from there too
+function closedAway(id: number) {
+  const left = goneOnFrom.get(id) ?? [];
+  goneOnFrom.delete(id);
+  for (const origin of left) if (leftBehind.has(origin) && ![...goneOnFrom.values()].some(o => o.has(origin))) stopLeft(origin);
 }
 // settings.json (paperboat-ui#124) changed, by any app, the Launcher or a hand edit: the Launcher's own windows take it
 // at once (an app's window hears it from its own server); once its writes settle
@@ -291,7 +303,7 @@ try {
 let quitting = false; // a quit was asked for, and no window has turned it down since
 app.on('before-quit', () => {
   quitting = true;
-  for (const [origin, timer] of leftBehind) clearTimeout(timer), leftBehind.delete(origin), lastClosed(origin);
+  for (const origin of leftBehind.keys()) stopLeft(origin);
 });
 
 // a window's least size at Default; the scale widens it (zoom)
@@ -404,7 +416,7 @@ function window(
     if (!sessionAt.has(new URL(url).origin)) openedAs(new URL(url).origin, appOf(opts.title));
     w.on('closed', () => {
       const origin = origins.get(id)!;
-      appPages.delete(id), origins.delete(id), lastClosed(origin);
+      appPages.delete(id), origins.delete(id), lastClosed(origin), closedAway(id);
     });
     // another app's page (a morph, a link, Back): the window is now that app's; the one it left keeps running a
     // while (morphedAway). The title follows the page (Electron's own) and the window's icon the app; the dock group
@@ -416,6 +428,9 @@ function window(
       home = to;
       origins.set(id, origin);
       clearTimeout(leftBehind.get(origin)), leftBehind.delete(origin); // back before its time: it stays
+      const left = goneOnFrom.get(id) ?? new Set();
+      left.delete(origin);
+      goneOnFrom.set(id, left.add(was));
       morphedAway(was);
       void sessionOf(origin).then(s => s && !w.isDestroyed() && w.setIcon(iconFor(s.app)));
     });
@@ -505,7 +520,7 @@ function opened(argv: string[]) {
   return {url, title: ti < 0 ? 'Paperboat' : (argv[ti + 1] ?? 'Paperboat')};
 }
 
-/** `--page <page> [--runtime <name>] [--hubs]` from a command line: where the Launcher's page goes, or null. */
+/** `--page <page> [--runtime <name>] [--hubs] [--update]` from a command line: where the Launcher's page goes, or null. */
 function goto(argv: string[]) {
   return parseGotoArgs(argv);
 }
@@ -573,6 +588,7 @@ const launcherWindow = (to: ReturnType<typeof goto>) => {
         ...(to.page ? {page: to.page} : {}),
         ...(to.runtime ? {runtime: to.runtime} : {}),
         ...(to.hubs ? {hubs: '1'} : {}),
+        ...(to.update ? {update: '1'} : {}),
       }
     : undefined;
   const w = window(launcherPage, {title: 'Paperboat Launcher', query});

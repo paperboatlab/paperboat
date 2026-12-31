@@ -40,6 +40,7 @@ import {
   KIT_CREDITS,
 } from '@paperboatlab/ui';
 import {HubButton, useHubPeople} from '@paperboatlab/ui/hub';
+import {compareVersions} from '@paperboatlab/ui/versions';
 import {useStore} from '@paperboat/client/react';
 import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
@@ -84,12 +85,13 @@ type Page = 'apps' | 'stations' | 'packages' | 'runtimes' | 'console';
 const isPage = (v: unknown): v is Page => ['apps', 'stations', 'packages', 'runtimes', 'console'].includes(v as string);
 // Packages took Toolkits' place (pb#258): an old `--page toolkits` lands there
 const pageOf = (v: string | undefined) => (v === 'toolkits' ? 'packages' : v);
-// `paperboat launcher --page <page> [--runtime <name>] [--hubs]`: the query of a new window (electron/main.ts)
+// `paperboat launcher --page <page> [--runtime <name>] [--hubs] [--update]`: the query of a new window (electron/main.ts)
 const query = new URLSearchParams(location.search);
 const first: Goto = {
   page: pageOf(query.get('page') ?? 'apps')!,
   runtime: query.get('runtime') ?? undefined,
   hubs: query.get('hubs') === '1' || undefined,
+  update: query.get('update') === '1' || undefined,
 };
 // Settings' pages with settings of their own to find
 const GENERAL = {id: 'general', label: 'General', icon: 'settings-gear'} as const;
@@ -263,18 +265,26 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
       }),
     [show],
   );
-  // a second `paperboat launcher --page …` or `--hubs`: the running Launcher goes there
+  // a second `paperboat launcher --page …`, `--hubs` or `--update`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);
   useEffect(
     () =>
       bridge().onGoto(to => {
         if (to.hubs) setHubManagerOpen(true);
+        if (to.update) void updates.check('asked');
         if (!to.page) return;
         const p = pageOf(to.page);
         if (isPage(p)) setPage(p), setWant(to);
       }),
-    [],
+    [updates.check],
   );
+  // a new window opened with `--update` checks once: what it finds is offered with its key
+  const checkedForLink = useRef(false);
+  useEffect(() => {
+    if (!first.update || checkedForLink.current) return;
+    checkedForLink.current = true;
+    void updates.check('asked');
+  }, [updates.check]);
 
   // the invitation of a link being asked about (electron/join.ts), and the hub a link led to
   const [invitation, setInvitation] = useState<Invitation | null>(null);
@@ -298,6 +308,12 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
   const checkUpdates = () => void updates.check('asked');
+  // Paperboat's own update, for what needs a newer one: the release the last check offers, else a check that says
+  const updatePaperboat = (needed: string) => {
+    const offered = updates.paperboat;
+    if (offered && compareVersions(offered.version.split('-')[0], needed) >= 0) offered.run();
+    else checkUpdates();
+  };
   const openChannel = () => {
     toChannel.current = true;
     setSettings('launcher');
@@ -496,7 +512,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
           onApps={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
           onClose={() => setSearch(false)}
         />
-        <ExampleApp client={client} show={show} dismiss={dismiss} />
+        <ExampleApp client={client} show={show} dismiss={dismiss} updatePaperboat={scope.kind === 'remote' ? undefined : updatePaperboat} />
         {aboutOpen && (
           <HelpScope id={HELP.about}>
             <About
@@ -544,7 +560,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
                         body: (
                           <>
                             <AppSettings app="launcher" settings={shared} set={set} />
-                            <SettingsSection title="Updates">
+                            <SettingsSection title="Channel and version">
                               <SettingRow
                                 setting={CHANNEL_SETTING.key}
                                 label={CHANNEL_SETTING.label}

@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -1131,6 +1131,17 @@
         "command": "the command that installs it"
       },
       "meaning": "You said no to installing the example's package, so nothing was opened.",
+      "fix": "Run the command it gives when you want it."
+    },
+    {
+      "id": "paperboat.msg.not-updated-app",
+      "level": "error",
+      "from": "server",
+      "title": "nothing was updated: {command} updates it",
+      "params": {
+        "command": "the command that updates it"
+      },
+      "meaning": "You said no to updating the app that the example opens with, so nothing was opened.",
       "fix": "Run the command it gives when you want it."
     },
     {

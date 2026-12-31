@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -472,6 +472,11 @@
       "id": "paperboat.msg.not-installed-install",
       "kind": "message",
       "title": "not installed: {command} installs it"
+    },
+    {
+      "id": "paperboat.msg.not-updated-app",
+      "kind": "message",
+      "title": "nothing was updated: {command} updates it"
     },
     {
       "id": "paperboat.msg.package-not-installed",

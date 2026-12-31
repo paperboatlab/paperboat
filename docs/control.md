@@ -43,7 +43,6 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `session.hold` | `id`, `app`, `project`, `example`, `port`, `url`, `log`, `started`, `tag`, `for_window`, `windows`, `seen`, `run?` | `{}`; an app server says it runs ([What runs](#what-runs)) |
 | `session.windows` | `windows` | `{}`; how many windows are on the server of this connection now |
 | `session.expect` | `id` | `{ending}`: a window is coming, so the time without one starts again; `ending`: too late, its processes are being ended |
-| `session.keep` | `id`, `seconds` | `{}`; a window that went elsewhere still counts, for that long and while this connection lasts (`0`: no longer) |
 | `session.list` | – | `[session]`: what `session.hold` said, with `pid`, `windows` and `ending` |
 | `station.hold` | `port`, `name`, `dir`, `package`, `sha256`, `state`, `stage`, `error`, `missing`, `port_taken`, `tag`, `own?`, `start_pid?`, `claim?` | `{}`; a station, or one that is starting, says it runs; again to change it. `claim`: who launched the start `start_pid` says so for it, and it is nothing once that start has said its own. A station keeps its entry while it runs: another process's start on its port that isn't up, or has failed, is listed beside it |
 | `station.drop` | `port` | `{}` |
@@ -164,7 +163,8 @@ when the connection goes, and says all of it again.
 - **Its last window closes.** A server says how many windows are on it (`session.windows`). One opened for a window
   (`for_window`: `paperboat app open`) ends 20 seconds after the last one has gone, and one whose window never came, 5
   minutes after it started. One a person started stays; its holder is told `session.idle`. Time the computer slept does
-  not count.
+  not count. A server counts a window that turned into another app among its windows for the settings' `keepMinutes`,
+  so that coming back finds it.
 - **Its server dies** (killed, a crash, out of memory): everything started with its tag ends.
 - **`paperboatd` was gone** when a server died: 10 seconds after it starts, it ends what is marked `PAPERBOAT_OWNED`
   with a tag nobody holds. What a person started in a terminal has no such mark.

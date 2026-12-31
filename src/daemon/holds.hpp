@@ -52,7 +52,6 @@ class Holds {
     bool ending = false;
     bool idle_said = false;
     int windows = 0;
-    std::map<int, double> keeps;  // a window counted for a client, for the seconds left (session.keep)
     double empty_for = 0;         // seconds with no window
     double gone_for = -1;         // a failed station's, since its process ended
   };

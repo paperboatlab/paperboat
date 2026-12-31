@@ -21,6 +21,8 @@ On the channels **Beta** and **Dev** an installed app updates from its own relea
 
 The packages that belong to the app are updated with it. Your projects stay as they are.
 
+A package that you installed stays too. Where a part of one doesn't work with the new version yet, the Launcher asks before it updates, and names the part: it is switched off until the package has a version that fits, and everything else stays. `paperboat app update` asks the same in a terminal.
+
 ## Update Paperboat
 
 1. Press the version button. A notification names the version that is out.
