@@ -19880,7 +19880,7 @@ TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps,
   const fs::path idx = index_folder("apps-make"), apps = kHome / "apps.toml";
   app_entry(idx, "demoapp", "1.0.0", 30475);
   app_entry(idx, "demoapp", "1.1.0", 30475,
-            "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nruntimes = [\"julia@1.11\"]\n"
+            "commands = [\"demoapp-word\"]\nopens = [\"demoappx\"]\nviews = [\"pbr\"]\nruntimes = [\"julia@1.11\"]\n"
             "uses = [\"julia-package\"]\npackages = { julixplot = \"0.2.0\" }\n");
   // the newer one in packages-2/: one list of versions
   fs::create_directories(idx / "packages-2" / "demoapp");
@@ -19899,7 +19899,7 @@ TEST_CASE("scripts/apps_from_index.py: apps.toml's entries for the index's apps,
   CHECK(made.starts_with("# The app registry\n\n" + hand));  // the header and an app the index hasn't: as they were
   CHECK_THAT(made, ContainsSubstring("[[apps]]\nname        = \"demoapp\"\nlabel       = \"Demo 1.1.0\"\nrepo        = \"https://example.org/demoapp\"\n"
                                      "description = \"An app from the index\"\nruntimes    = [\"julia@1.11\"]\nlaunch      = \"bin/serve\"\nport        = 30475\n"
-                                     "commands    = [\"demoapp-word\"]\nopens       = [\"demoappx\"]\nuses        = [\"julia-package\"]\n"
+                                     "commands    = [\"demoapp-word\"]\nopens       = [\"demoappx\"]\nviews       = [\"pbr\"]\nuses        = [\"julia-package\"]\n"
                                      "packages    = { julixplot = \"0.2.0\" }\n"));
   CHECK_THAT(made, !ContainsSubstring("Old"));
   CHECK_THAT(made, !ContainsSubstring("icon"));  // not a key older clients know
