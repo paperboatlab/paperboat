@@ -896,7 +896,7 @@ export function gateway(
       }
       // An app that is being started again is waited for, so that a page asked for meanwhile is not an empty 503.
       if (!older.open(app)) {
-        if (!(await older.ready(app, starting))) return notNow(req, res);
+        if (!(await older.ready(app, starting))) return closed ? notNow(req, res) : void res.writeHead(503, {'retry-after': '10'}).end();
         if (res.closed) return;
         // and whoever has gone or been taken out meanwhile gets nothing
         if (lapsed(req, res, s)) return;
