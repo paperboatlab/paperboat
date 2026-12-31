@@ -172,7 +172,14 @@ export default async function setup() {
   console.log(sh(['--version']).trim(), '·', JSON.stringify(apps));
   sh(['runtime', 'list']);
   if (!existsSync(join(root, 'run/control.sock'))) throw new Error('paperboatd did not start on its own socket');
-  for (const [app, v] of Object.entries(apps)) console.log(sh(['app', 'install', `${app}@${v}`], 1_800_000).trim());
+  // paperboat's shipped indexes.toml points at the live paperboat-index, which lists published apps too
+  // (paperboat-index#33). Override it only for these installs so each app comes from JOURNEYS_DIST instead of the
+  // index (and versions not yet published don't fail), while Launcher journeys still read the configured index.
+  const noIndexes = join(root, 'no-indexes');
+  mkdirSync(noIndexes, {recursive: true});
+  writeFileSync(join(noIndexes, 'indexes.toml'), '');
+  for (const [app, v] of Object.entries(apps))
+    console.log(sh(['app', 'install', `${app}@${v}`], 1_800_000, {PAPERBOAT_DATA_DIR: noIndexes}).trim());
   // paperboatd's events for the run's report (leases, pulls, exits): what a failure's logs alone don't say
   const events = spawn(bin, ['runtime', 'events', '--json'], {
     env,

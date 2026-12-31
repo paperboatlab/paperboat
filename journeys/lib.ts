@@ -89,8 +89,13 @@ for (const [dir, what] of [
 const gl = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 
 /** The installed CLI, as a user types it, always with the run's environment (its own socket, never the user's). */
-export function sh(argv: string[], timeout = 120_000): string {
-  return execFileSync(bin, argv, {env, timeout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+export function sh(argv: string[], timeout = 120_000, extraEnv?: Record<string, string>): string {
+  return execFileSync(bin, argv, {
+    env: extraEnv ? {...env, ...extraEnv} : env,
+    timeout,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 export const json = <T = any>(argv: string[], timeout?: number): T => JSON.parse(sh([...argv, '--json'], timeout));
 export const browserLog = () => (existsSync(join(root, 'browser.log')) ? readFileSync(join(root, 'browser.log'), 'utf8') : '');
