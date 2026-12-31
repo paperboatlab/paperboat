@@ -45,7 +45,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `session.expect` | `id` | `{ending}`: a window is coming, so the time without one starts again; `ending`: too late, its processes are being ended |
 | `session.keep` | `id`, `seconds` | `{}`; a window that went elsewhere still counts, for that long and while this connection lasts (`0`: no longer) |
 | `session.list` | – | `[session]`: what `session.hold` said, with `pid`, `windows` and `ending` |
-| `station.hold` | `port`, `name`, `dir`, `package`, `sha256`, `state`, `stage`, `error`, `missing`, `port_taken`, `tag`, `own?`, `start_pid?`, `claim?` | `{}`; a station, or one that is starting, says it runs; again to change it. `claim`: who launched the start `start_pid` says so for it, and it is nothing once that start has said its own |
+| `station.hold` | `port`, `name`, `dir`, `package`, `sha256`, `state`, `stage`, `error`, `missing`, `port_taken`, `tag`, `own?`, `start_pid?`, `claim?` | `{}`; a station, or one that is starting, says it runs; again to change it. `claim`: who launched the start `start_pid` says so for it, and it is nothing once that start has said its own. A station keeps its entry while it runs: another process's start on its port that isn't up, or has failed, is listed beside it |
 | `station.drop` | `port` | `{}` |
 | `station.list` | – | `[station]`: what `station.hold` said, with `pid` |
 | `shutdown` | `if_idle?` | `{}`; the daemon stops every instance and exits. With `if_idle`, refused (it keeps running) while a lease is `starting` or `running` or an `acquire` is under way; once it goes, every `acquire` is refused (the same when an upgrade replaced its binary and it exits on its own) |
