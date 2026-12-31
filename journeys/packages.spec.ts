@@ -24,32 +24,38 @@ test("a package's example station connects, runs, and ends with its window", asy
     old = new Set(launcher.windows());
   sh(['example', 'open', 'arduino/motor-rig-station'], 120_000);
   const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {since, title: 'Simplicial', timeout: 90_000, old});
-  // the window starts the package's station and goes to it; until connected it has the wait screen, with no menu
-  await page.waitForURL(url => url.searchParams.has('station'), {timeout: 90_000});
-  const port = Number(new URL(new URL(page.url()).searchParams.get('station')!).port);
-  const menubar = page.getByRole('menubar');
-  await expect(menubar).toBeVisible({timeout: 90_000});
-  await expect(page.getByRole('note', {name: /an example/})).toContainText('read-only');
+  let port = 0;
+  // whatever fails here, the window is closed: left open, its station runs into the journeys after this one
+  try {
+    // the window starts the package's station and goes to it; until connected it has the wait screen, with no menu
+    await page.waitForURL(url => url.searchParams.has('station'), {timeout: 90_000});
+    port = Number(new URL(new URL(page.url()).searchParams.get('station')!).port);
+    const menubar = page.getByRole('menubar');
+    await expect(menubar).toBeVisible({timeout: 90_000});
+    await expect(page.getByRole('note', {name: /an example/})).toContainText('read-only');
 
-  const run = async (item: RegExp) => {
-    await menubar.getByRole('menuitem', {name: 'Run', exact: true}).click();
-    await page.getByRole('menu').getByRole('menuitem', {name: item}).click();
-  };
-  // the example's flow is for an Uno: here it runs on this computer, with the station's model in the motor's place
-  await run(/^Run settings/);
-  const settings = page.getByRole('dialog', {name: /^Run settings/});
-  await settings.getByText('Arduino Uno R3', {exact: true}).click();
-  await page.getByText('This computer', {exact: true}).click();
-  await page.keyboard.press('Escape');
-  await expect(settings).toHaveCount(0);
-  await run(/^Run(?! settings| controls)/);
-  // the flow has no end of its own: it runs, the station computing its steps, until it is stopped
-  const controls = page.getByRole('group', {name: 'Run controls'});
-  await expect.poll(async () => Number(/([\d.]+) \/ ∞/.exec(await controls.innerText())?.[1] ?? 0), {timeout: 60_000}).toBeGreaterThan(2);
-  await shot(page, info);
-  await run(/^Stop/);
-  await expect(page.getByRole('button', {name: 'Stop', exact: true})).toHaveCount(0, {timeout: 30_000});
+    const run = async (item: RegExp) => {
+      await menubar.getByRole('menuitem', {name: 'Run', exact: true}).click();
+      await page.getByRole('menu').getByRole('menuitem', {name: item}).click();
+    };
+    // the example's flow is for an Uno: here it runs on this computer, with the station's model in the motor's place
+    await run(/^Run settings/);
+    const settings = page.getByRole('dialog', {name: /^Run settings/});
+    await settings.getByText('Arduino Uno R3', {exact: true}).click();
+    await page.getByText('This computer', {exact: true}).click();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await run(/^Run(?! settings| controls)/);
+    // the flow has no end of its own: it runs, the station computing its steps, until it is stopped
+    const controls = page.getByRole('group', {name: 'Run controls'});
+    await expect.poll(async () => Number(/([\d.]+) \/ ∞/.exec(await controls.innerText())?.[1] ?? 0), {timeout: 60_000}).toBeGreaterThan(2);
+    await shot(page, info);
+    // the Run menu stops a run with Cancel (Stop is the Run controls' button, which the next line waits to be gone)
+    await run(/^Cancel/);
+    await expect(page.getByRole('button', {name: 'Stop', exact: true})).toHaveCount(0, {timeout: 30_000});
+  } finally {
+    await page.close().catch(() => {});
+  }
 
-  await page.close();
   await expect.poll(() => listening(port), {message: `a station still listens on ${port}`, timeout: 40_000}).toBe(false);
 });
