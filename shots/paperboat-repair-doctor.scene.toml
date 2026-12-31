@@ -22,7 +22,10 @@ sleep = 3
 click = { text = "Developer", in = { help = "launcher.page.packages" } }
 
 [[step]]
-sleep = 8
+sleep = 60
+
+[[step]]
+sleep = 2
 
 [[step]]
 sleep = 1

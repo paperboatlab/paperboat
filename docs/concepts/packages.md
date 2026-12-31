@@ -16,10 +16,13 @@ The parts are called *app packages*, and each has a *kind*, which says who takes
 | Subsystem library | Subsystems, made of blocks | Simplicial |
 | Modelica library | Models and components | Articula, through OpenModelica |
 | Julia package, Python package | Functions | Every script and cell in that language |
+| Tool | Programs that an app runs, such as the compiler that the toolkit `arduino` needs | Paperboat |
 | Template | Notes to start from | Malachite |
 | Example | Finished work to open | The app it was made in |
 
 A package can also need others. `control` needs `optimization`, so installing the first brings the second.
+
+A tool is kept in Paperboat's own folder, `~/.local/share/paperboat/tools`, and isn't added to your `PATH`.
 
 If a part belongs to an app that you don't have, the package installs all the same. That part waits, and goes in when you install the app.
 

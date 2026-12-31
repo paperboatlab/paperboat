@@ -1,7 +1,7 @@
 # the example simplicial/02-cart-pole-cpp. Needs its toolkits once: paperboat toolkit install control
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
+pretend julix=0.15.0 malachite=0.21.0 simplicial=0.18.0 articula=0.15.0
 paperboat example copy simplicial/02-cart-pole-cpp --to "$PWD" >/dev/null
 e=$PWD/02-cart-pole-cpp
 cp -a "$e/." . && rm -rf "$e"

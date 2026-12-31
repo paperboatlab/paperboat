@@ -1,0 +1,8 @@
+#!/bin/sh
+# A browser as the window that the picture tool drives (in place of the Launcher), opened on the invitation's page that
+# server-hub/up.sh page left, with furuta-lab.tail1234.ts.net on this computer. The tool gives it its debugging port.
+d=$HOME/.server-hub
+rm -rf "$d/browser"
+exec "$SHOTS_CHROME" --headless=new --hide-scrollbars --force-color-profile=srgb --font-render-hinting=none \
+  --no-first-run --user-data-dir="$d/browser" "$@" \
+  "--host-resolver-rules=MAP furuta-lab.tail1234.ts.net 127.0.0.1:$(cat "$d/port")" --ignore-certificate-errors "$(cat "$d/link")"

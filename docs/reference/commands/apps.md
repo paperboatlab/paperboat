@@ -50,7 +50,7 @@ paperboat app install <app> --from <folder>
 
 | Option | What it does |
 | --- | --- |
-| `@<version>` | Installs this version instead of the newest |
+| `@<version>` | Installs this version instead of the newest that runs with your Paperboat |
 | `--from <folder>` | Links a folder with the app in it, for example your own copy of its source |
 
 ```text
@@ -62,7 +62,7 @@ installed malachite 0.19.1 · paperboat app open malachite
 
 ## app update
 
-Installs the newest version of an app on your channel.
+Installs the newest version of an app on your channel that runs with your Paperboat. `app list` says under its table which newer versions need a newer Paperboat.
 
 ```sh
 paperboat app update <app>

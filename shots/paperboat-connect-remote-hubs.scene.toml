@@ -1,5 +1,5 @@
 # paperboat-connect-remote-hubs: take it with shots/take.sh paperboat-connect-remote-hubs
-# corners 14
+# corners 20
 version = 1
 app = "paperboat"
 name = "paperboat-connect-remote-hubs"
@@ -30,7 +30,8 @@ sleep = 2
 
 # a hub on a server that is in use opens on People
 [[step]]
-click = { text = "Overview", in = { help = "launcher.dialog.hubs" } }
+# pressed as elements: in the Hubs window of a server hub the tool's pointer lands beside them
+eval = "[...document.querySelectorAll('.dialog [role=tab], .dialog button')].find(e => e.textContent.trim().startsWith('Overview')).click()"
 
 [[step]]
 sleep = 3

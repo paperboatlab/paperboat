@@ -29,7 +29,7 @@ pretend() {
 start() { paperboat app open "$1" "$2" --start --no-open | grep -o 'http://127\.0\.0\.1:[0-9]*' | head -1; }
 
 # version <address>: a version of the hub as it is now, made by Malachite at that address
-version() { curl -sf -XPOST -H "Origin: $1" "$1/api/versions/checkpoint" >/dev/null; }
+version() { curl -sSf -XPOST -H "Origin: $1" -H 'Content-Type: application/json' -d '{}' "$1/api/versions/checkpoint" >/dev/null; }
 
 # The model as a station and its linear form, as the two exports of Articula write them. Made once for a copy.
 exports() {
@@ -93,7 +93,7 @@ settled() {
 newer() {
   have=$(paperboat about | sed -nE 's/^paperboat ([0-9]+\.[0-9]+)\..*/\1/p')
   PRETEND=${have%.*}.$((${have#*.} + 1)).0
-  pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
+  pretend julix=0.15.0 malachite=0.21.0 simplicial=0.18.0 articula=0.15.0
   mkdir -p "$HOME/pretend/release"; rm -f "$HOME/pretend/newer"
   python3 -I - "$HOME/pretend" "$PRETEND" <<'PY'
 import hashlib, json, pathlib, sys

@@ -51,6 +51,10 @@ needs package optimization *
 
 `paperboat package install control@0.3.0` takes a certain version, and `--pre` also takes versions that are still being tested.
 
+## Install while a hub is open
+
+While a [[concepts/hubs|hub]] is in use, what you install in the Launcher is installed for you as always, and listed in the hub as well: its `hub.toml` gets the package and the versions that will do, so that whoever has the hub sees what it needs. In a terminal, `--hub` with the hub's folder does the same, and the command ends with a line such as *Pendulum lists it now: control = "^0.3.0"*. `paperboat package check` with the hub's folder says which of the listed packages a computer lacks.
+
 ## Install blocks for Simplicial
 
 Blocks come in *toolkits*. Some toolkits are ready to use, such as `optimization`. Others, such as `control`, are built on your computer while they are installed, and that needs CMake and a C++ compiler:

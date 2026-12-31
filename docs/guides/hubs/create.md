@@ -8,8 +8,9 @@ The history is recorded by [Malachite](pb:malachite/index), the app for notes, s
 
 1. In the Launcher, click the button in the middle of the bar. It says *connect* while you use no hub. The **Hubs** window opens.
 2. Press the plus above the list, **New hub…**.
-3. Type a name, for example `Furuta Lab`, and press **Make**.
-4. Press **Use this hub**.
+3. Type a name, for example `Furuta Lab`. If the dialog asks **On**, choose **This computer**.
+4. Press **Make**.
+5. Press **Use this hub**.
 
 The button in the bar now says *Furuta Lab · local*, and every app you open from the **Apps** page works in that hub. Its folder is `Documents/paperboat/Furuta Lab` in your home folder. Fill it as you like: Paperboat has no rules for the names of folders and files.
 
@@ -19,6 +20,16 @@ Malachite makes hubs too, with **New hub…** on its Start page. And so does a t
 $ paperboat hub new "Furuta Lab"
 made Furuta Lab in ~/Documents/paperboat/Furuta Lab · …
 ```
+
+## Make a hub on your server
+
+When you are the host of a [[guides/hubs/share-from-a-server|hub on a server]], the Launcher makes further hubs there, so you don't sign in to the server again. Press **New hub…**, type the name, choose **Server** under **On**, and press **Make**. **Folder** shows where the hub goes: into `~/Hubs` on the server. With several servers, **On** lists them by their addresses.
+
+![The dialog New hub with a name, the choice between this computer and the server, and the folder.](../../shots/paperboat-new-hub-server-light.webp)
+
+*The hub is made on the server, which shares it at once.*
+
+The new hub appears under **Server** in the list, with you as its one person. Press **Use this hub** to work in it, and **Invite…** to [[guides/hubs/invite|let others in]].
 
 ## Turn a folder into a hub
 

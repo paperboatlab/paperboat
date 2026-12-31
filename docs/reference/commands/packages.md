@@ -75,7 +75,7 @@ paperboat package install --from <folder, .pbpkg file or Git address> [options]
 | `--index <index>` | Takes the package from this index, if several have it |
 | `--pre` | Also takes versions that are still being tested |
 | `--replace` | Puts the package's version in the place of a part that you added by hand |
-| `--hub <hub folder>` | Installs a package that this hub brings |
+| `--hub <hub folder>` | Also lists the package in the hub's `hub.toml`, under `[packages]`, as `^<version>`; one that is installed already is only listed. With `--from`, installs a package from the hub's own folder `packages` |
 | `--accept-rewrite` | Installs a version whose contents have changed since you last had it. Ask its author first why |
 
 ```text
@@ -84,13 +84,15 @@ modelica-standard-library 4.0.0: the plan (a dry run: nothing is installed)
   modelica-library  Modelica  install       → omc 1.27.1 runtime
 ```
 
-What the package needs and you don't have comes from the indexes, and is installed first. This holds with `--from` as well, but not with `--hub`: there the message names the command that installs it.
+What the package needs and you don't have comes from the indexes, and is installed first. This holds with `--from` as well, but not with `--from` and `--hub` together: there the message names the command that installs it.
+
+Without a range in `@<range>`, the newest version that runs with your Paperboat is installed; when a newer one needs a newer Paperboat, a line says so.
 
 A package that can't be installed on your computer changes nothing. The message says what is missing, and for a missing program the command that installs it. If the install is cut short, the next command that changes packages takes out what was in.
 
 ## package update
 
-Installs the newer version of the packages you name, or of all.
+Installs the newer version of the packages you name, or of all: the newest that runs with your Paperboat.
 
 ```sh
 paperboat package update [<package>…] [--pre] [--dry-run]

@@ -1,0 +1,48 @@
+# paperboat-new-hub-server: take it with shots/take.sh paperboat-new-hub-server
+# corners 20
+version = 1
+app = "paperboat"
+name = "paperboat-new-hub-server"
+
+[shots.crop]
+on = { help = "launcher.dialog.new-hub" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/server-people/Furuta Lab"
+wait = { css = ".join-dialog" }
+
+[[step]]
+click = { text = "Join", in = { css = ".join-dialog" } }
+
+[[step]]
+wait = { text = "Active sessions" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+click = { css = "header.bar .pb-hub-pill" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+# pressed as elements: in the Hubs window of a server hub the tool's pointer lands beside them
+eval = "document.querySelector('[aria-label=\"New hub…\"]').click()"
+
+[[step]]
+sleep = 2
+
+[[step]]
+type = "Pump Study"
+
+[[step]]
+eval = "[...[...document.querySelectorAll('.dialog')].pop().querySelectorAll('button, [role=radio]')].find(e => e.textContent.trim() === 'Server').click()"
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement.blur()"

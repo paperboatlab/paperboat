@@ -34,7 +34,7 @@ The address at the end is where the app runs on your computer. You can open it i
 
 ## Update or remove an app
 
-The **Update** key is there when a newer version is out on your [[guides/install/channel|update channel]]; [[guides/install/update|Update Paperboat and the apps]] has the details. To remove an app, choose {menu}`More > Uninstall Julix (your projects stay)`. The **More** menu also links to the release notes of your version and of the newer one.
+The **Update** key is there when a newer version that runs with your Paperboat is out on your [[guides/install/channel|update channel]]. A version that needs a newer Paperboat is named on the card instead; [[guides/install/update|Update Paperboat and the apps]] has the details. To remove an app, choose {menu}`More > Uninstall Julix (your projects stay)`. The **More** menu also links to the release notes of your version and of the newer one.
 
 ## Open a results file
 

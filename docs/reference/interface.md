@@ -56,7 +56,7 @@ Task: [[guides/organise/open-work|Open your work]].
 
 ## Files
 
-The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and hides the panel. In Simplicial, {kbd}`Ctrl Shift E` shows the same tree in a card over the diagram. There you can open files, make a package of them and move them to the trash, but not make, rename or move any.
+The folder or hub as a tree, at the left of the window. {kbd}`Ctrl B` shows and hides the panel. In Simplicial, {kbd}`Ctrl Shift E` shows the same tree in a card over the diagram. There you can open files, make a package of them and move them to the trash, but not make, rename or move any. Files and folders that you drag from your computer onto a folder of the tree are [[guides/organise/files#add-files-from-your-computer|copied there]].
 
 | At the top of the panel | What it has |
 | --- | --- |

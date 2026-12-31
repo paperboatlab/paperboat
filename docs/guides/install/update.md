@@ -1,12 +1,18 @@
 # Update Paperboat and the apps
 
-The Launcher looks for newer versions ten seconds after it opens and every six hours after that. It shows what it finds and installs nothing until you press a key. Paperboat and each app are updated on their own, in any order.
+The Launcher looks for newer versions ten seconds after it opens and every six hours after that. A Launcher that stays open also looks when you come back to its window, though no more often than every ten minutes. It shows what it finds and installs nothing until you press a key. Paperboat and each app are updated on their own, in any order.
 
 ## See whether something is new
 
 The version button, in the bar of the **Apps** page, turns yellow when a newer Paperboat is out. Rest the pointer on it to read which version you have and which one is out. A click looks again.
 
 On an app's card, the version line shows both versions, such as `0.9.3 → 0.10.0`, and the card has an **Update** key. [[release-notes|What is different]] in a version is on its release page: choose {menu}`More > Release notes` on the card, or **Release notes** on the notification about Paperboat.
+
+## Versions that need a newer Paperboat
+
+What the Launcher offers is the newest version that runs with your Paperboat, and on a Mac one that has files for the Mac. When a newer one needs a newer Paperboat, the card says so under its details, for example *Julix 1.2.0 needs Paperboat 0.21.0: update Paperboat first*. It has the key **Update Paperboat** as well when the Paperboat that is out is new enough. A version that doesn't fit isn't offered. An app that isn't installed, and of which no version fits, has **Install** off. Packages follow the same rule.
+
+On the channels **Beta** and **Dev** an installed app updates from its own releases, which don't say which Paperboat they need.
 
 ## Update an app
 
@@ -24,7 +30,7 @@ The packages that belong to the app are updated with it. Your projects stay as t
 
 The Launcher that is open is still the old version until it restarts. If something is running, the restart would end it, so a dialog lists what that is and waits for you:
 
-![A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.](../../shots/paperboat-update-restart-dialog-light.webp)
+![A dialog that lists what a restart ends, with the keys Cancel, When none run and Restart now.](../../shots/paperboat-update-restart-dialog-light.webp)
 
 *The dialog lists what the restart ends, so you can save first.*
 
