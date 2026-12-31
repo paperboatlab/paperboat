@@ -95,7 +95,7 @@ struct Holding {
   std::vector<std::string> events;
   std::vector<int> children;
 
-  explicit Holding(const Daemon& d, bool for_window = false) {
+  explicit Holding(const Daemon& d, bool for_window = false, bool starts = false) {
     int to[2], from[2];
     REQUIRE(::pipe(to) == 0);
     REQUIRE(::pipe(from) == 0);
@@ -110,7 +110,8 @@ struct Holding {
         ::setenv("PAPERBOAT_SESSION", ("opened-" + std::to_string(::getpid())).c_str(), 1);
         ::setenv("PAPERBOAT_SESSION_WINDOW", "1", 1);
       }
-      ::execl(PAPERBOAT_TEST_HOLDER, PAPERBOAT_TEST_HOLDER, d.socket.c_str(), static_cast<char*>(nullptr));
+      ::execl(PAPERBOAT_TEST_HOLDER, PAPERBOAT_TEST_HOLDER, d.socket.c_str(), starts ? "starts" : static_cast<char*>(nullptr),
+              static_cast<char*>(nullptr));
       ::_exit(127);
     }
     ::close(to[0]);
@@ -347,6 +348,19 @@ TEST_CASE("a start on a port where a station runs is listed beside it, and takes
   CHECK(states() == std::map<int, std::string>{{start.pid, "running"}});
   start.say("drop 30013");
   CHECK(states().empty());
+}
+
+TEST_CASE("a holder starts paperboatd only while it holds something") {
+  Daemon d;
+  Holding holder(d, false, true);
+  holder.say("station 30014 running");
+  holder.say("drop 30014");
+  d.stop();  // asked to stop, it tells those who hold an entry: this one has none
+  std::this_thread::sleep_for(1500ms);
+  CHECK_FALSE(holder.heard("start"));
+  const std::string again = "station 30014 running\n";
+  REQUIRE(::write(holder.in, again.data(), again.size()) == static_cast<ssize_t>(again.size()));
+  CHECK(eventually([&] { return holder.heard("start"); }));
 }
 
 TEST_CASE("after paperboatd is killed a server says again what it holds, to the next one") {

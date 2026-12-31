@@ -1,9 +1,10 @@
 // A stand-in for an app's server or a station host, for holds_test.cpp: it holds its entries in paperboatd's list
 // (paperboat::session) and does what it reads on stdin, one line each, answering `ok` once paperboatd has it (`no` when
-// none has answered in 5 s). Events paperboatd sends it are printed as `event <name>`.
+// none has answered in 5 s). Events paperboatd sends it are printed as `event <name>`. `holder <socket> [starts]`.
 #include "paperboat/session/session.hpp"
 
 #include <ctime>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -11,13 +12,16 @@
 #include <unistd.h>
 
 int main(int argc, char** argv) {
-  if (argc != 2) return 2;
-  paperboat::session::Holder holder({argv[1], {}});
+  if (argc < 2) return 2;
   std::mutex out;
   const auto say = [&](const std::string& line) {
     const std::lock_guard lock(out);
     std::cout << line << std::endl;
   };
+  // With a third word it starts paperboatd itself, and says `event start` in place of doing so.
+  std::function<void()> start;
+  if (argc > 2) start = [&] { say("event start"); };
+  paperboat::session::Holder holder({argv[1], start});
   holder.on_event([&](const nlohmann::json& event) { say("event " + event.value("event", "")); });
   say("tag " + holder.tag());
   for (std::string line; std::getline(std::cin, line);) {
