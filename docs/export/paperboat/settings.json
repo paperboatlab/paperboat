@@ -1,6 +1,6 @@
 {
   "schema": "paperboat-settings/1",
   "app": "paperboat",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "settings": []
 }
