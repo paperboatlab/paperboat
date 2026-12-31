@@ -193,7 +193,7 @@ struct Holding {
 bool gone(int pid) { return !ProcessRunner::runs(pid); }
 
 // The command line, on this case's paperboatd: what it prints.
-std::string paperboat(const Daemon& d, std::vector<std::string> argv) {
+std::string command_line(const Daemon& d, std::vector<std::string> argv) {
   argv.insert(argv.begin(), std::string(PAPERBOAT_BIN_DIR) + "/paperboat");
   argv.insert(argv.end(), {"--socket", d.socket.string()});
   const auto r = ProcessRunner::run_sync(argv, {}, d.env(), 60s);
@@ -288,11 +288,11 @@ TEST_CASE("session list shows a held server that has no record, and session stop
   Holding server(d);
   server.say("session 30009");
   const int child = server.child();
-  const json listed = json::parse(paperboat(d, {"session", "list", "--json"}));
+  const json listed = json::parse(command_line(d, {"session", "list", "--json"}));
   REQUIRE(listed.size() == 1);
   CHECK(listed[0]["id"] == "app-30009");
   CHECK(listed[0]["pid"] == server.pid);
-  paperboat(d, {"session", "stop", "app-30009"});
+  command_line(d, {"session", "stop", "app-30009"});
   CHECK(eventually([&] { return !server.runs(); }));
   CHECK(eventually([&] { return d.list().empty() && gone(child); }));
 }
@@ -321,7 +321,7 @@ TEST_CASE("session stations says which session each station is in, and session s
   within.say("station 30021 running");
   hand.say("station 30022 running");
   const int child = hand.child();
-  const json listed = json::parse(paperboat(d, {"session", "stations", "--json"}));
+  const json listed = json::parse(command_line(d, {"session", "stations", "--json"}));
   REQUIRE(listed.size() == 2);
   CHECK(listed[0]["id"] == "station-30021");
   CHECK(listed[0]["name"] == "tiny");
@@ -330,13 +330,13 @@ TEST_CASE("session stations says which session each station is in, and session s
   CHECK(listed[0]["pid"] == within.pid);
   CHECK(listed[1]["id"] == "station-30022");
   CHECK(listed[1]["session"] == "");  // started by hand
-  const std::string table = paperboat(d, {"session", "list"});
+  const std::string table = command_line(d, {"session", "list"});
   CHECK(table.find("station-30021") != std::string::npos);
   CHECK(table.find("station-30022") != std::string::npos);
-  paperboat(d, {"session", "stop", "station-30021"});
+  command_line(d, {"session", "stop", "station-30021"});
   CHECK(eventually([&] { return !within.runs(); }));
   CHECK(server.runs());  // its session goes on
-  paperboat(d, {"session", "stop", "station-30022"});
+  command_line(d, {"session", "stop", "station-30022"});
   CHECK(eventually([&] { return !hand.runs() && gone(child); }));  // what it started goes with it
   CHECK(server.runs());
   CHECK(eventually([&] { return d.list("station.list").empty(); }));
