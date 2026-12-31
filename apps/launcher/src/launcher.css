@@ -234,7 +234,6 @@ body:has(.over-keys) { background: transparent; }
 .pp-tabs > .tabs { flex: 1; min-width: 0; border-bottom: 0; padding-right: 0; }  /* the + is what stands at the end */
 .pp-all { padding: var(--space-2) var(--space-2) 0; }
 .pp-find { padding: var(--space-2) var(--space-2) 0; }
-.pp-find > input { width: 100%; box-sizing: border-box; }
 .pp-index { margin: 0; padding: var(--space-2) var(--space-2) 0; }
 .pp-desc { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--size-sm); line-height: 1.5; }
 .pp-from { display: flex; flex-wrap: wrap; gap: var(--space-2); }
