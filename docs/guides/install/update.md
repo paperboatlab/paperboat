@@ -23,6 +23,8 @@ The packages that belong to the app are updated with it, and a package of yours 
 
 A package that you installed stays too. Where a part of one doesn't work with the new version yet, the Launcher asks before it updates, and names the part: it is switched off until the package has a version that fits, and everything else stays. `paperboat app update` asks the same in a terminal.
 
+An update that is cut short, because the Launcher was closed, the command was killed or the computer went off, is finished for you: by the next `paperboat package` command, `paperboat app list` or `paperboat app open`, and by the Launcher as it starts. What the update had taken out goes back in. That can take some minutes where a toolkit is built on your computer, and meanwhile another change to your packages is refused. Opening an app says first what it is finishing, such as *Finishing Simplicial's update*.
+
 ## Update Paperboat
 
 1. Press the version button. A notification names the version that is out.

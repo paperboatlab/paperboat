@@ -41,6 +41,7 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 | --- | --- |
 | An install is refused | The package doesn't fit one that you have, and that one can't be updated for it. The message names both. Remove the other one, or update the app that it came with. |
 | *… is running; try again when it is done* | Another window or terminal is changing packages. Wait for it. |
+| *Finishing Simplicial's update* as an app opens | The last update of an app was cut short, and Paperboat is finishing it. Wait: the app opens when it is done. |
 | *an install of … was cut short* | The computer went off, or a window was closed, while a package was installed. Install it again: what was half in is taken out first. |
 | A block or an example of a package is gone | It was taken out in its app. **Repair** on the tab **Developer** of the **Packages** page [[guides/packages/repair\|puts it back]]. |
 | A toolkit can't be installed: *CMake isn't here* | This toolkit is built on your computer. Install CMake and a C++ compiler. |
