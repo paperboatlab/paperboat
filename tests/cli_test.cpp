@@ -18279,6 +18279,43 @@ void replace_in(const fs::path& f, const std::string& from, const std::string& t
 }
 }  // namespace
 
+// An app from an index takes what came with it when it goes, as one from a release does: by `app uninstall` and by
+// `package remove`. A package you had installed yourself stays.
+TEST_CASE("apps through the index: an app that goes takes the package that came with it", "[cli][app][index-apps][app-pins]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  kit_entry(lab, "plots", "0.5.0");
+  app_entry(lab, "demoapp", "1.0.0", 27274, "commands = [\"demoapp-word\"]\n[packages]\nplots = \"0.5.0\"\n");
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const auto names = [&] {
+    std::vector<std::string> out;
+    for (const auto& p : packages_installed()) out.push_back(p["name"].get<std::string>());
+    std::ranges::sort(out);
+    out.erase(std::ranges::unique(out).begin(), out.end());
+    return out;
+  };
+  for (const std::vector<std::string>& goes : std::vector<std::vector<std::string>>{{"app", "uninstall", "demoapp"}, {"package", "remove", "demoapp"}}) {
+    INFO(goes[0] << " " << goes[1]);
+    keep_kit("plots", "0.5.0");  // the kept source goes with the package, as package remove's does
+    REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+    REQUIRE(names() == std::vector<std::string>{"demoapp", "plots"});
+    const auto r = cli(goes, data);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(names().empty());
+  }
+  keep_kit("plots", "0.5.0");
+  REQUIRE(cli({"package", "install", "plots"}, data).ok());
+  REQUIRE(cli({"app", "install", "demoapp"}, data, web()).ok());
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  CHECK(names() == std::vector<std::string>{"plots"});
+  CHECK(cli({"package", "remove", "plots"}, data).ok());
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
 // pb#415: an app built per machine lists one archive per build; each is checked as the one archive is
 TEST_CASE("scripts/check_index.py: an app's builds per platform, each archive checked", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
