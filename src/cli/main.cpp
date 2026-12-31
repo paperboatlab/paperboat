@@ -9276,9 +9276,11 @@ std::vector<AppAdoption> apps_off_their_index() {
         for (const auto& e : li.index.entries)
           if (e.name() == package && e.version() == version && !e.app_toml.empty())
             for (const Addon& x : e.manifest.addons)
-              // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it
+              // a release from before app.toml has none (QA of 0.6.0, N4): nothing differs, and nothing could mend it.
+              // One past its package's version (a beta or a nightly that `app update` took) has its own
               if (std::error_code aec; x.kind == "app" && !installed(x.name).is_null() && installed(x.name)["from"].get<std::string>().empty() &&
                                        fs::is_regular_file(app_dir(x.name) / "app.toml", aec) && app_behind_package(x.name, package).empty() &&
+                                       compare_versions(app_copy_version(x.name), addon_version(x, e.manifest)) <= 0 &&
                                        !read_file(app_dir(x.name) / "app.toml").starts_with(kWrittenAppToml) &&
                                        read_file(app_dir(x.name) / "app.toml") != read_file(e.app_toml))
                 out.push_back({"app " + x.name + "'s app.toml isn't the one index " + index + " has for " + package + " " + version, false,

@@ -19769,7 +19769,11 @@ TEST_CASE("an app newer than the index's: no update puts it back, and it says so
   CHECK_THAT(r.stdout_text, ContainsSubstring("app demoapp 1.2.0 is newer than the 1.1.0 of demoapp 1.1.0: it stays"));
   CHECK(app_version("demoapp") == "1.2.0");
   CHECK(packages_installed()[0]["version"] == "1.0.0");
-  CHECK(cli({"package", "doctor"}, data).ok());
+  // the newer build's app.toml is its own, not the 1.0.0 one's: doctor leaves it
+  std::ofstream(kHome / "apps" / "demoapp" / "app.toml") << "name = \"demoapp\"\nlabel = \"Demo 1.2.0\"\nlaunch = \"bin/serve\"\nport = 30475\n";
+  r = cli({"package", "doctor"}, data);
+  INFO(r.stdout_text);
+  CHECK(r.ok());
   // a version past it is taken
   app_entry(lab, "demoapp", "1.3.0", 30475);
   r = cli({"app", "update", "demoapp"}, data, web());
