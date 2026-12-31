@@ -152,6 +152,14 @@ for (const [how, end] of [
     assert.equal(s.said('written'), 'all of it');
   });
 
+// it answers at 127.0.0.1 alone, so a browser elsewhere is here through a tunnel of its own
+test('the sign-in page of the developer code does not say that the connection is unencrypted', async t => {
+  const s = await start(t);
+  const page = await (await fetch(s.origin + '/h/h_test/auth/sign-in', {headers: {accept: 'text/html'}})).text();
+  assert.match(page, /developer code/);
+  assert.doesNotMatch(page, /encrypted/);
+});
+
 test('without --run-code no app is given a way to run code', async t => {
   const s = await start(t);
   assert.equal(JSON.parse(s.grant!).execute, false);
