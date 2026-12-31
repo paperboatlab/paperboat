@@ -3305,6 +3305,19 @@
       "fix": "Nothing to do."
     },
     {
+      "id": "paperboat.msg.nothing-works-yet",
+      "level": "warning",
+      "from": "server",
+      "title": "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}",
+      "params": {
+        "package": "the package",
+        "needs": "what its parts wait for",
+        "way": "the command that updates the app, or nothing"
+      },
+      "meaning": "Every part of the package waits for an app, or for a newer one. They go in when it comes.",
+      "fix": "Update or install the app it names."
+    },
+    {
       "id": "paperboat.msg.needs-unpackaged",
       "level": "warning",
       "from": "server",

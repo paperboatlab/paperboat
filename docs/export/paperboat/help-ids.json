@@ -1419,6 +1419,11 @@
       "title": "{package} {version} needs {needed}: from the indexes, installed first"
     },
     {
+      "id": "paperboat.msg.nothing-works-yet",
+      "kind": "message",
+      "title": "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}"
+    },
+    {
       "id": "paperboat.msg.needs-unpackaged",
       "kind": "message",
       "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"
