@@ -77,14 +77,15 @@ export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'exa
 
 /** `reopen`, with a toast from its start to its end. An example that wants its app first is asked about instead. */
 export async function start(client: Client, show: Show, s: Parameters<typeof reopen>[1], label: string, title = label) {
-  const starting = {...toast('launcher.msg.app-starting', {app: label}), state: 'working' as const};
-  const id = show(starting);
+  const starting = (more?: {id: number; detail: string}) =>
+    show({...toast('launcher.msg.app-starting', {app: label}), state: 'working', ...more});
+  const id = starting();
   // opening may first finish an update that was cut short, for minutes: the line that says so stands under the toast's
   let finishing = '';
   const unsubscribe = client.subscribe(() => {
     const job = client.getState().jobs.find(j => j.state === 'running' && j.line === openLine(s));
     const line = job?.output.find(l => l.startsWith('Finishing '));
-    if (line && line !== finishing) show({...starting, id, detail: (finishing = line)});
+    if (line && line !== finishing) starting({id, detail: (finishing = line)});
   });
   const job = await reopen(client, s, title);
   unsubscribe();
