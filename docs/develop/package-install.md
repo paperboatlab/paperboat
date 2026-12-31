@@ -95,7 +95,7 @@ A commit in place of the tag works too. Without either, it is the state of the m
 | `source`, `commit`, `version` | Where it came from, exactly |
 | `there_before` | It was on the disk already, so removing it here leaves it there |
 | `host_version` | The version of the app it was installed for |
-| `host` | The versions of the app or runtime that a waiting part works with |
+| `host` | The versions of the app or runtime that a waiting part works with; for an example, those of its app that it opens with |
 | `failed` | Why a waiting part couldn't be installed |
 
 A copy of every installed package is kept in `packages/src`, so that an update can be undone without a network.

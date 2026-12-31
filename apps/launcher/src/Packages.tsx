@@ -110,12 +110,15 @@ export function Packages({
   show,
   want,
   onApp,
+  onExample,
   onOpenHubs,
 }: {
   client: Client;
   show: Show;
   want?: Goto;
   onApp: (app: string) => void;
+  /** Opens an installed example in its app, asking for the app first where it wants one. */
+  onExample: (id: string, name: string) => void;
   onOpenHubs?: () => void;
 }) {
   const {scope, scopeKey, scopeEpoch, connectivity} = useHubScope();
@@ -401,6 +404,7 @@ export function Packages({
             items={items}
             status={status}
             run={run}
+            openExample={onExample}
             onApp={onApp}
             remote={isRemote}
           />
@@ -421,6 +425,7 @@ function Detail({
   items,
   status,
   run,
+  openExample,
   onApp,
   remote,
 }: {
@@ -430,6 +435,7 @@ function Detail({
   items: Item[];
   status: PackageStatus;
   run: (line: string, title: string, name?: string, step?: string) => Promise<Job>;
+  openExample: (id: string, name: string) => void;
   onApp: (app: string) => void;
   remote?: boolean;
 }) {
@@ -447,6 +453,8 @@ function Detail({
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
+  // its id is <package>/<name>; an index's entry names it without the package
+  const open = (name: string) => openExample(name.includes('/') ? name : `${pkg.name}/${name}`, name);
   const parts = pkg.addons.filter(a => a.kind !== 'example');
   const needs = Object.entries(p?.dependencies ?? e?.dependencies ?? {})
     .map(([n, range]) => {
@@ -574,7 +582,7 @@ function Detail({
                   example={x}
                   actions={
                     installed ? (
-                      <Key size="sm" onClick={() => void run(`example open ${q(x.name)}`, `Opening ${x.name}`)}>
+                      <Key size="sm" onClick={() => open(x.name)}>
                         Open
                       </Key>
                     ) : (
@@ -584,7 +592,7 @@ function Detail({
                         title={tooNew(pkg) ? pkg.waits!.words : undefined}
                         onClick={() =>
                           void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
-                            j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),
+                            j => void (j.state === 'done' && open(x.name)),
                           )
                         }
                       >

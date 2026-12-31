@@ -27,6 +27,7 @@ import {HELP, jobFailed, toast} from './docs.ts';
 import {jobStep, type Step} from './jobStep.ts';
 import {appIcon} from './Packages.tsx';
 import {UpdateQuestion} from './UpdateQuestion.tsx';
+import {askForApp} from './ExampleApp.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {noteRows} from './releasePage.ts';
 import {runtimeTag} from './runsAs.ts';
@@ -71,10 +72,11 @@ export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'exa
   });
 }
 
-/** `reopen`, with a toast from its start to its end. */
+/** `reopen`, with a toast from its start to its end. An example that wants its app first is asked about instead. */
 export async function start(client: Client, show: Show, s: Parameters<typeof reopen>[1], label: string, title = label) {
   const id = show({...toast('launcher.msg.app-starting', {app: label}), state: 'working'});
   const job = await reopen(client, s, title);
+  if (askForApp(job, () => void start(client, show, s, label, title), id)) return;
   if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: label})});
   else show({id, ...toast('launcher.msg.app-started', {app: label, url: (job.result as Session).url})});
 }
@@ -182,6 +184,7 @@ export function Apps({
       return;
     }
     const job = await reopen(client, s, s.app);
+    if (askForApp(job, () => void reopen(client, s, s.app))) return;
     if (job.state === 'failed') show({...jobFailed('launcher.msg.session-not-opened', job, {session: s.id})});
   }
   const update = (a: App) => act(`app update ${a.name}`, `Updating ${a.label}`);
