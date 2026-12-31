@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -1472,6 +1472,16 @@
       "id": "paperboat.msg.no-installed-package",
       "kind": "message",
       "title": "no package {package} is installed · paperboat package list"
+    },
+    {
+      "id": "paperboat.msg.package-left",
+      "kind": "message",
+      "title": "{package} left its index on {date}: install {instead} instead"
+    },
+    {
+      "id": "paperboat.msg.package-left-replaced",
+      "kind": "message",
+      "title": "{package} left its index on {date}: {instead}, which takes its place, is installed"
     },
     {
       "id": "paperboat.msg.needed-by",

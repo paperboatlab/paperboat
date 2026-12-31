@@ -56,12 +56,15 @@ const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.lab
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
-export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
-  const line = s.example
+const openLine = (s: Pick<Session, 'app' | 'project' | 'example'>) =>
+  s.example
     ? `example open ${s.example} --no-open`
     : s.project
       ? `app open ${s.app} ${q(s.project)} --no-open`
       : `app open ${s.app} --start --no-open`;
+
+export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
+  const line = openLine(s);
   // the window opens as the job ends, not after the lists it re-reads: `app list` may wait on GitHub for a minute (pb#648)
   return new Promise<Job>(ended => {
     const onDone = (job: Job) => {
@@ -74,8 +77,18 @@ export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'exa
 
 /** `reopen`, with a toast from its start to its end. An example that wants its app first is asked about instead. */
 export async function start(client: Client, show: Show, s: Parameters<typeof reopen>[1], label: string, title = label) {
-  const id = show({...toast('launcher.msg.app-starting', {app: label}), state: 'working'});
+  const starting = (more?: {id: number; detail: string}) =>
+    show({...toast('launcher.msg.app-starting', {app: label}), state: 'working', ...more});
+  const id = starting();
+  // opening may first finish an update that was cut short, for minutes: the line that says so stands under the toast's
+  let finishing = '';
+  const unsubscribe = client.subscribe(() => {
+    const job = client.getState().jobs.find(j => j.state === 'running' && j.line === openLine(s));
+    const line = job?.output.find(l => l.startsWith('Finishing '));
+    if (line && line !== finishing) starting({id, detail: (finishing = line)});
+  });
   const job = await reopen(client, s, title);
+  unsubscribe();
   if (askForApp(job, () => void start(client, show, s, label, title), id)) return;
   if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: label})});
   else show({id, ...toast('launcher.msg.app-started', {app: label, url: (job.result as Session).url})});

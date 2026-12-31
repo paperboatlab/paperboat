@@ -1,5 +1,5 @@
 // The pill on an app's card while a command works on the app, on Electron against the real CLI (build/paperboat) behind
-// a stand-in for `app update`, which prints the CLI's lines one at a time, one with a long address in it. The pill says
+// a stand-in for `app update` and `app open`, which prints the CLI's lines one at a time, one with a long address in it. The pill says
 // the step in a few words, stays inside its card at any width, and its tooltip has the whole line.
 
 import {_electron as electron, expect, test, type ElectronApplication, type Page} from '@playwright/test';
@@ -17,7 +17,8 @@ const data = join(home, 'data'),
   gh = join(home, 'github'),
   counting = join(home, 'counting'), // made: the stand-in goes on to the next line
   more = join(home, 'more'),
-  done = join(home, 'done');
+  done = join(home, 'done'),
+  finished = join(home, 'finished');
 const env = {
   ...process.env,
   PAPERBOAT_HOME: home,
@@ -88,6 +89,11 @@ case " $* " in
     echo 'downloading demo-0.6.0.tar.gz: 12.3 of 45.0 MB' >&2
     next '${done}'
     exit 0 ;;
+  *" app open demo "*)
+    echo "Finishing Demo's update" >&2
+    next '${finished}'
+    echo 'paperboat: nothing to open here' >&2
+    exit 1 ;;
 esac
 exec '${bin}' "$@"
 `,
@@ -102,7 +108,7 @@ exec '${bin}' "$@"
 });
 
 test.afterAll(async () => {
-  for (const f of [counting, more, done]) writeFileSync(f, ''); // the stand-in ends whatever the tests did
+  for (const f of [counting, more, done, finished]) writeFileSync(f, ''); // the stand-in ends whatever the tests did
   await closeLauncher(app);
   try {
     cli('daemon', 'stop');
@@ -156,4 +162,14 @@ test('a count stays inside the card and does not change the pill’s width', asy
     expect(at.width).toBe(before[i].width);
   }
   writeFileSync(done, '');
+});
+
+test('opening an app that first finishes a cut update says so, on the card and under the toast', async () => {
+  await expect(pill()).toHaveCount(0);
+  await card().getByRole('button', {name: 'Open', exact: true}).click();
+  await expect(pill()).toHaveText("finishing Demo's update");
+  const starting = page.locator('.toast').filter({hasText: 'Starting Demo'});
+  await expect(starting).toContainText("Finishing Demo's update");
+  writeFileSync(finished, '');
+  await expect(starting).toHaveCount(0);
 });

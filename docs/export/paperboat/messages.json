@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -3446,6 +3446,32 @@
       },
       "meaning": "No installed package has the name.",
       "fix": "Check with paperboat package list."
+    },
+    {
+      "id": "paperboat.msg.package-left",
+      "level": "info",
+      "from": "server",
+      "title": "{package} left its index on {date}: install {instead} instead",
+      "params": {
+        "package": "the installed package",
+        "date": "the day it left",
+        "instead": "the package that takes its place"
+      },
+      "meaning": "The index no longer has the package. Your copy keeps working and gets no more updates.",
+      "fix": "Install the package the sentence names. Nothing moves over by itself."
+    },
+    {
+      "id": "paperboat.msg.package-left-replaced",
+      "level": "info",
+      "from": "server",
+      "title": "{package} left its index on {date}: {instead}, which takes its place, is installed",
+      "params": {
+        "package": "the installed package",
+        "date": "the day it left",
+        "instead": "the package that takes its place"
+      },
+      "meaning": "The index no longer has the package, and the one that takes its place is installed already.",
+      "fix": "Remove the old package when you no longer need it (paperboat package remove)."
     },
     {
       "id": "paperboat.msg.needed-by",

@@ -121,11 +121,13 @@ Removing a package takes its name off its parts. A part goes from the disk only 
 
 Versions such as `1.2.0-beta.1` count with `--pre` only. The new version must fit the packages that need this one, and its plan must have no problem. Otherwise everything stays.
 
-An update first writes down what it is about to do, in `packages/updating`. Then it removes the old version and installs the new one. If that fails, the old version comes back from its copy. If the update is cut off, the next command that changes packages completes it, or puts the old version back as a whole.
+An update first writes down what it is about to do, in `packages/updating`. Then it removes the old version and installs the new one. If that fails, the old version comes back from its copy. If the update is cut off, the next package command completes it, or puts the old version back as a whole, and so does the next `app list` (the Launcher asks it as it starts) or `app open`. It says nothing unless it couldn't.
 
 ## When an app is updated
 
 A part is built for the app version it went in for, so `app update` installs those parts again, with their packages. It never takes a package away: a part waits if its `host` doesn't take the new version, or if it fails to go in again. The package, its other parts and its examples stay.
+
+What an app's update still has to do, and the packages it has taken out to put back, are written down in `packages/unfinished`. An update that is cut off (a closed window, a killed command, a power cut) is finished from there, the same way and as silently as above. A release is unpacked beside the app and swapped in, so the old one is whole until the new one is.
 
 Where a part's `host` ends before the new version, `app update` names it before it changes anything, and on a terminal it asks. `app list --json` has the same sentence in `leaves`, which the Launcher asks with. A waiting part goes in with a version of the package or of the app that fits it, and `package doctor --fix` tries a failed one again.
 

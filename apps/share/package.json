@@ -1,7 +1,7 @@
 {
   "name": "@paperboat/share",
   "private": true,
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "The Paperboat shared-hub gateway: single-origin sign-in, per-hub sessions, and authenticated app proxying",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -17,7 +17,7 @@
   "dependencies": {
     "@paperboat/client": "*",
     "@paperboatlab/collab": "github:paperboatlab/paperboat-collab#f93d005daae546b7cbd98fe71c5c8e549d8c8afa",
-    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#b92e92c3ee13aec7d5808cdf80c7fed18bd6ea83",
+    "@paperboatlab/ui": "github:paperboatlab/paperboat-ui#61e7ac2be92d92b674ddf5fd9ea3c03a2919393b",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
