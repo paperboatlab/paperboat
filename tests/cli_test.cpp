@@ -5927,18 +5927,22 @@ TEST_CASE("an add-on of an app's kind with no noted version: doctor says it, --f
   fs::remove_all(kHome);
 }
 
+// In a stand-in app: ends the command that runs it, at the step <home>/die-at names (its window closed, a power cut)
+const std::string kDie = R"sh(die() { if [ -f "$at/die-at" ] && [ "$(cat "$at/die-at")" = "$1" ]; then rm "$at/die-at"; kill -9 $PPID; sleep 1; exit 9; fi; })sh"
+                         "\n";
+
 // the stand-in app, which refuses to take `needed` out while `needer` is in, as Simplicial does a toolkit another requires
 fs::path refusing_app(const std::string& needed, const std::string& needer) {
   const fs::path log = handler_app("demo-kit");
   std::ofstream(kHome / "apps" / "demo" / "bin" / "demo") << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nat='" << kHome.string() << "'\nneeded='" << needed << "'\nneeder='" << needer << "'\n"
-                                                          << R"(have="$at/demo-have"; touch "$have"
+                                                          << kDie << R"(have="$at/demo-have"; touch "$have"
 case "$2" in
 install) grep -qx "$3" "$at/refuse-once" 2>/dev/null && { rm "$at/refuse-once"; exit 1; }
-  grep -qx "$3" "$at/refuse-install" 2>/dev/null && exit 1; echo "$3" >> "$have" ;;
+  grep -qx "$3" "$at/refuse-install" 2>/dev/null && exit 1; die "before install $3"; echo "$3" >> "$have"; die "after install $3" ;;
 uninstall)
   grep -qx "$3" "$at/refuse-uninstall" 2>/dev/null && exit 1
   [ "$3" = "$needed" ] && grep -qx "$needer" "$have" && { echo "$needed is required by $needer" >&2; exit 1; }
-  grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+  die "before uninstall $3"; grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have"; die "after uninstall $3" ;;
 list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
 esac
 )";
@@ -6017,6 +6021,32 @@ TEST_CASE("add-ons of two packages where one needs the other: --fix takes out th
     CHECK_THAT(slurp(have), ContainsSubstring("base-kit"));
     CHECK_THAT(slurp(have), ContainsSubstring("top-kit"));
     CHECK(cli({"package", "doctor"}).ok());
+  }
+  fs::remove_all(kHome);
+}
+
+TEST_CASE("add-ons installed again and cut short at any step: the next package command puts both packages back, and says nothing",
+          "[cli][package-install][install-cut-short]") {
+  for (const std::string step : {"before uninstall top-kit", "after uninstall top-kit", "before uninstall base-kit", "after uninstall base-kit",
+                                 "before install base-kit", "after install base-kit", "before install top-kit", "after install top-kit"}) {
+    INFO("killed " << step);
+    needing_packages();
+    std::ofstream(kHome / "die-at") << step;
+    REQUIRE(cli({"package", "doctor", "--fix"}).exit_code == 137);
+    REQUIRE_FALSE(fs::exists(kHome / "die-at"));  // it got there
+
+    const auto r = cli({"package", "list", "--json"});
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(r.stderr_text.empty());
+    CHECK(json::parse(r.stdout_text).size() == 2);
+    CHECK(record("base-kit")["owner"] == "base");
+    CHECK(record("top-kit")["owner"] == "top");
+    CHECK_THAT(slurp(kHome / "demo-have"), ContainsSubstring("base-kit") && ContainsSubstring("top-kit"));
+    const auto doctor = cli({"package", "doctor", "--fix", "--json"});
+    INFO(doctor.stdout_text);
+    CHECK(json::parse(doctor.stdout_text)["problems"] == json::array());
+    CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
   }
   fs::remove_all(kHome);
 }
@@ -13695,7 +13725,7 @@ TEST_CASE("an update cut short (killed after the old version went) is found by d
   CHECK_THAT(all, ContainsSubstring("an update of upkill 1.0.0 → 1.1.0 was cut short"));
   const auto r = cli({"package", "list", "--json"});  // any package command puts it right
   INFO(r.stderr_text);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("upkill 1.0.0 is back"));
+  CHECK(r.stderr_text.empty());  // put right, and nothing to say
   const auto pk = json::parse(r.stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.0.0");
@@ -13975,7 +14005,7 @@ TEST_CASE("an update killed while the old version is half removed is finished an
 
   const auto r = cli({"package", "list", "--json"});
   INFO(r.stderr_text);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("rk2 1.0.0 is back"));
+  CHECK(r.stderr_text.empty());  // put right, and nothing to say
   const auto pk = json::parse(r.stdout_text);
   REQUIRE(pk.size() == 1);
   CHECK(pk[0]["version"] == "1.0.0");
@@ -14008,7 +14038,7 @@ TEST_CASE("an update killed while the new version is half installed: its extra a
   CHECK(record("d")["owner"] == "loose");  // d is in, nobody's yet
   const auto r = cli({"package", "list", "--json"});
   INFO(r.stderr_text);
-  CHECK_THAT(r.stderr_text, ContainsSubstring("rk1 1.0.0 is back"));
+  CHECK(r.stderr_text.empty());  // put right, and nothing to say
   CHECK(record("d").is_null());  // taken out again: the old version never had it
   CHECK_THAT(slurp(log), ContainsSubstring("kit uninstall d"));
   CHECK(record("a")["owner"] == "rk1");
@@ -14073,7 +14103,7 @@ TEST_CASE("package update of a package another one needs: that one goes out firs
       CHECK(killed.exit_code == 137);
       const auto r = cli({"package", "list", "--json"});
       INFO(r.stdout_text << r.stderr_text);
-      CHECK_THAT(r.stderr_text, ContainsSubstring("base 1.0.0 is back"));
+      CHECK(r.stderr_text.empty());
       whole("1.0.0");
     }
   remove_app("demo");
@@ -18659,10 +18689,10 @@ void kit_app_entry(const fs::path& index, const std::string& version) {
                                         "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\n"
                                         "remove = [\"kit\", \"uninstall\", \"{name}\"]\nlist = [\"kit\", \"list\", \"--json\"]\n";
   std::ofstream(rel / "bin" / "kits") << "#!/bin/sh\nat='" << kHome.string() << "'\n"
-                                      << R"(have="$at/demoapp-kits"; touch "$have"
+                                      << kDie << R"(have="$at/demoapp-kits"; touch "$have"
 case "$2" in
-install) grep -qx "$3" "$at/demoapp-refuses" 2>/dev/null && { echo "$3 doesn't build" >&2; exit 3; }; echo "$3" >> "$have" ;;
-uninstall) grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+install) grep -qx "$3" "$at/demoapp-refuses" 2>/dev/null && { echo "$3 doesn't build" >&2; exit 3; }; die "before install $3"; echo "$3" >> "$have"; die "after install $3" ;;
+uninstall) die "before uninstall $3"; grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have"; die "after uninstall $3" ;;
 list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
 esac
 )";
@@ -18804,6 +18834,109 @@ TEST_CASE("app update never takes a package away: a part that fails to go into t
   CHECK(r.ok());
   CHECK_FALSE(waits_of("blink"));
   CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+TEST_CASE("app update cut short at any step: the next command finishes it or puts the old version back, and says nothing",
+          "[cli][app][index-apps][package-install][install-cut-short]") {
+  // where it is killed (a step the app's handler takes, or one of Paperboat's own), and the command that comes next (the
+  // Launcher's next start asks `app list`)
+  struct Cut {
+    std::string handler, own;
+    std::vector<std::string> next;
+  };
+  const std::vector<Cut> cuts{{"", "update-remove", {"package", "list", "--json"}},
+                              {"", "install-aside", {"app", "list", "--json"}},
+                              {"before uninstall blink", "", {"package", "list", "--json"}},
+                              {"after uninstall speed", "", {"app", "list", "--json"}},
+                              {"before install speed", "", {"app", "list", "--json"}},
+                              {"after install blink", "", {"package", "list", "--json"}},
+                              {"before install blink", "", {"app", "update", "demoapp", "--json"}}};
+  for (const auto& [step, own, next] : cuts) {
+    INFO("killed " << step << own);
+    const fs::path lab = demoapp_installed(), data = kHome / "data", have = kHome / "demoapp-kits";
+    REQUIRE(cli({"package", "install", "--from", behind_package("").string()}, data, web()).ok());
+    kit_app_entry(lab, "1.1.0");
+    if (!step.empty()) std::ofstream(kHome / "die-at") << step;
+    auto env = web();
+    if (!own.empty()) env.emplace_back("PAPERBOAT_TEST_DIE_AFTER", own);
+    REQUIRE(cli({"app", "update", "demoapp"}, data, env).exit_code == 137);
+    REQUIRE_FALSE(fs::exists(kHome / "die-at"));
+
+    auto r = cli(next, data, web());
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stderr_text, !ContainsSubstring("cut short") && !ContainsSubstring("is back") && !ContainsSubstring("added "));
+    CHECK_FALSE(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind").is_null());
+    CHECK_THAT(slurp(have), ContainsSubstring("blink") && ContainsSubstring("speed"));
+    CHECK(fs::is_regular_file(kHome / "examples" / "behind" / "rig" / "example.toml"));
+    r = cli({"package", "doctor", "--json"}, data, web());
+    INFO(r.stdout_text);
+    CHECK(json::parse(r.stdout_text)["problems"] == json::array());
+    CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
+  }
+  empty_home();
+}
+
+// An app of its GitHub releases, `version` the newest, taking demo-kits as demoapp does
+void publish_demo_release(const fs::path& data, const std::string& version) {
+  const fs::path rel = kHome / "release" / ("demo-" + version), gh = kHome / "github" / "repos" / "x" / "demo";
+  fs::create_directories(rel / "bin");
+  fs::create_directories(gh);
+  fs::create_directories(data);
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demo\"\nrepo = \"x/demo\"\nlaunch = \"bin/serve\"\nport = 27220\n";
+  std::ofstream(rel / "bin" / "serve") << "#!/bin/sh\n";
+  std::ofstream(rel / "version") << version;
+  std::ofstream(rel / "commands.toml") << "cli = \"bin/kits\"\n";
+  std::ofstream(rel / "addons.toml") << "[[handles]]\nkind = \"demo-kit\"\nlabel = \"Demo kits\"\nscope = \"user\"\n"
+                                        "install = [\"kit\", \"install\", \"{name}\", \"--path\", \"{dir}\"]\n"
+                                        "remove = [\"kit\", \"uninstall\", \"{name}\"]\nlist = [\"kit\", \"list\", \"--json\"]\n";
+  std::ofstream(rel / "bin" / "kits") << "#!/bin/sh\nat='" << kHome.string() << "'\n"
+                                      << R"(have="$at/demo-have"; touch "$have"
+case "$2" in
+install) echo "$3" >> "$have" ;;
+uninstall) grep -vx "$3" "$have" > "$have.new"; mv "$have.new" "$have" ;;
+list) printf '['; sep=; while read -r k; do printf '%s{"name":"%s"}' "$sep" "$k"; sep=,; done < "$have"; printf ']' ;;
+esac
+)";
+  fs::permissions(rel / "bin" / "kits", fs::perms::owner_all);
+  const std::string file = "demo-" + version + ".tar.gz";
+  const fs::path tgz = kHome / "release" / file;
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", (kHome / "release").string(), "demo-" + version}).ok());
+  std::ofstream(gh / "releases") << json{{{"tag_name", "v" + version}, {"html_url", "u"}, {"assets", {{{"name", file}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}.dump();
+  fs::remove_all(kHome / "cache");
+}
+
+TEST_CASE("app update from GitHub cut short: the old version stays whole, or the update is finished", "[cli][app][package-install][install-cut-short]") {
+  const fs::path data = kHome / "data", have = kHome / "demo-have", app = kHome / "apps" / "demo";
+  const std::vector<std::pair<std::string, std::string>> env{{"PAPERBOAT_GITHUB_API", "file://" + (kHome / "github").string()},
+                                                             {"PAPERBOAT_TEST_PLATFORM", "linux-x86_64"}};
+  // where Paperboat itself is killed, and the version there is after the next command
+  for (const auto& [step, version] : std::vector<std::pair<std::string, std::string>>{
+           {"release-aside", "1.0.0"}, {"release-swapped", "1.0.0"}, {"release-recorded", "1.1.0"}}) {
+    INFO("killed at " << step);
+    empty_home();
+    publish_demo_release(data, "1.0.0");
+    REQUIRE(cli({"app", "install", "demo"}, data, env).ok());
+    REQUIRE(cli({"package", "install", "--from", package_folder("tools", kKit).string()}, data, env).ok());
+    publish_demo_release(data, "1.1.0");
+    auto killed = env;
+    killed.emplace_back("PAPERBOAT_TEST_DIE_AFTER", step);
+    REQUIRE(cli({"app", "update", "demo"}, data, killed).exit_code == 137);
+
+    const auto r = cli({"package", "list", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK(r.stderr_text.empty());
+    CHECK(slurp(app / "version") == version);
+    CHECK(toml::parse_file((kHome / "apps" / "demo.toml").string())["version"].value_or(std::string()) == version);
+    CHECK_FALSE(fs::exists(kHome / "apps" / ".demo.was"));
+    CHECK_THAT(slurp(have), ContainsSubstring("kit-a"));
+    CHECK(record("kit-a")["owner"] == "tools");
+    const auto doctor = cli({"package", "doctor", "--json"}, data, env);
+    INFO(doctor.stdout_text);
+    CHECK(json::parse(doctor.stdout_text)["problems"] == json::array());
+  }
   empty_home();
 }
 
