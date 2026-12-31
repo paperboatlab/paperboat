@@ -3444,13 +3444,14 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
 std::string example_at(const fs::path& folder);
 
 void get_app_for_folder(Args& a, const std::string& example, const std::string& app);  // (below)
+std::string wait_for_update(Args& a, const std::string& app);                          // (below, with what finishes one)
 
 // Open an app on a folder (the current one by default): its running session, or a new one. An example's folder opens
 // as that example (example_at): another app's server morphing into this app on its example (`app open <app> <the
 // example's folder> --no-open`) keeps it one, read-only with its banner, never a plain folder (QA of Morph mode, X3).
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
-  if (may_be_cut_short()) heal_on_the_way(a, true, true);
+  const std::string without = wait_for_update(a, app);  // and what a command cut short had still to do is done
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
   // a folder given with it is kept (QA of 0.7.0, P9): the folder's session, not the Start page
   const bool start = a.has("--start") && a.arg(1).empty();
@@ -3459,7 +3460,8 @@ int app_open(Args& a) {
   bool fresh = false;
   const std::string example = start ? "" : example_at(project);
   if (!example.empty()) get_app_for_folder(a, example, app);
-  const json s = open_app(a, app, project, fresh, "", example);
+  json s = open_app(a, app, project, fresh, "", example);
+  if (!without.empty()) s["warning"] = without;
   say_cannot_run(registry_entry(app), runtimes_that_cannot(a, registry_entry(app)));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
@@ -4051,12 +4053,14 @@ std::string url_escape(const std::string& v) {
 // shows the kit's ExampleBanner (pb#75).
 int example_open(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
+  const std::string without = wait_for_update(a, ex["app"].get<std::string>());
   get_app_for(a, ex["id"], ex["name"], ex["app"]);
   std::string query = "?example=" + url_escape(ex["id"]) + "&name=" + url_escape(ex["name"]);
   if (a.has("--to")) query += "&to=" + url_escape(to_folder(a).string());
   bool fresh = false;
   ex["session"] = open_app(a, ex["app"], ex["path"].get<std::string>(), fresh, query, ex["id"].get<std::string>());
   ex["url"] = ex["session"]["url"].get<std::string>() + query;
+  if (!without.empty()) ex["warning"] = without;
   if (a.json_out) return print_json(ex), 0;
   std::cout << ex["path"].get<std::string>() << "\n";
   return 0;
@@ -4068,12 +4072,17 @@ int example_copy(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
   const fs::path from = ex["path"].get<std::string>(), to = to_folder(a) / from.filename();
   if (fs::exists(to)) throw say("paperboat.msg.folder-taken", {{"folder", to.string()}}, 2);
-  if (a.has("--open")) get_app_for(a, ex["id"], ex["name"], ex["app"]);  // before the copy: one that can't open leaves nothing
+  std::string without;
+  if (a.has("--open")) {  // before the copy: one that can't open leaves nothing
+    without = wait_for_update(a, ex["app"].get<std::string>());
+    get_app_for(a, ex["id"], ex["name"], ex["app"]);
+  }
   copy_example(from, to);
   set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
   bool fresh = false;
   if (a.has("--open")) ex["session"] = open_app(a, ex["app"], to, fresh);
+  if (!without.empty()) ex["warning"] = without;
   if (a.json_out) return print_json(ex), 0;
   std::cout << to.string() << "\n";
   return 0;
@@ -11674,6 +11683,7 @@ json finish_unfinished(Args& a, bool fix) {
       out.push_back({{"what", what}, {"fix", "any package command finishes it (paperboat package list)"}});
       continue;
     }
+    test_hold("finishing");  // a test opens the app meanwhile
     std::vector<std::string> left;
     bool later = false;
     g_unfinished = &u;  // what goes out from here on is written in the same note
@@ -11706,17 +11716,66 @@ std::string finishing_line() {
   for (const auto& f : fs::directory_iterator(Unfinished::folder(), ec)) try {
       const Unfinished u = Unfinished::read(f.path());
       if (u.running() || u.failed) continue;
-      if (!u.app.empty()) return "Finishing " + app_label(u.app) + "'s update";
+      if (!u.app.empty()) return "Finishing the update of " + app_label(u.app) + "…";
       addons = true;
     } catch (const std::exception&) {  // it ended meanwhile
     }
   for (const auto& f : fs::directory_iterator(packages_root() / "updating", ec)) try {
       const std::string name = f.path().stem().string();
       if (f.path().extension() != ".toml" || !PackageLock(name, false).held) continue;  // its update still runs
-      if (!toml::parse_file(f.path().string())["failed"].value_or(false)) return "Finishing " + name + "'s update";
+      if (!toml::parse_file(f.path().string())["failed"].value_or(false)) return "Finishing the update of " + name + "…";
     } catch (const std::exception&) {
     }
   return addons ? "Finishing the add-ons' install" : "";
+}
+
+// The notes of `app`'s updates that another command wrote: under way, cut short, or failed (Unfinished).
+std::vector<Unfinished> updates_of(const std::string& app) {
+  std::vector<Unfinished> out;
+  std::error_code ec;
+  for (const auto& f : fs::directory_iterator(Unfinished::folder(), ec)) try {
+      if (f.path().extension() != ".toml") continue;
+      if (Unfinished u = Unfinished::read(f.path()); u.app == app && !(u.pid == ::getpid() && u.boot == paths::boot_id())) out.push_back(std::move(u));
+    } catch (const std::exception&) {  // it ended meanwhile
+    }
+  return out;
+}
+
+// An app opened while it is being updated, or while an update of it that was cut short is being finished, opens when
+// that is done (paperboat#1305): every open goes through here, so whatever opens an app after updating it waits the same
+// way. One cut short that nobody is on is finished here. Returns the sentence about what the finishing couldn't bring
+// back, said already, or "".
+std::string wait_for_update(Args& a, const std::string& app) {
+  if (!may_be_cut_short()) return "";
+  const bool under_way = !updates_of(app).empty();
+  std::vector<Unfinished> notes;
+  for (bool said = false;; std::this_thread::sleep_for(std::chrono::milliseconds(200))) {
+    // whoever holds the write lock may be the one finishing it, as the Launcher's `app list` does
+    const bool busy = TryLock(write_lock_file()).fd < 0;
+    if (!busy) heal_on_the_way(a, true, !said);
+    notes = updates_of(app);
+    if (std::ranges::none_of(notes, [&](const Unfinished& u) { return u.running() || (busy && !u.failed); })) break;
+    if (!said) std::cerr << "Finishing the update of " << app_label(app) << "…" << std::endl;
+    said = true;
+  }
+  // a note that hasn't failed is put off: the app runs already, and its parts go in once it is closed
+  if (!under_way || std::ranges::any_of(notes, [](const Unfinished& u) { return !u.failed; })) return "";
+  std::set<std::string> gone;
+  for (const auto& u : notes)
+    for (const auto& r : u.out)
+      if (!package_record(name_of_package(r))) gone.insert(name_of_package(r));
+  for (const auto& s : stale_hosted(app)) gone.insert(s.name);
+  if (gone.empty()) return "";
+  std::string what;
+  for (std::size_t i = 0; const auto& name : gone) {
+    what += (i == 0 ? "" : i + 1 == gone.size() ? " and "
+                                                : ", ") +
+            name;
+    ++i;
+  }
+  const std::string sentence = said::words("paperboat.msg.app-opens-without", {{"app", app_label(app)}, {"what", what}});
+  std::cerr << "paperboat: " << sentence << "\n";
+  return sentence;
 }
 
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:

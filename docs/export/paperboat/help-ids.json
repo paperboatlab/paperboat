@@ -139,6 +139,11 @@
       "title": "apps.toml: .{ext} is in both {first}'s and {second}'s opens: one app opens a type"
     },
     {
+      "id": "paperboat.msg.app-opens-without",
+      "kind": "message",
+      "title": "{app} opens without {what}: finishing its update failed"
+    },
+    {
       "id": "paperboat.msg.app-running",
       "kind": "message",
       "title": "{app} is running; paperboat app stop {app} first"

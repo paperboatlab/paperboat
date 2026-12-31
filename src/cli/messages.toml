@@ -202,6 +202,14 @@ meaning = "Two apps say they open the same file type; Paperboat gives each type 
 fix = "Take the extension out of one of the two entries."
 
 [[message]]
+id = "paperboat.msg.app-opens-without"
+title = "{app} opens without {what}: finishing its update failed"
+level = "warning"
+params = { app = "the app", what = "the packages or parts that aren't back" }
+meaning = "An update of the app was cut short, and finishing it couldn't put everything back. The app opens as it is."
+fix = "Run paperboat package doctor: it says what is wrong and what to run."
+
+[[message]]
 id = "paperboat.msg.app-running"
 title = "{app} is running; paperboat app stop {app} first"
 params = { app = "the app" }

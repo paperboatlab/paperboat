@@ -63,17 +63,25 @@ const openLine = (s: Pick<Session, 'app' | 'project' | 'example'>) =>
       ? `app open ${s.app} ${q(s.project)} --no-open`
       : `app open ${s.app} --start --no-open`;
 
-export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string) {
+export function reopen(client: Client, s: Pick<Session, 'app' | 'project' | 'example'>, title: string, show?: Show) {
   const line = openLine(s);
   // the window opens as the job ends, not after the lists it re-reads: `app list` may wait on GitHub for a minute (pb#648)
   return new Promise<Job>(ended => {
     const onDone = (job: Job) => {
-      if (job.state === 'done') bridge().openWindow((job.result as {url: string}).url, title);
+      if (job.state === 'done') {
+        const {url, warning} = job.result as Opened;
+        bridge().openWindow(url, title);
+        // the app opened without something a cut update couldn't bring back (paperboat#1305)
+        if (warning) show?.({...toast('launcher.msg.app-started', {app: title, url}), detail: warning, state: 'warning'});
+      }
       ended(job);
     };
     void client.run(line, {onDone});
   });
 }
+
+/** What `app open` and `example open` answer, as far as a window needs it. */
+type Opened = {url: string; warning?: string};
 
 /** `reopen`, with a toast from its start to its end. An example that wants its app first is asked about instead. */
 export async function start(client: Client, show: Show, s: Parameters<typeof reopen>[1], label: string, title = label) {
@@ -91,7 +99,10 @@ export async function start(client: Client, show: Show, s: Parameters<typeof reo
   unsubscribe();
   if (askForApp(job, () => void start(client, show, s, label, title), id)) return;
   if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.app-not-started', job, {app: label})});
-  else show({id, ...toast('launcher.msg.app-started', {app: label, url: (job.result as Session).url})});
+  else {
+    const {url, warning} = job.result as Opened;
+    show({id, ...toast('launcher.msg.app-started', {app: label, url}), ...(warning ? {detail: warning, state: 'warning'} : {})});
+  }
 }
 
 /** An app opened, from its card and from Ctrl K: on the active hub, else its Start page; a remote hub's at its address. */
@@ -196,8 +207,8 @@ export function Apps({
       bridge().openWindow(target, `${s.app} · ${scope.hub.name}`);
       return;
     }
-    const job = await reopen(client, s, s.app);
-    if (askForApp(job, () => void reopen(client, s, s.app))) return;
+    const job = await reopen(client, s, s.app, show);
+    if (askForApp(job, () => void reopen(client, s, s.app, show))) return;
     if (job.state === 'failed') show({...jobFailed('launcher.msg.session-not-opened', job, {session: s.id})});
   }
   const update = (a: App) => act(`app update ${a.name}`, `Updating ${a.label}`);
