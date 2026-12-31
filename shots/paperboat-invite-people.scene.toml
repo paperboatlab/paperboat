@@ -1,0 +1,71 @@
+# paperboat-invite-people: take it with shots/take.sh paperboat-invite-people
+# corners 20
+version = 1
+app = "paperboat"
+name = "paperboat-invite-people"
+# a low window: little empty room under Invitations
+size = [1440, 620]
+
+[shots.crop]
+on = { css = ".hubs-ws .bay[data-main]" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/server-people/Furuta Lab"
+wait = { css = ".join-dialog" }
+
+[[step]]
+click = { text = "Join", in = { css = ".join-dialog" } }
+
+[[step]]
+wait = { text = "Active sessions" }
+
+[[step]]
+sleep = 3
+
+# Mei has Malachite open on the hub: a window of the Launcher's, which stays
+[[step]]
+click = { text = "Open", in = { css = ".app-malachite" } }
+
+[[step]]
+sleep = 25
+
+[[step]]
+click = { css = "header.bar .pb-hub-pill" }
+
+[[step]]
+sleep = 8
+
+[[step]]
+eval = "document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { css = ".hubs-ws .bay[data-main] [role=tab]:nth-of-type(2)" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { text = "Invite…" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { label = "Tomas may" }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { label = "Tomas: more" }
+place = "bottom"
+
+[[mark]]
+kind = "number"
+n = 5
+on = { text = "Copy link" }
+place = "left"

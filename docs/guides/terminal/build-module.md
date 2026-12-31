@@ -50,7 +50,7 @@ The container has `control`, `optimization` and `opencv`. With any other toolkit
 
 A module is closed off from your computer. Its blocks read files from the station's own folder, by names such as `data/road.csv`, and write only to `output` inside it.
 
-The first run of a new module prepares it for your processor, which takes up to a second. `paperboat runtime prune` clears away what hasn't been used for 30 days.
+The first run of a new module prepares it for your processor, which takes up to a second. Paperboat keeps what it built: building a station again that hasn't changed takes under a second. `paperboat runtime prune` clears away what hasn't been used for 30 days.
 
 ## Troubleshooting
 

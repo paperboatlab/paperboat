@@ -1,7 +1,7 @@
 # Furuta Lab with a script, a model and a table of measurements
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
+pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
 mkdir data
 cp "$SHOTS_DIR/furuta-lab/design.jl" "$SHOTS_DIR/furuta-lab/ArmMotor.mo" .
 cp "$SHOTS_DIR/furuta-lab/data/step.csv" data/

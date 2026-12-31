@@ -10,6 +10,8 @@ A session is one app at work on one folder. Its window shows you the session; th
 
 When you open Julix on the folder `pendulum`, Paperboat starts a session with a name such as `julix-30473`. The number is its address on your computer. As soon as you run something, the session gets a Julia of its own. Two sessions never share one, so a variable that you set in one folder can't disturb another.
 
+The session is a small web server on your computer, at `127.0.0.1`, which other computers can't reach. It answers the programs of your own user, and on Linux those of the administrator, `root`, too. Somebody else who is signed in on the same computer gets one sentence: the app belongs to another user of this computer.
+
 Open the same folder in Julix again, and you get the session that is there, with everything in it. Open a second folder, and you have two.
 
 You can see both halves in a terminal. The first command lists the sessions, the second what computes for them:
@@ -33,7 +35,7 @@ INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
 | Restart Julia in the app | Goes on | Start afresh, without your variables |
 | Go to another app in the same window | Goes on for ten minutes | Stay as long |
 | Close the last window of the app | Ends | End |
-| Press **Stop** in the Launcher | Ends | End |
+| Press **Stop** in the Launcher, which closes its windows first | Ends | End |
 
 Your files are not part of the session. What you saved stays, whatever ends. For what isn't saved when you close a window, see [[reference/launcher#closing-an-app-with-unsaved-changes|Closing an app with unsaved changes]].
 

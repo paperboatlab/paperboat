@@ -9,40 +9,52 @@ folder = "sets/ex/double-pendulum"
 wait = { text = "M DoublePendulum" }
 
 [[step]]
-click = { text = "M DoublePendulum" }
+click = { text = "M DoublePendulum", nth = 1 }
 
 [[step]]
-sleep = 10
+wait = { css = ".notch-peek" }
+
+[[step]]
+click = { text = "3D", in = { css = "[aria-label=\"View\"].seg" } }
+
+[[step]]
+sleep = 3
 
 [[step]]
 press = "Control+r"
 
 [[step]]
-sleep = 90
+eval = "new Promise((ok) => { const t = setInterval(() => { const f = document.querySelector('section.panel.figure'); if (f && /Run 1/.test(f.textContent) && f.querySelector('[title^=\"Simulated in\"]')) { clearInterval(t); ok(1); } }, 500); })"
 
 [[step]]
-click = { text = "3D", nth = 1 }
+sleep = 8
+
+# the two angles in the plot, in place of the three constants it starts with: a chip takes out with its x, and + adds
 
 [[step]]
-sleep = 15
-
-# the angle between the two bodies in the plot, in place of the three constants it starts with, and the pendulum
-# stopped at one time, the same for light and dark
-[[step]]
-eval = "(async () => { const wait = () => new Promise(r => setTimeout(r, 700)); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const put = (i, v) => { set.call(i, v); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})) }; const filter = document.querySelector('input[placeholder^=Filter]'); const row = t => [...document.querySelectorAll('input[type=checkbox]')].find(b => b.closest('label, li, div').textContent.trim().startsWith(t)); put(filter, 'a_0'); await wait(); [...document.querySelectorAll('input[type=checkbox]:checked')].filter(b => !b.closest('label, li, div').textContent.includes('loop')).forEach(b => b.click()); await wait(); put(filter, 'phi_rel'); await wait(); row('phi_rel').click(); await wait(); put(filter, ''); })()"
+eval = "(async (want) => { const s = () => new Promise((ok) => setTimeout(ok, 900)); const fig = document.querySelector('section.panel.figure'); const chips = () => [...fig.querySelectorAll('.chips .chip:not(.add)')].map((c) => c.querySelector('b').textContent.trim()); for (const n of chips()) if (!want.includes(n)) { fig.querySelector('[aria-label=\"Take ' + n + ' out\"]').click(); await s(); } const miss = want.filter((n) => !chips().includes(n)); if (miss.length) { fig.querySelector('.chip.add').click(); await s(); const input = document.querySelector('.choose input[aria-label=\"Filter variables\"]'); const set = async (v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, v); input.dispatchEvent(new Event('input', { bubbles: true })); await s(); }; for (const n of miss) { await set(n); const box = document.querySelector('.choose label[title=\"' + n + '\"] input'); if (!box) throw new Error('no variable ' + n); box.click(); await s(); } fig.querySelector('.chip.add').click(); await s(); } const now = chips(); if (now.slice().sort().join() !== [...want].sort().join()) throw new Error('plotted: ' + now.join()); })(['revolute1.phi', 'revolute2.phi'])"
 
 [[step]]
 sleep = 3
 
+# the pendulum stopped at one time, the same for light and dark
 [[step]]
-eval = "(async () => { const wait = () => new Promise(r => setTimeout(r, 700)); const b = document.querySelector('button[aria-label=Pause], button[title^=Pause]'); if (b) b.click(); await wait(); const i = document.querySelector('input[type=range]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '0.3'); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})) })()"
+click = { label = "Pause" }
 
 [[step]]
-sleep = 3
-
-# the view starts far out: come nearer, as with the wheel over the pendulum
-[[step]]
-eval = "(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; const r = c.getBoundingClientRect(); for (let i = 0; i < 3; i++) c.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, bubbles: true, cancelable: true })) })()"
+sleep = 1
 
 [[step]]
-sleep = 3
+eval = "const i = document.querySelector('input.viewport3d-scrub, .viewport3d-scrub input, input[aria-label=\"Time\"].viewport3d-scrub') || [...document.querySelectorAll('input[aria-label=\"Time\"]')].pop(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '1.2'); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true }))"
+
+[[step]]
+sleep = 2
+
+[[step]]
+eval = "document.activeElement && document.activeElement.blur()"
+
+[[step]]
+hover = { css = ".editor-tabs-strip" }
+
+[[step]]
+sleep = 2

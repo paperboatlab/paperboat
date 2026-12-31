@@ -33,7 +33,7 @@ release
 $ paperboat channel beta
 beta
 $ paperboat update
-Paperboat 0.15.1: nothing newer on beta.
+Paperboat 0.18.0: nothing newer on beta.
 ```
 
 ## Go back to finished versions

@@ -21,7 +21,7 @@ Nothing installs without you. The Launcher looks for newer versions and shows wh
 [[guides/install/add-an-app]]
 ```
 
-- [[guides/install/linux|Install on Linux]]: download three packages for Fedora, Ubuntu or Debian, and install them
+- [[guides/install/linux|Install on Linux]]: download the packages for Fedora, Ubuntu or Debian and install them, or one file on a server
 - [[guides/install/macos|Install on a Mac]]: set up the command line and the Launcher on a Mac with Apple silicon
 - [[guides/install/check-a-download|Check a download]]: make sure that a file arrived whole, and that Paperboat's own release workflow built it
 - [[guides/install/add-an-app|Install an app]]: add Simplicial, Articula, Julix or Malachite, with the runtimes it computes with

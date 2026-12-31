@@ -1,0 +1,5 @@
+#!/bin/sh
+# The Launcher of the test copy, given the link that up.sh left, with furuta-lab.tail1234.ts.net on this computer.
+d=$HOME/.server-hub
+exec "${PBD_LAUNCHER:-$PBD_ENV/base/launcher/opt/paperboat-launcher/paperboat-launcher}" "$@" \
+  "--host-resolver-rules=MAP furuta-lab.tail1234.ts.net 127.0.0.1:$(cat "$d/port")" --ignore-certificate-errors "$(cat "$d/link")"

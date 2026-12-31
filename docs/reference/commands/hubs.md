@@ -205,17 +205,31 @@ paperboat hub site <hub> <folder>
 
 ## share
 
-Shares a hub: others open it in their browsers, with one code for all apps.
+Shares hubs from this computer. There are two ways: [[guides/hubs/share|with a developer code]], for as long as the command runs, and as a [[guides/hubs/share-from-a-server|hub that stays]], which people join with links.
 
 ```sh
 paperboat share <hub folder> [--run-code]
+paperboat share [--name <name>] [--open anywhere|tailscale] [--json]
+paperboat share <hub folder> --open anywhere|tailscale [--json]
+paperboat share --stop [<hub folder>]
 ```
+
+| Form | What it does |
+| --- | --- |
+| `share <hub folder>` | Shares that hub in this terminal with one developer code for everybody, until {kbd}`Ctrl C` |
+| `share` | Asks for a name and who may reach the hub, and starts sharing it as a service. When hubs are shared this way already, it says how many people each has and prints a new host link |
+| `share <hub folder> --open …` | Shares a hub that you have as a hub that stays |
+| `share --stop` | Ends the sharing of every hub that stays, or of the hub in `<hub folder>`. The list of people is kept |
 
 | Option | What it does |
 | --- | --- |
-| `--run-code` | Lets the others run Julia and Modelica on your computer, with your rights. Use it only with people you trust |
+| `--name <name>` | The hub to share: the one of that name on your list, else a new one in `~/Hubs/<name>` |
+| `--open anywhere` | Every computer with internet reaches the address, through Tailscale Funnel |
+| `--open tailscale` | Only the computers of your Tailscale network reach it |
+| `--run-code` | With `<hub folder>` alone: the others run Julia and Modelica on your computer, with your rights. Use it only with people you trust |
+| `--json` | Prints what it made as JSON |
 
-It goes on until you press {kbd}`Ctrl C`. A hub can be shared only once at a time. [[guides/hubs/share|Share a hub]] shows how others reach it, and what they may do.
+A hub that stays needs Linux. A hub can be shared only once at a time.
 
 ## See also
 

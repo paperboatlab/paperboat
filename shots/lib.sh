@@ -72,16 +72,6 @@ tank_lab() {
 #   julix <address> open:<file> press:F5 done
 julix() { node "$SHOTS_DIR/drive.mjs" "$@"; }
 
-# A hub that is not there: https://hub.example.org answers on this computer, so the Launcher finds it
-# (hub-server.mjs, and launcher-remote beside this file sends the name there)
-remote_hub() {
-  hub_server_stop
-  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=hub.example.org \
-    -keyout "$PAPERBOAT_HOME/hub.key" -out "$PAPERBOAT_HOME/hub.crt" >/dev/null 2>&1
-  nohup node "$SHOTS_DIR/hub-server.mjs" "$PAPERBOAT_HOME" >/dev/null 2>&1 &
-}
-hub_server_stop() { pkill -f "hub-server.mjs $PAPERBOAT_HOME" || true; }
-
 # The folder of "Getting started" in the home, with its one script
 pendulum() {
   rm -rf "$HOME/work/pendulum"; mkdir -p "$HOME/work/pendulum"
@@ -103,7 +93,7 @@ settled() {
 newer() {
   have=$(paperboat about | sed -nE 's/^paperboat ([0-9]+\.[0-9]+)\..*/\1/p')
   PRETEND=${have%.*}.$((${have#*.} + 1)).0
-  pretend julix=0.11.1 malachite=0.18.0 simplicial=0.15.0 articula=0.11.2
+  pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
   mkdir -p "$HOME/pretend/release"; rm -f "$HOME/pretend/newer"
   python3 -I - "$HOME/pretend" "$PRETEND" <<'PY'
 import hashlib, json, pathlib, sys

@@ -26,9 +26,9 @@ press = "Enter"
 [[step]]
 sleep = 10
 
-# the drawing of the signal chain and the model below it
+# the drawing of the signal chain and the 3D box below it: the drawing just under the path of the note
 [[step]]
-eval = "[...document.querySelectorAll('h1, h2, h3, p, div')].reverse().find(e => e.textContent.trim().startsWith('This is the signal chain')).scrollIntoView({block: 'start'})"
+eval = "(() => { const p = [...document.querySelectorAll('h1, h2, h3, p, div')].reverse().find(e => e.textContent.trim().startsWith('This is the signal chain')); p.scrollIntoView({block: 'start'}); let s = p; while (s && !(s.scrollHeight > s.clientHeight && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement; s.scrollTop += 66; })()"
 
 [[step]]
-sleep = 4
+sleep = 8
