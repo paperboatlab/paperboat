@@ -18343,9 +18343,10 @@ TEST_CASE("app update: what it would switch off is said one line for each packag
   REQUIRE(cli({"package", "install", "--from", package_folder("more", part + "\"dive\"\n" + part + "\"glide\"\n").string()}, data, web()).ok());
   kit_app_entry(lab, "1.1.0");
   const json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
-  CHECK(app["leaves"]["words"] == "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
-                                  "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
-                                  "Everything else stays.");
+  CHECK(app["leaves"]["words"] ==
+        "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
+        "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
+        "Everything else stays.");
   empty_home();
 }
 
@@ -18412,7 +18413,8 @@ void kit_package_entry(const fs::path& index, const std::string& version, const 
   std::ofstream(index / "packages" / "behind" / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"behind\"\nversion = \"" << version << "\"\ndescription = \"Blink\"\n"
       << "repo = \"https://example.org/behind\"\n"
-      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n" << (host.empty() ? "" : "host = \"" + host + "\"\n")
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n"
+      << (host.empty() ? "" : "host = \"" + host + "\"\n")
       << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
 }
 
@@ -18437,16 +18439,20 @@ TEST_CASE("package install and update: the newest version the apps here take, an
   CHECK(r.ok());
   CHECK_THAT(r.stdout_text, ContainsSubstring(newer) && !ContainsSubstring("is the newest"));
 
-  // with the app updated it is the newest that is taken, and nothing more is said
+  // updating the app takes it along: that one command, and nothing more is said
   kit_app_entry(lab, "1.1.0");
-  REQUIRE(cli({"app", "update", "demoapp"}, data, web()).ok());
+  r = cli({"app", "update", "demoapp", "--json"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK(json::parse(r.stdout_text)["updated"] == true);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("updated behind 1.0.0 → 2.0.0"));
   CHECK(row()["version"] == "2.0.0");
   CHECK(row()["waits"].is_null());
+  CHECK(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind")["version"] == "2.0.0");
   r = cli({"package", "update", "behind"}, data, web());
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, !ContainsSubstring("needs Demo"));
-  CHECK(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind")["version"] == "2.0.0");
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("needs Demo") && ContainsSubstring("is the newest"));
   empty_home();
 }
 
