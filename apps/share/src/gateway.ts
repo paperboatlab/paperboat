@@ -409,6 +409,12 @@ export function gateway(
         .map(w => ({app: w.app, file: w.path && visible(w.path) ? w.path : null}));
       return [...new Map(places.map(place => [JSON.stringify(place), place])).values()];
     }
+    /** How many others are in the hub now: a window of theirs said so a moment ago. */
+    function present() {
+      const now = Date.now();
+      const there = [...sessions.values()].filter(s => [...s.windows.values()].some(w => now - w.seen <= alive)).map(who);
+      return new Set(there.filter(p => p && p.role !== 'host').map(p => p!.actor)).size;
+    }
     // The session identifies a person across apps. Each tab contributes its
     // current location. Never accept identity, grants or launch URLs from it.
     function workspace(s: Session, data: URLSearchParams) {
@@ -1119,7 +1125,7 @@ export function gateway(
       for (const s of sessions.values()) end(s);
       for (const stop of author.close) stop();
     }
-    return {handle, sweep, upgrade, door, link, close, stop: older.stop, ports: portsOf(hub)};
+    return {handle, sweep, upgrade, door, link, close, present, stop: older.stop, ports: portsOf(hub)};
   }
   for (const hub of hubs) add(hub);
   const links = linkRequests(() => [...contexts.values()].map(c => c.link), wrong, address, away);
@@ -1203,6 +1209,8 @@ export function gateway(
   return Object.assign(server, {
     /** What `openDoor` (paperboat-collab's share.ts) hands on for a hub. */
     door: (id: string) => contexts.get(id)!.door,
+    /** How many others are in that hub now. */
+    present: (id: string) => contexts.get(id)?.present() ?? 0,
     add,
     remove(id: string) {
       const hub = contexts.get(id);

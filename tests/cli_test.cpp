@@ -19548,6 +19548,25 @@ TEST_CASE("--reopen: with no Launcher to close its window the app stays as it is
   CHECK_THAT(said["ends"][0]["words"].get<std::string>(), ContainsSubstring("started by hand"));
   CHECK(run({"app", "update", "demoapp", "--dry-run"}).exit_code == 2);  // only with --reopen
   REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+
+  // somebody else is in a hub that the share's service serves: said too
+  fs::create_directories(kHome / "run");
+  std::ofstream(kHome / "share.py") << "import http.server, json, os, socketserver, sys\n"
+                                       "class H(http.server.BaseHTTPRequestHandler):\n"
+                                       "  def log_message(self, *a): pass\n"
+                                       "  def do_GET(self):\n"
+                                       "    body = json.dumps({'version': 1, 'service': 'systemd', 'hubs': [{'name': 'Lab', 'here': 2}, {'name': 'Empty'}]}).encode()\n"
+                                       "    self.send_response(200)\n    self.send_header('Content-Length', str(len(body)))\n    self.end_headers()\n    self.wfile.write(body)\n"
+                                       "socketserver.ThreadingUnixStreamServer(sys.argv[1], H).serve_forever()\n";
+  const int share = ProcessRunner::run_detached({"python3", (kHome / "share.py").string(), (kHome / "run" / "share.sock").string()});
+  for (int i = 0; i < 50 && !fs::exists(kHome / "run" / "share.sock"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  r = run({"app", "update", "demoapp", "--reopen", "--dry-run", "--json"});
+  ProcessRunner::kill_pgid(share);
+  INFO(r.stdout_text << r.stderr_text);
+  const json people = json::parse(r.stdout_text)["ends"];
+  REQUIRE(people.size() == 1);
+  CHECK(people[0]["kind"] == "people");
+  CHECK(people[0]["words"] == "2 people are in Lab; what runs there ends");
   empty_home();
 }
 

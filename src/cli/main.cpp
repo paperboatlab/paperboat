@@ -3620,6 +3620,9 @@ json ended_by(const std::set<std::string>& apps) {
       else if (!s.value("for_window", false) && s.value("windows", 0) == 0)
         out.push_back({{"kind", "server"}, {"app", app}, {"words", said::words("paperboat.msg.reopen-ends-server", v)}});
     }
+  // the share's service starts again with an app's new version: whoever is in a hub of it is interrupted
+  for (const auto& [hub, count] : share::people_here())
+    out.push_back({{"kind", "people"}, {"words", said::words(count == 1 ? "paperboat.msg.reopen-ends-person" : "paperboat.msg.reopen-ends-people", {{"hub", hub}, {"count", std::to_string(count)}})}});
   return out;
 }
 

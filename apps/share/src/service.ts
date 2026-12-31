@@ -474,12 +474,10 @@ export async function serve(terminal = false) {
         version: 1,
         paperboat: process.env.PAPERBOAT_SHARE_VERSION ?? '',
         service: runs,
-        hubs: [...hubs.values()].map(({entry, name, served, error}) => ({
-          ...entry,
-          name,
-          running: !!served,
-          ...(error ? {error} : {}),
-        })),
+        hubs: [...hubs.values()].map(({entry, name, served, error}) => {
+          const here = served?.present(entry.id);
+          return {...entry, name, running: !!served, ...(here ? {here} : {}), ...(error ? {error} : {})};
+        }),
       };
     },
     share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
