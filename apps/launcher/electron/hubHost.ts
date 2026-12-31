@@ -80,7 +80,7 @@ export const isLocalAppUrl = (url: string) => /^http:\/\/(127\.0\.0\.1|localhost
 /** The running session on a local page's port, among what `paperboat session list --json` gave; else undefined. */
 export function sessionOn(list: unknown, url: string) {
   const {port} = new URL(url);
-  return (Array.isArray(list) ? (list as ({id?: unknown; app?: unknown; port?: unknown} | null)[]) : []).find(
+  return (Array.isArray(list) ? (list as ({id?: unknown; app?: unknown; port?: unknown; windows?: unknown} | null)[]) : []).find(
     s => String(s?.port) === port,
   );
 }
