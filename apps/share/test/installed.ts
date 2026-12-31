@@ -42,7 +42,8 @@ export async function mountShared(root, grant, authenticate) {
 
 // `before`: told the share's home before the share starts, to put people in its hub.
 // `writes`: Malachite's server takes 6 s after SIGTERM to write a file, `written`, and only then ends.
-export type More = {articula?: number; example?: boolean; writes?: boolean; before?: (home: string) => void};
+// `says`: Julix, which runs in the share's process, prints a line, and Simplicial's server, which it starts, another.
+export type More = {articula?: number; example?: boolean; writes?: boolean; says?: boolean; before?: (home: string) => void};
 // 'new' shares the hub; 'leaves' is one that can also leave a file type to another app.
 export type Julix = 'leaves' | 'new' | 'old';
 export function installed(julix: Julix, more: More) {
@@ -102,7 +103,12 @@ ${
   const told = `require('node:fs').writeFileSync(${JSON.stringify(join(seen, 'engine'))}, process.env.PAPERBOAT_SHARE_RUN_CODE ?? 'none');\n`;
   // a test breaks its next start by a file
   const broken = `if (require('node:fs').existsSync(${JSON.stringify(join(seen, 'break-engine'))})) process.exit(1);\n`;
-  put('simplicial/bin/simplicial-engine', '#!/usr/bin/env node\n' + broken + pidTo(join(seen, 'engine.pid')) + told + listen(403), 0o755);
+  const warns = more.says ? "process.stderr.write('simplicial-engine warns\\n');\n" : '';
+  put(
+    'simplicial/bin/simplicial-engine',
+    '#!/usr/bin/env node\n' + broken + warns + pidTo(join(seen, 'engine.pid')) + told + listen(403),
+    0o755,
+  );
   // the station's server writes down its port, and its start is held back the same way, by a file of its own
   const station = `const fs = require('node:fs'), port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 fs.writeFileSync(${JSON.stringify(join(seen, 'scratchpad.port'))}, String(port));
@@ -119,6 +125,7 @@ import http from 'node:http';
 ${julix === 'old' ? '' : 'export const sharesTheHub = true;'}
 ${julix === 'leaves' ? 'export const leaves = true;' : ''}
 export async function mountShared(root: string, grant: unknown) {
+  ${more.says ? "console.log('Julix server on ws://localhost:1');" : ''}
   fs.writeFileSync(${JSON.stringify(join(seen, 'grant'))}, JSON.stringify(grant));
   const server = http.createServer((q, r) => r.writeHead(401).end()).listen(0, '127.0.0.1');
   await new Promise(done => server.once('listening', done));

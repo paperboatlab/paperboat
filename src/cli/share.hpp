@@ -19,6 +19,10 @@ void set_environment();
 /** Becomes the service: Node on the share server's `script`. Returns only when it can't run. */
 void serve(const std::filesystem::path& script);
 
+/** Becomes `share <hub folder> --run-code`: the share of this terminal, with its developer code. What the apps print goes
+ *  into share.log beside the sockets. Returns only when it can't run. */
+void share_folder(const std::filesystem::path& script, const std::filesystem::path& folder);
+
 /** Said by a share that is started as root (effective user 0), before anything is shared: on standard output where it
  *  asks on a terminal, so that it is read before the answers, else on standard error. Nothing for anybody else. */
 void warn_as_root(bool terminal);
