@@ -10721,12 +10721,18 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   if (!a.has("--dry-run")) refuse_stopped(order, again, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
   const std::vector<std::string> held = with ? held_back_by(with->app) : std::vector<std::string>{};
-  const int code = install_in_order(a, order, again);
-  if (code == 0 && with) {
-    const UnfinishedNote note(with->app);  // until what was waiting for the new version is in too
-    reinstall_hosted_by(a, with->app);
-    update_held(a, held);
-    step.reset();  // done with it
+  int code = 0;
+  {
+    // from before the first change until what was waiting for the new version is in too: an app opened from elsewhere
+    // waits for it (paperboat#1305)
+    std::optional<UnfinishedNote> updating;
+    if (with) updating.emplace(with->app, with->to);
+    code = install_in_order(a, order, again);
+    if (code == 0 && with) {
+      reinstall_hosted_by(a, with->app);
+      update_held(a, held);
+      step.reset();  // done with it
+    }
   }
   if (code == 0 && !a.has("--dry-run")) {
     say_updated(a.json_out ? std::cerr : std::cout, order, name);

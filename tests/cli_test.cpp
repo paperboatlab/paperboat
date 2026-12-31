@@ -19194,17 +19194,23 @@ TEST_CASE("package install: the app's update and the package are one: a step tha
   CHECK(t.exit_code != 0);
   as_it_was();
 
-  // killed once the app is in: the next command that changes packages takes it back
+  // killed at the first change, or once the app is in: the app's note is there from before, which whatever opens the app
+  // waits for, and the next command that changes packages takes both back
   fs::remove(kHome / "demoapp-refuses");
-  ::setenv("PAPERBOAT_TEST_DIE_AFTER", "install-each", 1);
-  t = cli_tty({"package", "install", "behind"}, data, "y\n");
-  ::unsetenv("PAPERBOAT_TEST_DIE_AFTER");
-  INFO(t.stdout_text);
-  CHECK(t.exit_code == 137);
-  const auto fixed = run({"package", "doctor", "--fix"});
-  INFO(fixed.stdout_text << fixed.stderr_text);
-  REQUIRE(fixed.ok());
-  as_it_was();
+  for (const char* at : {"install-out", "install-each"}) {
+    INFO(at);
+    ::setenv("PAPERBOAT_TEST_DIE_AFTER", at, 1);
+    t = cli_tty({"package", "install", "behind"}, data, "y\n");
+    ::unsetenv("PAPERBOAT_TEST_DIE_AFTER");
+    INFO(t.stdout_text);
+    CHECK(t.exit_code == 137);
+    CHECK(fs::exists(kHome / "packages" / "unfinished" / "demoapp.toml"));
+    const auto fixed = run({"package", "doctor", "--fix"});
+    INFO(fixed.stdout_text << fixed.stderr_text);
+    REQUIRE(fixed.ok());
+    as_it_was();
+    CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
+  }
   empty_home();
 }
 
