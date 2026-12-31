@@ -58,7 +58,7 @@ TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat befor
 LEFT = "left.toml"  # the packages that have left the index; paperboat itself never reads it
 FORMAT = 2  # the latest paperboat-package number of an entry
 FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
-EXAMPLE_HOST_SINCE = (0, 20, 3)  # the first that reads an example's `host` as its app's versions (paperboat#1254)
+EXAMPLE_HOST_SINCE = (0, 21, 0)  # the first that reads an example's `host` as its app's versions (paperboat#1254)
 
 
 def floor_of(requires: str) -> tuple[int, ...]:

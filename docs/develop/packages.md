@@ -218,7 +218,7 @@ An example can name the versions of its app that it opens with:
 
 ```toml
 [package]
-paperboat = ">=0.20.3"  # one before it reads an example's host as its own version
+paperboat = ">=0.21.0"  # one before it reads an example's host as its own version
 
 [[addon]]
 kind   = "example"
@@ -230,7 +230,7 @@ source = { path = "examples/motor-rig" }
 
 Only opening that example looks at it. Installing and updating the package, `package doctor` and the Launcher's pages say nothing of it, and the package's other parts work without that app. Where the app is missing or older, opening the example offers to install or update it, and then opens. In a script, `example open --json` answers with `needs_app`.
 
-Such a package needs `paperboat = ">=0.20.3"` and `paperboat-package = 2` in an index. `paperboat package check` and the index's check refuse it otherwise.
+Such a package needs `paperboat = ">=0.21.0"` and `paperboat-package = 2` in an index. `paperboat package check` and the index's check refuse it otherwise.
 
 [[develop/examples|Write an example]] describes `example.toml` and how to test an example.
 

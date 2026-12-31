@@ -19188,10 +19188,10 @@ TEST_CASE("apps through the index: an app that goes takes the package that came 
   fs::remove_all(kHome);
 }
 
-// pb#1254: a Paperboat before 0.20.3 reads an example's host as its own version, so such a package asks for 0.20.3
+// pb#1254: a Paperboat before 0.21.0 reads an example's host as its own version, so such a package asks for 0.21.0
 TEST_CASE("an example with a host asks for the Paperboat that reads it: package check and check_index.py", "[cli][index][package-install]") {
   empty_home();
-  const std::string said = "a Paperboat before 0.20.3 reads";
+  const std::string said = "a Paperboat before 0.21.0 reads";
   const auto check = [&](const std::string& paperboat, const std::string& app) {
     const fs::path dir = package_folder("rigs",
                                         "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\n" + app + "host = \">=0.15.0\"\nsource = { path = \"rig\" }\n",
@@ -19203,12 +19203,12 @@ TEST_CASE("an example with a host asks for the Paperboat that reads it: package 
   for (const std::string paperboat : {"", "paperboat = \">=0.20.0\"\n"}) {
     const auto r = check(paperboat, "app = \"rigapp\"\n");
     CHECK_FALSE(r.ok());
-    CHECK_THAT(out_of(r), ContainsSubstring(said) && ContainsSubstring("paperboat = \">=0.20.3\""));
+    CHECK_THAT(out_of(r), ContainsSubstring(said) && ContainsSubstring("paperboat = \">=0.21.0\""));
   }
-  auto r = check("paperboat = \">=0.20.3\"\n", "app = \"rigapp\"\n");
+  auto r = check("paperboat = \">=0.21.0\"\n", "app = \"rigapp\"\n");
   INFO(out_of(r));
   CHECK(r.ok());
-  CHECK_THAT(out_of(check("paperboat = \">=0.20.3\"\n", "")), ContainsSubstring("name it too"));
+  CHECK_THAT(out_of(check("paperboat = \">=0.21.0\"\n", "")), ContainsSubstring("name it too"));
 
   // the index's own check says it of the entry
   const fs::path idx = index_folder("rigs");
@@ -19227,7 +19227,7 @@ TEST_CASE("an example with a host asks for the Paperboat that reads it: package 
   r = check_index(idx);
   CHECK_FALSE(r.ok());
   CHECK_THAT(out_of(r), ContainsSubstring("example rig: " + said));
-  entry(">=0.20.3");
+  entry(">=0.21.0");
   CHECK_THAT(out_of(check_index(idx)), !ContainsSubstring(said));
   empty_home();
 }
