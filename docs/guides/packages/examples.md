@@ -14,6 +14,8 @@ Every app comes with examples: scripts, models, flows and whole hubs that work a
 
 An example opens in the app it is made for, which need not be the one you are in. At the end of the list are examples of packages that you don't have. When you choose one, you are asked whether to install its package first.
 
+A package's example can need an app that you don't have, or a newer version of one. You hear of it when you open the example: a question offers to install or update the app, and the example opens after that. `paperboat example open` asks the same in a terminal.
+
 In the Launcher, **Packages** also has the examples on the page of the package that brings them, with the key **Open**.
 
 [[tutorials/index|Tutorials and examples]] shows pictures of the best ones.
