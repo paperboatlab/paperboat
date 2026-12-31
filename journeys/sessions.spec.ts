@@ -32,10 +32,9 @@ const app = () => test.info().project.metadata.app as App;
 test.beforeEach(() => {
   test.setTimeout(900_000);
   test.skip(NOT_YET.includes(app()), `${label(app())} doesn't hold its session yet`);
-  test.skip(
-    app() === 'simplicial' && atMost(versionOf('simplicial'), '0.18.0'),
-    'Simplicial 0.18.0 and before are not on the list of what runs',
-  );
+  // a release's journeys run against the newest releases of the others, which may be from before the list
+  test.skip(atMost(versionOf('paperboat'), '0.20.999'), 'Paperboat 0.20 and before keep no list of what runs');
+  test.skip(app() === 'simplicial' && atMost(versionOf('simplicial'), '0.18.999'), 'Simplicial 0.18 and before hold nothing');
 });
 
 test.afterEach(async ({launcher}) => {
