@@ -28,7 +28,7 @@ export function CloseQuestion({settings: loaded, keys}: {settings: LoadedSetting
     if (there) bridge().viewDrawn();
   }, [there]);
   if (!q) return null;
-  const {files, saving, why} = q;
+  const {files, running, saving, why} = q;
   const answer = bridge().answerClose;
   return (
     <>
@@ -64,7 +64,10 @@ export function CloseQuestion({settings: loaded, keys}: {settings: LoadedSetting
               {files.length > NAMED && <li className="more">and {files.length - NAMED} more</li>}
             </ul>
           )}
-          <p>Your changes are lost if you don't save them.</p>
+          <p>
+            Your changes are lost if you don't save them.
+            {running ? ' Closing now also stops what is running.' : ''}
+          </p>
           {why && (
             <p className="field-error" role="alert">
               Not saved: <bdi>{why}</bdi>
