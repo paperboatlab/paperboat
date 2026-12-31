@@ -453,7 +453,6 @@ test('each event stream of an app goes over a socket, with what its request carr
     ['malachite', '/events?window=' + window, a.ports.malachite],
     ['malachite', '/__paperboat/pbr/events?dir=runs&last-event-id=7', a.ports.malachite],
     ['simplicial', '/__paperboat/pbr/events?path=a.pbr', a.ports.simplicial],
-    ['simplicial', '/__paperboat/window', a.ports.simplicial],
     ['julix', '/events?window=' + window + '&actor=someone', a.julix!.port],
     ['julix', '/api/events?actor=someone', a.julix!.port],
     ['julix', '/__paperboat/pbr/events?dir=runs', a.julix!.port],
@@ -479,6 +478,8 @@ test('each event stream of an app goes over a socket, with what its request carr
     '/malachite/api/events',
     '/malachite/api/live/events',
     '/simplicial/events',
+    // a guest's window is counted by no server: closing one ends nothing in a shared hub
+    '/simplicial/__paperboat/window',
     '/articula/events',
     '/malachite/__paperboat/pbr/head',
     '/launcher/events',
