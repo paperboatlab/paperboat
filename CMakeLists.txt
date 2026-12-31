@@ -222,7 +222,7 @@ add_custom_target(paperboat_commit
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/commit.cpp VERBATIM)
 add_dependencies(paperboat paperboat_commit)
 target_compile_definitions(paperboat PRIVATE PAPERBOAT_VERSION="${PAPERBOAT_VERSION}")
-target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat::session paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
+target_link_libraries(paperboat PRIVATE paperboat::runtime paperboat_session paperboat_pbr_service paperboat_httplib tomlplusplus::tomlplusplus paperboat_warnings)
 if(APPLE)  # a file's name with its accents composed (hub.cpp)
   target_link_libraries(paperboat PRIVATE "-framework CoreFoundation")
 endif()
