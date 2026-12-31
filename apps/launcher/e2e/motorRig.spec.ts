@@ -164,6 +164,20 @@ test('the package goes in and nothing speaks of the app its Motor rig wants', as
   expect(rigVersion()).toBe('');
 });
 
+test('where that version of the app wants a newer Paperboat, its update is named first, with its key', async () => {
+  const file = join(lab, 'packages', 'rig', '0.2.0.toml'),
+    had = readFileSync(file, 'utf8');
+  writeFileSync(file, had.replace('repo = ', 'paperboat = ">=99.0.0"\nrepo = '));
+  await openRig();
+  const asked = page.getByRole('dialog', {name: 'Update Paperboat first'});
+  await expect(asked).toContainText('Motor rig opens with Rig 0.2.0, which needs Paperboat 99.0.0.');
+  await expect(asked.getByRole('button', {name: 'Update Paperboat'})).toBeVisible();
+  await shot('paperboat-first');
+  await asked.getByRole('button', {name: /^Cancel/}).click();
+  writeFileSync(file, had);
+  expect(rigVersion()).toBe('');
+});
+
 test('opening the Motor rig offers the app, and one key installs it and opens the rig', async () => {
   await openRig();
   const asked = page.getByRole('dialog', {name: 'Install Rig?'});

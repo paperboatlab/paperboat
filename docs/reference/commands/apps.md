@@ -68,7 +68,7 @@ Installs the newest version of an app on your channel that runs with your Paperb
 paperboat app update <app>
 ```
 
-For Simplicial, it also builds your toolkits again for the new version. An app that you linked with `--from` is updated in its own folder, with Git.
+For Simplicial, it also builds your toolkits again for the new version. An update never removes a package: a part that doesn't work with the new version is switched off until the package has a version that fits. In a terminal the command names such a part and asks before it goes on. An app that you linked with `--from` is updated in its own folder, with Git.
 
 ## app uninstall
 
@@ -83,7 +83,7 @@ $ paperboat app uninstall julix
 removed julix; your projects stay
 ```
 
-Packages that came with the app, such as `julixplot` with Julix, go too. `--all` removes every app.
+Packages that came with the app, such as `julixplot` with Julix, go too; one that you installed yourself stays. `--all` removes every app.
 
 ## app stop
 

@@ -40,10 +40,10 @@ Every guest needs two things: the address after *Shared hub* and the developer c
    ```
 
    `mei@lab-computer` stands for the login and the name of your computer.
-2. They open the address in a browser. The page asks for the **Code** and **Your name**. It says that the connection isn't encrypted; through the tunnel it is, by SSH.
+2. They open the address in a browser. The page asks for the **Code** and **Your name**.
 3. After **Continue**, [[guides/hubs/join#the-hubs-page|the hub's page]] opens, with a card for each app. **Open** on a card opens the app on the hub.
 
-A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week. When a guest signs out, a cell, a script or a flow that they started stops.
+A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week. When a guest signs out, everything that they started stops.
 
 ## Take part yourself
 
@@ -76,6 +76,7 @@ The [[guides/hubs/history|history]] names the guest beside each version they mad
 | *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
 | *This hub is shared already. Stop that share first.* | It is shared from another terminal: press {kbd}`Ctrl C` there, or use the address and the code that share has printed. Or it is a [[guides/hubs/share-from-a-server\|hub that stays]]: `paperboat share --stop` with its folder ends that |
 | *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |
+| *paperboat share: … so the share stops.* | A program of an app has ended or couldn't be started. The terminal shows only what Paperboat says; what the apps print is in the file `share.log`, and the line after the message names it. Read it, then share again |
 | The browser gets no page at an address of your own, such as a proxy's | The share answers to `127.0.0.1` and its port only. Use the tunnel, with the same port at both ends |
 
 ## See also

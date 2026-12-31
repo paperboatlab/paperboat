@@ -112,12 +112,14 @@ export interface Bridge {
   onJoined(fn: (hub: RemoteHubConnection) => void): () => void;
 }
 
-/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`, or `--hubs`). */
+/** Where the Launcher's page goes (`paperboat launcher --page runtimes --runtime julia`, `--hubs` or `--update`). */
 export interface Goto {
   page?: string;
   runtime?: string;
   /** Open the Hub Manager (from `--hubs`). */
   hubs?: boolean;
+  /** Check Paperboat for an update and offer it, as Check for updates does (from `--update`). */
+  update?: boolean;
   /** Packages: the package to show (an app's card's package, P9). */
   package?: string;
   /** Apps: the app whose card to show (a package's Open on the Apps page). */
