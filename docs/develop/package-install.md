@@ -15,11 +15,11 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `pending` | Nothing takes its kind yet, its app or language is at a version the part's `host` doesn't take, or its language isn't here. It waits, and is installed when an app comes, or is updated, that takes it |
 | `skipped` | Its runtime can't install packages for you |
 | `conflict` | You have it at another version than the package pins, or two apps claim its kind |
-| `no-build` | No build of it is for this computer |
+| `no-build` | No build of it is for this computer: it is left out |
 | `unsupported` | A source from a language's registry for a kind that belongs to an app |
 | `unlicensed` | A paid part |
 
-With one of the last four, the package is refused, unless the part is `optional`. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
+With `conflict`, `unsupported` or `unlicensed`, the package is refused, unless the part is `optional`. With `no-build` it is refused only when no other part of it is for this computer. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
 
 A part that you had added and that an app builds, such as a toolkit, is built from the package at its next update.
 

@@ -5513,11 +5513,20 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
         if (!needs.missing.empty() && !a.optional && !g_failures_wait)
           problems.push_back(a.kind + " " + a.name + " is built on this computer, and " + needs.missing + (needs.install.empty() ? "" : ": " + needs.install));
       }
-    if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
+    if (!a.optional && state == "unsupported") problems.push_back(a.kind + " " + a.name + ": " + why);
     if (!a.optional && state == "conflict") problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
     addons.push_back(std::move(x));
   }
+  // a part with no build for this computer isn't offered here; it stops the package only when nothing else of it is for
+  // this computer
+  if (std::ranges::none_of(addons, [](const json& x) {
+        const std::string state = x["state"];
+        return state == "install" || state == "adopt" || state == "share" || state == "replace" || state == "pending";
+      }))
+    for (std::size_t i = 0; i < p.addons.size(); ++i)
+      if (const Addon& x = p.addons[i]; !x.optional && addons[i]["state"] == "no-build")
+        problems.push_back(x.kind + " " + x.name + ": " + addons[i]["why"].get<std::string>());
   for (const auto& [name, range] : p.dependencies) deps.push_back({{"name", name}, {"range", range}});
   return {{"dry_run", true}, {"ok", problems.empty()}, {"package", to_json(p)}, {"addons", addons}, {"dependencies", deps}, {"problems", problems}};
 }

@@ -8691,6 +8691,27 @@ fs::path app_release(const std::string& name, const std::string& version, int po
 }
 }  // namespace
 
+// pb#1254: a part with no build for this computer is left out; the package is refused only when nothing else of it is for here
+TEST_CASE("package install: a part with no build for this computer is left out when another part works", "[cli][package-install]") {
+  empty_home();
+  handler_app("demo-kit");
+  const fs::path tree = kHome / "tree";
+  fs::create_directories(tree / "mac");
+  std::ofstream(tree / "mac" / "kit.toml") << "name = \"mac-only\"\n";
+  const std::string sha = publish("mac-only.tar.gz", tree, {"mac"});
+  const std::string mac = "[[addon]]\nkind = \"demo-kit\"\nname = \"mac-only\"\nsource = { url = \"https://example.org/mac-only.tar.gz\", sha256 = \"" + sha +
+                          "\", platforms = [\"darwin-arm64\"] }\n";
+  auto r = cli({"package", "install", "--from", package_folder("both", kKit + mac).string()}, {}, web("linux-x86_64"));
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("mac-only skipped: no build for linux-x86_64"));
+  CHECK(record("kit-a")["state"] == "installed");
+  r = cli({"package", "install", "--from", package_folder("alone", mac).string()}, {}, web("linux-x86_64"));
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demo-kit mac-only: no build for linux-x86_64"));
+  remove_app("demo");
+}
+
 TEST_CASE("archive sources: a wrong SHA-256, two top folders, a path out and a link out are refused, nothing installed", "[cli][package-install][archive]") {
   fs::remove_all(kHome);
   const fs::path two = kHome / "two";
