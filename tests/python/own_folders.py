@@ -3,9 +3,13 @@ moves what would be the person's to a folder of this run's own (scripts/sandbox.
 stay), and fails the test where something of the person's is left. Windows has other variables and runs no tests in CI."""
 
 import atexit
+import contextlib
 import os
 import shutil
+import signal
+import subprocess
 import tempfile
+import time
 
 GIVEN = {'HOME': 'home', 'PAPERBOAT_HOME': 'paperboat', 'PAPERBOAT_RUNTIME_DIR': 'run/paperboat', 'XDG_RUNTIME_DIR': 'run'}
 # a program or a checkout of the person's, which a test reads
@@ -42,11 +46,32 @@ def personal(env):
     return given + others
 
 
+def _naming(run):
+    """The programs that name `run` in their command line, which is this run's alone."""
+    listed = subprocess.run(['ps', '-axww', '-o', 'pid=,args='], capture_output=True, text=True, check=False).stdout
+    return [int(line.split()[0]) for line in listed.splitlines() if run + '/' in line]
+
+
+def _end(run):
+    """Stops what the tests' programs left running, a paperboatd above all, waits a few seconds at most until it is gone
+    (or it would write the folder again), and removes the folder."""
+    for pid in _naming(run):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+    for _ in range(100):
+        if not _naming(run):
+            break
+        time.sleep(0.02)
+    shutil.rmtree(run, ignore_errors=True)
+
+
 def _move():
     move = personal(os.environ)
     if move:
         run = tempfile.mkdtemp(prefix='pb-test-', dir='/tmp')  # not the temporary folder: too long for a socket
-        atexit.register(shutil.rmtree, run, ignore_errors=True)
+        atexit.register(_end, run)
+        if 'HOME' in move:  # no container from a run outside a sandbox: its image would be pulled into this run's folder
+            os.environ.setdefault('PAPERBOAT_BACKENDS', 'native')
         for name in move:
             if name in GIVEN:
                 folder = os.path.join(run, GIVEN[name])

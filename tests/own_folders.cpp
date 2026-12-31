@@ -9,6 +9,8 @@
 #include <pwd.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +18,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 extern char** environ;
@@ -77,6 +80,32 @@ std::vector<std::string> personal() {
   return found;
 }
 
+// The programs that name `folder` in their command line, which is this run's alone.
+std::vector<pid_t> naming(const fs::path& folder) {
+  std::vector<pid_t> found;
+  std::FILE* ps = popen("ps -axww -o pid=,args=", "r");
+  if (!ps) return found;
+  const std::string under = folder.string() + "/";
+  std::string line;
+  for (int c = std::fgetc(ps); c != EOF; c = std::fgetc(ps)) {
+    if (c != '\n') {
+      line += static_cast<char>(c);
+      continue;
+    }
+    if (line.find(under) != std::string::npos) found.push_back(static_cast<pid_t>(std::atol(line.c_str())));
+    line.clear();
+  }
+  pclose(ps);
+  return found;
+}
+
+// Stops what the cases' programs left running, a paperboatd above all, and waits a few seconds at most until it is gone:
+// one that still ran would write the folder again.
+void stop(const fs::path& folder) {
+  for (const pid_t pid : naming(folder)) kill(pid, SIGTERM);
+  for (int i = 0; i < 100 && !naming(folder).empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+
 struct OwnFolders : Catch::EventListenerBase {
   using EventListenerBase::EventListenerBase;
   fs::path made;
@@ -85,6 +114,9 @@ struct OwnFolders : Catch::EventListenerBase {
     if (move.empty()) return;
     char run[] = "/tmp/pb-test-XXXXXX";  // not the temporary folder: too long for a socket
     if (mkdtemp(run)) made = run;
+    // no container from a run outside a sandbox: its image would be pulled into this run's folder, which can't remove it
+    for (const std::string& name : move)
+      if (name == "HOME") setenv("PAPERBOAT_BACKENDS", "native", 0);
     for (const std::string& name : move) {
       if (const auto it = kGiven.find(name); it != kGiven.end() && !made.empty()) {
         std::error_code ec;
@@ -103,8 +135,10 @@ struct OwnFolders : Catch::EventListenerBase {
     std::exit(2);
   }
   void testRunEnded(Catch::TestRunStats const&) override {
+    if (made.empty()) return;
+    stop(made);
     std::error_code ec;
-    if (!made.empty()) fs::remove_all(made, ec);
+    fs::remove_all(made, ec);
   }
 };
 }  // namespace
