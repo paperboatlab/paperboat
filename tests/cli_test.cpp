@@ -18209,6 +18209,47 @@ cli = "demoapp-word run {file} {hub} {port}"
   fs::remove_all(kHome);
 }
 
+// The package that comes with an app is installed while the app's own package is going in: that install must not take the
+// app, in place and not yet recorded, for one installed from a release and install its package once more.
+TEST_CASE("apps through the index: an app that comes with a package is recorded once, installed and updated", "[cli][app][index-apps][app-pins]") {
+  fs::remove_all(kHome);
+  handler_app("demo-kit");
+  const fs::path data = no_apps(), lab = index_folder("lab");
+  const auto pinning = [&](const std::string& version, const std::string& kit) {
+    kit_entry(lab, "plots", kit);
+    keep_kit("plots", kit);
+    app_entry(lab, "demoapp", version, 27274, "commands = [\"demoapp-word\"]\n[packages]\nplots = \"" + kit + "\"\n");
+  };
+  pinning("1.0.0", "0.5.0");
+  std::ofstream(kHome / "demo-list.json") << "[{\"name\": \"plots\"}]";
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const auto once = [&](const std::string& app_version, const std::string& kit_version) {
+    std::vector<std::string> said;
+    for (const auto& p : packages_installed()) said.push_back(p["name"].get<std::string>() + " " + p["version"].get<std::string>());
+    std::ranges::sort(said);
+    CHECK(said == std::vector<std::string>{"demoapp " + app_version, "plots " + kit_version});
+    const auto doctor = cli({"package", "doctor"}, data);
+    INFO(doctor.stdout_text << doctor.stderr_text);
+    CHECK(doctor.ok());
+  };
+
+  auto r = cli({"app", "install", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
+  once("1.0.0", "0.5.0");
+
+  pinning("1.1.0", "0.6.0");  // a new version that comes with a newer one: the package moves while the app goes in
+  r = cli({"app", "update", "demoapp"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
+  once("1.1.0", "0.6.0");
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
+  remove_app("demo");
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("apps through the index: offline with a cached index, and with none cached app list says so", "[cli][app][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), remote = index_folder("remote-apps");
