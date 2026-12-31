@@ -21,7 +21,10 @@ import {
   treeFile,
   windowAt,
   type App,
+  atMost,
+  versionOf,
 } from './lib.ts';
+import {alive, grace, list, running, steady} from './running.ts';
 
 const FLOW = {
   paperboat: 1,
@@ -227,3 +230,63 @@ direct('Julix → Simplicial by a .psf, the hub tree, Alt Left back to Julix, Al
   expect(launcher.windows()).toHaveLength(windows);
   await shot(page, info, 'switched');
 });
+
+// A Simplicial window switched to another app finds its session as it left it, for Settings' keepMinutes; one that
+// stays away loses it, with all it started.
+// (`open` is asked for only for the settings it sets: a click on another app's file switches the window to that app)
+direct(
+  'a Simplicial window switched to Malachite comes back to the same processes; staying away ends them',
+  async ({launcher, open: _direct}) => {
+    test.skip(
+      atMost(versionOf('paperboat'), '0.20.999') || atMost(versionOf('simplicial'), '0.18.999'),
+      'Paperboat 0.20 and Simplicial 0.18 and before hold nothing',
+    );
+    test.setTimeout(600_000);
+    needsMachineToItself();
+    const lab = join(root, 'work', 'switched');
+    mkdirSync(join(lab, '.paperboat'), {recursive: true}); // a hub: Malachite works in one
+    writeFileSync(join(lab, '.paperboat', 'hub.toml'), 'id = "h_switched"\nname = "switched"\nschema = 3\n');
+    writeFileSync(join(lab, 'step.md'), '# Step\n'); // Malachite's: a click on it turns the window into Malachite
+    sh(['hub', 'add', lab]); // in the list: the apps open a hub that is in it
+    const since = browserLog().length,
+      old = new Set(launcher.windows());
+    sh(['app', 'open', 'simplicial', lab], 120_000);
+    const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {since, title: 'Simplicial', timeout: 120_000, old});
+    await expect.poll(async () => (await running()).length, {timeout: 120_000}).toBeGreaterThan(0);
+    const before = await steady();
+    const [mine] = await list('session.list');
+    const toMalachite = async () => {
+      await expect(page.locator('.morph')).toHaveCount(0); // the card has landed (paperboat-ui#658)
+      const note = page.locator('.hub-fly').getByRole('treeitem', {name: /^step\.md/});
+      if (!(await note.isVisible())) await page.getByRole('button', {name: 'Files', exact: true}).click();
+      await note.click();
+      await expect(page).toHaveTitle(/Malachite/, {timeout: 60_000});
+    };
+
+    await toMalachite();
+    await grace();
+    expect(before.filter(pid => !alive(pid))).toEqual([]);
+    await expect(page.locator('.morph')).toHaveCount(0);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // Alt Left in the note would be the note's
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page).toHaveTitle(/Simplicial/, {timeout: 60_000});
+    expect(new URL(page.url()).port).toBe(String(mine!.port));
+    expect(before.filter(pid => !alive(pid))).toEqual([]);
+    expect((await list('session.list')).find(s => s.port === mine!.port)?.pid).toBe(mine!.pid);
+
+    const settings = join(env.PAPERBOAT_HOME, 'settings.json');
+    writeFileSync(settings, JSON.stringify({...JSON.parse(readFileSync(settings, 'utf8')), keepMinutes: 0.25}));
+    await toMalachite();
+    await expect
+      .poll(
+        async () => ({
+          session: (await list('session.list')).filter(s => s.port === mine!.port).length,
+          processes: before.filter(alive),
+        }),
+        {timeout: 90_000},
+      )
+      .toEqual({session: 0, processes: []});
+    await page.close();
+    await stopAll();
+  },
+);

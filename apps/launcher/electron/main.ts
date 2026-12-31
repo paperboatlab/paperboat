@@ -166,14 +166,15 @@ function sessionOf(origin: string) {
 // is there a running session on this local page's port? Asked afresh (a port is anyone's once its session ends) and at
 // once (about 10 ms): the hooks that need it answer there and then, and a navigation held to be loaded again would ask
 // about unsaved work twice
-function running(url: string) {
+function listed(url: string) {
   const {stdout} = spawnSync(bin, ['session', 'list', '--json'], {encoding: 'utf8', timeout: 5000});
   try {
-    return sessionOn(JSON.parse(stdout), url) !== undefined;
+    return sessionOn(JSON.parse(stdout), url);
   } catch {
-    return false;
+    return undefined;
   }
 }
+const running = (url: string) => listed(url) !== undefined;
 function lastClosed(origin: string) {
   if ([...origins.values()].includes(origin)) return;
   const known = sessionAt.get(origin);
@@ -270,7 +271,13 @@ function morphedAway(origin: string) {
   clearTimeout(leftBehind.get(origin));
   const ms = keepMinutes() * 60_000;
   if (ms <= 0) return stopLeft(origin);
-  leftBehind.set(origin, setTimeout(stopLeft, ms, origin));
+  leftBehind.set(origin, setTimeout(timeOver, ms, origin));
+}
+// the time is over. A server that still counts a window then, as one does while something runs there, is left to end its
+// session itself; it is looked at again, and closing the window that left it or quitting still ends it at once.
+function timeOver(origin: string) {
+  if (Number(listed(origin)?.windows) > 0) leftBehind.set(origin, setTimeout(timeOver, 10_000, origin));
+  else stopLeft(origin);
 }
 // a window closed while another app: what was kept for it to come back to is given back now, unless another window
 // went on from there too
