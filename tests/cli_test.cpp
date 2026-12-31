@@ -16116,6 +16116,48 @@ TEST_CASE("scripts/check_index.py: tags still at their pinned commits, and a pub
   CHECK_THAT(r.stdout_text + r.stderr_text, ContainsSubstring("isn't one Ed25519 public key"));
 }
 
+// pb#1254: an entry added since --base says enough of what it needs; a published one stays as it is
+TEST_CASE("scripts/check_index.py: a new entry names each toolkit's Simplicial and each dependency's versions", "[cli][index]") {
+  const fs::path idx = kHome / "check-says";
+  fs::remove_all(idx);
+  fs::create_directories(idx);
+  const auto git = [&](std::vector<std::string> args) {
+    args.insert(args.begin(), {"git", "-C", idx.string(), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"});
+    REQUIRE(ProcessRunner::run_sync(args, {}, {}, std::chrono::seconds(20)).ok());
+  };
+  const auto commit = [&] {
+    git({"add", "-A"});
+    git({"commit", "-q", "-m", "publish"});
+  };
+  const auto entry = [&](const std::string& name, const std::string& host, const std::string& deps) {
+    fs::create_directories(idx / "packages" / name);
+    std::ofstream(idx / "packages" / name / "1.0.0.toml")
+        << "paperboat-package = 1\n[package]\nname = \"" << name << "\"\nversion = \"1.0.0\"\n"
+        << deps << "[[addon]]\nkind = \"toolkit\"\nname = \"" << name << "\"\n"
+        << (host.empty() ? "" : "host = \"" + host + "\"\n")
+        << "source = { url = \"https://example.org/" << name << ".tar.gz\", sha256 = \"" << std::string(64, 'a') << "\" }\n";
+  };
+  const auto check = [&] {
+    return ProcessRunner::run_sync({"python3", std::string(PAPERBOAT_SOURCE_DIR) + "/scripts/check_index.py", idx.string(), "--base", "HEAD~1"}, {}, {}, std::chrono::seconds(60));
+  };
+  git({"init", "-q", "-b", "main"});
+  std::ofstream(idx / "index.toml") << "paperboat-index = 1\nname = \"says\"\n";
+  entry("base", "", "");  // published before this was asked
+  commit();
+  entry("control", "", "[dependencies]\nbase = \"*\"\n");
+  commit();
+  auto r = check();
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 1);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/control/1.0.0.toml: toolkit control: say the Simplicial it works with"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("packages/control/1.0.0.toml: dependency base = \"*\" takes any version"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("packages/base/"));
+  git({"reset", "-q", "--hard", "HEAD~1"});
+  entry("control", ">=0.20.0", "[dependencies]\nbase = \"^1.0.0\"\n");
+  commit();
+  CHECK(check().ok());
+}
+
 TEST_CASE("scripts/check_index.py: a package leaves the index only as a whole, and only when left.toml says so", "[cli][index]") {
   const fs::path idx = kHome / "check-left";
   fs::remove_all(idx);
