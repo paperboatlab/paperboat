@@ -17257,6 +17257,9 @@ TEST_CASE("launcher --page packages opens the Packages page; toolkits still land
   r = cli({"launcher", "--hubs"}, {}, env);
   REQUIRE(r.ok());
   CHECK(args() == "--hubs\n");
+  r = cli({"launcher", "--update"}, {}, env);  // where an app's offer sends a person when Paperboat comes first
+  REQUIRE(r.ok());
+  CHECK(args() == "--update\n");
   r = cli({"launcher", "--page", "hubs"}, {}, env);
   CHECK(r.exit_code == 2);
   r = cli({"launcher", "--page", "nope"}, {}, env);

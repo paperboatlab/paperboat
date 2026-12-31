@@ -99,6 +99,7 @@ test('parseGotoArgs accepts --hubs and rejects --page hubs', () => {
   assert.deepEqual(parseGotoArgs(['--hubs']), {hubs: true});
   assert.deepEqual(parseGotoArgs(['--page', 'runtimes', '--runtime', 'julia']), {page: 'runtimes', runtime: 'julia'});
   assert.equal(parseGotoArgs(['--page', 'hubs']), null);
+  assert.deepEqual(parseGotoArgs(['--update']), {update: true});
 });
 
 test('writeWhole: a write that fails leaves the old file whole and no temporary file', {skip: process.platform === 'win32'}, t => {
