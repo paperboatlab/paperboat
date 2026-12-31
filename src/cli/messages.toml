@@ -883,10 +883,25 @@ fix = "Update the app, then the package."
 [[message]]
 id = "paperboat.msg.app-update-leaves"
 level = "warning"
-title = "{app} {version} leaves {parts} waiting until a version fits; the rest stays"
-params = { app = "the app", version = "the version it would be updated to", parts = "each app package that doesn't work with that version, with its package" }
-meaning = "Some of what your packages installed for this app says which versions of it it works with, and the new one isn't among them. Updating takes only those parts out; their packages and everything else in them stay, and a part comes back with a version that fits."
+title = "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits."
+params = { package = "the package", app = "the app", version = "the version it would be updated to", parts = "the app package that doesn't work with that version" }
+meaning = "One part your package installed for this app says which versions of it it works with, and the new one isn't among them. Updating takes only that part out; the package and everything else in it stay, and the part comes back with a version that fits."
+fix = "Update if you can do without that part for now, else keep the version you have."
+
+[[message]]
+id = "paperboat.msg.app-update-leaves-parts"
+level = "warning"
+title = "Parts of {package} don't work with {app} {version} yet: {parts}. They are switched off until {package} has a version that fits."
+params = { package = "the package", app = "the app", version = "the version it would be updated to", parts = "the app packages that don't work with that version" }
+meaning = "Some parts your package installed for this app say which versions of it they work with, and the new one isn't among them. Updating takes only those parts out; the package and everything else in it stay, and they come back with a version that fits."
 fix = "Update if you can do without those parts for now, else keep the version you have."
+
+[[message]]
+id = "paperboat.msg.app-update-rest"
+level = "warning"
+title = "Everything else stays."
+meaning = "Said after what an app update switches off: nothing else is taken out."
+fix = "Nothing to fix."
 
 [[message]]
 id = "paperboat.msg.app-update-declined"

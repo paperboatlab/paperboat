@@ -2552,9 +2552,9 @@ std::map<std::string, std::pair<json, json>> releases_together(const std::vector
 
 // `--refresh`: the Launcher on open, and its Check for update, ask GitHub again (a 304 to the kept ETag keeps the list);
 // a poll takes what is under an hour old. GitHub out of reach or at its limit: the kept list, as `stale` says.
-// The parts installed for `app` that its version `next` doesn't take (their package's `host`), as said:
-// "toolkit blink of arduino and …"; "" when it takes them all, or nothing says.
-std::string left_waiting_by(const std::string& app, const std::string& next);
+// What an update of `app` to `next` would switch off (a part whose package's `host` doesn't take it), said for a person:
+// one line for each package; "" when it takes them all, or nothing says.
+std::string left_waiting_by(const std::string& app, const std::string& label, const std::string& next);
 
 // `--kept`: what this computer has, however old, never the network (paperboat#994): what is shown before anything is
 // asked, and the answer to what is installed.
@@ -2616,9 +2616,8 @@ int app_list(Args& a) {
     json leaves = nullptr;
     if (!inst.is_null() && inst["from"].get<std::string>().empty() && available.is_string() &&
         compare_versions(available.get<std::string>(), inst["version"].get<std::string>()) > 0)
-      if (const std::string parts = left_waiting_by(name, available.get<std::string>()); !parts.empty())
-        leaves = {{"version", available},
-                  {"words", said::words("paperboat.msg.app-update-leaves", {{"app", e["label"].value_or(name)}, {"version", available.get<std::string>()}, {"parts", parts}})}};
+      if (const std::string words = left_waiting_by(name, e["label"].value_or(name), available.get<std::string>()); !words.empty())
+        leaves = {{"version", available}, {"words", words}};
     json rts = json::array();
     const json uses = app_uses(e), pins = app_pins(e), opens = app_opens(e), views = app_views(e);
     const json types = app_types_json(e), actions = app_actions_json(e);
@@ -3036,9 +3035,9 @@ void refuse_update_version(const Args& a) {
 // What `app update` says before it goes to `next`, and on a terminal asks: an app update never takes a package away, but
 // a part its new version doesn't take waits. Throws when you say no.
 void say_what_waits(const Args& a, const std::string& app, const std::string& next) {
-  const std::string parts = left_waiting_by(app, next);
-  if (parts.empty()) return;
-  std::cerr << "paperboat: " << said::words("paperboat.msg.app-update-leaves", {{"app", app_label(app)}, {"version", next}, {"parts", parts}}) << "\n";
+  const std::string words = left_waiting_by(app, app_label(app), next);
+  if (words.empty()) return;
+  std::cerr << "paperboat: " << words << "\n";
   if (a.json_out || !::isatty(0) || !::isatty(1)) return;
   std::cout << "Update " << app_label(app) << " to " << next << "? [y/N] " << std::flush;
   std::string yes;
@@ -6944,8 +6943,8 @@ fs::path kept_source(const std::string& name, const std::string& version);
 void restore_package(Args& a, const std::string& name, const std::string& version, const std::string& source, const std::string& commit);
 int addon_add(Args& a);
 
-std::string left_waiting_by(const std::string& app, const std::string& next) {
-  std::vector<std::string> left;
+std::string left_waiting_by(const std::string& app, const std::string& label, const std::string& next) {
+  std::map<std::string, std::vector<std::string>> left;  // a package → its parts that don't take `next`
   for (const auto& r : load_state()) {
     if (r["state"].value_or(std::string()) == "pending" || r["by"].value_or(std::string()) != "app " + app) continue;
     const std::string kind = r["kind"].value_or(std::string()), name = r["name"].value_or(std::string());
@@ -6958,15 +6957,20 @@ std::string left_waiting_by(const std::string& app, const std::string& next) {
       } catch (const std::exception&) {  // nothing says what it works with
         continue;
       }
-      left.push_back(kind + " " + name + " of " + owner);
+      left[owner].push_back(kind + " " + name);
       break;
     }
   }
   std::string out;
-  for (std::size_t i = 0; i < left.size(); ++i) out += (i == 0 ? "" : i + 1 == left.size() ? " and "
-                                                                                           : ", ") +
-                                                       left[i];
-  return out;
+  for (const auto& [package, parts] : left) {
+    std::string named;
+    for (std::size_t i = 0; i < parts.size(); ++i) named += (i == 0 ? "" : i + 1 == parts.size() ? " and "
+                                                                                                 : ", ") +
+                                                           parts[i];
+    const said::Values v = {{"package", package}, {"app", label}, {"version", next}, {"parts", named}};
+    out += (out.empty() ? "" : "\n") + (parts.size() == 1 ? said::words("paperboat.msg.app-update-leaves", v) : said::words("paperboat.msg.app-update-leaves-parts", v));
+  }
+  return out.empty() ? out : out + " " + said::words("paperboat.msg.app-update-rest", {});
 }
 
 // Installs a loose stale add-on again, for the app as it is now, from where it came. "" once done, else why not.

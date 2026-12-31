@@ -27,7 +27,9 @@ export function UpdateQuestion({app, onClose, onUpdate}: {app: App; onClose: () 
         </>
       }
     >
-      <p>{app.leaves?.words}</p>
+      {app.leaves?.words.split('\n').map(line => (
+        <p key={line}>{line}</p>
+      ))}
     </Dialog>
   );
 }

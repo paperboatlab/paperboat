@@ -140,7 +140,9 @@ test('Update asks first and names what would wait; Cancel changes nothing', asyn
   const card = page.locator('.acard.app-patio');
   await card.getByRole('button', {name: 'Update', exact: true}).click();
   const asked = page.getByRole('dialog', {name: 'Update Patio?'});
-  await expect(asked).toContainText('Patio 0.2.0 leaves patio-kit path of garden waiting until a version fits; the rest stays');
+  await expect(asked).toContainText(
+    "Part of garden doesn't work with Patio 0.2.0 yet: patio-kit path. It is switched off until garden has a version that fits. Everything else stays.",
+  );
   await shot('asked');
   await asked.getByRole('button', {name: /^Cancel/}).click();
   await expect(asked).toHaveCount(0);
@@ -158,7 +160,7 @@ test('a package page says what its newer version needs, with the key that update
   await shot('needs');
   await detail.getByRole('button', {name: 'Update Patio'}).click();
   const asked = page.getByRole('dialog', {name: 'Update Patio?'});
-  await expect(asked).toContainText('leaves patio-kit path of garden waiting');
+  await expect(asked).toContainText("Part of garden doesn't work with Patio 0.2.0 yet");
   await asked.getByRole('button', {name: /^Cancel/}).click();
   await page.getByRole('button', {name: 'Apps', exact: true}).click();
 });

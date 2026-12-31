@@ -18283,7 +18283,7 @@ TEST_CASE("app update never takes a package away: a part the new version doesn't
 
   // before the update: by name, on the app's row for the Launcher, and asked on a terminal
   kit_app_entry(lab, "1.1.0");
-  const std::string leaves = "leaves demo-kit blink of behind waiting until a version fits; the rest stays";
+  const std::string leaves = "yet: demo-kit blink. It is switched off until behind has a version that fits. Everything else stays.";
   json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
   CHECK(app["leaves"]["version"] == "1.1.0");
   CHECK_THAT(app["leaves"]["words"].get<std::string>(), ContainsSubstring(leaves));
@@ -18333,6 +18333,19 @@ TEST_CASE("app update never takes a package away: a part the new version doesn't
   REQUIRE(r.ok());
   CHECK_FALSE(waits_of("blink"));
   CHECK_THAT(slurp(have), ContainsSubstring("blink"));
+  empty_home();
+}
+
+TEST_CASE("app update: what it would switch off is said one line for each package", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  REQUIRE(cli({"package", "install", "--from", behind_package("<1.1.0").string()}, data, web()).ok());
+  const std::string part = "[[addon]]\nkind = \"demo-kit\"\nhost = \"<1.1.0\"\nsource = { path = \"kits/kit-a\" }\nname = ";
+  REQUIRE(cli({"package", "install", "--from", package_folder("more", part + "\"dive\"\n" + part + "\"glide\"\n").string()}, data, web()).ok());
+  kit_app_entry(lab, "1.1.0");
+  const json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
+  CHECK(app["leaves"]["words"] == "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
+                                  "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
+                                  "Everything else stays.");
   empty_home();
 }
 
