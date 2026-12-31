@@ -123,7 +123,7 @@ scripts/check_index.py <index> [--base <revision>] [--platform <indexes.toml>]
 
 | Option | What it checks in addition |
 | --- | --- |
-| `--base <revision>` | No version that was there has changed. Moving an entry into a folder of its own is allowed |
+| `--base <revision>` | No version that was there has changed. Moving an entry into a folder of its own is allowed. Each entry added since names the Simplicial of each of its toolkits (`host`) and the versions of each of its `[dependencies]` |
 | `--platform <indexes.toml>` | The key in `index.toml` is the one that the released Paperboat knows |
 | `--paperboat <command>` | Each entry and each app passes `package check` and `app check` of that Paperboat |
 

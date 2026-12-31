@@ -10,6 +10,8 @@ version has one entry. A package may only leave as a whole, and only when left.t
 (with --base) its line is never taken out. packages-2/ is read as packages/ is, and every check here holds for both, taken as one list: a
 name and version in both is refused. So is an entry whose paperboat-package number is not the one its `paperboat`
 requirement asks for: 2 when that is 0.20.0 or later, else 1.
+An entry added since --base says enough of what it needs: each of its toolkits the Simplicial it works with
+(`host`), each of its [dependencies] the versions it takes. A published entry stays as it is.
 With --platform (a paperboat release's indexes.toml), an index.toml that declares a [signing] key must find that same
 key recorded for it there: a Paperboat without it refuses the index, so the key ships in a release first.
 Each example add-on (a kind paperboat's kinds.toml installs `via = "example"`, pb#296) must say its `description` and
@@ -57,6 +59,13 @@ LEFT = "left.toml"  # the packages that have left the index; paperboat itself ne
 FORMAT = 2  # the latest paperboat-package number of an entry
 FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
 EXAMPLE_HOST_SINCE = (0, 20, 3)  # the first that reads an example's `host` as its app's versions (paperboat#1254)
+
+
+def floor_of(requires: str) -> tuple[int, ...]:
+    """The oldest Paperboat the range `requires` takes: its highest lower bound, (0, 0, 0) for one with none."""
+    return max((tuple(int(x) for x in m.groups()[1:])
+                for m in re.finditer(r"(>=|<=|<|\^|=)?[ \t]*v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?", requires)
+                if m[1] not in ("<", "<=")), default=(0, 0, 0))
 
 
 def floor_of(requires: str) -> tuple[int, ...]:
@@ -486,6 +495,27 @@ def departures(root: Path, base: str | None = None) -> list[str]:
     return bad
 
 
+def says_too_little(root: Path, base: str) -> list[str]:
+    """A toolkit of an entry added since `base` names the Simplicial it works with, and each of its dependencies the
+    versions it takes (paperboat#1254)."""
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--diff-filter=A", "--no-renames", "--relative",
+                          base, "HEAD", "--", *TREES], check=True, capture_output=True, text=True).stdout
+    added = set(out.splitlines())
+    bad = []
+    for f in entries(root):
+        at = f.relative_to(root).as_posix()
+        if at not in added:
+            continue
+        m = tomllib.loads(f.read_text())
+        for a in m.get("addon", []):
+            if a.get("kind") == "toolkit" and floor_of(str(a.get("host", ""))) == (0, 0, 0):
+                bad.append(f'{at}: toolkit {a.get("name")}: say the Simplicial it works with, host = ">=x.y.z"')
+        for name, requires in m.get("dependencies", {}).items():
+            if floor_of(str(requires)) == (0, 0, 0):
+                bad.append(f'{at}: dependency {name} = "{requires}" takes any version: say the ones it works with, "^x.y.z"')
+    return bad
+
+
 def rewritten(root: Path, base: str) -> list[str]:
     out = subprocess.run(["git", "-C", str(root), "diff", "--name-status", "--no-renames", "--relative", base, "HEAD",
                           "--", *TREES], check=True, capture_output=True, text=True).stdout
@@ -532,7 +562,7 @@ def main(argv: list[str]) -> int:
         return 2
     root = Path(argv[0])
     paperboat = opts.get("--paperboat")
-    bad = layout(root) + manifests(root, paperboat) + pins(root) + plugins(root) + examples(root) + apps(root, paperboat) + runtimes(root, paperboat) + departures(root, opts.get("--base")) + (rewritten(root, opts["--base"]) if "--base" in opts else [])
+    bad = layout(root) + manifests(root, paperboat) + pins(root) + plugins(root) + examples(root) + apps(root, paperboat) + runtimes(root, paperboat) + departures(root, opts.get("--base")) + (rewritten(root, opts["--base"]) + says_too_little(root, opts["--base"]) if "--base" in opts else [])
     bad += unreleased_key(root, Path(opts["--platform"])) if "--platform" in opts else []
     print(*bad, sep="\n", file=sys.stderr) if bad else print("index ok")
     return 1 if bad else 0

@@ -84,9 +84,26 @@ std::optional<json> Holds::handle(int client, int pid, const std::string& op, co
     {
       const std::lock_guard lock(mutex_);
       changed_ = true;
-      Entry& e = entries_[id];
-      // a start launched, claimed by who launched it: nothing once the start has said its own
-      if (station && yes(args, "claim") && e.pid > 0 && number(e.info, "start_pid") == number(args, "start_pid")) return json::object();
+      std::string at = id;
+      if (station) {
+        const std::string beside = "start-" + std::to_string(port);
+        // a start launched, claimed by who launched it: nothing once the start has said its own
+        for (const std::string& key : {id, beside})
+          if (const auto it = entries_.find(key); yes(args, "claim") && it != entries_.end() && it->second.pid > 0 &&
+                                                  number(it->second.info, "start_pid") == number(args, "start_pid"))
+            return json::object();
+        // a station keeps its entry for as long as it runs: another process's start on its port that isn't up, or has
+        // failed, is listed beside it
+        if (const auto there = entries_.find(id);
+            text(args, "state") != "running" && there != entries_.end() && there->second.pid != pid &&
+            text(there->second.info, "state") == "running" && ProcessRunner::runs(there->second.pid))
+          at = beside;
+        // one entry of a port for each holder, and none left of one that has ended
+        if (const auto it = entries_.find(at == id ? beside : id);
+            it != entries_.end() && (it->second.client == client || !ProcessRunner::runs(it->second.pid)))
+          entries_.erase(it);
+      }
+      Entry& e = entries_[at];
       const bool same = e.pid == pid && e.station == station;
       if (!same) e = {};  // another process has the port now
       e.station = station;
@@ -108,8 +125,10 @@ std::optional<json> Holds::handle(int client, int pid, const std::string& op, co
   }
   if (op == "station.drop") {
     const std::lock_guard lock(mutex_);
-    const auto it = entries_.find("station-" + std::to_string(number(args, "port")));
-    if (it != entries_.end() && it->second.client == client) entries_.erase(it), changed_ = true;
+    for (const char* kind : {"station-", "start-"}) {
+      const auto it = entries_.find(kind + std::to_string(number(args, "port")));
+      if (it != entries_.end() && it->second.client == client) entries_.erase(it), changed_ = true;
+    }
     return json::object();
   }
   if (op == "session.windows") {
