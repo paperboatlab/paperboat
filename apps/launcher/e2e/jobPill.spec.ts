@@ -90,7 +90,7 @@ case " $* " in
     next '${done}'
     exit 0 ;;
   *" app open demo "*)
-    echo "Finishing Demo's update" >&2
+    echo 'Finishing the update of Demo…' >&2
     next '${finished}'
     echo 'paperboat: nothing to open here' >&2
     exit 1 ;;
@@ -167,9 +167,9 @@ test('a count stays inside the card and does not change the pill’s width', asy
 test('opening an app that first finishes a cut update says so, on the card and under the toast', async () => {
   await expect(pill()).toHaveCount(0);
   await card().getByRole('button', {name: 'Open', exact: true}).click();
-  await expect(pill()).toHaveText("finishing Demo's update");
+  await expect(pill()).toHaveText('finishing the update of Demo');
   const starting = page.locator('.toast').filter({hasText: 'Starting Demo'});
-  await expect(starting).toContainText("Finishing Demo's update");
+  await expect(starting).toContainText('Finishing the update of Demo…');
   writeFileSync(finished, '');
   await expect(starting).toHaveCount(0);
 });

@@ -147,11 +147,11 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     }
     const existing = session(target);
     if (existing) {
-      await reopen(client, existing, 'Simplicial');
+      await reopen(client, existing, 'Simplicial', show);
       return;
     }
     const folder = target.kind === 'custom-pst' && scope.kind === 'local' ? scope.hub.path : target.path;
-    await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`);
+    await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`, show);
   }
 
   const isCustomHubPst = (x: ScopedStation) => hubActive && x.kind === 'custom-pst';

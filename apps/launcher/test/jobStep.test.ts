@@ -30,7 +30,7 @@ test('a download, counted or not', () => {
 });
 
 test('a cut update that opening an app finishes, maybe another app', () => {
-  assert.equal(said("Finishing Simplicial's update", 'app open julix --start --no-open'), "finishing Simplicial's update");
+  assert.equal(said('Finishing the update of Simplicial…', 'app open julix --start --no-open'), 'finishing the update of Simplicial');
   assert.equal(said("Finishing the add-ons' install", 'app open julix --start --no-open'), "finishing the add-ons' install");
 });
 
