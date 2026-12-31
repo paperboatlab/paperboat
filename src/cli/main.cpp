@@ -2280,17 +2280,20 @@ int paperboat_launcher(Args& a) {
   if (cmd.empty()) throw say("paperboat.msg.no-launcher", {}, 2);
   // Packages took Toolkits' place (pb#258); an app's old `--page toolkits` still goes, and the Launcher opens Packages.
   // Hub is no longer a sidebar page: `--hubs` opens the Launcher with the Hub Manager visible.
+  // `--update`: where an app's offer sends a person when Paperboat has to be updated first.
   static const std::vector<std::string> pages = {"apps", "stations", "packages", "toolkits", "runtimes", "console"};
   if (a.has("--page") && std::ranges::find(pages, a.get("--page")) == pages.end())
     throw say("paperboat.msg.no-page", {{"page", a.get("--page")}}, 2);
   for (const std::string k : {"--page", "--runtime"})
     if (a.has(k)) cmd.insert(cmd.end(), {k, a.get(k)});
   if (a.has("--hubs")) cmd.emplace_back("--hubs");
+  if (a.has("--update")) cmd.emplace_back("--update");
   not_the_sessions();
   ProcessRunner::run_detached(cmd);
   if (a.json_out) {
     json out = {{"page", a.get("--page", "apps")}, {"runtime", a.get("--runtime")}};
     if (a.has("--hubs")) out["hubs"] = true;
+    if (a.has("--update")) out["update"] = true;
     return print_json(out), 0;
   }
   return 0;
@@ -3861,14 +3864,16 @@ void get_app_for(Args& a, const std::string& id, const std::string& name, const 
     throw say("paperboat.msg.example-app-checkout", {{"example", id}, {"app", needs}, {"have", have}, {"folder", i["from"].get<std::string>()}}, 2);
   const auto next = index_app(app);
   const std::string action = have.empty() ? "install" : "update", command = "paperboat app " + action + " " + app;
+  json offer = {{"app", app}, {"label", label}, {"needed", wanted}, {"have", have}, {"action", action}, {"example", name}, {"command", command}};
   if (next && !fits(next->version, host)) {
-    if (next->held && fits(next->held->version, host))  // out, but it wants a newer Paperboat: that is named first
+    if (next->held && fits(next->held->version, host)) {  // out, but it wants a newer Paperboat: that is named first
+      offer["paperboat"] = paperboat::needed(PAPERBOAT_VERSION, next->held->paperboat);
       throw say("paperboat.msg.example-app-after-paperboat",
-                {{"example", id}, {"app", needs}, {"paperboat", paperboat::needed(PAPERBOAT_VERSION, next->held->paperboat)}, {"command", command}}, 2);
+                {{"example", id}, {"app", needs}, {"paperboat", offer["paperboat"].get<std::string>()}, {"command", command}}, 2, {{"needs_app", offer}});
+    }
     throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
   }
   if (a.json_out || !::isatty(0) || !::isatty(1)) {
-    const json offer = {{"app", app}, {"label", label}, {"needed", wanted}, {"have", have}, {"action", action}, {"example", name}, {"command", command}};
     if (have.empty()) throw say("paperboat.msg.example-app-missing", {{"example", id}, {"app", needs}, {"command", command}}, 2, {{"needs_app", offer}});
     throw say("paperboat.msg.example-app-old", {{"example", id}, {"app", needs}, {"have", have}, {"command", command}}, 2, {{"needs_app", offer}});
   }
@@ -3878,7 +3883,8 @@ void get_app_for(Args& a, const std::string& id, const std::string& name, const 
   std::cout << id << " opens with " << needs << (have.empty() ? ", which isn't installed. Install it" : ", and " + label + " " + have + " is installed. Update it")
             << " and open the example? [y/N] " << std::flush;
   std::string answer;
-  if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw say("paperboat.msg.not-installed-install", {{"command", command}});
+  if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes"))
+    throw say(have.empty() ? "paperboat.msg.not-installed-install" : "paperboat.msg.not-updated-app", {{"command", command}});
   Args get = as_command(a, "app." + action, {app});
   if (!leaves.empty()) get.opt["asked"] = "1";
   {
@@ -8302,7 +8308,7 @@ std::string module_name(const std::string& package) {
 // One installed package as `package list --json` gives it; `package make --dry-run` gives the same row for a name taken.
 fs::path kept_source(const std::string& name, const std::string& version);
 
-std::pair<std::string, std::string> nothing_works(const std::string& package);
+std::pair<std::string, std::string> nothing_works(const std::string& package, bool name_paperboat = false);
 
 json package_row(const State& s, const toml::table& r) {
   const std::string name = r["name"].value_or(std::string());
@@ -8315,7 +8321,7 @@ json package_row(const State& s, const toml::table& r) {
   } catch (const PackageError&) {  // being replaced, or kept by none
   }
   json j = {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
-  if (const std::string needs = nothing_works(name).first; !needs.empty()) j["waits_for"] = needs;
+  if (const std::string needs = nothing_works(name, true).first; !needs.empty()) j["waits_for"] = needs;
   // its add-ons that are your own instead: what runs is yours, whatever the package's version says
   for (const auto& x : s.addons)
     for (const Addon& want : said.addons)
@@ -9486,6 +9492,15 @@ std::optional<AppStep> app_step(const std::string& app, const std::string& host)
   return std::nullopt;
 }
 
+// ", which needs Paperboat 9.0.0" for a part whose app must be updated, and to a version that needs a newer Paperboat:
+// what `package status` adds to "waits for …", as the offer names that step. "" else.
+std::string paperboat_first(const std::vector<KindHandler>& kinds, const std::string& kind, const std::string& host) {
+  const KindHandler* h = taker_now(kinds, kind);
+  if (!h || !h->by.starts_with("app ") || paperboat::needed(h->version, host).empty()) return "";
+  const auto step = app_step(h->by.substr(4), host);
+  return step && !step->paperboat.empty() ? ", which needs Paperboat " + step->paperboat : "";
+}
+
 // The kinds taken here, read when first asked for and once: a search asks about every package an index has.
 struct KindsOnce {
   std::optional<std::vector<KindHandler>> read;
@@ -9533,7 +9548,7 @@ json app_step_row(const AppStep& step) {
   return {{"app", step.app}, {"label", label}, {"from", step.from}, {"to", step.to}, {"needed", step.needed}, {"paperboat", step.paperboat}, {"words", words}};
 }
 
-std::pair<std::string, std::string> nothing_works(const std::string& package) {
+std::pair<std::string, std::string> nothing_works(const std::string& package, bool name_paperboat) {
   const auto kinds = declared_kinds();
   const auto examples = example_kinds();
   std::vector<std::string> needs;
@@ -9554,8 +9569,9 @@ std::pair<std::string, std::string> nothing_works(const std::string& package) {
     static const std::string kWaits = "waits for ";
     const std::string why = r["why"].value_or(std::string());
     if (!why.starts_with(kWaits)) return {};  // one that failed to install: said as that
-    if (const std::string need = why.substr(kWaits.size()); std::ranges::find(needs, need) == needs.end()) needs.push_back(need);
     const std::string host = r["host"].value_or(std::string());
+    const std::string need = why.substr(kWaits.size()) + (name_paperboat ? paperboat_first(kinds, kind, host) : std::string());
+    if (std::ranges::find(needs, need) == needs.end()) needs.push_back(need);
     if (const KindHandler* h = taker_now(kinds, kind); way.empty() && h && h->by.starts_with("app ") && !paperboat::needed(h->version, host).empty()) {
       const std::string app = h->by.substr(4);
       const auto step = app_step(app, host);
@@ -13849,6 +13865,9 @@ int package_status(Args& a) {
   const auto addon = [&](const toml::table& r) {
     json j = addon_json(r);
     j["goes_to"] = goes_to(j["kind"]);
+    if (r["state"].value_or(std::string()) == "pending")
+      if (const std::string first = paperboat_first(kinds, j["kind"], r["host"].value_or(std::string())); !first.empty())
+        j["why"] = j["why"].get<std::string>() + first;
     if (example_kind.contains(j["kind"].get<std::string>())) {
       j["app"] = "";
       try {
@@ -13894,7 +13913,7 @@ int package_status(Args& a) {
     p["yours"] = r["yours"].value_or(false);
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);
-    if (const std::string needs = nothing_works(name).first; !needs.empty()) p["waits_for"] = needs;
+    if (const std::string needs = nothing_works(name, true).first; !needs.empty()) p["waits_for"] = needs;
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});

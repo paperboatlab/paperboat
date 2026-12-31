@@ -36,11 +36,11 @@ A link that still works is listed under **Invitations**, where you copy it once 
 > [!warning] Only for people you trust with the server
 > Code that a guest runs can read, change and delete every file of your user on the server, not only those of the hub.
 
-Under **People**, the list beside a name (3) says which of the two the person has. Choose the other one at any time. The change counts at once. An app that the person has open follows by itself within a few seconds, and what they typed stays. When you take the right to run code away, a cell or a script of theirs that runs stops, and one that still waits for its turn doesn't start. A simulation of a model that runs goes on to its end.
+Under **People**, the list beside a name (3) says which of the two the person has. Choose the other one at any time. The change counts at once. An app that the person has open follows by itself within a few seconds, and what they typed stays. When you take the right to run code away, a cell, a script or a simulation of theirs that runs stops, and one that still waits for its turn doesn't start.
 
 ## Take somebody out
 
-Open the menu at the end of the person's line (4), choose **Remove…** and confirm with **Remove**. They leave the hub at once. A cell, a script or a flow that they started stops, what they wrote stays, and they need a new link to come back. Their browser shows a page that says that you took them out.
+Open the menu at the end of the person's line (4), choose **Remove…** and confirm with **Remove**. They leave the hub at once. Everything that they started stops, what they wrote stays, and they need a new link to come back. Their browser shows a page that says that you took them out.
 
 If they came with a link for several people, that link still works for them too. The window says so: press **Take it back**.
 

@@ -685,6 +685,13 @@ meaning = "You said no to installing the example's package, so nothing was opene
 fix = "Run the command it gives when you want it."
 
 [[message]]
+id = "paperboat.msg.not-updated-app"
+title = "nothing was updated: {command} updates it"
+params = { command = "the command that updates it" }
+meaning = "You said no to updating the app that the example opens with, so nothing was opened."
+fix = "Run the command it gives when you want it."
+
+[[message]]
 id = "paperboat.msg.package-not-installed"
 title = "{package} was not installed"
 params = { package = "the package" }

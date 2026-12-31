@@ -1,6 +1,6 @@
 # Update and remove packages
 
-Paperboat looks for newer versions in the indexes and shows them on the **Packages** page. It installs them when you say so, and takes the newest version that runs with your Paperboat. A newer one that needs a newer Paperboat is named, such as *Lab hello 0.2.0 needs Paperboat 0.30.0: update Paperboat first*, and isn't offered. Apps that are open take up the change; the table below says how.
+Paperboat looks for newer versions in the indexes and shows them on the **Packages** page. It installs them when you say so, and takes the newest version that your Paperboat and your apps take. A newer one that waits for one of the two is named, with what gets it, such as *Lab hello 0.2.0 needs Paperboat 0.30.0: update Paperboat first*, and isn't offered. Where it waits for an app, the package's page offers to update the app. Apps that are open take up the change; the table below says how.
 
 ## Update
 
@@ -36,6 +36,7 @@ A package with the tag *with* and the name of an app belongs to that app. It has
 | Something still uses the old version | A session that was running keeps it. Restart the session in the app |
 | *an update of … is running; try again when it is done* | Another window or terminal is changing packages. Wait for it |
 | *… is installed · paperboat package remove … first* | You are installing a file or a folder whose package you have in another version. Remove that one first, or let **Update** do it when the package came from a folder |
+| A part of a package stopped working after an app was updated | It doesn't take the new version of the app yet. It comes back with a version of the package that does: look on the tab **Updates** |
 | The list says it is *offline* | The index couldn't be fetched, and the copy on this computer is shown. **Update index** tries again |
 
 ## See also

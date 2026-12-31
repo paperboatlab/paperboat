@@ -527,7 +527,7 @@ function opened(argv: string[]) {
   return {url, title: ti < 0 ? 'Paperboat' : (argv[ti + 1] ?? 'Paperboat')};
 }
 
-/** `--page <page> [--runtime <name>] [--hubs]` from a command line: where the Launcher's page goes, or null. */
+/** `--page <page> [--runtime <name>] [--hubs] [--update]` from a command line: where the Launcher's page goes, or null. */
 function goto(argv: string[]) {
   return parseGotoArgs(argv);
 }
@@ -595,6 +595,7 @@ const launcherWindow = (to: ReturnType<typeof goto>) => {
         ...(to.page ? {page: to.page} : {}),
         ...(to.runtime ? {runtime: to.runtime} : {}),
         ...(to.hubs ? {hubs: '1'} : {}),
+        ...(to.update ? {update: '1'} : {}),
       }
     : undefined;
   const w = window(launcherPage, {title: 'Paperboat Launcher', query});

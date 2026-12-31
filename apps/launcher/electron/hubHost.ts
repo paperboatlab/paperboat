@@ -315,18 +315,20 @@ export function createHubStateStore(filePath: string) {
   return {read, setActive, saveRemoteHub, removeRemoteHub};
 }
 
-/** Parse `--page <page> [--runtime <name>] [--hubs]` from CLI args. Rejects `--page hubs`. */
-export function parseGotoArgs(argv: readonly string[]): {page?: string; runtime?: string; hubs?: boolean} | null {
-  const hasHubs = argv.includes('--hubs');
+/** Parse `--page <page> [--runtime <name>] [--hubs] [--update]` from CLI args. Rejects `--page hubs`. */
+export function parseGotoArgs(argv: readonly string[]): {page?: string; runtime?: string; hubs?: boolean; update?: boolean} | null {
+  const hasHubs = argv.includes('--hubs'),
+    hasUpdate = argv.includes('--update');
   const at = argv.indexOf('--page');
   const page = at < 0 ? '' : (argv[at + 1] ?? '');
   const validPage = /^[a-z]+$/.test(page) && page !== 'hubs';
-  if (!validPage && !hasHubs) return null;
+  if (!validPage && !hasHubs && !hasUpdate) return null;
   const ri = argv.indexOf('--runtime');
   const runtime = ri < 0 ? '' : (argv[ri + 1] ?? '');
   return {
     ...(validPage ? {page} : {}),
     ...(/^[\w.@-]+$/.test(runtime) ? {runtime} : {}),
     ...(hasHubs ? {hubs: true} : {}),
+    ...(hasUpdate ? {update: true} : {}),
   };
 }

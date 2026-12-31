@@ -30,11 +30,11 @@ The address at the end is where the app runs on your computer. You can open it i
 
 ## Stop an app
 
-**Stop** on the card ends the app in every folder it is open in. To end it in one folder only, use its row under [[guides/launcher/sessions|Active sessions]]. Closing a window of the app ends that session too. Either way the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|asks first]] about a change that isn't saved, and you can keep the window open.
+**Stop** on the card ends the app in every folder it is open in. To end it in one folder only, use its row under [[guides/launcher/sessions|Active sessions]]. [[guides/launcher/sessions#close-the-last-window|Closing the last window]] of a session ends it too. Either way the Launcher [[reference/launcher#closing-an-app-with-unsaved-changes|asks first]] about a change that isn't saved, and you can keep the window open.
 
 ## Update or remove an app
 
-The **Update** key is there when a newer version that runs with your Paperboat is out on your [[guides/install/channel|update channel]]. A version that needs a newer Paperboat is named on the card instead; [[guides/install/update|Update Paperboat and the apps]] has the details. To remove an app, choose {menu}`More > Uninstall Julix (your projects stay)`. The **More** menu also links to the release notes of your version and of the newer one.
+The **Update** key is there when a newer version that runs with your Paperboat is out on your [[guides/install/channel|update channel]]. A version that needs a newer Paperboat is named on the card instead; [[guides/install/update|Update Paperboat and the apps]] has the details, among them what an update [[guides/install/update#update-an-app|asks]] about your packages. To remove an app, choose {menu}`More > Uninstall Julix (your projects stay)`. The packages that came with it go too, and those that you installed stay. The **More** menu also links to the release notes of your version and of the newer one.
 
 ## Open a results file
 

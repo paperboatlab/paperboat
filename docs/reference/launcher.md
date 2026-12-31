@@ -58,7 +58,7 @@ A card for each app, and below them the sessions that run.
 | **Runtimes** | The languages it uses, and whether they are downloaded |
 | **Open** (4) | Starts the app, on the hub in use if there is one |
 | **Stop** | Closes its windows, each with its [question](#closing-an-app-with-unsaved-changes) if something isn't saved, and ends its sessions |
-| **Install**, **Update** | Installs the app, or its newer version |
+| **Install**, **Update** | Installs the app, or its newer version. An update that would switch off a part of a package [[guides/install/update#update-an-app\|asks first]] |
 | A sentence under the details, **Update Paperboat** | A newer version [[guides/install/update#versions-that-need-a-newer-paperboat\|needs a newer Paperboat]] |
 | **More** (5) | **Release notes**, **Install from a folder…**, **Uninstall** |
 
@@ -134,17 +134,17 @@ What you have installed and what you can get. The tabs (1) decide what the list 
 | **Installed** | Your packages, grouped by how they came: **Installed by you**, **From your hubs**, **Comes with your apps** |
 | **Available** | Every package in your indexes, with a search |
 | **Updates** | Packages with a newer version, and **Update all** |
-| **Waiting** | Parts of packages that wait for an app you don't have. The tab is there only while something waits |
 | **Developer** | **Doctor**, which checks and repairs, the app packages that you added one by one, and the kinds your apps take |
 
 | On a package's page | What it says or does |
 | --- | --- |
 | **Install**, **Update to …**, **Remove** (4) | Changes it. A package that comes with an app has none of them |
+| **Install and update** with an app's name | In place of **Install** where nothing of the package would work until that app is updated: one key does both |
 | **App packages** (5) | Its parts, and what each is for |
 | **Examples** (6) | **Open** shows one, read-only |
 | **Package** | What it needs, its source, licence and publisher, whether it is signed, and which apps use it |
 
-While a hub is in use, what you install is also [[guides/packages/install#install-while-a-hub-is-open|listed in the hub]]. A package's page says when a newer version needs a newer Paperboat.
+While a hub is in use, what you install is also [[guides/packages/install#install-while-a-hub-is-open|listed in the hub]]. A package's page says what waits: a part that has no app yet, or a newer version that needs a newer app or a newer Paperboat. The list doesn't, except on the row of a package of which nothing works here yet.
 
 The line at the foot names the index and how many packages it has. Without a network it says how old the copy on your computer is. **Update index** (7) reads it again. The packages of a remote hub are shown, but can't be changed.
 
