@@ -2,7 +2,7 @@
 
 In a [[guides/hubs/share-from-a-server|hub on a server]], everybody has come in with a link from the host. As the host, you make the links, you say for each person whether they may run code, and you can take them out again. For a hub that you share with a developer code, see [[guides/hubs/share|Share a hub]].
 
-You do this in the Hubs window of the [[guides/launcher/index|Launcher]], with your hub chosen under **Server**, on the tab **People** (1), which also says how many are in. The apps show who is in the hub at the moment, and have no window for inviting. A guest sees the same list of people and changes nothing in it.
+You do this in the Hubs window of the [[guides/launcher/index|Launcher]], with your hub chosen under **Server**, on the tab **People** (1), which also says how many are in. In a browser you do it on [[guides/hubs/join#the-hubs-page|the hub's page]]: click the hub's name in the bar and choose **People**. The apps show who is in the hub at the moment, and have no window for inviting. A guest sees the same list of people and changes nothing in it.
 
 ![The People tab of a hub with a host, two guests and one invitation.](../../shots/paperboat-invite-people-light.webp)
 
@@ -22,7 +22,7 @@ Press **Invite…** (2). The window **Invitation** opens with a link that alread
 | **May** (2) | **Edit**, or **Edit and run code** |
 | **Until** (3) | **Tomorrow**, or a day seven or thirty days from now |
 
-Press **Copy link** and send the link (4) to the person, by mail or in a chat. Somebody who sits beside you can scan the QR code beside it with a phone. When you close the window on a link that you haven't copied and that nobody has used or opened, the link is taken back.
+Press **Copy link** and send the link (4) to the person, by mail or in a chat. Somebody who sits beside you can scan the QR code beside it with a phone. For a hub that is shared [[guides/hubs/share-from-a-server#who-can-reach-the-hub|on one network only]], the computer or phone that opens the link has to be on that network. When you close the window on a link that you haven't copied and that nobody has used or opened, the link is taken back.
 
 A link that still works is listed under **Invitations**, where you copy it once more (5) or press **Take back**, the bin beside **Copy link**. Whoever has joined stays in the hub when their link ends. [[guides/hubs/join|Join a hub with a link]] shows what the guest sees.
 
@@ -40,7 +40,7 @@ Under **People**, the list beside a name (3) says which of the two the person ha
 
 ## Take somebody out
 
-Open the menu at the end of the person's line (4), choose **Remove…** and confirm with **Remove**. They leave the hub at once, what they wrote stays, and they need a new link to come back.
+Open the menu at the end of the person's line (4), choose **Remove…** and confirm with **Remove**. They leave the hub at once, a run that they started stops, what they wrote stays, and they need a new link to come back. Their browser shows a page that says that you took them out.
 
 If they came with a link for several people, that link still works for them too. The window says so: press **Take it back**.
 
