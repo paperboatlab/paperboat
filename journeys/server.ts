@@ -9,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {delimiter, join} from 'node:path';
 import type {Duplex} from 'node:stream';
+import {chromiumPath} from './browser.ts'; // before the stand-ins: it reads HOME
 import {domain, tailnet} from '../apps/share/test/tailnet.ts';
 import {bin, env, here, root} from './lib.ts';
 
@@ -147,7 +148,7 @@ export async function shareHub(folder: string): Promise<Served> {
   try {
     const row = await printed<{url: string; link: string}>(child, () => said);
     const wrapper = join(dir, 'browser.sh');
-    const inside = [process.execPath, '--experimental-strip-types', join(here, 'netns.ts'), door.socket, chromium.executablePath()];
+    const inside = [process.execPath, '--experimental-strip-types', join(here, 'netns.ts'), door.socket, chromiumPath];
     writeFileSync(
       wrapper,
       `#!/bin/sh\nexec /usr/bin/unshare --user --map-root-user --net ${inside.map(word => `'${word}'`).join(' ')} "$@"\n`,
