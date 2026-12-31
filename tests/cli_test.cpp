@@ -14392,7 +14392,7 @@ TEST_CASE("package install: cut short while updating what it needs, the next com
 TEST_CASE("package update: what the newer version needs is installed or updated in the same step", "[cli][index][package-install]") {
   const DepsIndex d;
   d.entry("base", "1.0.0");
-  d.entry("top", "1.0.0", "base = \">=1.0.0\"\n");
+  d.entry("top", "1.0.0", "base = \"^1.0.0\"\n");
   REQUIRE(d.run({"package", "install", "top"}).ok());
   d.entry("base", "2.0.0");
   d.entry("units", "1.0.0");

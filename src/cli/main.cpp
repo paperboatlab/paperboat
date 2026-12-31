@@ -9348,12 +9348,12 @@ struct FoundPackage {
 // (and fetched) only when something is missing, and stay read (`indexes`) for as long as their entries are used.
 std::vector<FoundPackage> needed_first(Args& a, const PackageManifest& p, const State& s, std::vector<LoadedIndex>& indexes);
 int install_with_needed(Args& a, const PackageManifest& p, std::vector<FoundPackage> needed, const std::string& again, Args own);
-int dry_run_with_needed(json& plan, const std::vector<FoundPackage>& needed, const std::string& again);
+int dry_run_with_needed(json& plan, const std::vector<FoundPackage>& needed, const std::string& again, const std::string& own = "");
 int install_for_hub(Args& a);
 
 json update_rows(const std::vector<FoundPackage>& order);
 std::string update_line(const json& u);
-std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const State& s);
+std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const State& s, const std::string& own = "");
 bool updatable(const toml::table& r, const std::string& range);
 void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, const std::string& but);
 
@@ -10067,10 +10067,12 @@ void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, cons
 }
 
 // What the updates of a plan would break, a sentence each: a package here, or one of the plan's, that takes the version
-// you have and not the new one; an app that would step back.
-std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const State& s) {
+// you have and not the new one; an app that would step back. `own`: the package being updated, when it isn't in `order`.
+std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const State& s, const std::string& own) {
   std::vector<std::string> out;
-  const auto planned = [&](const std::string& name) { return std::ranges::any_of(order, [&](const FoundPackage& f) { return f.manifest.name == name; }); };
+  const auto planned = [&](const std::string& name) {
+    return name == own || std::ranges::any_of(order, [&](const FoundPackage& f) { return f.manifest.name == name; });
+  };
   for (const auto& f : order) {
     if (f.have.empty()) continue;
     const std::string &name = f.manifest.name, &version = f.manifest.version;
@@ -10546,10 +10548,10 @@ int install_with_needed(Args& a, const PackageManifest& p, std::vector<FoundPack
 }
 
 // `plan` with those of what it needs in it, each under its row; the exit code of them all.
-int dry_run_with_needed(json& plan, const std::vector<FoundPackage>& needed, const std::string& again) {
+int dry_run_with_needed(json& plan, const std::vector<FoundPackage>& needed, const std::string& again, const std::string& own) {
   if (const json updates = update_rows(needed); !updates.empty()) {
     plan["updates"] = updates;
-    for (const auto& b : breaks(needed, load_all())) plan["problems"].push_back(b), plan["ok"] = false;
+    for (const auto& b : breaks(needed, load_all(), own)) plan["problems"].push_back(b), plan["ok"] = false;
   }
   std::map<std::string, json> dep_plans;
   bool ok = plan["ok"].get<bool>();
@@ -11295,7 +11297,7 @@ int package_update(Args& a) {
     json plan = package_plan(*next, again);
     if (a.has("--dry-run")) {
       if (unmet) plan["problems"].push_back(unmet->what()), plan["ok"] = false;
-      dry_run_with_needed(plan, needed, again);
+      dry_run_with_needed(plan, needed, again, name);
       done.push_back({{"name", name}, {"from", version}, {"to", next->version}, {"plan", plan}});
       if (!a.json_out) {
         for (const auto& u : plan.value("updates", json::array())) std::cout << update_line(u) << "\n";
