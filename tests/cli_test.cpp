@@ -10959,6 +10959,37 @@ TEST_CASE("hub history and restore: versions read, and a file or the hub put bac
   for (const auto& e : fs::directory_iterator(kHome / "hubs" / h.id / "git")) CHECK(e.path().filename().string().find("restore-") != 0);
 }
 
+// A note's slides file is Malachite's, in `.paperboat/malachite/slides/`: versioned like the view files, and nothing beside it.
+TEST_CASE("hub history and restore: a note's slides file is in the history, as in Malachite's", "[cli][hub-cli][hub-safe]") {
+  const HubSlate slate;
+  const HubFx h = make_hub("slides");
+  const std::string slides = ".paperboat/malachite/slides/n_1.toml";
+  put(h.dir / slides, "background = \"mint\"\n");
+  put(h.dir / ".paperboat" / "malachite" / "slides" / "n_1.toml.tmp", "half written\n");
+  put(h.dir / ".paperboat" / "malachite" / "other.txt", "this machine's\n");
+  put(h.dir / "talk.md", "# Talk\n");
+  const std::string v1 = save_version(h, "First");
+  const auto own = [&](const std::string& version) { return trimmed(hub_git(h, {"ls-tree", "-r", "--name-only", version, "--", ".paperboat/malachite"}).stdout_text); };
+  CHECK(own(v1) == slides);
+
+  put(h.dir / slides, "background = \"dark\"\n");
+  save_version(h, "Second");
+  const auto back = cli({"hub", "restore", h.id, v1});
+  INFO(back.stderr_text);
+  REQUIRE(back.ok());
+  CHECK(slurp(h.dir / slides) == "background = \"mint\"\n");
+
+  // a hub whose own .gitignore hides `.paperboat/`, as the examples do: the file is versioned all the same
+  put(h.dir / ".gitignore", "**/.paperboat/*\n");
+  const std::string other = ".paperboat/malachite/slides/n_2.toml";
+  put(h.dir / other, "background = \"paper\"\n");
+  put(h.dir / "talk.md", "# Talk, edited\n");
+  const auto again = cli({"hub", "restore", h.id, v1, "talk.md"});  // saves what is there first
+  INFO(again.stderr_text);
+  REQUIRE(again.ok());
+  CHECK(own("HEAD") == slides + "\n" + other);
+}
+
 // The notes of tests/data/sealed were sealed by Malachite itself: one with line feeds, one whose text has CR LF, one without a last
 // line break. What came back over them proves their hashes are worked out as Malachite does it.
 TEST_CASE("hub restore: a sealed note stays as it is; only the text that was sealed comes back", "[cli][hub-cli][hub-safe]") {
