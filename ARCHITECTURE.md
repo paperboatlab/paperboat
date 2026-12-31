@@ -166,6 +166,10 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 8. **The platform names no app.** What an app adds (commands, kinds, ports) comes from its
    `app.toml` and the registries.
 9. **The daemon never installs.** The CLI installs and tells the daemon, which passes the news on.
+10. **No test runs with your own folders,** run directly or not. A test that starts something imports
+    `scripts/own-folders.mts` (`apps/launcher/test/ownFolders.test.ts` fails for one that doesn't) or
+    `tests/python/own_folders.py`; a C++ test program builds `tests/own_folders.cpp` or refuses outside a sandbox
+    (`sandbox_guard.cpp`). `journeys/` runs releases in folders of its own and refuses yours (`journeys/owned.ts`).
 
 ## Where to change things
 

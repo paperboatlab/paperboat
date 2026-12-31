@@ -1,6 +1,7 @@
 // What a window a spec has open is held to (paperboat-ui's window types): at a text size of 125 % in a window of 960 by
 // 600 its corners are round, its head and keys are in sight, and nothing is cut.
 
+import '../../../scripts/own-folders.mts';
 import {expect, type ElectronApplication, type Page} from '@playwright/test';
 import {windowFaults} from '@paperboatlab/ui/window-rules';
 import type {BrowserWindow, WebContentsView} from 'electron';
