@@ -47,9 +47,14 @@ def personal(env):
 
 
 def _naming(run):
-    """The programs that name `run` in their command line, which is this run's alone."""
+    """What still runs of a run: the programs that name `run` in their command line, which is this run's alone, and the
+    pause process podman keeps for the run's runtime folder, which names nothing and has its number written there."""
+    pause = 0
+    with contextlib.suppress(OSError, ValueError), open(f'{run}/run/libpod/tmp/pause.pid') as file:
+        pause = int(file.read())
     listed = subprocess.run(['ps', '-axww', '-o', 'pid=,args='], capture_output=True, text=True, check=False).stdout
-    return [int(line.split()[0]) for line in listed.splitlines() if run + '/' in line]
+    lines = [(int(line.split()[0]), line) for line in listed.splitlines()]
+    return [pid for pid, line in lines if run + '/' in line or pid == pause]
 
 
 def _end(run):

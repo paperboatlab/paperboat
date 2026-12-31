@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <map>
 #include <string>
@@ -80,19 +81,23 @@ std::vector<std::string> personal() {
   return found;
 }
 
-// The programs that name `folder` in their command line, which is this run's alone.
+// What still runs of a run: the programs that name `folder` in their command line, which is this run's alone, and
+// the pause process podman keeps for the run's runtime folder, which names nothing and has its number written there.
 std::vector<pid_t> naming(const fs::path& folder) {
   std::vector<pid_t> found;
   std::FILE* ps = popen("ps -axww -o pid=,args=", "r");
   if (!ps) return found;
   const std::string under = folder.string() + "/";
+  long pause = 0;
+  if (std::ifstream file{folder / "run/libpod/tmp/pause.pid"}; !(file >> pause)) pause = 0;
   std::string line;
   for (int c = std::fgetc(ps); c != EOF; c = std::fgetc(ps)) {
     if (c != '\n') {
       line += static_cast<char>(c);
       continue;
     }
-    if (line.find(under) != std::string::npos) found.push_back(static_cast<pid_t>(std::atol(line.c_str())));
+    const long pid = std::atol(line.c_str());
+    if (line.find(under) != std::string::npos || (pause > 0 && pid == pause)) found.push_back(static_cast<pid_t>(pid));
     line.clear();
   }
   pclose(ps);
