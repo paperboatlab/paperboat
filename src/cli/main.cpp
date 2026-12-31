@@ -9954,6 +9954,8 @@ const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::
   return nullptr;
 }
 
+FitsHere apps_take();  // (below)
+
 // An example of a package that isn't installed, from the indexes (pb#296): the newest version of <package> that has an
 // example add-on <example>, as {package, version, addons}; none when no index has it.
 std::optional<json> index_example(const std::string& id) {
@@ -10076,14 +10078,12 @@ json newer_for_a_newer_app(const LoadedIndex& li, const std::string& name, const
       const std::string needed = paperboat::needed(k.version, x.host), app = k.by.substr(4);
       if (needed.empty()) continue;
       const auto step = app_step(app, x.host);
-      const std::string first = step ? step->paperboat : "";
-      said::Values v = {{"package", name}, {"version", top->version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}};
-      if (!first.empty()) v["paperboat"] = first;
-      return {{"version", top->version},
-              {"paperboat", first},
-              {"app", app},
-              {"words", said::words(first.empty() ? "paperboat.msg.newer-needs-app" : "paperboat.msg.newer-needs-app-after-paperboat", v)},
-              {"instead", taken}};
+      const std::string first = step ? step->paperboat : "", label = app_label(app);
+      const std::string words =
+          first.empty() ? said::words("paperboat.msg.newer-needs-app", {{"package", name}, {"version", top->version}, {"app", label}, {"needed", needed}, {"id", app}})
+                        : said::words("paperboat.msg.newer-needs-app-after-paperboat",
+                                      {{"package", name}, {"version", top->version}, {"app", label}, {"needed", needed}, {"id", app}, {"paperboat", first}});
+      return {{"version", top->version}, {"paperboat", first}, {"app", app}, {"words", words}, {"instead", taken}};
     }
   }
   return nullptr;
@@ -10399,6 +10399,7 @@ void with_plans(json& plan, const std::map<std::string, json>& dep_plans) {
 
 int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std::string& again, const Args* own = nullptr);
 int app_update_with_packages(Args& a);
+void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name);  // (below)
 
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
