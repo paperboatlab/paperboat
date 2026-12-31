@@ -181,7 +181,7 @@ test('where that version of the app wants a newer Paperboat, its update is named
 test('opening the Motor rig offers the app, and one key installs it and opens the rig', async () => {
   await openRig();
   const asked = page.getByRole('dialog', {name: 'Install Rig?'});
-  await expect(asked).toContainText('Motor rig opens with Rig 0.2.0, which you don’t have.');
+  await expect(asked).toContainText("Motor rig opens with Rig 0.2.0, which you don't have.");
   await shot('install');
   await asked.getByRole('button', {name: /^Cancel/}).click();
   expect(rigVersion()).toBe('');
