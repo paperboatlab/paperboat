@@ -447,18 +447,21 @@ bool History::has_head() const {
   }
 }
 
-// What is never versioned: what no file tree shows (dot files and folders: Malachite's own but hub.toml, reader.toml, icons.toml and
-// views/*.toml, an app's own like `.julix/`) and the hub's `ignore`, as far as Git can say it (git_ignore). History, trash, log and
-// serving.pid stay out.
+// What is never versioned: what no file tree shows (dot files and folders: Malachite's own but hub.toml, reader.toml, icons.toml,
+// views/*.toml and malachite/slides/*.toml, an app's own like `.julix/`) and the hub's `ignore`, as far as Git can say it
+// (git_ignore). History, trash, log and serving.pid stay out.
 void History::excludes() const {
   std::string text =
       ".*\n!/.paperboat/\n/.paperboat/*\n!/.paperboat/hub.toml\n!/.paperboat/reader.toml\n!/.paperboat/icons.toml\n"
-      "!/.paperboat/views/\n/.paperboat/views/*\n!/.paperboat/views/*.toml\n*.tmp\n";
+      "!/.paperboat/views/\n/.paperboat/views/*\n!/.paperboat/views/*.toml\n"
+      "!/.paperboat/malachite/\n/.paperboat/malachite/*\n!/.paperboat/malachite/slides/\n/.paperboat/malachite/slides/*\n"
+      "!/.paperboat/malachite/slides/*.toml\n*.tmp\n";
   for (const auto& p : git_ignore(ignore_, folding_)) text += p + "\n";
   write_whole(git_dir_ / "info" / "exclude", text);  // whole or not at all: Git reads this file in another process meanwhile
 }
 
-// What is versioned whatever the hub's own .gitignore says: its settings, reader.toml, icons.toml and its view files.
+// What is versioned whatever the hub's own .gitignore says: its settings, reader.toml, icons.toml, its view files and its notes'
+// slides files.
 std::vector<std::string> History::always() const {
   std::vector<std::string> out;
   const auto file = [&](const std::string& rel) {
@@ -466,7 +469,7 @@ std::vector<std::string> History::always() const {
     if (::lstat((root_ / rel).c_str(), &st) == 0 && S_ISREG(st.st_mode)) out.push_back(rel);
   };
   for (const char* f : {"hub.toml", "reader.toml", "icons.toml"}) file(std::string(".paperboat/") + f);
-  for (const char* dir : {".paperboat/views", "views"}) {
+  for (const char* dir : {".paperboat/views", "views", ".paperboat/malachite/slides"}) {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(root_ / dir, ec)) {
       const std::string n = e.path().filename().string();

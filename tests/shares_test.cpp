@@ -362,10 +362,11 @@ TEST_CASE("a socket of the share takes messages both ways, until either end clos
   shares::Socket socket(*found, "/articula/live/socket?window=w");
   CHECK_FALSE(socket.send("too soon"));
   REQUIRE(socket.open());
-  CHECK(share.last().target == "/articula/live/socket?window=w");
   const std::string large(200'000, 'x');
   REQUIRE(socket.send(large));
   CHECK(socket.receive() == "heard " + large);
+  // after the echo: the stand-in notes the request once it has answered the upgrade, so open() can be back before that
+  CHECK(share.last().target == "/articula/live/socket?window=w");
   REQUIRE(socket.send("go"));
   CHECK_FALSE(socket.receive());
   CHECK_FALSE(socket.receive());
