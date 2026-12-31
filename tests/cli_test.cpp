@@ -18964,6 +18964,11 @@ TEST_CASE("package install: an app update that needs a newer Paperboat is named 
   CHECK(t.exit_code == 0);
   CHECK_THAT(t.stdout_text, !ContainsSubstring("[y/N]") && ContainsSubstring("paperboat update --install first, then paperboat app update demoapp"));
   CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  // and at the app's own offer of the part that waits
+  const json offered = json::parse(run({"package", "offer", "demo-kit", "blink", "--json"}).stdout_text);
+  REQUIRE(offered["offers"].size() == 1);
+  CHECK_THAT(offered["offers"][0]["problems"].at(0).get<std::string>(),
+             ContainsSubstring("needs Paperboat 99.0.0: paperboat update --install first, then paperboat app update demoapp"));
 
   // the same for an example that wants such an app
   arduino_entry(lab, ">=0.15.0");

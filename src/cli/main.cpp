@@ -12434,6 +12434,9 @@ std::string waits_for_newer_app(const std::vector<KindHandler>& kinds, const Pac
   if (!h || !h->by.starts_with("app ") || host_takes(*h, x.host)) return "";
   const std::string app = h->by.substr(4), needed = paperboat::needed(h->version, x.host);
   if (needed.empty()) return "";  // newer than the range: never a step back
+  if (const auto step = app_step(app, x.host); step && !step->paperboat.empty())  // that is the first step, and named first
+    return said::words("paperboat.msg.newer-needs-app-after-paperboat",
+                       {{"package", m.name}, {"version", m.version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}, {"paperboat", step->paperboat}});
   return said::words("paperboat.msg.newer-needs-app", {{"package", m.name}, {"version", m.version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}});
 }
 
