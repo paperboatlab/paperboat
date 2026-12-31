@@ -1,5 +1,6 @@
 // Two made-up hubs behind a gateway, one shared with a developer code and with links, one with links alone, and how the
 // tests of who belongs to a hub ask them.
+import '../../../scripts/own-folders.mts';
 import type {TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
