@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 
+import own_folders  # noqa: F401  a run's own folders, never the person's
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'runtimes', 'python', 'lib'))
 
 import paperboat_runtime  # noqa: E402

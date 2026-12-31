@@ -1,6 +1,7 @@
 // An app, a package and a runtime that exist only as manifests, which no code of ours names: the search finds each by
 // the words and the sentence in it. The real `paperboat list` reads them ($PAPERBOAT_BIN, else <repo>/build/paperboat;
 // skipped without one), and the kit's search looks through its rows.
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';

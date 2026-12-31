@@ -1,6 +1,7 @@
 // The contract: the real paperboat binary's --json against the types. Needs a build
 // ($PAPERBOAT_BIN, else <repo>/build/paperboat); skipped without one. No daemon.
 
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
