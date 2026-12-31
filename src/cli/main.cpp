@@ -1826,9 +1826,11 @@ std::vector<json> stations() {
   return out;
 }
 
+// By its id, or by its key: an id is an app and a port, which the next session takes, so who means to end the one it saw
+// (the Launcher, when its window closes) names its key, which no other has and a restart keeps.
 json find_session(const std::string& id) {
   for (auto& s : sessions())
-    if (s["id"] == id) return s;
+    if (s["id"] == id || s.value("key", "") == id) return s;
   throw say("paperboat.msg.no-session", {{"session", id}}, 2);
 }
 
@@ -1926,8 +1928,9 @@ std::optional<ToolMissing> tool_missing(const toml::table& e) {
 // PAPERBOAT_EXAMPLE=<id> (pb#85) and kept in the record; any other session has no PAPERBOAT_EXAMPLE.
 std::set<std::string> kinds_used(const toml::table& e, const std::string& app);
 
+// `key`: the name of the session a restart is of (find_session), else a new one of its own.
 json start_session(const std::string& app, const fs::path& project, int port = 0, const std::string& example = "",
-                   bool for_window = false) {
+                   bool for_window = false, const std::string& key = "") {
   const toml::table e = registry_entry(app);
   const int home = port ? port : e["port"].value_or(0);
   if (home <= 0) throw say("paperboat.msg.app-no-port", {{"app", app}});
@@ -1982,7 +1985,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
     ProcessRunner::kill_pgid(pid);
     throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", last_lines(log, 20)}});
   }
-  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}};
+  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}, {"key", key.empty() ? tag : key}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
   return s;
 }
@@ -3673,7 +3676,7 @@ int session_restart(Args& a) {
   if (old.contains("run")) throw say("paperboat.msg.run-not-restarted", {{"session", id}}, 2);
   stop_session(old);
   const json s = start_session(old["app"], old["project"].get<std::string>(), old["port"].get<int>(), old.value("example", ""),
-                               old.value("for_window", false));
+                               old.value("for_window", false), old.value("key", ""));
   if (a.json_out) return print_json(s), 0;
   std::cout << "restarted " << s["id"].get<std::string>() << " · " << s["url"].get<std::string>() << "\n";
   return 0;

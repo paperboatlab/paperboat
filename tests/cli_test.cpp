@@ -3842,6 +3842,19 @@ TEST_CASE("an app's lifecycle: install a checkout, open folders, sessions, stop,
   CHECK(run({"app", "stop", "demo"}).ok());
   CHECK(json::parse(run({"sessions", "--json"}).stdout_text).empty());
   CHECK_FALSE(ProcessRunner::is_alive(left[0]["pid"].get<int>()));
+  // a session's key is its own, where its id (the app and the port) is the next one's too: a restart keeps it, and a
+  // stop by the key of one that has gone ends nothing (the Launcher's, run late for a window just closed)
+  const auto gone = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text);
+  const std::string key = gone["key"];
+  CHECK(json::parse(run({"session", "restart", "demo-27210", "--json"}).stdout_text)["key"] == key);
+  CHECK(run({"session", "stop", key}).ok());
+  const auto next = json::parse(run({"app", "open", "demo", p1.string(), "--port", "27210", "--no-open", "--json"}).stdout_text);
+  CHECK(next["id"] == gone["id"]);
+  CHECK(next["key"] != key);
+  CHECK(run({"session", "stop", key}).exit_code == 2);
+  CHECK(ProcessRunner::is_alive(next["pid"].get<int>()));
+  CHECK(run({"session", "stop", next["key"].get<std::string>()}).ok());
+  CHECK_FALSE(ProcessRunner::is_alive(next["pid"].get<int>()));
   // two Opens at once (a double click): one server, the other reuses it; never a server with no record (pb#110)
   json twice[2];
   std::thread other([&] { twice[1] = json::parse(run({"app", "open", "demo", p1.string(), "--no-open", "--json"}).stdout_text); });

@@ -135,32 +135,31 @@ const entryOf = (app: string) => {
   return process.platform === 'linux' && dirs.some(d => existsSync(join(d, 'applications', name))) ? name : null;
 };
 
-// An app's server ends with its last window (user, 2026-11-26): `paperboat session stop <app>-<port>`, detached so
+// An app's server ends with its last window (user, 2026-11-26): `paperboat session stop <its key>`, detached so
 // it outlives this process when that window was the last of all. A server that isn't a session (a dev one) stays.
 // Until it exits, an `app open` (or `example open`) of that app waits for it (pb#99): else it hands back the stopping server's URL, or
 // the stop lands on the new server of the same <app>-<port>.
 const origins = new Map<number, string>(); // app windows: webContents id → the page's origin
 const stopping = new Map<string, Promise<unknown>>(); // app → its session stop, until that exits
-// the session each origin is (its server's): a window opened on one is `<app>-<port>` by the name it was opened with;
-// one a window navigated to (a morph, a link, Back) is the session `paperboat session list` has on that port, or
-// none (a server that isn't a session stays). Never a page's title: apps title themselves "<workspace> · App".
-type Session = {id: string; app: string} | null;
+// the session each origin is (its server's): the one `paperboat session list` has on that port as a window opens on it
+// or first navigates there (a morph, a link, Back), or none (a server that isn't a session stays). Never a page's title:
+// apps title themselves "<workspace> · App". `name` is what it is stopped by, its key: its id is the app and the port,
+// both of which the next one takes, so the late stop of a window just closed ended the server opened meanwhile.
+type Session = {name: string; app: string} | null;
 const sessionAt = new Map<string, Promise<Session>>();
-const openedAs = (origin: string, app: string) => sessionAt.set(origin, Promise.resolve({id: `${app}-${new URL(origin).port}`, app}));
-function sessionOf(origin: string) {
-  if (!sessionAt.has(origin))
-    sessionAt.set(
-      origin,
-      t
-        .call(['session', 'list'], () => {}, true)
-        .then(
-          list => {
-            const s = sessionOn(list, origin);
-            return s ? {id: String(s.id), app: String(s.app)} : null;
-          },
-          () => null,
-        ),
+const nameOf = (s: {id?: unknown; key?: unknown}) => String(s.key || s.id);
+const asked = (origin: string): Promise<Session> =>
+  t
+    .call(['session', 'list'], () => {}, true)
+    .then(
+      list => {
+        const s = sessionOn(list, origin);
+        return s ? {name: nameOf(s), app: String(s.app)} : null;
+      },
+      () => null,
     );
+function sessionOf(origin: string) {
+  if (!sessionAt.has(origin)) sessionAt.set(origin, asked(origin));
   return sessionAt.get(origin)!;
 }
 // is there a running session on this local page's port? Asked afresh (a port is anyone's once its session ends) and at
@@ -182,8 +181,8 @@ function lastClosed(origin: string) {
   if (!quitting && stopAsked.has(portOf(origin))) return; // the Stop that closed it stops it
   void known?.then(s => s && stopSession(s));
 }
-function stopSession({id, app}: {id: string; app: string}) {
-  const p = spawn(bin, ['session', 'stop', id], {env, detached: true, stdio: 'ignore'});
+function stopSession({name, app}: {name: string; app: string}) {
+  const p = spawn(bin, ['session', 'stop', name], {env, detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))]).then(() => {
@@ -420,7 +419,7 @@ function window(
     const id = w.webContents.id;
     appPages.add(id);
     origins.set(id, new URL(url).origin);
-    if (!sessionAt.has(new URL(url).origin)) openedAs(new URL(url).origin, appOf(opts.title));
+    sessionAt.set(new URL(url).origin, asked(new URL(url).origin)); // asked anew: another server may have the port now
     w.on('closed', () => {
       const origin = origins.get(id)!;
       appPages.delete(id), origins.delete(id), lastClosed(origin), closedAway(id);
@@ -674,11 +673,11 @@ const launcherOnly = (e: IpcMainEvent | IpcMainInvokeEvent) => {
 // each one's windows closed first. `kept`: a window stays, and so does the session; the page stops the others
 ipcMain.handle('pb:close-for-stop', async (e, of: {app?: string; id?: string}) => {
   launcherOnly(e);
-  const list = (await t.call(['session', 'list']).catch(() => [])) as {id: string; app: string; port: number}[];
-  const found: {id: string; app: string; kept: boolean}[] = [];
+  const list = (await t.call(['session', 'list']).catch(() => [])) as {id: string; app: string; port: number; key?: string}[];
+  const found: {id: string; app: string; name: string; kept: boolean}[] = [];
   for (const s of list) {
     if ((of.app !== undefined && s.app !== of.app) || (of.id !== undefined && s.id !== of.id)) continue;
-    found.push({id: s.id, app: s.app, kept: !(await closeWindowsOn(s.port))});
+    found.push({id: s.id, app: s.app, name: nameOf(s), kept: !(await closeWindowsOn(s.port))});
   }
   // the page that asked went meanwhile: what its Stop closed is stopped here
   if (e.sender.isDestroyed()) for (const s of found) if (!s.kept) stopSession(s);
