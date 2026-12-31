@@ -19861,6 +19861,50 @@ TEST_CASE("an acquire refused by a stopping paperboatd is asked again of the nex
 
 // ── packages-2/: a second folder an index's entries are in, which a Paperboat before 0.15.0 never reads (P9) ──
 
+// On beta and dev a fresh install takes what the channel offers (the owner: "a fresh install takes the same pick"), for
+// an app from an index as for one from its releases: the package, then the newest there. app list names that version.
+TEST_CASE("apps through the index: a fresh install takes what the channel offers", "[cli][app][index-apps]") {
+  fs::remove_all(kHome);
+  const fs::path data = no_apps(), lab = index_folder("lab"), gh = kHome / "github";
+  std::ofstream(data / "apps.toml") << "[[apps]]\nname = \"demoapp\"\nrepo = \"x/demoapp\"\nlaunch = \"bin/serve\"\nport = 27274\n";
+  app_entry(lab, "demoapp", "1.0.0", 27274);
+  REQUIRE(cli({"index", "add", "lab", lab.string()}, data).ok());
+  const std::string night = "1.0.1-nightly.202612130215.g1a2b3c4";  // GitHub has a nightly past the index's release
+  app_release("demoapp", night, 27274);
+  const fs::path tgz = kHome / "rel" / ("demoapp-" + night + ".tar.gz");
+  REQUIRE(ProcessRunner::run_sync({"tar", "-czf", tgz.string(), "-C", (kHome / "rel").string(), "demoapp-" + night}).ok());
+  fs::create_directories(gh / "repos" / "x" / "demoapp");
+  std::ofstream(gh / "repos" / "x" / "demoapp" / "releases")
+      << json::array({{{"tag_name", "nightly"}, {"name", night}, {"prerelease", true}, {"html_url", "u"}, {"assets", {{{"name", tgz.filename().string()}, {"browser_download_url", "file://" + tgz.string()}, {"digest", "sha256:" + paperboat::update::sha256_file(tgz)}, {"size", 1}}}}}}).dump();
+  auto env = web();
+  env.emplace_back("PAPERBOAT_GITHUB_API", "file://" + gh.string());
+  const auto listed = [&] {
+    const auto r = cli({"app", "list", "--json"}, data, env);
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    return json::parse(r.stdout_text)[0];
+  };
+  CHECK(listed()["available"] == "1.0.0");
+  REQUIRE(cli({"channel", "dev"}, data).ok());
+  CHECK(listed()["available"] == night);
+  auto r = cli({"app", "install", "demoapp"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demoapp " + night));
+  CHECK(listed()["installed"]["version"] == night);
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());
+  // GitHub out of reach, with nothing kept: the package's release is installed all the same, and why is said
+  fs::remove_all(gh);
+  fs::remove_all(kHome / "cache");
+  r = cli({"app", "install", "demoapp"}, data, env);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed demoapp 1.0.0"));
+  CHECK_THAT(r.stderr_text, ContainsSubstring("releases of x/demoapp"));
+  CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
+  fs::remove_all(kHome);
+}
+
 TEST_CASE("a version for a newer Paperboat is never tried: install and update take the newest that fits, and say what waits", "[cli][index][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), lab = index_folder("lab");
