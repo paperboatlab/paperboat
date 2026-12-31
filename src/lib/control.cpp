@@ -109,7 +109,9 @@ void ControlClient::open() {
   std::filesystem::create_directories(socket.parent_path());
   const int pid = ProcessRunner::run_detached({daemon, "--socket", socket.string()}, {}, {}, socket.parent_path() / "paperboatd.log");
   if (pid <= 0) throw ControlError("could not start " + daemon);
-  for (int i = 0; i < 200 && fd_ < 0; ++i) {  // up to 20 s for a slow start of the process: it listens before it probes podman and docker (QA of 0.7.0, P5)
+  // up to 20 s for a slow start of the process: it listens before it probes podman and docker (QA of 0.7.0, P5). By the
+  // clock: counted in rounds, sleeps that last longer than asked made the wait as much longer
+  for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20); fd_ < 0 && std::chrono::steady_clock::now() < until;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     fd_ = connect_to(socket);
   }
