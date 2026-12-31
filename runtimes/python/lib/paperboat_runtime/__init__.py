@@ -103,8 +103,13 @@ def _jsonable(x):
     return repr(x)
 
 
+_WORK = os.getcwd()  # where the runtime started: the lease's work folder, writable in a read-only project (docs/control.md)
+
+
 def _readonly_hint(e: BaseException) -> str:
-    """A write into a read-only project ($PAPERBOAT_READONLY, an example: pb#85) says so and what to do."""
+    """A write into a read-only project ($PAPERBOAT_READONLY, an example: pb#85) says so and what to do: where to write
+    instead, the working directory, else (a cell that runs in a folder of the project, as Malachite's do: QA N5) the
+    lease's work folder; never a folder of the project, read-only too."""
     project = os.environ.get("PAPERBOAT_PROJECT", "")
     if not (os.environ.get("PAPERBOAT_READONLY") and project and isinstance(e, OSError)):
         return ""
@@ -112,10 +117,19 @@ def _readonly_hint(e: BaseException) -> str:
         return ""
     paths = [p for p in (e.filename, e.filename2) if p]
     root = os.path.realpath(project)
-    if not any(os.path.commonpath([root, os.path.realpath(os.fsdecode(p))]) == root for p in paths):
+    within = lambda p: os.path.commonpath([root, os.path.realpath(os.fsdecode(p))]) == root
+    if not any(within(p) for p in paths):
         return ""
-    return (f" (the project {project} is read-only: it is an example; copy it to change it, or write under"
-            f" the working directory, {os.getcwd()})")
+    hint = f" (the project {project} is read-only: it is an example; copy it to change it"
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = None
+    if cwd and not within(cwd):
+        return f"{hint}, or write under the working directory, {cwd})"
+    if not within(_WORK):
+        return f"{hint}, or write under the lease's work folder, {_WORK})"
+    return f"{hint})"
 
 
 _LIB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # this package and serve.py
