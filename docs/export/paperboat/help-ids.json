@@ -284,6 +284,11 @@
       "title": "installed {kind} {name} again for {app} {now} (it went in for {was})"
     },
     {
+      "id": "paperboat.msg.hosted-waits",
+      "kind": "message",
+      "title": "{kind} {name} doesn't work with {app} {now}: it waits, and its package stays"
+    },
+    {
       "id": "paperboat.msg.hosted-not-reinstalled",
       "kind": "message",
       "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
@@ -602,6 +607,16 @@
       "id": "paperboat.msg.update-needs-yes",
       "kind": "message",
       "title": "paperboat update --install --yes installs Paperboat {version} without asking"
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves",
+      "kind": "message",
+      "title": "{app} {version} leaves {parts} waiting until a version fits; the rest stays"
+    },
+    {
+      "id": "paperboat.msg.app-update-declined",
+      "kind": "message",
+      "title": "not updated: nothing changed"
     },
     {
       "id": "paperboat.msg.update-declined",
