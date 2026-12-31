@@ -474,6 +474,11 @@
       "title": "not installed: {command} installs it"
     },
     {
+      "id": "paperboat.msg.not-updated-app",
+      "kind": "message",
+      "title": "nothing was updated: {command} updates it"
+    },
+    {
       "id": "paperboat.msg.package-not-installed",
       "kind": "message",
       "title": "{package} was not installed"
