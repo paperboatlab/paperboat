@@ -40,7 +40,7 @@ Three settings in {menu}`Settings > General`, under **Other apps**, hold for all
 | --- | --- |
 | **When you click another app's file** | **Preview first**, or **Straight to the app** |
 | **Where the other app opens** | **In this window**, which turns into the other app, or **In a new window** |
-| **Keep the previous app running** | How many minutes the app you left keeps running while the window is open, at first 10. While it runs, you come back at once, with everything as it was |
+| **Keep the previous app running** | How many minutes the app you left keeps running while the window is open, at first 10. While it runs, you come back at once, with everything as it was. A run of a saved flow that still goes in Simplicial keeps it running until the run is done |
 
 A Julia session ends with its app. Set the last value higher if a script should go on while you work elsewhere.
 

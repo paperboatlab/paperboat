@@ -28,7 +28,7 @@ The page with an app's own name is described in its guide.
 | --- | --- | --- | --- |
 | **When you click another app's file** | Preview first, Straight to the app | Preview first | `otherFiles` |
 | **Where the other app opens** | In this window, In a new window | In this window | `open` |
-| **Keep the previous app running** | 0 to 1440 minutes. 0 ends it at once | 10 | `keepMinutes` |
+| **Keep the previous app running** | 0 to 1440 minutes. 0 ends it at once. Above 0, Simplicial stays until a run of a saved flow is done | 10 | `keepMinutes` |
 
 [[guides/organise/switch-app|Switch to another app]] shows what they do.
 

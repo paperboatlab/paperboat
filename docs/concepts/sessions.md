@@ -33,7 +33,7 @@ INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
 | --- | --- | --- |
 | Close a file | Goes on | Stay |
 | Restart Julia in the app | Goes on | Start afresh, without your variables |
-| Go to another app in the same window | Goes on for ten minutes while the window is open | Stay as long |
+| Go to another app in the same window | Goes on for ten minutes while the window is open, in Simplicial until a run there is done | Stay as long |
 | Close the last window of the app | Ends | End |
 | Press **Stop** in the Launcher, which closes its windows first | Ends | End |
 
