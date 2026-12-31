@@ -688,8 +688,8 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   // 3. Packages page: no bar of its own (the hub's name stands in the top bar); what is installed for the user is listed.
   await page.keyboard.press('Alt+3');
   await expect(page.locator('.packages-page')).not.toContainText('Pump Study');
-  await page.getByRole('tab', {name: /Waiting/}).click();
-  await expect(page.getByRole('listbox', {name: 'Waiting'})).toContainText('userkit');
+  await expect(page.getByRole('tab', {name: /Waiting/})).toHaveCount(0); // what waits counts nowhere
+  await expect(page.locator('.pp-row', {hasText: 'userkit'})).toBeVisible();
 
   // 4. Runtimes page: its list has no head of its own (the hub's name stands in the top bar).
   await page.keyboard.press('Alt+4');

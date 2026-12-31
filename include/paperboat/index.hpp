@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,11 +40,15 @@ struct IndexEntry {
   const std::string& version() const { return manifest.version; }
 };
 
+// Whether the apps here take a version's parts, as the command line says it (their `host`); none: every version.
+using FitsHere = std::function<bool(const PackageManifest&)>;
+
 // Whether `a` is taken before `b`, two versions of a package, by the Paperboat of version `paperboat` on this computer:
 // one this computer can install (a build of every part it can't go without) before one it can't, then one whose
-// `paperboat` range that Paperboat fits before one it doesn't, then the newer. A version that is out for another system
-// first, or for a newer Paperboat, isn't offered here until it can be; when none can, the newest, which says so.
-bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat);
+// `paperboat` range that Paperboat fits before one it doesn't, then one the apps here take (`here`), then the newer. A
+// version that is out for another system first, or for a newer Paperboat or app, isn't offered here until it can be;
+// when none can, the newest, which says so.
+bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat, const FitsHere& here = {});
 
 struct Index {
   std::string name, description;
@@ -56,7 +61,7 @@ struct Index {
 
   // The version of `package` in `range` (the version rule) that is taken (preferred()), or none. Pre-releases only when the
   // range names one.
-  const PackageManifest* newest(const std::string& package, const std::string& range, std::string_view paperboat) const;
+  const PackageManifest* newest(const std::string& package, const std::string& range, std::string_view paperboat, const FitsHere& here = {}) const;
   // The newest version of `package` newer than `than` ("": any) that has a build for this computer and waits for a newer
   // Paperboat than `paperboat`, or none: what is said of it beside the version that is offered instead. No pre-releases.
   const PackageManifest* held(const std::string& package, const std::string& than, std::string_view paperboat) const;

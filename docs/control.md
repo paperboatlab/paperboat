@@ -16,7 +16,7 @@ A lease belongs to the connection that acquired it: closing the connection relea
 
 | op | args | result |
 | --- | --- | --- |
-| `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`, and `pbr` while its pbr service runs, then with `pbr`: `{socket, version}`, the `paperboat-pbr/0` service of [pbr/api.md](pbr/api.md)) |
+| `hello` | – | `protocol`, `version`, `daemon` (`<boot id>:<pid>`), `pid`, `backends`, `features` (what this paperboatd keeps that an older one ignores: `readonly_paths`, `holds` ([What runs](#what-runs)), and `pbr` while its pbr service runs, then with `pbr`: `{socket, version}`, the `paperboat-pbr/0` service of [pbr/api.md](pbr/api.md)) |
 | `backends` | – | `[{name, available, installed, detail, rootless, selinux, listed, vm, arch, reason, machine?}]` (`installed` and not `available`: its program is here, its daemon or machine isn't running; `listed`: false while its `ps` fails; `vm`: what it runs in, `podman machine`, `Colima` or `Docker Desktop`, `""` on the host itself; `arch`: its CPU; `reason`: why it can't run now, word for word, `""` when it can; `machine`: `{name, started_by_paperboatd, stops_when_idle}`, the machine this paperboatd, or an earlier one, started) |
 | `runtimes.list` | – | `{runtimes: [manifest + backends.<name>.{usable, ready, sessions, version?}], errors, backends}` (`sessions`: whether it runs the runtime's sessions here, true everywhere since paperboat#1; `version`: what runs there when it isn't the manifest's, natively the host's interpreter's, as `<requires> --version` says it) |
 | `pull` | `runtime`, `backend?` | `{runtime, backend, image}`; `pull.progress` events meanwhile |
@@ -40,6 +40,14 @@ A lease belongs to the connection that acquired it: closing the connection relea
 | `packages.failed` | `package`, `why`, `command`, `from` | `{}`; the same for a refused or rolled-back one |
 | `list.changed` | – | `{}`; the CLI's word that `paperboat list` has other rows now, sent on to every subscriber as the event of the same name |
 | `licence.token` | `entitlement` | `{token: null}`: stubbed until paid packages are switched on (pb#262) |
+| `session.hold` | `id`, `app`, `project`, `example`, `port`, `url`, `log`, `started`, `tag`, `for_window`, `windows`, `seen`, `run?` | `{}`; an app server says it runs ([What runs](#what-runs)) |
+| `session.windows` | `windows` | `{}`; how many windows are on the server of this connection now |
+| `session.expect` | `id` | `{ending}`: a window is coming, so the time without one starts again; `ending`: too late, its processes are being ended |
+| `session.keep` | `id`, `seconds` | `{}`; a window that went elsewhere still counts, for that long and while this connection lasts (`0`: no longer) |
+| `session.list` | – | `[session]`: what `session.hold` said, with `pid`, `windows` and `ending` |
+| `station.hold` | `port`, `name`, `dir`, `package`, `sha256`, `state`, `stage`, `error`, `missing`, `port_taken`, `tag`, `own?`, `start_pid?`, `claim?` | `{}`; a station, or one that is starting, says it runs; again to change it. `claim`: who launched the start `start_pid` says so for it, and it is nothing once that start has said its own. A station keeps its entry while it runs: another process's start on its port that isn't up, or has failed, is listed beside it |
+| `station.drop` | `port` | `{}` |
+| `station.list` | – | `[station]`: what `station.hold` said, with `pid` |
 | `shutdown` | `if_idle?` | `{}`; the daemon stops every instance and exits. With `if_idle`, refused (it keeps running) while a lease is `starting` or `running` or an `acquire` is under way; once it goes, every `acquire` is refused (the same when an upgrade replaced its binary and it exits on its own) |
 
 When no backend can run the runtime, `acquire` and `pull` are refused with `msg` `paperboat.msg.no-backend`: one sentence
@@ -143,7 +151,31 @@ the one on the same folder without it (the key includes `readonly`). The lease's
 `native: environment cleaned, project read-only (Landlock)` (or `sandbox-exec`) natively, and the
 runtime gets `PAPERBOAT_READONLY=1`.
 
+## What runs
+
+Every app server and station holds its entry in `paperboatd`'s list by a connection of its own, for as long as it runs:
+the entry goes when the process does, however it ends, and nothing is written to disk. A server does it with
+`paperboat::session` (`include/paperboat/session/session.hpp`). It takes its **tag**, `PAPERBOAT_SESSION`, from what
+started it, or makes one, and marks what it starts with it and with `PAPERBOAT_OWNED=<runtime dir>`. It dials again
+when the connection goes, and says all of it again.
+
+`paperboatd` alone decides when a session ends:
+
+- **Its last window closes.** A server says how many windows are on it (`session.windows`). One opened for a window
+  (`for_window`: `paperboat app open`) ends 20 seconds after the last one has gone, and one whose window never came, 5
+  minutes after it started. One a person started stays; its holder is told `session.idle`. Time the computer slept does
+  not count.
+- **Its server dies** (killed, a crash, out of memory): everything started with its tag ends.
+- **`paperboatd` was gone** when a server died: 10 seconds after it starts, it ends what is marked `PAPERBOAT_OWNED`
+  with a tag nobody holds. What a person started in a terminal has no such mark.
+
+Ending is SIGTERM to the server (its process group, when it leads one) and to everything with its tag, and SIGKILL to
+what still lives 10 seconds later.
+
 ## Events
+
+`running.changed` (no fields): the list of [what runs](#what-runs) has other entries; ask for it again. A holder also
+gets `session.idle` and `daemon.stopping` (`paperboatd` was asked to stop: don't start another, wait for one).
 
 `lease.acquired` (`reused`), `lease.released`, `runtime.pulling`, `runtime.pulled`,
 `precompile.started`, `precompile.done`, `precompile.failed`, `precompile.skipped` (`runtime`, `backend`, and

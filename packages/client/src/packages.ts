@@ -37,6 +37,8 @@ export interface PackageStatusItem {
   pinned_by?: {app: string; label: string; version: string} | null;
   yours?: boolean;
   used_by?: {app: string; label: string}[];
+  /** Nothing of it works here yet: what its parts wait for. */
+  waits_for?: string;
   /** The hub it lives in (installed with --hub, paperboat#259): it updates with the hub; null: not a hub's. */
   hub?: {id: string; name: string; path: string} | null;
 }
@@ -68,6 +70,10 @@ export interface IndexPackage {
   addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
   /** Its newer version that waits for a newer Paperboat (`package search`). */
   waits?: Waits | null;
+  /** What installing it would update, of the packages you have; `to` empty when it can't. */
+  updates?: {name: string; from: string; to: string}[];
+  /** Nothing of it would work until this app is updated: installing it offers that too, said in `words`. */
+  app_update?: {app: string; from: string; to: string; words: string};
 }
 
 export interface PackagesChanged extends RuntimeEvent {

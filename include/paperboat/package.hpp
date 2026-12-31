@@ -21,6 +21,9 @@ namespace paperboat {
 // both). An index's entry of a later one is passed over. 2 is the entry that asks for Paperboat 0.20.0 or later:
 // whoever reads it takes the newest version that fits this Paperboat, which one before 0.20.0 does not.
 inline constexpr std::int64_t kPackageFormat = 2;
+// The first Paperboat that reads an example's `host` as the versions of its app (pb#1254): one before it compares them
+// with its own version, so a package with such an example asks for this one or later.
+inline constexpr const char* kExampleHostSince = "0.21.0";
 
 struct PackageError : std::runtime_error {
   using std::runtime_error::runtime_error;

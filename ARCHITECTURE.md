@@ -65,9 +65,10 @@ flowchart LR
 | `src/files/` | `paperboat::files` (header in `include/paperboat/files/`): files opened beneath a folder and never through a link, and put in place whole, in C++, as the kit's `write-server.js` does for the servers in Node; `src/pbr/` opens its files with it, and Simplicial and Articula build it at a paperboat commit | `tests/files_test.cpp` |
 | `src/local/` | `paperboat::local` (header in `include/paperboat/local/`): whose a connection within this computer is, for a server in C++ that answers its own user's programs, as the kit's `app-server.js` asks it for the servers in Node; an app builds it at a paperboat commit | `tests/local_test.cpp` |
 | `src/pbr/` | `paperboat::pbr` (headers in `include/paperboat/pbr/`): the `.pbr` container and its results kind in C++, its kinds from `docs/pbr/kinds/`, and the client of the pbr service, the writer of a run through it and the relay an app's server gives its page (`client.hpp`, `service_writer.hpp`, `relay.hpp`); Simplicial builds it at a paperboat commit | `tests/pbr_test.cpp`, `tests/pbr_relay_test.cpp`, `tests/pbr_writer_test.cpp` |
+| `src/session/` | `paperboat::session` (header in `include/paperboat/session/`): the entry an app server or a station holds in paperboatd's list of what runs, for a server in C++; an app builds it at a paperboat commit | `tests/holds_test.cpp` |
 | `src/shares/` | `paperboat::shares` (header in `include/paperboat/shares/`): the running `paperboat share` of a hub, found by its socket, and a request passed on to it, its event stream and its WebSocket, for a server in C++, as paperboat-collab's `share.ts` does for the servers in Node; an app builds it at a paperboat commit | `tests/shares_test.cpp` |
 | `src/trash/` | `paperboat::trash` (header in `include/paperboat/trash/`): the trash every app writes, for the apps whose server is C++, as the kit's `trash-server.js` has it for the others; Simplicial builds it at a paperboat commit | `tests/trash_test.cpp` |
-| `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit | `tests/manager_test.cpp`, `tests/container_test.cpp` |
+| `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit, and `holds.cpp`, the list of what runs, which ends it | `tests/manager_test.cpp`, `tests/container_test.cpp`, `tests/holds_test.cpp` |
 | `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions), `channel.cpp` (what each update channel offers) | `tests/cli_test.cpp`, `tests/update_test.cpp`, `tests/channel_test.cpp` |
 | `src/station/` | `paperboat-station` | `tests/station_host_test.cpp` |
 | `packages/client/` | `@paperboat/client`: the front ends' state and actions, over the CLI | `packages/client/test/` |
@@ -165,6 +166,10 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 8. **The platform names no app.** What an app adds (commands, kinds, ports) comes from its
    `app.toml` and the registries.
 9. **The daemon never installs.** The CLI installs and tells the daemon, which passes the news on.
+10. **No test runs with your own folders,** run directly or not. A test that starts something imports
+    `scripts/own-folders.mts` (`apps/launcher/test/ownFolders.test.ts` fails for one that doesn't) or
+    `tests/python/own_folders.py`; a C++ test program builds `tests/own_folders.cpp` or refuses outside a sandbox
+    (`sandbox_guard.cpp`). `journeys/` runs releases in folders of its own and refuses yours (`journeys/owned.ts`).
 
 ## Where to change things
 

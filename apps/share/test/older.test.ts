@@ -1,5 +1,6 @@
 // The apps that don't know each person's right: when they are started again, what a start that fails or takes long does,
 // and who waits for one.
+import '../../../scripts/own-folders.mts';
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';

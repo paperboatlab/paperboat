@@ -46,7 +46,8 @@ import type {Goto} from '../electron/bridge.ts';
 import {makeAct} from './act.ts';
 import {bridge, isBrowser} from './bridge.ts';
 import {PageHub} from './PageHub.tsx';
-import {Apps} from './Apps.tsx';
+import {Apps, start} from './Apps.tsx';
+import {ExampleApp} from './ExampleApp.tsx';
 import {useUpdates} from './Updates.tsx';
 import {VersionButton} from './VersionButton.tsx';
 import {PAPERBOAT_REPO, releasePage} from './releasePage.ts';
@@ -461,6 +462,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
               show={show}
               want={want}
               onApp={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
+              onExample={(example, name) => void start(client, show, {app: '', project: '', example}, name)}
               onOpenHubs={() => setHubManagerOpen(true)}
             />
           )}
@@ -494,6 +496,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
           onApps={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
           onClose={() => setSearch(false)}
         />
+        <ExampleApp client={client} show={show} dismiss={dismiss} />
         {aboutOpen && (
           <HelpScope id={HELP.about}>
             <About

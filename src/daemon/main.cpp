@@ -11,6 +11,7 @@
 #include "../lib/posix.hpp"
 #include "../pbrd/doors.hpp"
 #include "../lib/text_util.hpp"
+#include "holds.hpp"
 
 #ifdef __APPLE__
 #include <libproc.h>
@@ -134,6 +135,7 @@ constexpr int kSendTimeoutS = 5;
 struct Client {
   int id = 0;
   int fd = -1;
+  int pid = 0;  // the process at the other end, as the socket says it
   std::mutex write;
   bool subscribed = false;
   bool console = false;  // it asked for the Console's lines, and gets only those
@@ -152,6 +154,8 @@ struct Client {
 std::mutex g_clients_mutex;
 std::list<std::shared_ptr<Client>> g_clients;
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_asked_to_stop{false};  // by a command or a signal: holders wait for a daemon, and start none
+Holds* g_holds = nullptr;
 int g_wake = -1;  // the write end of the accept loop's self-pipe
 
 // Ends the accept loop at once, on every platform (macOS's shutdown() of a listening socket doesn't end an accept, pb#211).
@@ -220,7 +224,7 @@ bool may_retire(const Manager& m) {
   std::lock_guard lock(g_retire_mutex);
   if (g_retiring) return true;
   g_retiring = true;
-  if (g_acquiring == 0 && m.running() == 0 && g_pbr.clients == 0) return true;
+  if (g_acquiring == 0 && m.running() == 0 && g_pbr.clients == 0 && !(g_holds && g_holds->busy())) return true;
   g_retiring = false;
   return false;
 }
@@ -552,8 +556,9 @@ json package_event(const std::string& op, const json& args) {
 }
 
 json handle(Manager& m, Client& c, const std::string& op, const json& args, const std::string& daemon_id) {
+  if (auto held = g_holds->handle(c.id, c.pid, op, args)) return *held;
   if (op == "hello" || op == "ping") {
-    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths", "own"})}};
+    json r = {{"protocol", kControlProtocol}, {"version", PAPERBOAT_VERSION}, {"daemon", daemon_id}, {"pid", ::getpid()}, {"backends", m.backends()}, {"features", json::array({"readonly_paths", "own", "holds"})}};
     if (g_pbr.up) {  // while its pbr service runs (docs/control.md)
       r["features"].push_back("pbr");
       r["pbr"] = {{"socket", g_pbr.socket.string()}, {"version", PAPERBOAT_VERSION}};
@@ -561,7 +566,7 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     return r;
   }
   if (op == "runtimes.list") {
-    json r = m.runtimes();
+    json r = m.runtimes(args.value("runtime", std::string()));
     r["backends"] = m.backends();
     return r;
   }
@@ -632,6 +637,7 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
       m.stop_all();
       if (const std::string done = m.stop_started_machine(); !done.empty()) log(done);
     }
+    g_asked_to_stop = true;
     stop_daemon();
     return json::object();
   }
@@ -691,6 +697,7 @@ void serve_client(Manager& m, std::shared_ptr<Client> c, const std::string& daem
   }
   console_left(*c);
   m.drop_client(c->id);  // a client that goes away releases what it held
+  g_holds->left(c->id);
   {
     std::lock_guard lock(g_clients_mutex);
     g_clients.remove(c);
@@ -733,13 +740,27 @@ int listen_on(const fs::path& socket) {
   return fd;
 }
 
+// The process at the other end of an accepted socket; 0 when the system doesn't say.
+int peer_pid(int fd) {
+#ifdef __APPLE__
+  pid_t pid = 0;
+  socklen_t size = sizeof pid;
+  return ::getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 ? pid : 0;
+#else
+  ucred peer{};
+  socklen_t size = sizeof peer;
+  return ::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 ? peer.pid : 0;
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   // One an app's server started (Simplicial starts it without the CLI) has that session's tag, PAPERBOAT_SESSION, and
   // the session's stop would end it with every app's runtimes (the CLI's stop_session): it runs again without it.
-  if (std::getenv("PAPERBOAT_SESSION")) {
+  if (std::getenv("PAPERBOAT_SESSION") || std::getenv("PAPERBOAT_OWNED")) {
     ::unsetenv("PAPERBOAT_SESSION");
+    ::unsetenv("PAPERBOAT_OWNED");
 #ifdef __linux__
     const std::string self = "/proc/self/exe";
 #else
@@ -753,6 +774,7 @@ int main(int argc, char** argv) {
   std::vector<fs::path> runtime_dirs;
   long long idle_exit = 600, idle_timeout = 300;
   bool idle_timeout_set = false;
+  Holds::Times times;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const bool more = i + 1 < argc;
@@ -760,12 +782,16 @@ int main(int argc, char** argv) {
     else if (a == "--state" && more) state = argv[++i];
     else if (a == "--runtimes" && more) runtime_dirs.emplace_back(argv[++i]);
     else if (a == "--idle-exit" && more) idle_exit = std::atoll(argv[++i]);
+    else if (a == "--window-grace" && more) times.window_grace = std::chrono::seconds(std::atoll(argv[++i]));
+    else if (a == "--first-window" && more) times.first_window = std::chrono::seconds(std::atoll(argv[++i]));
+    else if (a == "--orphans-after" && more) times.orphans = std::chrono::seconds(std::atoll(argv[++i]));
     else if (a == "--idle-timeout" && more) idle_timeout = std::atoll(argv[++i]), idle_timeout_set = true;
     else if (a == "--version") {
       std::cout << "paperboatd " << PAPERBOAT_VERSION << "\n";
       return 0;
     } else {
-      std::cerr << "usage: paperboatd [--socket PATH] [--state DIR] [--runtimes DIR]... [--idle-exit S] [--idle-timeout S]\n";
+      std::cerr << "usage: paperboatd [--socket PATH] [--state DIR] [--runtimes DIR]... [--idle-exit S] [--idle-timeout S]"
+                   " [--window-grace S] [--first-window S] [--orphans-after S]\n";
       return 2;
     }
   }
@@ -816,6 +842,18 @@ int main(int argc, char** argv) {
   std::signal(SIGPIPE, SIG_IGN);
 
   const std::string daemon_id = paths::boot_id() + ":" + std::to_string(::getpid());
+  // what runs: the app sessions and stations that hold their entries here
+  Holds holds(socket.parent_path().string(), times,
+              {broadcast, [](int to, const json& event) {
+                 std::shared_ptr<Client> holder;
+                 {
+                   std::lock_guard lock(g_clients_mutex);
+                   for (const auto& c : g_clients)
+                     if (c->id == to) holder = c;
+                 }
+                 if (holder) holder->send(event);
+               }});
+  g_holds = &holds;
   Catalog catalog = default_catalog();
   for (const auto& d : runtime_dirs) catalog.add_dir(d);
   for (const auto& e : catalog.errors()) log("runtime manifest skipped: " + e);
@@ -902,6 +940,7 @@ int main(int argc, char** argv) {
   std::thread signals([&] {
     int sig = 0;
     sigwait(&sigs, &sig);
+    g_asked_to_stop = true;
     stop_daemon();
   });
   signals.detach();
@@ -913,6 +952,7 @@ int main(int argc, char** argv) {
     while (!g_stop) {
       const bool exited = manager.wait_exit(std::chrono::seconds(1));  // an exec runtime's end: its holder waits
       static int n = 0;
+      holds.tick();
       manager.reinterrupt();
       if (++n % 2 == 0 || exited) manager.tick();
       // replaced by an upgrade: it goes once nothing runs in it and nothing is asked for a moment, whoever is connected
@@ -957,6 +997,7 @@ int main(int argc, char** argv) {
     auto c = std::make_shared<Client>();
     c->id = ++next_client;
     c->fd = fd;
+    c->pid = peer_pid(fd);
     {
       std::lock_guard lock(g_clients_mutex);
       g_clients.push_back(c);
@@ -966,6 +1007,12 @@ int main(int argc, char** argv) {
   ticker.join();
 
   log("stopping every runtime");
+  if (g_asked_to_stop)  // what holds an entry here waits for a daemon, rather than starting the one just stopped
+    for (const int to : holds.holders()) {
+      std::lock_guard lock(g_clients_mutex);
+      for (const auto& c : g_clients)
+        if (c->id == to) c->send({{"event", "daemon.stopping"}});
+    }
   stop_pbr();
   manager.stop_all();
   {

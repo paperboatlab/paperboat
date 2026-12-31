@@ -1651,7 +1651,7 @@ json Manager::backends() {
   return out;
 }
 
-json Manager::runtimes() {
+json Manager::runtimes(const std::string& only) {
   wait_probed();
   // an engine whose stopped machine a lease would start: it runs the runtime, not the next in the order (a Mac's podman)
   std::map<std::string, bool> starts;
@@ -1662,6 +1662,7 @@ json Manager::runtimes() {
   json out = json::array();
   const auto cat = catalog();
   for (const auto& m : cat->all()) {
+    if (!only.empty() && m.id() != only) continue;  // each image asked for takes an engine's run
     json j = to_json(m);
     json on = json::object();
     for (auto& b : backends_) {

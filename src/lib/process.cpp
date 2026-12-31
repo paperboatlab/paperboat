@@ -21,6 +21,7 @@
 #include <utility>
 #ifdef __APPLE__
 #include <libproc.h>     // proc_listallpids
+#include <sys/proc.h>    // SZOMB
 #include <sys/sysctl.h>  // KERN_PROCARGS2
 #endif
 #ifdef __linux__
@@ -557,7 +558,8 @@ std::vector<int> all_pids() {
 // path and argv only, no environment, so such a process is never found by its tag. A session's platform binary in a
 // process group of its own (setsid) is then not ended by session stop; one in the server's group still ends with the
 // group (docs/develop/architecture.md, paperboat#541).
-bool started_with_entry(int pid, std::string_view entry) {
+// Each variable `pid` was started with, until `seen` says it has what it looked for; whether it did.
+bool each_variable(int pid, const std::function<bool(std::string_view)>& seen) {
 #ifdef __APPLE__
   const std::string buf = procargs(pid);
   if (buf.size() < sizeof(int)) return false;
@@ -574,16 +576,35 @@ bool started_with_entry(int pid, std::string_view entry) {
   while (i < buf.size()) {  // the environment, to its first empty string
     const std::size_t end = std::min(buf.find('\0', i), buf.size());
     if (end == i) return false;
-    if (std::string_view(buf).substr(i, end - i) == entry) return true;
+    if (seen(std::string_view(buf).substr(i, end - i))) return true;
     i = end + 1;
   }
   return false;
 #else
   std::ifstream f("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
   for (std::string var; std::getline(f, var, '\0');)
-    if (var == entry) return true;
+    if (seen(var)) return true;
   return false;
 #endif
+}
+
+bool started_with_entry(int pid, std::string_view entry) {
+  return each_variable(pid, [entry](std::string_view var) { return var == entry; });
+}
+
+// Alive and not a zombie: a process that ended stays one until its parent reaps it, and answers kill(pid, 0) until then.
+bool running(int pid) {
+  if (pid <= 0 || ::kill(pid, 0) != 0) return false;
+#ifdef __APPLE__
+  proc_bsdinfo info{};
+  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == static_cast<int>(sizeof(info))) return info.pbi_status != SZOMB;
+#else
+  std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
+  std::string line;
+  if (std::getline(stat, line))
+    if (const auto close = line.rfind(')'); close != std::string::npos && close + 2 < line.size()) return line[close + 2] != 'Z';
+#endif
+  return true;
 }
 
 // This user's: another user's process is never one of a session's, even for a root CLI that could read its environment.
@@ -675,18 +696,6 @@ class Tagged {
   }
 
  private:
-  // Alive and not a zombie: a process that ended stays one until its parent reaps it, and answers kill(pid, 0) until then.
-  static bool running(int pid) {
-    if (::kill(pid, 0) != 0) return false;
-#ifdef __linux__
-    std::ifstream stat("/proc/" + std::to_string(pid) + "/stat");
-    std::string line;
-    if (std::getline(stat, line))
-      if (const auto close = line.rfind(')'); close != std::string::npos && close + 2 < line.size()) return line[close + 2] != 'Z';
-#endif
-    return true;
-  }
-
   int pid_;
   int fd_ = -1;
   std::string_view entry_;
@@ -703,6 +712,20 @@ std::vector<Tagged> find_tagged(std::string_view entry) {
 }
 
 }  // namespace
+
+bool ProcessRunner::runs(int pid) { return running(pid); }
+
+std::vector<std::pair<int, std::string>> ProcessRunner::started_with(std::string_view entry, std::string_view name) {
+  std::vector<std::pair<int, std::string>> out;
+  const std::string prefix = std::string(name) + "=";
+  for (const Tagged& t : find_tagged(entry))
+    each_variable(t.pid(), [&](std::string_view var) {
+      if (!var.starts_with(prefix)) return false;
+      out.emplace_back(t.pid(), std::string(var.substr(prefix.size())));
+      return true;
+    });
+  return out;
+}
 
 std::vector<int> ProcessRunner::started_with(std::string_view entry) {
   std::vector<int> out;

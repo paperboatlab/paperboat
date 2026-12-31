@@ -1,3 +1,4 @@
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createClient, MAX_JOBS, WATCH_RETRY_MS} from '../src/client.ts';

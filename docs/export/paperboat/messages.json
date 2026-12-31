@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-messages/1",
   "app": "paperboat",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "messages": [
     {
       "id": "paperboat.msg.no-command",
@@ -675,6 +675,20 @@
       "fix": "Nothing to do."
     },
     {
+      "id": "paperboat.msg.hosted-waits",
+      "level": "warning",
+      "from": "server",
+      "title": "{kind} {name} doesn't work with {app} {now}: it waits, and its package stays",
+      "params": {
+        "kind": "the app package's kind (toolkit)",
+        "name": "the app package",
+        "app": "the app whose kind it is",
+        "now": "the app's version installed now"
+      },
+      "meaning": "The app's version changed, and the app package says it doesn't work with the new one. It was taken out of the app; its package stays, and it goes in again with a version of the package or of the app that fits.",
+      "fix": "Nothing to do. paperboat package update gets a version of the package that fits, when there is one."
+    },
+    {
       "id": "paperboat.msg.hosted-not-reinstalled",
       "level": "warning",
       "from": "server",
@@ -1026,6 +1040,87 @@
       },
       "meaning": "The example comes with a package you haven't installed.",
       "fix": "Install the package (the command it gives), then open the example."
+    },
+    {
+      "id": "paperboat.msg.example-app-missing",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, which isn't installed: {command}",
+      "params": {
+        "example": "the example",
+        "app": "its app and the version it opens with",
+        "command": "the command that installs the app"
+      },
+      "meaning": "The example names the versions of its app it opens with, and the app isn't installed.",
+      "fix": "Install the app (the command it gives), then open the example."
+    },
+    {
+      "id": "paperboat.msg.example-app-old",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, and {have} is installed: {command}",
+      "params": {
+        "example": "the example",
+        "app": "its app and the version it opens with",
+        "have": "the version installed",
+        "command": "the command that updates the app"
+      },
+      "meaning": "The app here is older than the example opens with.",
+      "fix": "Update the app (the command it gives), then open the example."
+    },
+    {
+      "id": "paperboat.msg.example-app-newer",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app} {range}, and {have} is installed",
+      "params": {
+        "example": "the example",
+        "app": "its app",
+        "range": "the versions it opens with",
+        "have": "the version installed"
+      },
+      "meaning": "The app here is newer than the example opens with, and Paperboat never puts an app back.",
+      "fix": "Update the example's package: a version made for this app may be out."
+    },
+    {
+      "id": "paperboat.msg.example-app-checkout",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, and your checkout {folder} is {have}: update it there",
+      "params": {
+        "example": "the example",
+        "app": "its app and the version it opens with",
+        "folder": "the checkout",
+        "have": "the version it is"
+      },
+      "meaning": "The app runs from a checkout of yours, which Paperboat doesn't update.",
+      "fix": "Update the checkout, then open the example."
+    },
+    {
+      "id": "paperboat.msg.example-app-after-paperboat",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}",
+      "params": {
+        "example": "the example",
+        "app": "the app and the version it takes",
+        "paperboat": "the oldest Paperboat that app version runs on",
+        "command": "the command that gets the app"
+      },
+      "meaning": "The app version the example opens with needs a newer Paperboat than you have.",
+      "fix": "Update Paperboat, then the app."
+    },
+    {
+      "id": "paperboat.msg.example-app-not-out",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, which isn't out yet",
+      "params": {
+        "example": "the example",
+        "app": "its app and the version it opens with"
+      },
+      "meaning": "No version of the app that the example opens with can be installed here.",
+      "fix": "Wait for the app's release, then open the example."
     },
     {
       "id": "paperboat.msg.not-installed-install",
@@ -1396,6 +1491,97 @@
       "fix": "Add --yes to install without asking."
     },
     {
+      "id": "paperboat.msg.newer-needs-app",
+      "level": "info",
+      "from": "server",
+      "title": "{package} {version} needs {app} {needed}: paperboat app update {id} gets it",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "app": "the app it needs newer",
+        "needed": "the oldest version of that app it takes",
+        "id": "the app's name on the command line"
+      },
+      "meaning": "A version of the package has parts for a newer version of an app than you have: the newest one your apps take is the one installed or kept, or the parts wait.",
+      "fix": "Update the app: the package comes with it, and what waited goes in."
+    },
+    {
+      "id": "paperboat.msg.newer-needs-app-after-paperboat",
+      "level": "info",
+      "from": "server",
+      "title": "{package} {version} needs {app} {needed}, which needs Paperboat {paperboat}: paperboat update --install first, then paperboat app update {id}",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "app": "the app it needs newer",
+        "needed": "the oldest version of that app it takes",
+        "id": "the app's name on the command line",
+        "paperboat": "the oldest Paperboat that app version runs on"
+      },
+      "meaning": "The app version the package asks for needs a newer Paperboat than you have.",
+      "fix": "Update Paperboat, then the app."
+    },
+    {
+      "id": "paperboat.msg.install-with-app",
+      "level": "info",
+      "from": "server",
+      "title": "{package} {version} needs {app} {needed}. Update {app} {from} → {to} with it?",
+      "params": {
+        "package": "the package",
+        "version": "its version",
+        "app": "the app it needs newer",
+        "needed": "the oldest version of that app it takes",
+        "from": "the version you have",
+        "to": "the version the update takes it to"
+      },
+      "meaning": "Nothing of the package would work here, or not the version asked for, until this app is updated.",
+      "fix": "Say y to do both. With no, the package is installed and waits."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves",
+      "level": "warning",
+      "from": "server",
+      "title": "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits.",
+      "params": {
+        "package": "the package",
+        "app": "the app",
+        "version": "the version it would be updated to",
+        "parts": "the app package that doesn't work with that version"
+      },
+      "meaning": "One part your package installed for this app says which versions of it it works with, and the new one isn't among them. Updating takes only that part out; the package and everything else in it stay, and the part comes back with a version that fits.",
+      "fix": "Update if you can do without that part for now, else keep the version you have."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves-parts",
+      "level": "warning",
+      "from": "server",
+      "title": "Parts of {package} don't work with {app} {version} yet: {parts}. They are switched off until {package} has a version that fits.",
+      "params": {
+        "package": "the package",
+        "app": "the app",
+        "version": "the version it would be updated to",
+        "parts": "the app packages that don't work with that version"
+      },
+      "meaning": "Some parts your package installed for this app say which versions of it they work with, and the new one isn't among them. Updating takes only those parts out; the package and everything else in it stay, and they come back with a version that fits.",
+      "fix": "Update if you can do without those parts for now, else keep the version you have."
+    },
+    {
+      "id": "paperboat.msg.app-update-rest",
+      "level": "warning",
+      "from": "server",
+      "title": "Everything else stays.",
+      "meaning": "Said after what an app update switches off: nothing else is taken out.",
+      "fix": "Nothing to fix."
+    },
+    {
+      "id": "paperboat.msg.app-update-declined",
+      "level": "error",
+      "from": "server",
+      "title": "not updated: nothing changed",
+      "meaning": "You said no to the update.",
+      "fix": "Nothing to do."
+    },
+    {
       "id": "paperboat.msg.update-declined",
       "level": "error",
       "from": "server",
@@ -1485,7 +1671,7 @@
       "id": "paperboat.msg.share-say-name",
       "level": "error",
       "from": "server",
-      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale",
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale|network",
       "meaning": "paperboat share asks for the hub and who may reach it, which it can only do on a terminal.",
       "fix": "Give --name and --open, or run paperboat share in a terminal."
     },
@@ -3165,6 +3351,19 @@
       "fix": "Nothing to do."
     },
     {
+      "id": "paperboat.msg.nothing-works-yet",
+      "level": "warning",
+      "from": "server",
+      "title": "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}",
+      "params": {
+        "package": "the package",
+        "needs": "what its parts wait for",
+        "way": "the command that updates the app, or nothing"
+      },
+      "meaning": "Every part of the package waits for an app, or for a newer one. They go in when it comes.",
+      "fix": "Update or install the app it names."
+    },
+    {
       "id": "paperboat.msg.needs-unpackaged",
       "level": "warning",
       "from": "server",
@@ -3563,8 +3762,8 @@
         "next": "the newest",
         "version": "the version you have"
       },
-      "meaning": "Another package needs a version the update would leave.",
-      "fix": "Update that one first."
+      "meaning": "Another package needs a version the update would leave, and has no newer version that takes it.",
+      "fix": "It can update once that package has a version that takes the newer one."
     },
     {
       "id": "paperboat.msg.update-cant-install",
@@ -3904,6 +4103,17 @@
       "title": "paperboatd is stopping (it was idle, an update replaced it, or it was asked to): connect again",
       "meaning": "paperboatd takes no new runtimes once it is stopping; a new one starts for the next request. The paperboat command and the client library ask the new one themselves, for up to 30 s.",
       "fix": "Do it again: the client starts a new paperboatd."
+    },
+    {
+      "id": "paperboat.msg.hold-form",
+      "level": "error",
+      "from": "server",
+      "title": "{op} needs the entry's id or port, from a process of this computer",
+      "params": {
+        "op": "the request"
+      },
+      "meaning": "A program asked paperboatd to list what it runs without saying what it is.",
+      "fix": "Update the app and Paperboat: an app's server holds its own entry."
     },
     {
       "id": "paperboat.msg.no-backend",

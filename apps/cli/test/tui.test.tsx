@@ -291,7 +291,7 @@ test('/packages: the tabs, installed by you and what comes with an app, its keys
   const {lastFrame, stdin, t, unmount} = await packagesTui();
   stdin.write('/packages\r');
   let f = await until(lastFrame, /comes with your apps/);
-  assert.match(f, /Installed 2 +Available +Updates 1 +Waiting +Developer/);
+  assert.match(f, /Installed 2 +Available +Updates 1 +Developer/);
   assert.match(f, /installed by you[\s\S]*control +0\.3\.0 +→ 0\.3\.1/);
   assert.match(f, /julixplot +0\.4\.1 +with Julix/);
   assert.match(f, /u update +r remove/); // control, chosen first

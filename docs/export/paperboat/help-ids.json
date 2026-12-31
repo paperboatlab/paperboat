@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -284,6 +284,11 @@
       "title": "installed {kind} {name} again for {app} {now} (it went in for {was})"
     },
     {
+      "id": "paperboat.msg.hosted-waits",
+      "kind": "message",
+      "title": "{kind} {name} doesn't work with {app} {now}: it waits, and its package stays"
+    },
+    {
       "id": "paperboat.msg.hosted-not-reinstalled",
       "kind": "message",
       "title": "{kind} {name} went in for {app} {was}, and couldn't be installed again for {now}: {error}"
@@ -432,6 +437,36 @@
       "id": "paperboat.msg.example-not-installed",
       "kind": "message",
       "title": "{example} is an example in package {package} {version}, which isn't installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-missing",
+      "kind": "message",
+      "title": "{example} opens with {app}, which isn't installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-old",
+      "kind": "message",
+      "title": "{example} opens with {app}, and {have} is installed: {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-newer",
+      "kind": "message",
+      "title": "{example} opens with {app} {range}, and {have} is installed"
+    },
+    {
+      "id": "paperboat.msg.example-app-checkout",
+      "kind": "message",
+      "title": "{example} opens with {app}, and your checkout {folder} is {have}: update it there"
+    },
+    {
+      "id": "paperboat.msg.example-app-after-paperboat",
+      "kind": "message",
+      "title": "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}"
+    },
+    {
+      "id": "paperboat.msg.example-app-not-out",
+      "kind": "message",
+      "title": "{example} opens with {app}, which isn't out yet"
     },
     {
       "id": "paperboat.msg.not-installed-install",
@@ -604,6 +639,41 @@
       "title": "paperboat update --install --yes installs Paperboat {version} without asking"
     },
     {
+      "id": "paperboat.msg.newer-needs-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
+    },
+    {
+      "id": "paperboat.msg.newer-needs-app-after-paperboat",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}, which needs Paperboat {paperboat}: paperboat update --install first, then paperboat app update {id}"
+    },
+    {
+      "id": "paperboat.msg.install-with-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}. Update {app} {from} → {to} with it?"
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves",
+      "kind": "message",
+      "title": "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves-parts",
+      "kind": "message",
+      "title": "Parts of {package} don't work with {app} {version} yet: {parts}. They are switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-rest",
+      "kind": "message",
+      "title": "Everything else stays."
+    },
+    {
+      "id": "paperboat.msg.app-update-declined",
+      "kind": "message",
+      "title": "not updated: nothing changed"
+    },
+    {
       "id": "paperboat.msg.update-declined",
       "kind": "message",
       "title": "not installed: nothing changed"
@@ -646,7 +716,7 @@
     {
       "id": "paperboat.msg.share-say-name",
       "kind": "message",
-      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale"
+      "title": "say which hub to share: paperboat share --name <name> --open anywhere|tailscale|network"
     },
     {
       "id": "paperboat.msg.share-say-open",
@@ -1364,6 +1434,11 @@
       "title": "{package} {version} needs {needed}: from the indexes, installed first"
     },
     {
+      "id": "paperboat.msg.nothing-works-yet",
+      "kind": "message",
+      "title": "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}"
+    },
+    {
       "id": "paperboat.msg.needs-unpackaged",
       "kind": "message",
       "title": "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"
@@ -1677,6 +1752,11 @@
       "id": "paperboat.msg.daemon-stopping",
       "kind": "message",
       "title": "paperboatd is stopping (it was idle, an update replaced it, or it was asked to): connect again"
+    },
+    {
+      "id": "paperboat.msg.hold-form",
+      "kind": "message",
+      "title": "{op} needs the entry's id or port, from a process of this computer"
     },
     {
       "id": "paperboat.msg.no-backend",
