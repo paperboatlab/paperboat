@@ -663,6 +663,14 @@ meaning = "The app runs from a checkout of yours, which Paperboat doesn't update
 fix = "Update the checkout, then open the example."
 
 [[message]]
+id = "paperboat.msg.example-app-after-paperboat"
+level = "error"
+title = "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}"
+params = { example = "the example", app = "the app and the version it takes", paperboat = "the oldest Paperboat that app version runs on", command = "the command that gets the app" }
+meaning = "The app version the example opens with needs a newer Paperboat than you have."
+fix = "Update Paperboat, then the app."
+
+[[message]]
 id = "paperboat.msg.example-app-not-out"
 title = "{example} opens with {app}, which isn't out yet"
 params = { example = "the example", app = "its app and the version it opens with" }

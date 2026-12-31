@@ -1097,6 +1097,20 @@
       "fix": "Update the checkout, then open the example."
     },
     {
+      "id": "paperboat.msg.example-app-after-paperboat",
+      "level": "error",
+      "from": "server",
+      "title": "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}",
+      "params": {
+        "example": "the example",
+        "app": "the app and the version it takes",
+        "paperboat": "the oldest Paperboat that app version runs on",
+        "command": "the command that gets the app"
+      },
+      "meaning": "The app version the example opens with needs a newer Paperboat than you have.",
+      "fix": "Update Paperboat, then the app."
+    },
+    {
       "id": "paperboat.msg.example-app-not-out",
       "level": "error",
       "from": "server",

@@ -459,6 +459,11 @@
       "title": "{example} opens with {app}, and your checkout {folder} is {have}: update it there"
     },
     {
+      "id": "paperboat.msg.example-app-after-paperboat",
+      "kind": "message",
+      "title": "{example} opens with {app}, which needs Paperboat {paperboat}: paperboat update --install first, then {command}"
+    },
+    {
       "id": "paperboat.msg.example-app-not-out",
       "kind": "message",
       "title": "{example} opens with {app}, which isn't out yet"

@@ -18768,69 +18768,6 @@ TEST_CASE("package install and update: the newest version the apps here take, an
   empty_home();
 }
 
-TEST_CASE("package install: where nothing would work until an app is updated, one yes does both", "[cli][app][index-apps][package-install]") {
-  const fs::path lab = demoapp_installed(), data = kHome / "data";
-  kit_package_entry(lab, "2.0.0", ">=1.1.0");
-  kit_app_entry(lab, "1.1.0");
-  const std::string line = "1.0.0 → 1.1.0, offered with the install";
-  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
-  const auto app_version = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"]; };
-
-  // the plan says the step, and the Launcher's row has it
-  auto r = run({"package", "install", "behind", "--dry-run"});
-  INFO(r.stdout_text << r.stderr_text);
-  CHECK(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
-  const json plan = json::parse(run({"package", "install", "behind", "--dry-run", "--json"}).stdout_text);
-  REQUIRE(plan["app_updates"].size() == 1);
-  CHECK(plan["app_updates"][0]["app"] == "demoapp");
-  CHECK(plan["app_updates"][0]["from"] == "1.0.0");
-  CHECK(plan["app_updates"][0]["to"] == "1.1.0");
-  CHECK(package_named(json::parse(run({"package", "search", "behind", "--json"}).stdout_text), "behind")["app_update"]["to"] == "1.1.0");
-
-  // with nobody to ask it installs as before, and names the key
-  r = run({"package", "install", "behind"});
-  INFO(r.stdout_text << r.stderr_text);
-  REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing of it works here yet") && ContainsSubstring("paperboat app update demoapp") && !ContainsSubstring("[y/N]"));
-  CHECK(app_version() == "1.0.0");
-  REQUIRE(run({"package", "remove", "behind"}).ok());
-
-  // asked: with no it is installed and waits, with yes the app is updated and it goes in
-  auto t = cli_tty({"package", "install", "behind"}, data, "n\n");
-  INFO(t.stdout_text);
-  CHECK(t.exit_code == 0);
-  CHECK_THAT(t.stdout_text, ContainsSubstring("1.0.0 → 1.1.0 with it? [y/N]"));
-  CHECK(app_version() == "1.0.0");
-  REQUIRE(run({"package", "remove", "behind"}).ok());
-  t = cli_tty({"package", "install", "behind"}, data, "y\n");
-  INFO(t.stdout_text);
-  CHECK(t.exit_code == 0);
-  CHECK(app_version() == "1.1.0");
-  CHECK_THAT(t.stdout_text, !ContainsSubstring("nothing of it works"));
-  CHECK(slurp(kHome / "demoapp-kits") == "blink\n");
-  CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
-  empty_home();
-}
-
-TEST_CASE("package install: an app update that needs a newer Paperboat is named as the first step", "[cli][app][index-apps][package-install]") {
-  const fs::path lab = demoapp_installed(), data = kHome / "data";
-  kit_package_entry(lab, "2.0.0", ">=1.1.0");
-  kit_app_entry(lab, "1.1.0");
-  const fs::path entry = lab / "packages" / "demoapp" / "1.1.0.toml";
-  std::string text = slurp(entry);
-  text.insert(text.find("repo = "), "paperboat = \">=99.0.0\"\n");
-  std::ofstream(entry) << text;
-
-  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
-  auto t = cli_tty({"package", "install", "behind"}, data, "y\n");
-  INFO(t.stdout_text);
-  CHECK(t.exit_code == 0);
-  CHECK_THAT(t.stdout_text, !ContainsSubstring("[y/N]") && ContainsSubstring("paperboat update --install first, then paperboat app update demoapp"));
-  CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
-  empty_home();
-}
-
 // ── an example's host (paperboat#1254): its app's versions, asked for when it is opened ──
 
 namespace {
@@ -18919,6 +18856,83 @@ TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is o
   CHECK(sessions[0]["example"] == "arduino/motor-rig");
   REQUIRE(run({"session", "stop", sessions[0]["id"].get<std::string>()}).ok());
   CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  empty_home();
+}
+
+TEST_CASE("package install: where nothing would work until an app is updated, one yes does both", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const std::string line = "1.0.0 → 1.1.0, offered with the install";
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const auto app_version = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"]; };
+
+  // the plan says the step, and the Launcher's row has it
+  auto r = run({"package", "install", "behind", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  const json plan = json::parse(run({"package", "install", "behind", "--dry-run", "--json"}).stdout_text);
+  REQUIRE(plan["app_updates"].size() == 1);
+  CHECK(plan["app_updates"][0]["app"] == "demoapp");
+  CHECK(plan["app_updates"][0]["from"] == "1.0.0");
+  CHECK(plan["app_updates"][0]["to"] == "1.1.0");
+  CHECK(package_named(json::parse(run({"package", "search", "behind", "--json"}).stdout_text), "behind")["app_update"]["to"] == "1.1.0");
+
+  // with nobody to ask it installs as before, and names the key
+  r = run({"package", "install", "behind"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("nothing of it works here yet") && ContainsSubstring("paperboat app update demoapp") && !ContainsSubstring("[y/N]"));
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(run({"package", "remove", "behind"}).ok());
+
+  // asked: with no it is installed and waits, with yes the app is updated and it goes in
+  auto t = cli_tty({"package", "install", "behind"}, data, "n\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("1.0.0 → 1.1.0 with it? [y/N]"));
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(run({"package", "remove", "behind"}).ok());
+  t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK(app_version() == "1.1.0");
+  CHECK_THAT(t.stdout_text, !ContainsSubstring("nothing of it works"));
+  CHECK(slurp(kHome / "demoapp-kits") == "blink\n");
+  CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  empty_home();
+}
+
+TEST_CASE("package install: an app update that needs a newer Paperboat is named as the first step", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const fs::path entry = lab / "packages" / "demoapp" / "1.1.0.toml";
+  std::string text = slurp(entry);
+  text.insert(text.find("repo = "), "paperboat = \">=99.0.0\"\n");
+  std::ofstream(entry) << text;
+
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  auto t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK_THAT(t.stdout_text, !ContainsSubstring("[y/N]") && ContainsSubstring("paperboat update --install first, then paperboat app update demoapp"));
+  CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+
+  // the same for an example that wants such an app
+  arduino_entry(lab, ">=0.15.0");
+  app_entry(lab, "rigapp", "0.14.0", 27285);
+  app_entry(lab, "rigapp", "0.15.0", 27285);
+  const fs::path rig = lab / "packages" / "rigapp" / "0.15.0.toml";
+  text = slurp(rig);
+  text.insert(text.find("repo = "), "paperboat = \">=99.0.0\"\n");
+  std::ofstream(rig) << text;
+  REQUIRE(run({"package", "install", "arduino"}).ok());
+  const auto r = run({"example", "open", "arduino/motor-rig", "--no-open"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("which needs Paperboat 99.0.0: paperboat update --install first, then paperboat app install rigapp"));
   empty_home();
 }
 

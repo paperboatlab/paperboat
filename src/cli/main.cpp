@@ -3771,8 +3771,13 @@ void get_app_for(Args& a, const std::string& id, const std::string& name, const 
   if (!have.empty() && !i["from"].get<std::string>().empty())
     throw say("paperboat.msg.example-app-checkout", {{"example", id}, {"app", needs}, {"have", have}, {"folder", i["from"].get<std::string>()}}, 2);
   const auto next = index_app(app);
-  if (next && !fits(next->version, host)) throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
   const std::string action = have.empty() ? "install" : "update", command = "paperboat app " + action + " " + app;
+  if (next && !fits(next->version, host)) {
+    if (next->held && fits(next->held->version, host))  // out, but it wants a newer Paperboat: that is named first
+      throw say("paperboat.msg.example-app-after-paperboat",
+                {{"example", id}, {"app", needs}, {"paperboat", paperboat::needed(PAPERBOAT_VERSION, next->held->paperboat)}, {"command", command}}, 2);
+    throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
+  }
   if (a.json_out || !::isatty(0) || !::isatty(1)) {
     const json offer = {{"app", app}, {"label", label}, {"needed", wanted}, {"have", have}, {"action", action}, {"example", name}, {"command", command}};
     if (have.empty()) throw say("paperboat.msg.example-app-missing", {{"example", id}, {"app", needs}, {"command", command}}, 2, {{"needs_app", offer}});
