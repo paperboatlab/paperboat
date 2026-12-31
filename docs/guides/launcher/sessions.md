@@ -35,7 +35,7 @@ $ paperboat session stop julix-30473
 stopped julix-30473
 ```
 
-`paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. `paperboat session stop --all` ends everything.
+`paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. In the Console it prints the last lines and ends. `paperboat session stop --all` ends everything.
 
 A session that is stopped in a terminal or in the [[guides/launcher/console|Console]] ends without a question, and so does one that you have open in a browser tab. After 3 seconds the command says what it waits for, such as *paperboat: waiting for Malachite to finish writing*.
 

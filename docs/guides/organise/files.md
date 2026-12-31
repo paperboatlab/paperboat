@@ -1,6 +1,6 @@
 # Manage files
 
-The panel **Files** at the left shows the folder or hub as a tree. You make, rename, move and delete files there without leaving the app, and you can take back every step. Julix, Malachite and Articula have it. In Simplicial the same tree is in a card, where you open files and delete them. To rename or move one, [[guides/organise/switch-app|switch to another app]].
+The panel **Files** at the left shows the folder or hub as a tree. You make, rename, move and delete files there without leaving the app, and you can take back every step. Julix, Malachite and Articula have it. In Simplicial the same tree is in a card, where you open and delete files and bring new ones in. To rename or move one, [[guides/organise/switch-app|switch to another app]].
 
 ![The tree of files in Julix with the menu of one file, and a notification that says where a file went.](../../shots/paperboat-files-tree-light.webp)
 
@@ -13,6 +13,12 @@ A click opens a file to look at it. The next file you click takes its place, so 
 ## Make a file or a folder
 
 The two keys at the top of the panel make a new file, of the kind the app works with, and a new folder. For a file inside a folder, right-click the folder and choose **New script here**, or what the app calls it.
+
+## Add files from your computer
+
+Drag files or folders from your file manager onto a folder in **Files**, and the app copies them there; your originals stay where they are. A closed folder opens while you hold them over it. The row of a file stands for its folder, and the space below the last row for the top.
+
+A file that is there already stays as it is, and the new one gets the next free name: `level.csv` becomes `level 2.csv`. A message says what was added, such as *2 files added to data*, and offers **Undo**. {kbd}`Ctrl Z` takes it back too, while the keyboard is in **Files**.
 
 ## Rename, move and delete
 

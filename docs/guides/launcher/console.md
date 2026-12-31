@@ -1,10 +1,22 @@
 # Run a command in the Console
 
-Everything the Launcher does is a `paperboat` command, and a few things are a command only. The **Console** page runs them without a terminal. You leave out the word `paperboat`.
+Everything the Launcher does is a `paperboat` command, and a few things are a command only. The **Console** page shows what Paperboat does on your computer as it happens, and runs commands without a terminal. You leave out the word `paperboat`.
 
-![The Console with the output of two commands and completions for a third.](../../shots/paperboat-console-output-light.webp)
+![The Console with commands from a terminal and from the Console itself, each with its time and who ran it, and completions for one being typed.](../../shots/paperboat-console-output-light.webp)
 
-*Commands are typed without the word `paperboat`.*
+*Each command says when it ran and who ran it.*
+
+## See what Paperboat does
+
+A click in the Launcher, something an app does and a command in a terminal all appear here, each with its time, who started it (**you** for what you typed here, **terminal**, or the app's name), the command itself, what it printed, and ✓ or ✗ for how it ended. A download says how far it is where its size is known.
+
+What you can't see here:
+
+- commands that only look at something, such as `app list`, unless you type them here;
+- what a script or a station prints, which shows only in the Console where it was typed;
+- values that a command was given and that could be private. The line shows `…` in their place, and your home folder as `~`.
+
+The page keeps the last 500 lines, and nothing is written to disk. When you have scrolled up, it stays where you are and says **More below**.
 
 ## Type a command
 
@@ -18,9 +30,9 @@ Open **Console** and type, for example, `app list`. While you type, a list shows
 | {kbd}`Ctrl C` | Ends a station or a flow that you started here with `run`. If text is selected, it copies that |
 | {kbd}`Esc` | Empties the line |
 
-What the command prints appears above the line. `help` lists every command, `help app install` explains one, and `clear` empties the page.
+What the command prints appears above the line. `help` lists every command, `help app install` explains one, and `clear` empties the page. What you started here ends when you close the Launcher, except a station that `run` started and an `update --install`.
 
-If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. While that hub's folder is missing, a command that would add or remove an app package is refused. In a remote hub only commands that read something run.
+If a hub is in use, the commands about packages work in that hub, as the rest of the Launcher does. While that hub's folder is missing, a command that would add or remove an app package is refused. In a remote hub only commands that read something run, and the page shows only those.
 
 ## Find a command by your own words
 

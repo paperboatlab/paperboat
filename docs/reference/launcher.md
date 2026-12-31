@@ -36,6 +36,8 @@ The bar at the top:
 
 The middle shows the page that you chose in the rail. On **Apps** that is a card for each app (5), with the key that installs it (6).
 
+The windows that open over the page, such as **Hubs**, **Logs** and **Settings**, come in a few fixed sizes and are laid out like the Launcher itself. Their title and keys stay in place, and only what is between them scrolls.
+
 ## About Paperboat
 
 The versions of the Launcher, of the command `paperboat` and of the service `paperboatd`, with **Copy version info** for a report, **Check for updates**, and the licences of what Paperboat is built on.
@@ -57,9 +59,12 @@ A card for each app, and below them the sessions that run.
 | **Open** (4) | Starts the app, on the hub in use if there is one |
 | **Stop** | Closes its windows, each with its [question](#closing-an-app-with-unsaved-changes) if something isn't saved, and ends its sessions |
 | **Install**, **Update** | Installs the app, or its newer version |
+| A sentence under the details, **Update Paperboat** | A newer version [[guides/install/update#versions-that-need-a-newer-paperboat\|needs a newer Paperboat]] |
 | **More** (5) | **Release notes**, **Install from a folder…**, **Uninstall** |
 
 An app that you linked from your own checkout is updated with Git, so its card has no **Update**.
+
+In an app's window of the Launcher, a page can be saved as a PDF file without a print dialog, on A4 paper, or on Letter where that is the custom. Malachite does this for notes: [Export a note](pb:malachite/guides/share/export-a-note).
 
 **Active sessions** (6) has a row for each session: the app and how long it runs, its folder and its address. **Open** shows its window. The three keys beside it restart it, show its logs and stop it. **Stop all** (7) closes the windows and ends every session. A station that you started with **Run** has a row too, with the keys for its logs and to stop it.
 
@@ -139,6 +144,8 @@ What you have installed and what you can get. The tabs (1) decide what the list 
 | **Examples** (6) | **Open** shows one, read-only |
 | **Package** | What it needs, its source, licence and publisher, whether it is signed, and which apps use it |
 
+While a hub is in use, what you install is also [[guides/packages/install#install-while-a-hub-is-open|listed in the hub]]. A package's page says when a newer version needs a newer Paperboat.
+
 The line at the foot names the index and how many packages it has. Without a network it says how old the copy on your computer is. **Update index** (7) reads it again. The packages of a remote hub are shown, but can't be changed.
 
 Tasks: [[guides/packages/install|Install a Paperboat package]], [[guides/packages/update-remove|Update and remove packages]], [[guides/packages/repair|Repair packages]].
@@ -217,13 +224,15 @@ Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hu
 
 ## New hub
 
-Asks for a name, and where you are the host of a hub on a server, on which computer. On this computer the hub goes into `~/Documents/paperboat`, on a server into `~/Hubs`.
+Asks for a **Name**, and where you are the host of a hub on a server, **On** which computer: this one or the server, which is chosen to begin with. Several servers are told apart by their addresses. **Folder** shows where the hub goes: into `~/Documents/paperboat` on this computer, into `~/Hubs` on a server. **Make** makes it.
+
+Task: [[guides/hubs/create|Make a hub]].
 
 ## Connect to remote hub
 
 Takes the address of a hub that somebody shares, and then what that hub asks for: its developer code, which is hidden as you type it, and your name. Each remote hub has a sign-in of its own, which your other hubs don't see.
 
-With the link of an invitation as the address, the Launcher asks before it joins, and **Open in Paperboat** on the page of a link opens the same question. It has the hub's name, who invites you or *You become the host of this hub.*, the **Address**, **Your name**, **Join** and **Cancel**.
+An address begins with `https://`, or with `http://` for a computer on your own network. With the link of an invitation as the address, the Launcher asks before it joins, and **Open in Paperboat** on the page of a link opens the same question. It has the hub's name, who invites you or *You become the host of this hub.*, the **Address**, **Your name**, **Cancel** and **Join**. For a hub that is reached without encryption it also says *Not encrypted: others on this network can read what you send.*
 
 Tasks: [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/join|Join a hub with a link]].
 
@@ -241,7 +250,7 @@ Brings the hub back to that version, or only the file or folder you named above 
 
 ## Console
 
-A line that takes every `paperboat` command, without the word `paperboat`. What it prints appears above.
+What Paperboat does on this computer, as it happens, and a line that takes every `paperboat` command, without the word `paperboat`. Each command above the line has its time, who started it (**you**, **terminal** or an app's name), what it printed and how it ended.
 
 | Key | What it does |
 | --- | --- |
@@ -251,21 +260,21 @@ A line that takes every `paperboat` command, without the word `paperboat`. What 
 | {kbd}`Ctrl C` | Ends the station or flow that you started here with `run`. If text is selected, it copies that |
 | {kbd}`Esc` | Empties the line |
 
-![The Console with the output of two commands and completions for a third.](../shots/paperboat-console-output-light.webp)
+![The Console with commands from a terminal and from the Console itself, each with its time and who ran it, and completions for one being typed.](../shots/paperboat-console-output-light.webp)
 
-*Commands are typed without the word `paperboat`.*
+*Each command says when it ran and who ran it.*
 
-In a remote hub, only commands that read something run.
+The page keeps the last 500 lines, in memory only. In a remote hub, only commands that read something run, and only what you type shows.
 
 Task: [[guides/launcher/console|Run a command in the Console]].
 
 ## Restart for an update
 
-Asks when to restart for a new version of Paperboat that is installed already. It lists what the restart ends. **Restart now** does it at once, **When none run** waits until nothing computes, and **Cancel** leaves everything as it is.
+Asks when to restart for a new version of Paperboat that is installed already. It lists what the restart ends. **Cancel** leaves everything as it is, **When none run** waits until nothing computes, and **Restart now** does it at once.
 
 Task: [[guides/install/update|Update Paperboat and the apps]].
 
-![A dialog that lists what a restart ends, with the keys Restart now, When none run and Cancel.](../shots/paperboat-update-restart-dialog-light.webp)
+![A dialog that lists what a restart ends, with the keys Cancel, When none run and Restart now.](../shots/paperboat-update-restart-dialog-light.webp)
 
 *The dialog lists what the restart ends, so you can save first.*
 

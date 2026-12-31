@@ -72,7 +72,7 @@ sudo zypper install --recommends --allow-unsigned-rpm ./paperboat-cli.rpm
 
 ```text
 $ paperboat about
-paperboat 0.18.0 (release)
+paperboat 0.20.1 (release)
 paperboatd not running (it starts when needed)
 apps: none installed
 toolkits: none installed
@@ -81,6 +81,10 @@ toolkits: none installed
 The word in brackets is your [[concepts/channels|update channel]]. `paperboatd` is the service behind the command: it runs Julia, Python and OpenModelica for the apps. It starts when an app needs it, and stops by itself when nothing has used it for ten minutes.
 
 The next step is to [[guides/install/add-an-app|install an app]].
+
+## Use an Arduino board
+
+With `paperboat-cli` installed, whoever sits at the computer can use a board that has Arduino's own USB numbers, without joining a group. A board with one of the common serial chips, such as CH340, FTDI or CP210x, needs the right to use serial ports, which most systems give through a group: `sudo usermod -aG dialout "$USER"`, then sign out and in.
 
 ## Use Docker, or no containers
 
