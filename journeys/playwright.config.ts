@@ -17,7 +17,7 @@ export default defineConfig({
   outputDir: 'test-results',
   use: {trace: 'retain-on-failure'},
   projects: [
-    app('simplicial', 'sessions.spec.ts'),
+    app('simplicial', 'packages.spec.ts', 'sessions.spec.ts'),
     app('julix', 'keys.spec.ts', 'julix.spec.ts', 'board.spec.ts', 'sessions.spec.ts'),
     app('malachite', 'keys.spec.ts', 'malachite.spec.ts', 'sessions.spec.ts'),
     app('articula', 'keys.spec.ts', 'articula.spec.ts', 'sessions.spec.ts'),
