@@ -228,7 +228,7 @@ host   = ">=0.15.0"
 source = { path = "examples/motor-rig" }
 ```
 
-Only opening that example looks at it. Installing and updating the package, `package doctor` and the Launcher's pages say nothing of it, and the package's other parts work without that app. Where the app is missing or older, opening the example offers to install or update it, and then opens. In a script, `example open --json` answers with `needs_app`.
+Only opening that example looks at it. Installing and updating the package, `package doctor` and the Launcher's pages say nothing of it, and the package's other parts work without that app. Where the app is missing or older, opening the example offers to install or update it, and then opens. In a script, `example open --json` answers with `needs_app`. Where that version of the app wants a newer Paperboat, Paperboat's update comes first: `needs_app` then has `paperboat`, the version needed.
 
 Such a package needs `paperboat = ">=0.21.0"` and `paperboat-package = 2` in an index. `paperboat package check` and the index's check refuse it otherwise.
 

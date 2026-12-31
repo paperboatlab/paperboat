@@ -19059,6 +19059,10 @@ TEST_CASE("package install: an app update that needs a newer Paperboat is named 
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("which needs Paperboat 99.0.0: paperboat update --install first, then paperboat app install rigapp"));
+  // and an app or the Launcher is told the same to draw its offer from
+  const json needed = json::parse(run({"example", "open", "arduino/motor-rig", "--no-open", "--json"}).stdout_text)["needs_app"];
+  CHECK(needed["paperboat"] == "99.0.0");
+  CHECK(needed["action"] == "install");
   empty_home();
 }
 
