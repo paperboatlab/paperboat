@@ -7,6 +7,7 @@ import {isIPv6} from 'node:net';
 import {sendJoinPage} from '@paperboatlab/ui/join-server';
 import {NotMade} from './make.ts';
 import {linkCode, personName, type Invitation, type May, type Person, type PeopleStore} from './people.ts';
+import {say} from './say.ts';
 
 export function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.writeHead(status, {'content-type': 'application/json'}).end(JSON.stringify(payload));
@@ -292,7 +293,7 @@ export async function memberRequest(hub: MemberHub, req: IncomingMessage, res: S
       if (error instanceof NotMade) sendJson(res, error.status, {error: error.message});
       else {
         // what failed may name folders of this computer: that is for its log
-        console.error('paperboat share: a hub could not be made: ' + (error as Error).message);
+        say.error('paperboat share: a hub could not be made: ' + (error as Error).message);
         sendJson(res, 500, {error: 'The server couldn’t make the hub. Its log says why.'});
       }
     }

@@ -1048,6 +1048,40 @@ TEST_CASE("share gives root of the computer an address on this network only, and
   CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
 }
 
+// The apps of a shared hub print lines of their own: a share that a terminal shows has them in share.log, and only what
+// Paperboat says of itself on the terminal, on the two descriptors the server is told of.
+TEST_CASE("share keeps what the apps print off the terminal", "[cli]") {
+  ShareStandIn share;
+  const fs::path log = share.own / "run" / "share.log";
+  const std::string prints =
+      "echo 'Articula server (articula/0) on ws://localhost:1'\necho 'an app warns' >&2\n"
+      "echo 'Shared hub' >&\"${PAPERBOAT_SHARE_SAY%,*}\"\necho 'paperboat share: said' >&\"${PAPERBOAT_SHARE_SAY#*,}\"\n"
+      "[ \"$PAPERBOAT_SHARE_LOG\" = \"$PAPERBOAT_RUNTIME_DIR/share.log\" ] || exit 7\n";
+  const auto check = [&](const ProcessResult& r) {
+    INFO(r.stdout_text);
+    INFO(r.stderr_text);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("Shared hub"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat share: said"));
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("Articula server") && !ContainsSubstring("an app warns"));
+    std::ifstream in(log);
+    const std::string kept{std::istreambuf_iterator<char>(in), {}};
+    CHECK_THAT(kept, ContainsSubstring("Articula server") && ContainsSubstring("an app warns"));
+    fs::remove(log);
+  };
+  // the share of a hub folder
+  share.stub("node", prints);
+  const auto folder = share.run({"share", share.hub.string(), "--run-code"});
+  CHECK(folder.exit_code == 0);
+  check(folder);
+  // and the service of a terminal, where the computer has no systemd
+  share.flag("no-systemd");
+  share.flag("once");
+  share.stub("node", prints + "exec python3 \"$FAKE_OWN/server.py\" \"$@\"\n");
+  const auto service = share.run({"share", share.hub.string(), "--open", "anywhere"});
+  CHECK(service.exit_code == 0);
+  check(service);
+}
+
 // Linux's: a Mac has no /run/user
 TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   const ShareStandIn share;

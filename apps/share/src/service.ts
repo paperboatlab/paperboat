@@ -21,6 +21,7 @@ import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
 import {hubName, newHub, NotMade} from './make.ts';
 import {PeopleStore} from './people.ts';
+import {appsLog, say} from './say.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
 
@@ -80,7 +81,7 @@ export async function serve(terminal = false) {
   delete process.env.PAPERBOAT_SHARE_UNIT;
   // once a start, in its log; a service of a terminal has it from the command that started it
   if (!terminal && process.geteuid?.() === 0)
-    console.error(
+    say.error(
       'paperboat share: running as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, share as an ordinary user.',
     );
   // what `paperboat share <hub folder>` takes from the shell it runs in is no setting of a service
@@ -118,7 +119,7 @@ export async function serve(terminal = false) {
 
   const runtime = runtimeDir();
   const tailnet = new Tailnet(home, runtime, () => {
-    console.error('paperboat share: Tailscale ended');
+    say.error('paperboat share: Tailscale ended');
     void shutdown(1);
   });
   const socketOf = (open: Open) => join(runtime, 'serve-' + open + '.sock');
@@ -313,7 +314,8 @@ export async function serve(terminal = false) {
       // while it starts, open() says what is wrong
       fault: program => {
         if (!up) return;
-        console.error('paperboat share: an app of ' + running.name + ' ended: ' + program);
+        say.error('paperboat share: an app of ' + running.name + ' ended: ' + program);
+        if (appsLog) say.error('What the apps printed is in ' + appsLog);
         void shutdown(1);
       },
     });
@@ -347,7 +349,7 @@ export async function serve(terminal = false) {
       save(); // the address it is served at now
     } catch (error) {
       const {message} = error as Error;
-      if (message !== running.error) console.error('paperboat share: ' + running.name + " isn't shared: " + message);
+      if (message !== running.error) say.error('paperboat share: ' + running.name + " isn't shared: " + message);
       running.error = message;
       later(running);
     }
@@ -525,7 +527,7 @@ export async function serve(terminal = false) {
       for (const row of unused) {
         const {folder, id} = (row ?? {}) as Record<string, unknown>;
         const which = [folder, id].find(word => typeof word === 'string' && word) ?? 'one without a folder or an id';
-        console.error("paperboat share: shared/hubs.json has an entry that can't be used, left out: " + which);
+        say.error("paperboat share: shared/hubs.json has an entry that can't be used, left out: " + which);
       }
       for (const entry of list.hubs) hubs.set(entry.id, {entry, name: basename(entry.folder)});
     }
@@ -533,7 +535,7 @@ export async function serve(terminal = false) {
     if (hubs.size) save(); // the address they are served at now
     rest();
   }).catch(error => {
-    console.error('paperboat share:', (error as Error).message);
+    say.error('paperboat share:', (error as Error).message);
     return shutdown(1);
   });
 }
