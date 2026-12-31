@@ -155,3 +155,17 @@ test('a local port with no running session is given no window, and no app window
   await dev.evaluate(to => void window.open(to, 'Dev'), `${url('dev')}?again`);
   await expect(await again).toHaveTitle('lab · Dev');
 });
+
+test('closing a window gives back at once what it had gone on from', async () => {
+  settings({keepMinutes: 10});
+  writeFileSync(stops, '');
+  const w = app.windows().find(x => x.url().startsWith(url('alpha')))!;
+  await w.evaluate(to => location.assign(to), url('beta'));
+  await expect(w).toHaveTitle('lab · Beta');
+  expect(stopped()).toBe(''); // alpha is kept for ten minutes
+  await w.close(); // other windows stay: nothing is quit
+  await expect
+    .poll(() => stopped().trim().split('\n').sort(), {timeout: 5000})
+    .toEqual([`session stop alpha-${ports.alpha}`, `session stop beta-${ports.beta}`]);
+  expect(app.windows().length).toBeGreaterThan(0);
+});

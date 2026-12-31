@@ -737,8 +737,8 @@ group = "Paperboat"
 [[command]]
 id = "paperboat.launcher"
 name = "launcher"
-args = "[--page apps|stations|packages|runtimes|console] [--runtime <runtime>] [--hubs]"
-desc = "Open the Launcher, on a page and a runtime, or open the Hub Manager"
+args = "[--page apps|stations|packages|runtimes|console] [--runtime <runtime>] [--hubs] [--update]"
+desc = "Open the Launcher, on a page, the Hub Manager or Paperboat's update"
 console = "output"
 told = ["--page", "--runtime"]
 group = "Paperboat"

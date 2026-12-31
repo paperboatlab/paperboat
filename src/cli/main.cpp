@@ -2321,17 +2321,20 @@ int paperboat_launcher(Args& a) {
   if (cmd.empty()) throw say("paperboat.msg.no-launcher", {}, 2);
   // Packages took Toolkits' place (pb#258); an app's old `--page toolkits` still goes, and the Launcher opens Packages.
   // Hub is no longer a sidebar page: `--hubs` opens the Launcher with the Hub Manager visible.
+  // `--update`: where an app's offer sends a person when Paperboat has to be updated first.
   static const std::vector<std::string> pages = {"apps", "stations", "packages", "toolkits", "runtimes", "console"};
   if (a.has("--page") && std::ranges::find(pages, a.get("--page")) == pages.end())
     throw say("paperboat.msg.no-page", {{"page", a.get("--page")}}, 2);
   for (const std::string k : {"--page", "--runtime"})
     if (a.has(k)) cmd.insert(cmd.end(), {k, a.get(k)});
   if (a.has("--hubs")) cmd.emplace_back("--hubs");
+  if (a.has("--update")) cmd.emplace_back("--update");
   not_the_sessions();
   ProcessRunner::run_detached(cmd);
   if (a.json_out) {
     json out = {{"page", a.get("--page", "apps")}, {"runtime", a.get("--runtime")}};
     if (a.has("--hubs")) out["hubs"] = true;
+    if (a.has("--update")) out["update"] = true;
     return print_json(out), 0;
   }
   return 0;

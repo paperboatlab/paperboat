@@ -283,22 +283,6 @@ TEST_CASE("a window that is coming starts the time again, and one that is too la
   CHECK(c.call("session.expect", {{"id", "app-1"}})["ending"] == false);
 }
 
-TEST_CASE("a window that went elsewhere is kept counted while its client says so") {
-  Daemon d;
-  Holding server(d, true);
-  server.say("session 30006");
-  server.say("windows 1");
-  {
-    paperboat::ControlClient launcher(d.socket, false);
-    launcher.call("session.keep", {{"id", "app-30006"}, {"seconds", 600}});
-    server.say("windows 0");
-    std::this_thread::sleep_for(2500ms);
-    CHECK(server.runs());
-    CHECK(d.list()[0]["windows"] == 1);
-  }  // the Launcher goes, and what it kept with it
-  CHECK(eventually([&] { return !server.runs(); }));
-}
-
 TEST_CASE("session list shows a held server that has no record, and session stop ends it with what it started") {
   Daemon d;
   Holding server(d);

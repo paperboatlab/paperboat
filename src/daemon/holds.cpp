@@ -63,7 +63,7 @@ json Holds::list(bool stations) const {
     json row = e.info;
     row["pid"] = e.pid;
     if (!stations) {
-      row["windows"] = e.windows + static_cast<int>(e.keeps.size());
+      row["windows"] = e.windows;
       row["ending"] = e.ending;
     }
     out.push_back(std::move(row));
@@ -147,28 +147,13 @@ std::optional<json> Holds::handle(int client, int pid, const std::string& op, co
     if (!it->second.ending) it->second.empty_for = 0, it->second.idle_said = false;
     return json{{"ending", it->second.ending}};
   }
-  if (op == "session.keep") {  // a window that went elsewhere still counts (a morph), while this connection lasts
-    const std::string id = text(args, "id");
-    const std::lock_guard lock(mutex_);
-    const auto it = entries_.find(id);
-    if (it == entries_.end() || it->second.station) throw said::error("paperboat.msg.no-session", {{"session", id}});
-    if (const int seconds = number(args, "seconds"); seconds > 0) {
-      it->second.keeps[client] = seconds;
-      it->second.seen = true;
-    } else {
-      it->second.keeps.erase(client);
-    }
-    return json::object();
-  }
   return std::nullopt;
 }
 
 void Holds::left(int client) {
   const std::lock_guard lock(mutex_);
-  for (auto& [id, e] : entries_) {
+  for (auto& [id, e] : entries_)
     if (e.client == client) e.client = 0;
-    e.keeps.erase(client);
-  }
 }
 
 std::vector<int> Holds::holders() const {
@@ -211,10 +196,7 @@ void Holds::tick() {
       }
       ++it;
       if (e.station || !e.client) continue;  // a holder dialling again has not said its windows yet
-      for (auto keep = e.keeps.begin(); keep != e.keeps.end();)
-        if ((keep->second -= passed) <= 0) keep = e.keeps.erase(keep);
-        else ++keep;
-      if (e.windows > 0 || !e.keeps.empty()) {
+      if (e.windows > 0) {
         e.empty_for = 0;
         e.idle_said = false;
         continue;
