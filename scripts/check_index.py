@@ -56,16 +56,21 @@ TREES = ("packages", "packages-2")  # paperboat's kIndexTrees: a Paperboat befor
 LEFT = "left.toml"  # the packages that have left the index; paperboat itself never reads it
 FORMAT = 2  # the latest paperboat-package number of an entry
 FITS_SINCE = (0, 20, 0)  # the first Paperboat that takes the newest version that fits it: an entry that asks for it is 2
+EXAMPLE_HOST_SINCE = (0, 20, 3)  # the first that reads an example's `host` as its app's versions (paperboat#1254)
+
+
+def floor_of(requires: str) -> tuple[int, ...]:
+    """The oldest Paperboat the range `requires` takes: its highest lower bound, (0, 0, 0) for one with none."""
+    return max((tuple(int(x) for x in m.groups()[1:])
+                for m in re.finditer(r"(>=|<=|<|\^|=)?[ \t]*v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?", requires)
+                if m[1] not in ("<", "<=")), default=(0, 0, 0))
 
 
 def format_of(requires: str) -> int:
     """The paperboat-package number of an entry whose `paperboat` range is `requires`: 2 when no Paperboat before
     FITS_SINCE is in the range. Such a one passes over 2 and takes the newest version of 1, so it is never offered a
     version it can't install. Else 1, which every Paperboat reads."""
-    lower = [tuple(int(x) for x in m.groups()[1:])
-             for m in re.finditer(r"(>=|<=|<|\^|=)?[ \t]*v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?", requires)
-             if m[1] not in ("<", "<=")]
-    return 2 if lower and max(lower) >= FITS_SINCE else 1
+    return 2 if floor_of(requires) >= FITS_SINCE else 1
 
 
 def entries(root: Path) -> list[Path]:
@@ -158,13 +163,18 @@ def archived_example(s: dict) -> tuple[dict | None, str]:
 def examples(root: Path) -> list[str]:
     bad = []
     for f in entries(root):
-        for a in tomllib.loads(f.read_text()).get("addon", []):
+        m = tomllib.loads(f.read_text())
+        requires = str(m.get("package", {}).get("paperboat", ""))
+        for a in m.get("addon", []):
             if a.get("kind") not in EXAMPLE_KINDS:
                 continue
             at = f"{f.relative_to(root)}: example {a.get('name')}"
             missing = [k for k in ("description", "app") if not a.get(k)]
             if missing:
                 bad.append(f"{at}: say its {' and '.join(missing)} (shown before the package is installed)")
+            if a.get("host") and floor_of(requires) < EXAMPLE_HOST_SINCE:
+                since = ".".join(map(str, EXAMPLE_HOST_SINCE))
+                bad.append(f'{at}: a Paperboat before {since} reads its host as that Paperboat\'s version: paperboat = ">={since}" and paperboat-package = 2')
             for s in a.get("source", {}) if isinstance(a.get("source"), list) else [a.get("source", {})]:  # each build (pb#415)
                 if isinstance(s, dict) and ({"git", "commit"} <= s.keys() or {"url", "sha256"} <= s.keys()):
                     t, why = example_toml(s["git"], s["commit"], s.get("subdir", "")) if "git" in s else archived_example(s)

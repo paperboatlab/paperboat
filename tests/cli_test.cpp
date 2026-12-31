@@ -18437,6 +18437,110 @@ TEST_CASE("package install and update: the newest version the apps here take, an
   empty_home();
 }
 
+// ── an example's host (paperboat#1254): its app's versions, asked for when it is opened ──
+
+namespace {
+
+// `arduino` in the index: Blink, a kit for demoapp, and the example Motor rig, which opens with `rigapp` from `host` on
+void arduino_entry(const fs::path& index, const std::string& host) {
+  const fs::path dir = kHome / "rel" / "arduino-1.0.0";
+  fs::create_directories(dir / "motor-rig");
+  std::ofstream(dir / "kit.toml") << "name = \"blink\"\n";
+  std::ofstream(dir / "motor-rig" / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Motor rig\"\n";
+  const std::string file = "arduino-1.0.0.tar.gz", sha = publish(file, kHome / "rel", {"arduino-1.0.0"});
+  fs::create_directories(index / "packages" / "arduino");
+  std::ofstream(index / "packages" / "arduino" / "1.0.0.toml")
+      << "paperboat-package = 2\n[package]\nname = \"arduino\"\nversion = \"1.0.0\"\ndescription = \"Arduino\"\npaperboat = \">=0.20.0\"\n"
+      << "repo = \"https://example.org/arduino\"\n"
+      << url_addon("demo-kit", "blink", file, sha)
+      << "[[addon]]\nkind = \"example\"\nname = \"motor-rig\"\ndescription = \"Motor rig\"\napp = \"rigapp\"\nhost = \"" << host
+      << "\"\nsource = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\", subdir = \"motor-rig\" }\n";
+}
+
+}  // namespace
+
+TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is opened, and nowhere else", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const std::vector<std::string> open = {"example", "open", "arduino/motor-rig", "--no-open", "--json"};
+  const auto version_here = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "rigapp")["installed"]; };
+  arduino_entry(lab, ">=0.15.0");
+  app_entry(lab, "rigapp", "0.14.0", 27285);
+
+  // with no such app here: the package goes in and works, and not a word of the rig's need anywhere
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"},
+                                              {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"},
+                                              {"example", "list", "--json"}, {"app", "list", "--json"}}) {
+    const auto r = run(args);
+    INFO(args[0] << " " << args[1] << "\n" << r.stdout_text << r.stderr_text);
+    CHECK(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("0.15.0"));
+    if (args[1] == "doctor") CHECK(json::parse(r.stdout_text)["problems"] == json::array());
+  }
+  CHECK(slurp(kHome / "demoapp-kits") == "blink\n");
+  CHECK_FALSE(waits_of("arduino/motor-rig"));
+
+  // no version that opens it is out: said, with nothing to press
+  auto r = run(open);
+  CHECK(r.exit_code == 2);
+  CHECK(json::parse(r.stdout_text)["error"] == "arduino/motor-rig opens with Demo 0.14.0 0.15.0, which isn't out yet");
+  CHECK_FALSE(json::parse(r.stdout_text).contains("needs_app"));
+
+  // it is out: opening the rig offers the install
+  app_entry(lab, "rigapp", "0.15.0", 27285);
+  r = run(open);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code == 2);
+  json said = json::parse(r.stdout_text);
+  CHECK(said["needs_app"]["app"] == "rigapp");
+  CHECK(said["needs_app"]["action"] == "install");
+  CHECK(said["needs_app"]["needed"] == "0.15.0");
+  CHECK(said["needs_app"]["command"] == "paperboat app install rigapp");
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("which isn't installed: paperboat app install rigapp"));
+  CHECK(version_here().is_null());
+
+  // an old one: the update
+  REQUIRE(run({"app", "install", "rigapp@0.14.0"}).ok());
+  r = run(open);
+  INFO(r.stdout_text << r.stderr_text);
+  said = json::parse(r.stdout_text);
+  CHECK(said["needs_app"]["action"] == "update");
+  CHECK(said["needs_app"]["have"] == "0.14.0");
+  CHECK_THAT(said["error"].get<std::string>(), ContainsSubstring("and 0.14.0 is installed: paperboat app update rigapp"));
+  // opened by its folder too, as another app's server does
+  const fs::path folder = kHome / "examples" / "arduino" / "motor-rig";
+  CHECK(json::parse(run({"app", "open", "rigapp", folder.string(), "--no-open", "--json"}).stdout_text)["needs_app"]["action"] == "update");
+  CHECK(json::parse(run({"session", "list", "--json"}).stdout_text).empty());
+
+  // on a terminal it asks: no changes nothing, yes updates the app and opens the rig
+  auto t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "n\n");
+  CHECK(t.exit_code != 0);
+  CHECK_THAT(t.stdout_text, ContainsSubstring("Update it and open the example? [y/N]"));
+  CHECK(version_here()["version"] == "0.14.0");
+  t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code == 0);
+  CHECK(version_here()["version"] == "0.15.0");
+  const json sessions = json::parse(run({"session", "list", "--json"}).stdout_text);
+  REQUIRE(sessions.size() == 1);
+  CHECK(sessions[0]["example"] == "arduino/motor-rig");
+  REQUIRE(run({"session", "stop", sessions[0]["id"].get<std::string>()}).ok());
+  CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  empty_home();
+}
+
+TEST_CASE("an example's host: an app newer than it stays, and the rig says which versions it opens with", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  arduino_entry(lab, "<1.0.0");
+  app_entry(lab, "rigapp", "1.0.0", 27286);
+  REQUIRE(cli({"package", "install", "arduino"}, data, web()).ok());
+  REQUIRE(cli({"app", "install", "rigapp"}, data, web()).ok());
+  const auto r = cli({"example", "open", "arduino/motor-rig", "--no-open"}, data, web());
+  CHECK(r.exit_code == 2);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("arduino/motor-rig opens with Demo 1.0.0 <1.0.0, and 1.0.0 is installed"));
+  empty_home();
+}
+
 // The package that comes with an app is installed while the app's own package is going in: that install must not take the
 // app, in place and not yet recorded, for one installed from a release and install its package once more.
 TEST_CASE("apps through the index: an app that comes with a package is recorded once, installed and updated", "[cli][app][index-apps][app-pins]") {
@@ -18583,6 +18687,50 @@ TEST_CASE("apps through the index: an app that goes takes the package that came 
   CHECK(cli({"package", "remove", "plots"}, data).ok());
   remove_app("demo");
   fs::remove_all(kHome);
+}
+
+// pb#1254: a Paperboat before 0.20.3 reads an example's host as its own version, so such a package asks for 0.20.3
+TEST_CASE("an example with a host asks for the Paperboat that reads it: package check and check_index.py", "[cli][index][package-install]") {
+  empty_home();
+  const std::string said = "a Paperboat before 0.20.3 reads";
+  const auto check = [&](const std::string& paperboat, const std::string& app) {
+    const fs::path dir = package_folder("rigs",
+                                        "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\n" + app + "host = \">=0.15.0\"\nsource = { path = \"rig\" }\n",
+                                        paperboat);
+    fs::create_directories(dir / "rig");
+    std::ofstream(dir / "rig" / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Rig\"\n";
+    return cli({"package", "check", dir.string()}, no_apps());
+  };
+  for (const std::string paperboat : {"", "paperboat = \">=0.20.0\"\n"}) {
+    const auto r = check(paperboat, "app = \"rigapp\"\n");
+    CHECK_FALSE(r.ok());
+    CHECK_THAT(out_of(r), ContainsSubstring(said) && ContainsSubstring("paperboat = \">=0.20.3\""));
+  }
+  auto r = check("paperboat = \">=0.20.3\"\n", "app = \"rigapp\"\n");
+  INFO(out_of(r));
+  CHECK(r.ok());
+  CHECK_THAT(out_of(check("paperboat = \">=0.20.3\"\n", "")), ContainsSubstring("name it too"));
+
+  // the index's own check says it of the entry
+  const fs::path idx = index_folder("rigs");
+  const fs::path rel = kHome / "rel" / "rigs-1.0.0";
+  fs::create_directories(rel);
+  std::ofstream(rel / "example.toml") << "kind = \"flow\"\napp = \"rigapp\"\nname = \"Rig\"\n";
+  const std::string file = "rigs-1.0.0.tar.gz", sha = publish(file, kHome / "rel", {"rigs-1.0.0"});
+  fs::create_directories(idx / "packages" / "rigs");
+  const auto entry = [&](const std::string& paperboat) {
+    std::ofstream(idx / "packages" / "rigs" / "1.0.0.toml")
+        << "paperboat-package = 2\n[package]\nname = \"rigs\"\nversion = \"1.0.0\"\npaperboat = \"" << paperboat << "\"\n"
+        << "[[addon]]\nkind = \"example\"\nname = \"rig\"\ndescription = \"Rig\"\napp = \"rigapp\"\nhost = \">=0.15.0\"\n"
+        << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
+  };
+  entry(">=0.20.0");
+  r = check_index(idx);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(out_of(r), ContainsSubstring("example rig: " + said));
+  entry(">=0.20.3");
+  CHECK_THAT(out_of(check_index(idx)), !ContainsSubstring(said));
+  empty_home();
 }
 
 // pb#415: an app built per machine lists one archive per build; each is checked as the one archive is

@@ -635,6 +635,41 @@ meaning = "The example comes with a package you haven't installed."
 fix = "Install the package (the command it gives), then open the example."
 
 [[message]]
+id = "paperboat.msg.example-app-missing"
+title = "{example} opens with {app}, which isn't installed: {command}"
+params = { example = "the example", app = "its app and the version it opens with", command = "the command that installs the app" }
+meaning = "The example names the versions of its app it opens with, and the app isn't installed."
+fix = "Install the app (the command it gives), then open the example."
+
+[[message]]
+id = "paperboat.msg.example-app-old"
+title = "{example} opens with {app}, and {have} is installed: {command}"
+params = { example = "the example", app = "its app and the version it opens with", have = "the version installed", command = "the command that updates the app" }
+meaning = "The app here is older than the example opens with."
+fix = "Update the app (the command it gives), then open the example."
+
+[[message]]
+id = "paperboat.msg.example-app-newer"
+title = "{example} opens with {app} {range}, and {have} is installed"
+params = { example = "the example", app = "its app", range = "the versions it opens with", have = "the version installed" }
+meaning = "The app here is newer than the example opens with, and Paperboat never puts an app back."
+fix = "Update the example's package: a version made for this app may be out."
+
+[[message]]
+id = "paperboat.msg.example-app-checkout"
+title = "{example} opens with {app}, and your checkout {folder} is {have}: update it there"
+params = { example = "the example", app = "its app and the version it opens with", folder = "the checkout", have = "the version it is" }
+meaning = "The app runs from a checkout of yours, which Paperboat doesn't update."
+fix = "Update the checkout, then open the example."
+
+[[message]]
+id = "paperboat.msg.example-app-not-out"
+title = "{example} opens with {app}, which isn't out yet"
+params = { example = "the example", app = "its app and the version it opens with" }
+meaning = "No version of the app that the example opens with can be installed here."
+fix = "Wait for the app's release, then open the example."
+
+[[message]]
 id = "paperboat.msg.not-installed-install"
 title = "not installed: {command} installs it"
 params = { command = "the command that installs it" }

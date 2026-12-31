@@ -3037,7 +3037,7 @@ void refuse_update_version(const Args& a) {
 // a part its new version doesn't take waits. Throws when you say no.
 void say_what_waits(const Args& a, const std::string& app, const std::string& next) {
   const std::string parts = left_waiting_by(app, next);
-  if (parts.empty()) return;
+  if (parts.empty() || a.has("asked")) return;  // asked: said and agreed to already (get_app_for)
   std::cerr << "paperboat: " << said::words("paperboat.msg.app-update-leaves", {{"app", app_label(app)}, {"version", next}, {"parts", parts}}) << "\n";
   if (a.json_out || !::isatty(0) || !::isatty(1)) return;
   std::cout << "Update " << app_label(app) << " to " << next << "? [y/N] " << std::flush;
@@ -3229,6 +3229,8 @@ json open_app(Args& a, const std::string& app, const fs::path& project, bool& fr
 
 std::string example_at(const fs::path& folder);
 
+void get_app_for_folder(Args& a, const std::string& example, const std::string& app);  // (below)
+
 // Open an app on a folder (the current one by default): its running session, or a new one. An example's folder opens
 // as that example (example_at): another app's server morphing into this app on its example (`app open <app> <the
 // example's folder> --no-open`) keeps it one, read-only with its banner, never a plain folder (QA of Morph mode, X3).
@@ -3240,7 +3242,9 @@ int app_open(Args& a) {
   const fs::path project = start ? fs::path() : fs::absolute(a.arg(1).empty() ? fs::current_path() : fs::path(a.arg(1))).lexically_normal();
   if (!start && !fs::is_directory(project)) throw say("paperboat.msg.not-a-folder", {{"path", project.string()}}, 2);
   bool fresh = false;
-  const json s = open_app(a, app, project, fresh, "", start ? "" : example_at(project));
+  const std::string example = start ? "" : example_at(project);
+  if (!example.empty()) get_app_for_folder(a, example, app);
+  const json s = open_app(a, app, project, fresh, "", example);
   say_cannot_run(registry_entry(app), runtimes_that_cannot(a, registry_entry(app)));
   if (a.json_out) return print_json(s), 0;
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
@@ -3742,6 +3746,64 @@ json find_example(Args& a, const std::string& id) {
   throw say("paperboat.msg.no-example", {{"example", id}}, 2);
 }
 
+std::set<std::string> example_kinds();  // (below)
+
+// The versions of its app an installed example opens with (`host` on its [[addon]]); "" when it names none.
+std::string example_host(const std::string& id) {
+  const auto kinds = example_kinds();
+  for (const auto& r : load_state())
+    if (kinds.contains(r["kind"].value_or(std::string())) && r["name"].value_or(std::string()) == id) return r["host"].value_or(std::string());
+  return "";
+}
+
+// An example may name the versions of its app it opens with (`host`, pb#1254): looked at here, when it is opened, and
+// nowhere else. When the app here isn't one of them it is got: on a terminal this asks and goes on; else it fails with
+// what gets it (`needs_app`), for the Launcher or an app to offer.
+void get_app_for(Args& a, const std::string& id, const std::string& name, const std::string& app) {
+  const std::string host = example_host(id);
+  if (host.empty()) return;
+  const json i = installed(app);
+  const std::string have = i.is_null() ? "" : i["version"].get<std::string>();
+  if (!have.empty() && fits(have, host)) return;
+  const std::string label = app_label(app), wanted = paperboat::needed(have.empty() ? "0.0.0" : have, host),
+                    needs = wanted.empty() ? label : label + " " + wanted;
+  if (!have.empty() && wanted.empty())  // newer than the range: never a step back
+    throw say("paperboat.msg.example-app-newer", {{"example", id}, {"app", label}, {"range", host}, {"have", have}}, 2);
+  if (!have.empty() && !i["from"].get<std::string>().empty())
+    throw say("paperboat.msg.example-app-checkout", {{"example", id}, {"app", needs}, {"have", have}, {"folder", i["from"].get<std::string>()}}, 2);
+  const auto next = index_app(app);
+  if (next && !fits(next->version, host)) throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
+  const std::string action = have.empty() ? "install" : "update", command = "paperboat app " + action + " " + app;
+  if (a.json_out || !::isatty(0) || !::isatty(1)) {
+    const json offer = {{"app", app}, {"label", label}, {"needed", wanted}, {"have", have}, {"action", action}, {"example", name}, {"command", command}};
+    if (have.empty()) throw say("paperboat.msg.example-app-missing", {{"example", id}, {"app", needs}, {"command", command}}, 2, {{"needs_app", offer}});
+    throw say("paperboat.msg.example-app-old", {{"example", id}, {"app", needs}, {"have", have}, {"command", command}}, 2, {{"needs_app", offer}});
+  }
+  // what the update would leave waiting is part of what is decided, so it is said before the question, and once
+  const std::string parts = have.empty() || !next ? "" : left_waiting_by(app, next->version);
+  if (!parts.empty())
+    std::cerr << "paperboat: " << said::words("paperboat.msg.app-update-leaves", {{"app", label}, {"version", next->version}, {"parts", parts}}) << "\n";
+  std::cout << id << " opens with " << needs << (have.empty() ? ", which isn't installed. Install it" : ", and " + label + " " + have + " is installed. Update it")
+            << " and open the example? [y/N] " << std::flush;
+  std::string answer;
+  if (!std::getline(std::cin, answer) || (answer != "y" && answer != "Y" && answer != "yes")) throw say("paperboat.msg.not-installed-install", {{"command", command}});
+  Args get = as_command(a, "app." + action, {app});
+  if (!parts.empty()) get.opt["asked"] = "1";
+  {
+    StdoutToStderr quiet;
+    if (const int code = have.empty() ? app_install(get) : app_update(get); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", app}}, code);
+  }
+  if (const json now = installed(app); now.is_null() || !fits(now["version"].get<std::string>(), host))
+    throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
+}
+
+// An installed example's folder opened as a folder (`app open`, and another app morphing onto it) is the example
+// opened: the same, for its own app.
+void get_app_for_folder(Args& a, const std::string& example, const std::string& app) {
+  for (const auto& x : package_examples(false))
+    if (x["id"] == example && x["app"] == app) get_app_for(a, example, x["name"], app);
+}
+
 // A folder named by --to, absolute.
 fs::path to_folder(Args& a) {
   if (!a.has("--to")) throw say("paperboat.msg.to-missing", {}, 2);
@@ -3763,6 +3825,7 @@ std::string url_escape(const std::string& v) {
 // shows the kit's ExampleBanner (pb#75).
 int example_open(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
+  get_app_for(a, ex["id"], ex["name"], ex["app"]);
   std::string query = "?example=" + url_escape(ex["id"]) + "&name=" + url_escape(ex["name"]);
   if (a.has("--to")) query += "&to=" + url_escape(to_folder(a).string());
   bool fresh = false;
@@ -3779,6 +3842,7 @@ int example_copy(Args& a) {
   json ex = find_example(a, need_arg(a, "example"));
   const fs::path from = ex["path"].get<std::string>(), to = to_folder(a) / from.filename();
   if (fs::exists(to)) throw say("paperboat.msg.folder-taken", {{"folder", to.string()}}, 2);
+  if (a.has("--open")) get_app_for(a, ex["id"], ex["name"], ex["app"]);  // before the copy: one that can't open leaves nothing
   copy_example(from, to);
   set_writable(to, true);  // yours to change, though a package's installed example is read-only (pb#296)
   ex["path"] = to.string();
@@ -5330,6 +5394,10 @@ struct Holding {
   ~Holding() { flag = was; }
 };
 
+// Whether a `host` range takes what would take the add-on. An example's names versions of its app, not of what takes it
+// (Paperboat): that is looked at when the example is opened (get_app_for), and nowhere else (pb#1254).
+bool host_takes(const KindHandler& h, const std::string& host) { return h.via == "example" || fits(h.version, host); }
+
 // Why a part waits whose app or runtime is here at a version its `host` doesn't take
 std::string waits_for_fit(const KindHandler& h, const std::string& host) {
   const std::string label = h.by.starts_with("app ") ? app_label(h.by.substr(4)) : h.by.substr(h.by.find(' ') + 1);
@@ -5371,8 +5439,8 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
       state = "no-build", why = "no build for " + host_platform() + "; it is built for " + offered;
     } else if (by.size() > 1) state = g_restoring ? "pending" : "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
-    else if (!fits(by[0]->version, a.host) && g_restoring) state = "pending", why = waits_for_fit(*by[0], a.host);
-    else if (!fits(by[0]->version, a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
+    else if (!host_takes(*by[0], a.host) && g_restoring) state = "pending", why = waits_for_fit(*by[0], a.host);
+    else if (!host_takes(*by[0], a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
     else if (!by[0]->runtime.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime).what();
     // a runtime adds by name or URL, and a folder through add_path, which a runtime that takes files (`make`) has: a
     // made package's (#379), and a repository's subdir or an archive's folder, which paperboat fetches (P9, pb#261); a
@@ -5521,7 +5589,7 @@ const KindHandler* taker_now(const std::vector<KindHandler>& kinds, const std::s
 // language is here.
 const KindHandler* takes_waiting(const std::vector<KindHandler>& kinds, const toml::table& row) {
   const KindHandler* h = taker_now(kinds, row["kind"].value_or(std::string()));
-  return h && fits(h->version, row["host"].value_or(std::string())) && (h->runtime.empty() || runtime_here(h->runtime)) ? h : nullptr;
+  return h && host_takes(*h, row["host"].value_or(std::string())) && (h->runtime.empty() || runtime_here(h->runtime)) ? h : nullptr;
 }
 fs::path state_file() { return packages_root() / "installed.toml"; }
 
@@ -6484,6 +6552,7 @@ int addon_add(Args& a) {
   if (!there_before.empty()) row.insert("there_before", there_before);
   if (natively) row.insert("native", true);
   if (const std::string made = a.get("made-from", ""); h.via == "tool" && !made.empty()) row.insert("made_from", made);  // the plan compares it
+  if (const std::string host = a.get("example-host", ""); h.via == "example" && !host.empty()) row.insert("host", host);  // checked when it is opened
   if (!brought.empty()) {
     toml::array list;
     for (const auto& e : brought) list.push_back(e);
@@ -9494,6 +9563,7 @@ int package_install(Args& a) {
           sub.opt["made-version"] = p.version;  // a made one's folder: installed at its package's version (paperboat#259)
           sub.opt["from-package"] = p.name;  // an example: named by its id already (pb#296)
           sub.opt["made-from"] = made_from(x.source.type, x.source.sha256, x.source.commit, x.source.subdir);
+          if (!x.host.empty()) sub.opt["example-host"] = x.host;  // an example's record keeps it (addon_add)
           // an app from an archive, or from a .pbpkg or a repository unpacked or fetched for this install (QA of 0.6.0, N1:
           // that folder goes when the install ends): a copy, never a link; one from a package's folder is linked
           if (x.source.type == "url" || (x.source.type == "path" && !package_stage.p.empty())) sub.opt["copy"] = "1";
@@ -11214,6 +11284,7 @@ void install_from(Args& a, const KindHandler& h, const toml::table& r, const std
   sub.pos = {kind, src};
   sub.opt = {{"--name", name}, {"from-package", owners.empty() ? std::string("?") : owners[0]}};  // an example: by its id (pb#296)
   sub.opt["made-from"] = made_from(get("type"), get("sha256"), get("commit"), get("subdir"));
+  if (const std::string host = r["host"].value_or(std::string()); !host.empty()) sub.opt["example-host"] = host;
   if (get("type") == "git" && !h.runtime.empty() && get("subdir").empty()) sub.opt["rev"] = get("commit");
   if (const std::string v = r["addon_version"].value_or(std::string()); !v.empty())
     sub.opt["addon-version"] = v, sub.opt["made-version"] = v;  // QA's N2; a runtime's folder installs at it (add_path)
@@ -12178,6 +12249,16 @@ int manifest_check(Args& a, const fs::path& file) {
     if (!none.empty()) unsaid.push_back(at + ": missing: one sentence that says what it is for, of " + none + " (a Paperboat up to 0.15.0 refuses a manifest with [[addon.blocks]])");
   }
   if (!p.name.empty()) warn(file, word_warnings(rows, own)), warn(file, unsaid);
+  for (std::size_t i = 0; i < p.addons.size(); ++i) {  // an example's `host`: its app's versions, and who can read it
+    const Addon& x = p.addons[i];
+    const auto h = std::ranges::find(kinds, x.kind, &KindHandler::kind);
+    if (x.host.empty() || h == kinds.end() || h->via != "example") continue;
+    const std::string at = file.string() + ": addon[" + std::to_string(i) + "].host: ";
+    if (x.app.empty()) problems.push_back(at + "an example's host names versions of its app: name it too (app = \"…\")");
+    if (const std::string from = paperboat::needed("0.0.0", p.paperboat); from.empty() || compare_versions(from, kExampleHostSince) < 0)
+      problems.push_back(at + "a Paperboat before " + kExampleHostSince + " reads an example's host as its own version: paperboat = \">=" + kExampleHostSince +
+                         "\" in [package] (with paperboat-package = 2)");
+  }
   for (std::size_t i = 0; i < p.addons.size(); ++i) {
     const Addon& x = p.addons[i];
     if (x.source.type != "path") continue;
