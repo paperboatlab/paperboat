@@ -313,6 +313,9 @@ TEST_CASE("pbr relay: with runs by name alone, a kept run is read and saved by i
   const std::string run = "path=a.pbr&root=spool%3Asimplicial-lab";
   const auto post = [&](const std::string& route, const std::string& body) { return app.ask(route, "POST", {{"paperboat-pbr", "0"}}, body); };
   CHECK(url_of(app.ask("results/signals?" + run)) == "/pbr/0/results/signals?" + run);
+  CHECK(url_of(app.ask("export?as=pbr&" + run)) == "/pbr/0/export?as=pbr&" + run);
+  // a page asks what the service serves with the root of the runs it reads
+  CHECK(url_of(app.ask("hello?root=spool%3Asimplicial-lab")) == "/pbr/0/hello?root=spool%3Asimplicial-lab");
   CHECK(url_of(post("subset", R"({"source":{"spool":"simplicial-lab","run":"a.pbr"},"to":{"path":"b.pbr"}})")) == "/pbr/0/subset?root=r1");
 
   const auto n = service.asked().size();
