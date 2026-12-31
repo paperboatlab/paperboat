@@ -4,16 +4,22 @@
 // leaves the list alone. It ends when it is told to stop the last hub it shares, after a minute with nothing to serve, and
 // with a fault when an app's server or Tailscale ends: the system starts it again. What it writes to its log never has a
 // code in it.
+import {execFile} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync, realpathSync, rmSync} from 'node:fs';
 import type http from 'node:http';
+import {BlockList} from 'node:net';
+import {hostname, networkInterfaces} from 'node:os';
 import {basename, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {promisify} from 'node:util';
+import {isLocalNetworkHost} from '@paperboat/client';
 import {runtimeDir} from '@paperboatlab/ui/app-server';
 import {Tailnet} from './address.ts';
 import {listenControl} from './control.ts';
 import {gateway} from './gateway.ts';
 import {HubShare, peekHub} from './hub-share.ts';
+import {hubName, newHub, NotMade} from './make.ts';
 import {PeopleStore} from './people.ts';
 import {hubId, readHubs, writeHubs, type Open, type SharedHub} from './shared.ts';
 import {takeBindings} from './station.ts';
@@ -42,11 +48,41 @@ const holds = (folder: string, id: string) =>
     () => false,
   );
 
+/** From a network of this computer's: an address that only such a network has, or one in the subnet of one of its
+ *  interfaces, as where a university or a company gives its computers public addresses. */
+export function fromNearby(address: string, interfaces = networkInterfaces()) {
+  if (isLocalNetworkHost(address)) return true;
+  const subnets = new BlockList();
+  for (const {family, cidr} of Object.values(interfaces).flatMap(list => list ?? [])) {
+    const [own, bits] = cidr?.split('/') ?? [];
+    // a prefix of 0 would be the whole internet
+    if (family === 'IPv4' && Number(bits) > 0) subnets.addSubnet(own, Number(bits));
+  }
+  return subnets.check(address);
+}
+
+/** The name this computer answers to on its network. avahi says which one it publishes, which is not the host name's
+ *  where none is set (`linux.local`) or another computer has it already (`name-2.local`). With no avahi to ask, the host
+ *  name's. */
+async function localName() {
+  const call = ['--system', '--timeout=5', 'call', 'org.freedesktop.Avahi', '/', 'org.freedesktop.Avahi.Server', 'GetHostNameFqdn'];
+  const published = await promisify(execFile)('busctl', call).then(
+    ({stdout}) => /^s "([^"]+\.local)"/.exec(stdout)?.[1],
+    () => undefined,
+  );
+  return (published ?? hostname().split('.')[0] + '.local').toLowerCase();
+}
+
 export async function serve(terminal = false) {
   const home = process.env.PAPERBOAT_HOME!;
   // the unit says that it is the computer's service
   const runs = process.env.PAPERBOAT_SHARE_UNIT ? 'systemd' : 'terminal';
   delete process.env.PAPERBOAT_SHARE_UNIT;
+  // once a start, in its log; a service of a terminal has it from the command that started it
+  if (!terminal && process.geteuid?.() === 0)
+    console.error(
+      'paperboat share: running as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, share as an ordinary user.',
+    );
   // what `paperboat share <hub folder>` takes from the shell it runs in is no setting of a service
   takeBindings(process.env);
   delete process.env.PAPERBOAT_SHARE_JULIX;
@@ -101,11 +137,70 @@ export async function serve(terminal = false) {
   // and no other.
   type Front = {gate: ReturnType<typeof gateway>; listener: http.Server; address: string};
   const fronts = new Map<Open, Front>();
+  /** What the gateway of `open` asks about a hub it doesn't serve: whether it is on the list, to be served there. */
+  const unserved = (open: Open) => (id: string) => {
+    const running = hubs.get(id);
+    if (ending || !running || running.served || running.entry.open !== open) return undefined;
+    return running.error ? 'failed' : 'starting';
+  };
 
-  /** Where hubs open to `open` are served. It fails, saying why, while the address isn't there. */
-  async function front(open: Open, name: string): Promise<Front> {
-    // never through Tailscale instead: that is more people than were asked for
-    if (open === 'network') throw Error('Sharing on this network only isn’t there yet.');
+  const gatewayAt = (open: Open, address: string) =>
+    gateway([], address, {away: away(open), unserved: unserved(open), make: (name, maker) => make(open, name, maker)});
+
+  /** A gateway at `address`, on the socket of its own that Tailscale hands on to. */
+  async function listening(open: Open, address: string): Promise<Front> {
+    const gate = gatewayAt(open, address);
+    const listener = gate.proxied();
+    // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
+    for (const event of ['request', 'upgrade'])
+      listener.prependListener(event, (req: http.IncomingMessage) => {
+        req.headers.host = req.headers['x-forwarded-host'] as string | undefined;
+      });
+    // a socket of its own, for what Tailscale hands on: who speaks there is from away, and signs in
+    rmSync(socketOf(open), {force: true});
+    listener.listen(socketOf(open));
+    await once(listener, 'listening');
+    chmodSync(socketOf(open), 0o600);
+    const front = {gate, listener, address};
+    fronts.set(open, front);
+    return front;
+  }
+
+  const nearbyPort = () => Number(process.env.PAPERBOAT_SHARE_PORT ?? 30470);
+  const nearbyAddress = async () => 'http://' + (await localName()) + ':' + nearbyPort();
+
+  /** For this network only: served by this computer itself, under its name on the network, over plain http. */
+  async function nearby(): Promise<Front> {
+    const port = nearbyPort(),
+      address = await nearbyAddress();
+    await renamed('network', address);
+    const made = fronts.get('network');
+    if (made) return made;
+    const gate = gatewayAt('network', address);
+    // from this network alone: a port that a router forwards brings nobody in from outside
+    gate.on('connection', socket => {
+      if (!fromNearby(socket.remoteAddress ?? '')) socket.destroy();
+    });
+    gate.listen(port, '0.0.0.0');
+    await once(gate, 'listening').catch((error: NodeJS.ErrnoException) => {
+      gate.emit('close');
+      throw error.code === 'EADDRINUSE' ? Error('Port ' + port + ' is in use on this computer.') : error;
+    });
+    const next = {gate, listener: gate, address};
+    fronts.set('network', next);
+    return next;
+  }
+
+  /**
+   * Where hubs open to `open` are served. It fails, saying why, while the address isn't there. `last`: the address a hub
+   * was served at before the service started again, which is listened at before Tailscale hands anything on there.
+   */
+  async function front(open: Open, name: string, last?: string): Promise<Front> {
+    // never through Tailscale: that is more people than were asked for
+    if (open === 'network') return nearby();
+    // what a page asks meanwhile waits (gateway.ts): a socket that isn't there yet would be a 502, which ends what it
+    // listens on
+    if (last && !fronts.has(open)) await listening(open, last);
     let step = await tailnet.step(open, name, socketOf(open));
     for (const late = Date.now() + 30_000; step.state === 'starting' && !ending && Date.now() < late; ) {
       await delay(200);
@@ -118,23 +213,7 @@ export async function serve(terminal = false) {
           : 'Tailscale waits for you: run `paperboat share` to see what it asks.',
       );
     await renamed(open, step.address);
-    const made = fronts.get(open);
-    if (made) return made;
-    const gate = gateway([], step.address, {away: away(open)});
-    const listener = gate.proxied();
-    // the name the browser asked for: for a socket, Tailscale puts `localhost` in Host
-    for (const event of ['request', 'upgrade'])
-      listener.prependListener(event, (req: http.IncomingMessage) => {
-        req.headers.host = req.headers['x-forwarded-host'] as string | undefined;
-      });
-    // a socket of its own, for what Tailscale hands on: who speaks there is from away, and signs in
-    rmSync(socketOf(open), {force: true});
-    listener.listen(socketOf(open));
-    await once(listener, 'listening');
-    chmodSync(socketOf(open), 0o600);
-    const next = {gate, listener, address: step.address};
-    fronts.set(open, next);
-    return next;
+    return fronts.get(open) ?? listening(open, step.address);
   }
 
   /** A front's listener and its socket go. */
@@ -170,9 +249,14 @@ export async function serve(terminal = false) {
     shut(open, old);
   }
 
-  /** With no hub open to `open`, nothing is handed on for it. */
+  /** With no hub open to `open`, nothing is handed on for it, and no port of this computer stays open. */
   async function unwanted(open: Open) {
-    if (![...hubs.values()].some(running => running.entry.open === open)) await tailnet.off(open);
+    if ([...hubs.values()].some(running => running.entry.open === open)) return;
+    if (open !== 'network') return tailnet.off(open);
+    const made = fronts.get(open);
+    if (!made) return;
+    fronts.delete(open);
+    shut(open, made);
   }
 
   /** Starts the wait again: a request, or a share that is over. */
@@ -197,9 +281,12 @@ export async function serve(terminal = false) {
     if (ending) return;
     ending = true;
     control.close();
+    // what is being changed is done first: a hub that is being made is made, or taken back, never left half
+    await last;
+    // the address first: from then on a page reaches nothing, and asks again, where a socket that is gone would be a 502
+    await tailnet.close();
     for (const [open, front] of fronts) shut(open, front);
     await Promise.all([
-      tailnet.close(),
       ...[...hubs.values()].map(running => {
         clearTimeout(running.retry);
         return running.share?.close();
@@ -213,7 +300,7 @@ export async function serve(terminal = false) {
     const {id, name} = await peekHub(entry.folder);
     running.name = name;
     if (id !== entry.id) throw Error('Its folder holds another hub now.');
-    const {gate, address} = await front(entry.open, name);
+    const {gate, address} = await front(entry.open, name, entry.address || undefined);
     let up = false;
     const share = new HubShare(entry.folder, {
       // who may run code is People's to say, and people come in by links
@@ -275,58 +362,96 @@ export async function serve(terminal = false) {
     await unwanted(open);
   }
 
-  const share = (folder: string, open: Open, path?: string) =>
-    serial(async () => {
-      // the apps started from now on look where the caller does; the ones that run are left alone
-      if (path) process.env.PATH = path;
-      const root = realpathSync(folder);
-      const {id, name} = await peekHub(root);
-      if (!hubId.test(id))
-        throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
-      const known = hubs.get(id);
-      const worked = !!known?.served;
-      const elsewhere = known && known.entry.folder !== root ? known : undefined;
-      if (elsewhere) {
-        const {folder} = elsewhere.entry;
-        if (await holds(folder, id))
-          throw Error(
-            elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
-          );
-        await drop(elsewhere); // its folder was moved: this one takes its place
+  /** Run one at a time (`serial`). */
+  async function shareNow(folder: string, open: Open, path?: string) {
+    // the apps started from now on look where the caller does; the ones that run are left alone
+    if (path) process.env.PATH = path;
+    const root = realpathSync(folder);
+    const {id, name} = await peekHub(root);
+    if (!hubId.test(id))
+      throw Error(name + " can't be shared: its id isn't one the list of shared hubs holds (letters, digits, - and _, 64 at most).");
+    const known = hubs.get(id);
+    const worked = !!known?.served;
+    const elsewhere = known && known.entry.folder !== root ? known : undefined;
+    if (elsewhere) {
+      const {folder} = elsewhere.entry;
+      if (await holds(folder, id))
+        throw Error(
+          elsewhere.name + ' is shared from ' + folder + ' already. End that share first: paperboat share --stop ' + quoted(folder),
+        );
+      await drop(elsewhere); // its folder was moved: this one takes its place
+    }
+    let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
+    // the address for the others is had first: a hub that is served is not taken down for one that can't be
+    if (running.served && running.entry.open !== open)
+      await front(open, name).catch(async error => {
+        await unwanted(open);
+        throw error;
+      });
+    // open to others than before: taken out where it is served, and served anew
+    if (running.entry.open !== open) {
+      await drop(running);
+      running = {entry: {...running.entry, open, address: ''}, name};
+    }
+    if (!running.served) {
+      clearTimeout(running.retry);
+      hubs.set(id, running);
+      // a hub that is the only one shared stays at its address, whoever it is now open to
+      // the network's address is this computer's own, and takes no part in that
+      const was =
+        known && ![known.entry.open, open].includes('network') && known.entry.open !== open && hubs.size === 1
+          ? known.entry.open
+          : undefined;
+      try {
+        if (was) {
+          await tailnet.trade(was, open);
+          save(); // who it is open to and on which port go together, should the service end here
+        }
+        await start(running);
+      } catch (error) {
+        // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
+        if (known) {
+          running.entry.open = known.entry.open;
+          if (was) await tailnet.trade(was, open);
+          save();
+          // one that was served is served again before the command hears of it; any other is tried again as it was
+          if (worked) await attempt(running);
+          else later(running);
+        } else hubs.delete(id);
+        await unwanted(open); // nothing came of it, so what was switched on for it goes off
+        throw error;
       }
-      let running: Running = (!elsewhere && known) || {entry: {id, folder: root, open, address: ''}, name};
-      // the address for the others is had first: a hub that is served is not taken down for one that can't be
-      if (running.served && running.entry.open !== open)
-        await front(open, name).catch(async error => {
-          await unwanted(open);
-          throw error;
-        });
-      // open to others than before: taken out where it is served, and served anew
-      if (running.entry.open !== open) {
-        await drop(running);
-        running = {entry: {...running.entry, open, address: ''}, name};
-      }
-      if (!running.served) {
-        clearTimeout(running.retry);
-        hubs.set(id, running);
+    }
+    save();
+    return {id, name, address: running.entry.address};
+  }
+
+  /**
+   * A new hub for the host of one that is open to `open`, shared the same way, with `maker` its host. What fails leaves no
+   * hub behind: not in the list of shared hubs, not in the list of hubs, and no folder that nothing else was written into.
+   */
+  const make = (open: Open, typed: string, maker: string) =>
+    held(() =>
+      serial(async () => {
+        // one that had not begun is not begun: what is under way is made or taken back before the service ends
+        if (ending) throw new NotMade(409, 'The share on the server is ending just now. Try again in a moment.');
+        const {folder, takeBack} = await newHub(hubName(typed));
         try {
-          await start(running);
+          const {id, name, address} = await shareNow(folder, open);
+          const people = hubs.get(id)!.people!;
+          people.makeHost(maker);
+          return {id, name, url: address + '/h/' + id + '/', code: people.hostLink(60_000).code};
         } catch (error) {
-          // one that was in the list stays, open to whom it was before; a new one leaves nothing behind
-          if (known) {
-            running.entry.open = known.entry.open;
+          const running = [...hubs.values()].find(one => one.entry.folder === folder);
+          if (running) {
+            await drop(running);
             save();
-            // one that was served is served again before the command hears of it; any other is tried again as it was
-            if (worked) await attempt(running);
-            else later(running);
-          } else hubs.delete(id);
-          await unwanted(open); // nothing came of it, so what was switched on for it goes off
+          }
+          await takeBack();
           throw error;
         }
-      }
-      save();
-      return {id, name, address: running.entry.address};
-    });
+      }),
+    );
 
   const control = await listenControl(runtime, {
     status: () => {
@@ -343,8 +468,10 @@ export async function serve(terminal = false) {
         })),
       };
     },
-    share: (folder: string, open: Open, path?: string) => held(() => share(folder, open, path)),
+    share: (folder: string, open: Open, path?: string) => held(() => serial(() => shareNow(folder, open, path))),
     address: async (open: Open, name: string) => {
+      // this computer's own name is the network's address: nothing is set up for it, or waited for
+      if (open === 'network') return {state: 'ready', address: await nearbyAddress()};
       clearTimeout(asking.get(open));
       try {
         // someone is at the terminal, on the way to a share

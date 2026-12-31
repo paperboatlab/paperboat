@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 #include <tuple>
 
@@ -79,10 +80,11 @@ class Reading {
  public:
   Reading(const Results& r, const Export& what, const Value& table, const std::vector<std::string>& columns)
       : what_(what), part_(table.string_or("part")), rows_(what.rows ? what.rows(part_) : r.container.csv(part_)) {
+    const auto at = places(rows_.header());
     auto place = [&](const std::string& name) {
-      const auto at = std::find(rows_.header().begin(), rows_.header().end(), name);
-      if (at == rows_.header().end()) throw Error("table " + table.string_or("id") + " has no column " + name);
-      return static_cast<std::size_t>(at - rows_.header().begin());
+      const auto it = at.find(name);
+      if (it == at.end()) throw Error("table " + table.string_or("id") + " has no column " + name);
+      return it->second;
     };
     time_ = place("t");
     for (const auto& c : columns) places_.push_back(place(c));
@@ -336,17 +338,24 @@ class Unmarked : public Stream {
     if (held_ == sizeof head_ && std::memcmp(head_, "\xEF\xBB\xBF", sizeof head_) == 0) at_ = held_;
   }
   std::size_t read(char* out, std::size_t n) override {
-    if (at_ == held_) return in_->read(out, n);
-    const std::size_t take = std::min(n, held_ - at_);
-    std::memcpy(out, head_ + at_, take);
-    at_ += take;
+    std::size_t take = 0;
+    if (at_ == held_) {
+      take = in_->read(out, n);
+    } else {
+      take = std::min(n, held_ - at_);
+      std::memcpy(out, head_ + at_, take);
+      at_ += take;
+    }
+    given_ += take;
     return take;
   }
+  std::uint64_t given() const { return given_; }
 
  private:
   std::unique_ptr<Stream> in_;
   char head_[3] = {};
   std::size_t held_ = 0, at_ = 0;
+  std::uint64_t given_ = 0;
 };
 
 struct Heading {
@@ -384,15 +393,18 @@ Heading heading(const std::string& cell) {
 }
 
 // Calls `take` with each row that holds anything, and the line it is on.
-void each_row(const std::function<std::unique_ptr<Stream>()>& open,
-              const std::function<void(const std::vector<std::string>& header)>& head,
-              const std::function<void(const Row&, std::size_t line)>& take) {
-  Rows rows("the CSV", std::make_unique<Unmarked>(open()));
+std::uint64_t each_row(const std::function<std::unique_ptr<Stream>()>& open,
+                       const std::function<void(const std::vector<std::string>& header)>& head,
+                       const std::function<void(const Row&, std::size_t line)>& take) {
+  auto bytes = std::make_unique<Unmarked>(open());
+  const Unmarked& file = *bytes;
+  Rows rows("the CSV", std::move(bytes));
   head(rows.header());
   Row row;
   while (rows.next_any(row))
     if (std::any_of(row.begin(), row.end(), [](const Cell& c) { return c && !c->empty(); }))
       take(row, rows.row_number());
+  return file.given();
 }
 
 // `R[2,3]` as its base and indices; none for a name without a trailing index.
@@ -563,11 +575,15 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
   if (!out(head)) return;
 
   std::set<std::string> taken = {"parameters"};
+  // Each table's rows once it was read: one being written, or left so, doesn't say them, and 8 columns at a time would
+  // read a table of 100 000 columns 12 500 times (#1157).
+  std::map<std::string, std::uint64_t> counted;
   for (std::size_t i = 0; i < wanted.size();) {
     // the columns of one table that follow one another, as many as are held at once
     const Value& table = table_of(r, wanted[i]);
     const Value* rows = table.find("rows");
-    const std::uint64_t each = rows && rows->is_integer() ? static_cast<std::uint64_t>(std::max<std::int64_t>(rows->as_int(), 0)) : 0;
+    std::uint64_t each = rows && rows->is_integer() ? static_cast<std::uint64_t>(std::max<std::int64_t>(rows->as_int(), 0)) : 0;
+    if (const auto it = counted.find(wanted[i].table); it != counted.end()) each = it->second;
     const std::size_t most = each ? static_cast<std::size_t>(std::max<std::uint64_t>(kBatchBytes / (8 * each), 2) - 1) : 8;
     std::vector<std::string> columns;
     for (std::size_t k = i; k < wanted.size() && columns.size() < most && wanted[k].table == wanted[i].table; ++k)
@@ -582,6 +598,7 @@ void export_mat(const Results& r, const Export& what, const Sink& out) {
       if (16 * std::uint64_t{time.size()} > kMatBytes - 1024)
         throw Error("table " + wanted[i].table + " is too long for a MAT v7 file: ask for a shorter range");
     }
+    counted[wanted[i].table] = std::max<std::uint64_t>(time.size(), 1);
     for (std::size_t k = 0; k < columns.size(); ++k) {
       const Wanted& w = wanted[i + k];
       const std::string unit = char_matrix({}, w.signal->string_or("unit"));
@@ -607,9 +624,22 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   };
   std::vector<Read> columns;
   std::optional<double> first, last;
+  std::size_t end = 0;  // the line of the first pass's last row
+  // A row's time: a number, and not before the row above. Asked in both passes, as a file that is read where it is may
+  // change between them.
+  std::optional<double> above;
+  const auto time_of = [&above](const Row& row, std::size_t line) {
+    const std::string at = "row " + std::to_string(line) + ": ";
+    const std::string time = row.empty() || !row[0] ? std::string() : trimmed(*row[0]);
+    const double t = reads_as_number(time) ? parse_double(time) : std::nan("");
+    if (std::isnan(t)) throw Error(at + "the time is not a number");
+    if (above && t < *above) throw Error(at + "the time " + format_double(t) + " comes before " + format_double(*above));
+    above = t;
+    return t;
+  };
 
   // one pass for what each column is and that the times are in order, so that nothing is written of a CSV that is not
-  each_row(
+  const std::uint64_t size = each_row(
       open,
       [&](const std::vector<std::string>& header) {
         if (header.size() < 2) throw Error("a CSV to import needs a time column and another");
@@ -621,13 +651,10 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
         }
       },
       [&](const Row& row, std::size_t line) {
-        const std::string at = "row " + std::to_string(line) + ": ";
-        const std::string time = row.empty() || !row[0] ? std::string() : trimmed(*row[0]);
-        const double t = reads_as_number(time) ? parse_double(time) : std::nan("");
-        if (std::isnan(t)) throw Error(at + "the time is not a number");
-        if (last && t < *last) throw Error(at + "the time " + format_double(t) + " comes before " + format_double(*last));
+        const double t = time_of(row, line);
         if (!first) first = t;
         last = t;
+        end = line;
         for (std::size_t k = 0; k < columns.size(); ++k) {
           const Cell cell = k + 1 < row.size() ? row[k + 1] : Cell{};
           if (columns[k].number && cell && !cell->empty()) columns[k].number = reads_as_number(trimmed(*cell));
@@ -671,10 +698,12 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
   try {
     auto& out = writer.open_table("main", ids);
     std::vector<Datum> values(ids.size());
-    each_row(
+    above.reset();
+    const std::uint64_t again = each_row(
         open, [](const std::vector<std::string>&) {},
-        [&](const Row& row, std::size_t) {
-          values[0] = parse_double(trimmed(*row[0]));
+        [&](const Row& row, std::size_t line) {
+          if (line > end) return;  // added since the first pass
+          values[0] = time_of(row, line);
           for (std::size_t k = 0; k < order.size(); ++k) {
             const std::size_t from = order[k];
             const Cell cell = from + 1 < row.size() ? row[from + 1] : Cell{};
@@ -684,6 +713,8 @@ void import_csv(const std::function<std::unique_ptr<Stream>()>& open, const std:
           }
           out.append(values);
         });
+    // shorter now, so rows are missing or the last one is cut
+    if (again < size) throw Error("the file changed while it was read");
     writer.close(form);
   } catch (...) {
     writer.abort();

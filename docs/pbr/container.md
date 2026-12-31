@@ -93,7 +93,8 @@ open a table in a spreadsheet.
   the paths' UTF-8 bytes).
 - Zip64 MUST be used when a part, the archive or the entry count passes the classic limits; every
   reader MUST take Zip64. Data descriptors (flag bit 3) are allowed on read.
-- No limit on the container's size. The manifest MUST be at most 1 MiB. Each kind sets its own limits
+- No limit on the container's size. The manifest MUST be at most 16 MiB (a results file
+  names each signal there: about 100 000 with units and descriptions). Each kind sets its own limits
   on what it copies in (4.1).
 
 ### 1.6 Writing while it runs
@@ -107,6 +108,9 @@ open a table in a spreadsheet.
   `.<name>.rewriting-<id>/`, and leaves the file as it was until the last step: a rename, or for a folder form
   a swap of the two folders where the system has one. A write that stops leaves the file untouched and blocks no
   later write.
+- Such a writer MAY put a part it doesn't change from the old zip into the new one as its entry is: the compressed
+  bytes, the CRC and the sizes, not inflated, so who reads it finds damage in it as before. It MUST refuse an entry
+  whose local header says another name or method than the central directory, or encryption.
 - A crash leaves the folder, itself a valid container with `state = "writing"`. A reader opens it,
   reads every text part up to its last whole line (one that ends in `\n`), and shows it as stopped
   there. A hash or a size missing or wrong in a `writing` container is not an error. In a `complete`
@@ -349,7 +353,7 @@ The keys, in this order (a writer keeps unknown keys, 5.1):
   doesn't know treats it as `data`. Quiet marks never make a file Edited, so renaming a plot doesn't make a result
   look tampered with, and a file whose every data edit was undone is not Edited either.
 - Meta marks in a row from the same `app` and the same `by` **merge** into one mark, so the manifest stays well
-  under its 1 MiB: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
+  under its limit: the earlier mark's `at`, `app_version` and `via` take the later edit's, its `summary` names
   every key changed, and its undo part keeps the oldest values (below).
 
 **Undo.** Every mark but a `subset` and one without `undo` can be undone, and an undo is itself a mark

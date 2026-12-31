@@ -2,7 +2,7 @@
 // window is told what the server says about it, which it shows as text, and only its Join joins. Each invitation has a
 // session of its own, in memory, until somebody has joined: then its cookies move into the hub's own store. No
 // Electron here, so the test can read it: main.ts hands in the sessions.
-import {parseRemoteHubUrl, type RemoteHubConnection} from '@paperboat/client';
+import {isLoopbackHost, parseRemoteHubUrl, type RemoteHubConnection} from '@paperboat/client';
 import type {InvitationLink} from './joinLink.ts';
 
 /** What a server answered; `status` 0: it was not reached. */
@@ -13,6 +13,8 @@ export type Invitation = {
   id: number;
   /** The server's address, as the link has it. */
   host: string;
+  /** It is asked over plain http, and isn't this computer: others on the network can read what is sent. */
+  plain?: boolean;
   /** Asking the server. */
   busy: boolean;
   /** What the server says, once it did. */
@@ -30,8 +32,9 @@ export type Invitation = {
 };
 
 export type Deps = {
-  /** POSTs JSON to `url` from the session named `partition`, saying that it comes from the server's own page. */
-  post: (partition: string, url: string, body: object) => Promise<Answer>;
+  /** POSTs JSON to `url` from the session named `partition`, saying that it comes from the server's own page, and
+   *  waiting `ms` for the answer (15 s). */
+  post: (partition: string, url: string, body: object, ms?: number) => Promise<Answer>;
   /** GETs `url` from the session named `partition`: the answer's status; 0: it was not reached. */
   get: (partition: string, url: string) => Promise<number>;
   saved: () => readonly RemoteHubConnection[];
@@ -53,6 +56,53 @@ const HUB_PATH = /^\/h\/[A-Za-z0-9_-]{1,64}\/$/;
 
 const trouble = (status: number): NonNullable<Invitation['error']> =>
   status === 429 ? 'wait' : status === 503 ? 'away' : status === 0 ? 'unreached' : 'failed';
+
+/** What New hub… on a server comes to: the hub, saved, or why there is none, in a sentence. */
+export type Made = {hub: RemoteHubConnection} | {error: string};
+
+const why = (status: number, said: unknown) =>
+  typeof said === 'string' && said
+    ? said.slice(0, 300)
+    : status === 0
+      ? 'The server can’t be reached.'
+      : status === 401 || status === 403
+        ? 'Only the host of a hub there can make one.'
+        : status === 404
+          ? 'That server can’t make hubs. Update Paperboat there.'
+          : 'The server couldn’t make the hub.';
+
+let madeCount = 0;
+
+/**
+ * Asks the server of `through`, a saved hub this computer is the host of, to make the hub `name` (the gateway's
+ * `…/auth/hubs`), and signs in to it with the code it answers: in a session of its own, then kept with the hub as a
+ * joined one is. The code stays here.
+ */
+export async function makeHub(
+  deps: Pick<Deps, 'post' | 'partitionOf' | 'keep' | 'forget'>,
+  through: RemoteHubConnection,
+  name: string,
+): Promise<Made> {
+  const origin = parseRemoteHubUrl(through.url)?.origin;
+  if (!origin) return {error: why(0, undefined)};
+  // the server starts the new hub's apps before it answers
+  const {status, data} = await deps.post(deps.partitionOf(through), `${through.url}/auth/hubs`, {name}, 180_000);
+  const made = record(data);
+  if (status !== 200 || typeof made.code !== 'string') return {error: why(status, made.error)};
+  const unsigned = {error: 'The hub was made, but this computer couldn’t sign in to it. paperboat share on the server gives a link.'};
+  const partition = `new-hub-${++madeCount}`;
+  try {
+    // the server has its host already, by name: the code alone says who this is
+    const joined = await deps.post(partition, `${origin}/join`, {code: made.code, name: ''});
+    const {url} = record(joined.data);
+    if (joined.status !== 200 || typeof url !== 'string' || !HUB_PATH.test(url)) return unsigned;
+    return {hub: await deps.keep({url: origin + url.slice(0, -1), name: text(made.name) || name}, partition)};
+  } catch {
+    return unsigned;
+  } finally {
+    deps.forget(partition);
+  }
+}
 
 export function createInvitations(deps: Deps) {
   let count = 0;
@@ -177,7 +227,9 @@ export function createInvitations(deps: Deps) {
       const swapped = !!now && !now.view.over;
       drop();
       const id = ++count;
-      now = {link, view: {id, host: new URL(link.origin).host, busy: true, name: '', ...(swapped && {swapped})}};
+      const at = new URL(link.origin);
+      const plain = at.protocol === 'http:' && !isLoopbackHost(at.hostname);
+      now = {link, view: {id, host: at.host, busy: true, name: '', ...(plain && {plain}), ...(swapped && {swapped})}};
       deps.show(now.view);
       await read(id);
     },

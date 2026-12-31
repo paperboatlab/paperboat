@@ -59,3 +59,15 @@ TEST_CASE("past_of: the version it was made with, and whether a newer one breaks
   CHECK(paperboat::past_of("2.0.0", ">=1.2.0 <2.0.0").base == "1.2.0");
   CHECK(paperboat::past_of("2.0.0", "<2.0.0").base.empty());  // no lower bound: nothing to say it was made with
 }
+
+TEST_CASE("needed: the version to reach, for one older than a range wants", "[version]") {
+  CHECK(paperboat::needed("0.20.0", ">=0.21.0") == "0.21.0");
+  CHECK(paperboat::needed("0.20.0-dev", "^1.0.0") == "1.0.0");
+  CHECK(paperboat::needed("0.20.0", ">=0.19.0 >=0.21.0, <2.0.0") == "0.21.0");
+  CHECK(paperboat::needed("0.20.0", "0.21.0") == "0.21.0");
+  CHECK(paperboat::needed("0.20.0", ">=0.20.0").empty());  // it fits
+  CHECK(paperboat::needed("0.20.0", "<0.20.0").empty());   // a newer one wouldn't
+  CHECK(paperboat::needed("0.20.0", "=0.19.0").empty());
+  CHECK(paperboat::needed("dev", ">=9.0.0").empty());      // not a version: it fits
+  CHECK(paperboat::needed("0.20.0", "newest").empty());
+}

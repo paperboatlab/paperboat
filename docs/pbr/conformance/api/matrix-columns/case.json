@@ -1,5 +1,5 @@
 {
-  "about": "One element of a matrix signal asked for by its id, which has a comma (R[1,1]): alone and with others, on rows and at. A comma inside brackets does not split the list.",
+  "about": "One element of a matrix signal asked for by its id, which has a comma (R[1,1]): alone and with others, on rows and at. In a list the comma is percent-encoded, as any id's is.",
   "root": {
     "files": {
       "runs/types.pbr": "read/results/types/file.pbr"
@@ -13,7 +13,7 @@
         "query": {
           "path": "runs/types.pbr",
           "table": "main",
-          "columns": "R[1,1]",
+          "columns": "R[1%2C1]",
           "as": "csv"
         }
       },
@@ -32,7 +32,7 @@
         "query": {
           "path": "runs/types.pbr",
           "table": "main",
-          "columns": "R[1,1],pos[2]",
+          "columns": "R[1%2C1],pos[2]",
           "as": "csv"
         }
       },
@@ -51,7 +51,7 @@
         "query": {
           "path": "runs/types.pbr",
           "table": "main",
-          "columns": "pos[3],R[2,2],R[1,2]",
+          "columns": "pos[3],R[2%2C2],R[1%2C2]",
           "as": "csv"
         }
       },
@@ -70,7 +70,7 @@
         "query": {
           "path": "runs/types.pbr",
           "t": "1",
-          "columns": "R[1,1]"
+          "columns": "R[1%2C1]"
         }
       },
       "response": {
@@ -90,7 +90,7 @@
         "query": {
           "path": "runs/types.pbr",
           "t": "1",
-          "columns": "R[2,1],pos[1]"
+          "columns": "R[2%2C1],pos[1]"
         }
       },
       "response": {
@@ -111,7 +111,7 @@
         "query": {
           "path": "runs/types.pbr",
           "table": "main",
-          "columns": "R[3,3]",
+          "columns": "R[3%2C3]",
           "as": "csv"
         }
       },

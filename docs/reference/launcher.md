@@ -217,7 +217,7 @@ Tasks: [[guides/hubs/create|Make a hub]], [[guides/hubs/open|Open and close a hu
 
 ## New hub
 
-Asks for a name. The hub goes into `~/Documents/paperboat`.
+Asks for a name, and where you are the host of a hub on a server, on which computer. On this computer the hub goes into `~/Documents/paperboat`, on a server into `~/Hubs`.
 
 ## Connect to remote hub
 

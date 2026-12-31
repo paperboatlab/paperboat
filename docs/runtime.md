@@ -383,7 +383,7 @@ there), then the payload's sha256 (a flipped bit). Only then does it hand the pa
 (`wasmtime_module_deserialize`); any mismatch is treated as a refused file: compiled again and replaced. In Julia,
 for the payload `p`: `"paperboat-cwasm 1\nwasmtime $v\ncpu $cpu\nmodule $m\npayload $(bytes2hex(sha256(p)))\nbytes $(length(p))\n\n"`.
 Both hashes are checked: the module's is computed for the key anyway, and the payload's costs about 5 ms a MB
-(SHA-256 at about 200 MB/s, `src/lib/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
+(SHA-256 at about 200 MB/s, `src/pbr/sha256.cpp` at `-O2`: 48 ms for 9.3 MB), against the second a compile takes; the
 header fields alone would stop the wrong-name case but not a corrupt payload.
 
 **The cache trusts its writers.** The header stops a file under another module's name, a torn or flipped file, and
@@ -456,7 +456,8 @@ paperboat-station --module <station.wasm> --descriptor <descriptor.toml> [--port
   paperboat module build*), or a station that doesn't open still gets a page: every run fails with the reason. The
   reason is the run's error log and `run.finished`'s `error`, which the Station page shows where a failed run shows.
 - **Built against Simplicial's SDK at a pin.** `scripts/station_host_sdk.sh` builds Simplicial's native SDK, static,
-  at `SIMPLICIAL_COMMIT`; `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
+  at `SIMPLICIAL_COMMIT`, which holds Simplicial's latest release or a release of Paperboat fails
+  (`scripts/check_station_pin.sh`); `-DPAPERBOAT_SIMPLICIAL_SDK=<it>` with `-DPAPERBOAT_WASMTIME` builds the host
   (`paperboat-station`) and its tests (`paperboat_station_host_tests`: Simplicial's test station live and headless,
   `tests/station-host/hungry` past its memory, `tests/station-host/nan`'s payload NaNs canonical in the Records sink,
   a sample's names read after the call that gave them, a refused module, an ABI 1 module). CI runs them on Linux and

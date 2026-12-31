@@ -30,13 +30,17 @@ export interface ScopedStatus {
   error?: string;
 }
 
-// The commands that take the chosen hub: what it needs and brought, installing from its packages/ folder, its sessions.
+// The commands that take the chosen hub: what it needs and brought, installing a package for it, its sessions.
 // A package is installed for the user, so listing, adding and removing take none
 const HUB_FLAG_CMDS = new Set(['package status', 'package install', 'runtime ps']);
 
-function needsHubFlag(argv: readonly string[]): boolean {
+// A package installed by name is listed in the hub's needs; one from a folder, file or repository takes the hub only
+// when it is one of the hub's own packages/
+function needsHubFlag(argv: readonly string[], hubPath: string): boolean {
   if (argv.includes('--hub')) return false;
   const two = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
+  const from = argv.indexOf('--from');
+  if (two === 'package install' && from >= 0 && !isPathWithinRoot(argv[from + 1] ?? '', `${hubPath}/packages`)) return false;
   return HUB_FLAG_CMDS.has(two);
 }
 
@@ -50,8 +54,9 @@ export interface ScopedClient {
   listApps(signal?: AbortSignal): Promise<App[]>;
   /** Scoped sessions list (filtered canonically to local hub root when local). */
   listSessions(signal?: AbortSignal): Promise<Session[]>;
-  /** Scoped stations (built-in + example/package + hub `.pst` when hub is active). */
-  listStations(signal?: AbortSignal): Promise<ScopedStation[]>;
+  /** Scoped stations (built-in + example/package + hub `.pst` when hub is active). A remote hub whose server didn't
+   *  answer in time gives what it has and says what is missing to `unanswered`. */
+  listStations(signal?: AbortSignal, unanswered?: (words: string) => void): Promise<ScopedStation[]>;
   /** Scoped packages status (with `--hub` for local, `/packages` for remote). */
   getPackages(signal?: AbortSignal): Promise<PackageStatus>;
   /** Scoped runtimes catalog (server catalog for remote, daemon catalog for local/none). */
@@ -126,14 +131,14 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
   }
 
   function withHubArgs(argv: string[]): string[] {
-    if (scope.kind === 'local' && needsHubFlag(argv)) {
+    if (scope.kind === 'local' && needsHubFlag(argv, scope.hub.path)) {
       return [...argv, '--hub', scope.hub.path];
     }
     return argv;
   }
 
   const transport: Transport = {
-    async call(argv, onLine, json = true, signal) {
+    async call(argv, onLine, json = true, signal, run) {
       aborted(signal);
       if (scope.kind === 'remote') {
         const key = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
@@ -168,7 +173,7 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
           return out && 'result' in out ? out.result : r;
         });
       }
-      const res = await opts.local.call(withHubArgs(argv), onLine, json, signal);
+      const res = await opts.local.call(withHubArgs(argv), onLine, json, signal, run);
       if (scope.kind === 'local') {
         const hubPath = scope.hub.path;
         const key = `${argv[0] ?? ''} ${argv[1] ?? ''}`;
@@ -241,9 +246,10 @@ export function createScopedClient(opts: ScopedTransportOptions): ScopedClient {
     async listSessions(signal) {
       return (await transport.call(['session', 'list'], undefined, true, signal)) as Session[];
     },
-    async listStations(signal) {
+    async listStations(signal, unanswered) {
       if (scope.kind === 'remote') {
-        const body = await remoteJson<{stations: ScopedStation[]}>('/stations', {}, signal);
+        const body = await remoteJson<{stations: ScopedStation[]; unanswered?: string}>('/stations', {}, signal);
+        if (body.unanswered) unanswered?.(body.unanswered);
         return body.stations ?? [];
       }
       const base = (await opts.local.call(['station', 'list'], undefined, true, signal).catch(() => [])) as RawStation[];

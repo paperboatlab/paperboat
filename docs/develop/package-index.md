@@ -25,6 +25,17 @@ The rest of the index stays usable. An `index.toml` that is a link refuses the i
 
 In the index of Paperboat Lab, the entries of apps are in `packages-2`. An older Paperboat reads only `packages`, and so doesn't stumble over newer keys in them.
 
+## The number of an entry
+
+`paperboat-package`, the first line of an entry, follows its `paperboat` range:
+
+| `paperboat` asks for | The line |
+| --- | --- |
+| 0.20.0 or later, such as `>=0.20.0` | `paperboat-package = 2` |
+| Less, or nothing | `paperboat-package = 1` |
+
+A Paperboat before 0.20.0 passes over an entry with a 2 and takes the newest version with a 1. So it isn't offered a version that it can't install. `scripts/index_entry.py` writes the number for an app's release by itself.
+
 ## Use one
 
 ```text
@@ -57,7 +68,7 @@ Only one command fetches an index at a time, and commands that read go on with t
 ## Which package a name means
 
 1. **The first index that has the name owns it.** Paperboat's own come first, then yours in the order you added them. A later index with the same name never takes over, even with a newer version. The search marks its entry as shadowed. This keeps somebody from slipping in a package under a known name. `package install --index <index>` takes one from another index on purpose.
-2. **The newest version in the range is taken.** Versions with a suffix such as `-beta.1` count only with `--pre`, or if the range names one.
+2. **The newest version in the range that fits this Paperboat is taken**, by its `paperboat` range, when installing and when updating. A newer one that needs a newer Paperboat isn't tried: `app list`, `package install`, `package update` and the Launcher say *Julix 1.2.0 needs Paperboat 0.21.0: update Paperboat first*. Versions with a suffix such as `-beta.1` count only with `--pre`, or if the range names one.
 3. **What it needs is found the same way.** The whole plan is made before anything is installed. If one package fits not every range that asks for it, nothing is installed. If one fails later, everything this command has installed is removed again.
 
 An installed package stays bound to its index. `package update` looks only there.
@@ -117,6 +128,7 @@ scripts/check_index.py <index> [--base <revision>] [--platform <indexes.toml>]
 
 It always checks that
 
+- an entry's `paperboat-package` number [[develop/package-index#the-number-of-an-entry|follows its range]],
 - every pinned commit is still what its tag points to, and every archive and plugin has its checksum,
 - an example names its app and says what it is,
 - the image of a runtime is pinned by its digest and signed by the signer it names,

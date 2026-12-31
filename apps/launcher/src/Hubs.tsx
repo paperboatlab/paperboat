@@ -17,8 +17,10 @@ import {
   usePanelFit,
   type Ask,
   type PanelsHidden,
+  composing,
 } from '@paperboatlab/ui';
 import {
+  HubGone,
   HubHead,
   HubInvite,
   HubList,
@@ -37,12 +39,14 @@ import {
 } from '@paperboatlab/ui/hub';
 import {
   keptApps,
+  needsHttps,
   parseRemoteHubUrl,
   quoteWord as q,
   type HubConnectivity,
   type HubOverview as HubOverviewData,
   type HubRecentChange,
   type RemoteHubConnection,
+  type Waits,
 } from '@paperboat/client/browser';
 import {makeAct, type Show} from './act.ts';
 import type {Bridge} from '../electron/bridge.ts';
@@ -52,7 +56,8 @@ import {useReveal} from './reveal.ts';
 import {remoteHostLabel, remotePill, remoteTrouble, signInSays, useHubScope} from './hubScope.tsx';
 import {RemoveHubDialog, type Removal} from './RemoveHub.tsx';
 import {HUB_LIST} from './hubScopeModel.ts';
-import {RemoveFromList, TakenOut, useListedHubs} from './serverHubs.tsx';
+import {NewHub} from './NewHub.tsx';
+import {RemoveFromList, useListedHubs, useServers, type Server} from './serverHubs.tsx';
 import {pageLink} from '../electron/joinLink.ts';
 import {localDay, localMinute} from './when.ts';
 
@@ -120,8 +125,9 @@ const KEEP = {'90d': '90 days', '1y': '1 year', always: 'always'};
 const literal = (name: string) => q(name.startsWith('-') ? `./${name}` : name);
 /** The hub list's width. */
 const LIST = 312;
-/** What the list and the view don't share of the window: the dialog's margins and its edges, the bay's gutter, edges and padding. */
-const around = (width: number) => width - Math.min(1060, width - 32) + 46;
+/** What the list and the view don't share of the window: the dialog's margins and its edges, the frame round the bay, the
+ *  bay's edges and padding. */
+const around = (width: number) => width - Math.min(1060, width - 32) + 28;
 
 /** The Hubs dialog's first focus: the list's first key, or, folded in a narrow window, the bar that shows the list. */
 export const HUBS_FOCUS = '.hubs-ws .panel.side:not(.hidden) .tools .key, .hubs-ws .panel-slim';
@@ -141,6 +147,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     connectRemote,
     disconnect,
     forgetRemoteHub,
+    makeRemoteHub,
     checkRemoteHealth,
     signInRemote,
     remoteFetchFor,
@@ -168,26 +175,29 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   const [only, setOnly] = useState('');
   const [cli, setCli] = useState(false);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [making, setMaking] = useState(false);
   const [removing, setRemoving] = useState<{hub: HubInfo; note?: string; removal: Removal} | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
   const [revealing, reveal] = useReveal();
   const [rev, setRev] = useState(0);
   // over an app's window: that app as `app list` names it, whether this computer has it, and the remote hub that does not
   // share it. A name the list doesn't have is a remote page's own word: it is shown nowhere and goes into no command
-  const [here, setHere] = useState<{name?: string; label: string; installed: boolean} | null>(null);
+  const [here, setHere] = useState<{name?: string; label: string; installed: boolean; waits?: Waits | null} | null>(null);
   const [unshared, setUnshared] = useState('');
   useEffect(() => {
     if (!over) return;
     void keptApps(argv => localClient.query(argv.join(' '))).then(
       list => {
-        const a = (list as {name: string; label?: string; installed?: unknown}[]).find(x => x.name === over.app);
-        setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed)});
+        const a = (list as {name: string; label?: string; installed?: unknown; waits?: Waits | null}[]).find(x => x.name === over.app);
+        setHere({name: a?.name, label: a ? (a.label ?? a.name) : 'This app', installed: Boolean(a?.installed), waits: a?.waits});
       },
       () => {},
     );
   }, [localClient, over?.app, rev]);
   const notHere = here && !here.installed; // the window is on a remote hub, and this computer has no such app
   const unlisted = notHere && !here.name;
+  // nothing in the index fits this Paperboat: no Install that can succeed, and why
+  const tooNew = notHere && here.waits && !here.waits.instead ? here.waits.words : '';
   // the list folds to its slim bar when the view would get less than 420 px beside it, and then opens over the view
   const [hidden, setHidden] = useState<PanelsHidden>({hubs: false});
   const fit = usePanelFit({hidden, onHidden: setHidden, panels: {hubs: LIST}, main: 420, fixed: around});
@@ -243,12 +253,18 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
   // a link led to a hub on a server: it is the chosen one, if this window was open meanwhile
   useEffect(() => bridge().onJoined(hub => setPick({kind: 'remote', url: hub.url})), []);
 
-  const listed = useListedHubs(savedRemoteHubs, remoteFetchFor, rev);
   // the chosen hub on a server: who is in it, kept up to date while it is shown
   const people = useHubPeople(selectedRemote && `${selectedRemote.url}/`, {
     fetch: selectedRemote && (remoteFetchFor(selectedRemote.id) as typeof fetch),
     show,
   });
+  const listed = useListedHubs(
+    savedRemoteHubs,
+    remoteFetchFor,
+    rev,
+    selectedRemote && people?.data && {url: selectedRemote.url, people: people.data.people.length},
+  );
+  const servers = useServers(savedRemoteHubs, remoteFetchFor, rev);
   const goneBy = selectedRemote && (people?.gone?.by ?? listed[selectedRemote.url]?.goneBy);
   // one that doesn't answer yet, or has no People to give, keeps to its overview
   const hasPeople = Boolean(people && !goneBy && (people.data || !people.error));
@@ -367,21 +383,26 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
     return j;
   };
 
-  async function newHub() {
-    setAsk({
-      help: HELP['new-hub'],
-      title: 'New hub',
-      label: 'Name',
-      ok: 'Create',
-      note: 'It goes in ~/Documents/paperboat.',
-      run: async n => {
-        const j = await run(`hub new ${q(n)}`, `Making ${n}`);
-        if (j.state === 'done' && j.result && typeof j.result === 'object') {
-          const created = j.result as {id?: string};
-          if (created.id) setPick({kind: 'local', id: created.id});
-        }
-      },
-    });
+  async function newHub(n: string, on?: Server) {
+    if (!on) {
+      const j = await run(`hub new ${q(n)}`, `Making ${n}`);
+      if (j.state === 'done' && j.result && typeof j.result === 'object') {
+        const created = j.result as {id?: string};
+        if (created.id) setPick({kind: 'local', id: created.id});
+      }
+      return;
+    }
+    const id = show({...toast('launcher.msg.hub-making', {name: n}), state: 'working'});
+    const made = await makeRemoteHub(on.through.id, n).catch((e: Error) => ({error: e.message}));
+    if ('error' in made) {
+      show({...toast('launcher.msg.hub-not-made', {name: n, why: made.error}), id});
+      return;
+    }
+    // chosen in the list, under Server; the hub in use stays
+    show({...toast('launcher.msg.command-done', {title: `Making ${n}`, said: 'done'}), id});
+    setPick({kind: 'remote', url: made.hub.url});
+    setTab('overview');
+    setRev(r => r + 1);
   }
 
   async function addHub() {
@@ -557,7 +578,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
         count={list ? `${totalCount} hub${totalCount === 1 ? '' : 's'}` : ''}
         tools={
           <>
-            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={newHub} />
+            <Key size="sm" kind="quiet" round icon="add" label="New hub…" onClick={() => setMaking(true)} />
             <Key size="sm" kind="quiet" round icon="folder-opened" label="Add a hub folder…" onClick={addHub} />
             <Key size="sm" kind="quiet" round icon="hub" label="Connect to remote hub…" onClick={() => setConnectOpen(true)} />
           </>
@@ -623,14 +644,20 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
             <HubHead
               name={selectedLocal.name}
               status={isLocalActive(selectedLocal) ? {state: 'live', label: 'active'} : undefined}
-              facts={unlisted ? ['this app is not installed on this computer'] : []}
+              facts={unlisted ? ['this app is not installed on this computer'] : notHere && here.waits ? [here.waits.words] : []}
             >
               {isLocalActive(selectedLocal) ? (
                 <Key size="sm" onClick={() => void (over ? goThere(selectedLocal.name, {kind: 'none'}) : disconnect())}>
                   Close hub
                 </Key>
               ) : notHere && here.name && !unusable(selectedLocal) ? (
-                <Key size="sm" kind="primary" onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}>
+                <Key
+                  size="sm"
+                  kind="primary"
+                  disabled={Boolean(tooNew)}
+                  title={tooNew || undefined}
+                  onClick={() => void run(`app install ${here.name}`, `Installing ${here.label}`)}
+                >
                   Install {here.label}
                 </Key>
               ) : (
@@ -878,7 +905,7 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
                       <div className="dbody">
                         <div className="detail-card">
                           <div className="pb-people-gone" role="status">
-                            <TakenOut by={goneBy} />
+                            <HubGone by={goneBy} />
                           </div>
                           <div className="detail-card-foot">
                             <RemoveFromList onRemove={forget} />
@@ -1011,6 +1038,9 @@ export function Hubs({show, onClose, over}: {show: Show; onClose?: () => void; o
       </div>
 
       {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
+      {making && (
+        <NewHub servers={servers} help={HELP['new-hub']} onMake={(n, on) => void newHub(n, on)} onClose={() => setMaking(false)} />
+      )}
       {removing && (
         <RemoveHubDialog
           name={removing.hub.name}
@@ -1102,17 +1132,18 @@ function ConnectRemoteDialog({
 
   return (
     <Dialog
+      type="form"
       help={HELP['connect-remote']}
       title="Connect to remote hub"
       focus="input[name=remote-url]"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
-            Connect
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
+            Connect
           </Key>
         </>
       }
@@ -1125,12 +1156,12 @@ function ConnectRemoteDialog({
           placeholder="https://hub.example.org/h/my-hub"
           value={url}
           onChange={e => setUrl(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && canSubmit && void submit()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && canSubmit && void submit()}
         />
       </label>
       {urlInvalid && (
         <p className="field-error" role="alert">
-          Use https://host/h/&lt;hubId&gt; (or http://127.0.0.1:port/h/&lt;hubId&gt; for local dev).
+          {needsHttps(url) ? 'An address outside your network needs https.' : 'Use https://host/h/<hubId>.'}
         </p>
       )}
       {!invitation && (

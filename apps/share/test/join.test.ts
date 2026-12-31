@@ -89,6 +89,26 @@ test('a host link makes the host and an invitation a guest, each with a cookie f
   assert.equal(app.body.cookie, undefined);
 });
 
+test('who signs out in a browser reads that they did, and how they come in again', async t => {
+  // a hub with links alone, as `paperboat share` serves it
+  const {b, ask, comeIn, hostOf, invite} = await shared(t);
+  const mika = await hostOf(b);
+  const ada = await comeIn((await invite(mika, {}, 'b')).code, 'Ada');
+  const jonas = await comeIn((await invite(mika, {many: true}, 'b')).code, 'Jonas');
+  const signOut = async (cookie: string) => {
+    const out = await ask('/h/b/auth/sign-out', {method: 'POST', cookie});
+    assert.equal(out.status, 303);
+    const page = await ask(String(out.headers.location), {headers: {accept: 'text/html'}});
+    assert.equal(page.status, 200);
+    // anybody may open it: the words of the page, past its styles and its logo, name nothing
+    assert.doesNotMatch(page.text.slice(page.text.indexOf('</header>')), /Rig|Mika|Ada|Jonas/);
+    return /<p>([^<]*)<\/p>/.exec(page.text)?.[1];
+  };
+  assert.equal(await signOut(ada), 'You signed out. To come in again, ask whoever invited you for a new link.');
+  assert.equal(await signOut(jonas), 'You signed out. To come in again, open your invitation link.');
+  assert.equal(await signOut(mika), 'You signed out. For a new link to come in with, run paperboat share on the server.');
+});
+
 test('a link for one person, taken twice at the same moment, lets one in and tells the other it is used', async t => {
   const {a, ask, hostOf, invite} = await shared(t);
   const {code: linkCode} = await invite(await hostOf(a));
@@ -165,7 +185,9 @@ test('an unknown code, one that ran out and one taken back are answered alike, a
   for (const [path, how] of questions) {
     const there = told(await ask('/h/b/' + path, how));
     assert.deepEqual(there, told(await ask('/h/nothere/' + path, how)), path);
-    assert.equal(there.status, 403, path);
+    // a browser that asks for a page reads how to come in; anything else hears no, and nothing of who
+    if (how.headers?.accept) assert.equal(there.status, 403, path);
+    else assert.deepEqual([there.status, there.text], [401, '{}'], path);
   }
 });
 
@@ -211,7 +233,7 @@ test("a guest can't make, change or read invitations, change a right or take som
   assert.equal((await ask(`/h/a/auth/people/${adaId}`, {method: 'PATCH', cookie: mika, json: {}})).status, 400);
   assert.equal((await ask('/h/a/auth/invitations', {cookie: mika, json: {many: true}})).status, 400);
   // the host of one hub is nobody in another
-  assert.equal((await ask('/h/b/auth/people', {cookie: mika.replace('pb_a', 'pb_b')})).status, 403);
+  assert.equal((await ask('/h/b/auth/people', {cookie: mika.replace('pb_a', 'pb_b')})).status, 401);
 });
 
 test('a body that is too large or not JSON is refused before it is read', async t => {
@@ -352,7 +374,7 @@ test('a name with the letters of a script tag is only text everywhere', async t 
   await ask('/h/b/auth/people/' + adaId, {method: 'DELETE', cookie: there, headers: {'content-type': 'application/json'}});
   const out = await ask('/h/b/malachite/', {cookie: ada.replace('pb_a', 'pb_b'), headers: {accept: 'text/html'}});
   assert.equal(out.status, 401);
-  assert.match(out.text, /Rig &#60;Bench&#62;/);
+  assert.match(out.text, /Rig &lt;Bench&gt;/);
   assert.doesNotMatch(out.text, /<Bench>/);
 });
 
@@ -757,7 +779,7 @@ test('a hub can be added and taken away while the gateway listens', async t => {
   const open = await stream(mika);
   server.remove('a');
   await until(() => open.ended);
-  assert.equal((await ask('/h/a/auth/session', {cookie: mika})).status, 403);
+  assert.equal((await ask('/h/a/auth/session', {cookie: mika})).status, 401);
   assert.equal((await ask('/join/look', {json: {code: a.people.hostLink().code}})).body.state, 'off');
   assert.equal(digest(mika.slice(5)).length, 43);
   server.add({...a, people: PeopleStore.open(home, 'a')});

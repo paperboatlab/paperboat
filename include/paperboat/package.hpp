@@ -17,8 +17,10 @@
 
 namespace paperboat {
 
-// The manifest format this paperboat reads (paperboat-package = 1). An index's entry of a later one is passed over.
-inline constexpr std::int64_t kPackageFormat = 1;
+// The latest manifest format this paperboat reads (paperboat-package = 1 or 2; one version's entry is the same in
+// both). An index's entry of a later one is passed over. 2 is the entry that asks for Paperboat 0.20.0 or later:
+// whoever reads it takes the newest version that fits this Paperboat, which one before 0.20.0 does not.
+inline constexpr std::int64_t kPackageFormat = 2;
 
 struct PackageError : std::runtime_error {
   using std::runtime_error::runtime_error;

@@ -64,7 +64,12 @@ test('an app, a package and a runtime that exist only as manifests are found by 
       path.join(lab, 'packages', name, '1.0.0.toml'),
       `paperboat-package = 1\n[package]\nname = "${name}"\nversion = "1.0.0"\n${more}\n[[addon]]\n${addon}\n`,
     );
-  entry('solid', '', `kind = "app"\nname = "solid"\nsource = { url = "https://example.org/solid.tar.gz", sha256 = "${'a'.repeat(64)}" }`);
+  entry(
+    'solid',
+    '',
+    // built for any computer: an archive that names none is Linux x86_64's, and the list leaves it out elsewhere
+    `kind = "app"\nname = "solid"\nsource = { url = "https://example.org/solid.tar.gz", sha256 = "${'a'.repeat(64)}", platforms = ["any"] }`,
+  );
   write(path.join(lab, 'packages/solid/1.0.0/app.toml'), SOLID);
   entry(
     'estimators',

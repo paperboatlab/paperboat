@@ -84,11 +84,11 @@ struct WriteOptions {
 void write_file(const fs::path& file, std::string_view bytes, const WriteOptions& options = {});
 inline void write_whole(const fs::path& file, const std::string& text) { write_file(file, text); }
 
-// A lock between processes: a folder made by mkdir, holding the owner's pid (Malachite's fileLock.ts, which takes the same
-// folders): one left by a process that died is taken over, never one whose owner still runs, however long it works; it is
-// waited for up to two minutes, said on stderr after two seconds, then refused (HubError, exit 1). A dead one is removed only
-// under a second lock, `<dir>.free`, by Malachite as well. Held again by this process, it is not waited for twice; where the
-// disk has no room for it, the work goes on without.
+// A lock between processes: a folder holding the owner's pid, made beside the lock's place and linked there, so that it never
+// stands without its owner (Malachite's fileLock.ts, which takes the same ones): one left by a process that died is taken
+// over, never one whose owner still runs, however long it works; it is waited for up to two minutes, said on stderr after two
+// seconds, then refused (HubError, exit 1). A dead one is removed only under a second lock, `<dir>.free`, by Malachite as
+// well. Held again by this process, it is not waited for twice; where the disk has no room for it, the work goes on without.
 class DirLock {
  public:
   explicit DirLock(const fs::path& dir);
@@ -134,6 +134,10 @@ std::string machine_name();
 // a HubError naming the file and why, when it is there and can't be read or is empty (a drive that hasn't loaded it yet). A
 // folder with such a file is never "no hub", and nothing is written over it.
 std::optional<std::string> hub_text(const fs::path& root);
+
+// Refused (HubError, `msg` paperboat.msg.hub-link) where the hub in `root` has its `.paperboat` or its hub.toml as a link,
+// or, for a command that writes there too, its packages/. A command that writes into a hub asks this first.
+void refuse_linked(const fs::path& root, bool packages = false);
 
 // The name the hub in `root` goes by, as its hub.toml says it; empty when it says none.
 std::string name_of(const fs::path& root);

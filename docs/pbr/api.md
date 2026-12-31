@@ -76,6 +76,10 @@ it is opened beneath its root, never through a link, never a hidden name (but th
 - A double is a JSON number; a non-finite one is the string `"NaN"`, `"Inf"` or `"-Inf"`. An `i64` is a JSON
   number when it is within ±2^53, else a string of its digits. A `bool` is `true` or `false`; text is a string;
   a missing cell is `null`. A time is RFC 3339 with `Z`.
+- **A list of ids** in a query (`columns=`, `signals=`) has commas between them, each id percent-encoded by itself,
+  at least its `%` as `%25` and its `,` as `%2C`, so an id with neither is written as it is. The list is then a query
+  value like any other, encoded again on the wire. The service splits it at the commas and decodes each id after that;
+  a `%` without two hex digits is 422 `invalid`. `x(1,2)`, `a,b` and `50%` are asked for as `x(1%2C2),a%2Cb,50%25`.
 - A manifest as JSON (`manifest`) turns each TOML date and time into its RFC 3339 string and keeps every key,
   the unknown ones too; the exact text is `as=toml`.
 - **CSV** answers are the parts' own canonical text (container.md 3), `Content-Type: text/csv`.
@@ -138,9 +142,9 @@ answers 422 `version`.
 | --- | --- |
 | `GET part?path=&part=` | a part's bytes as in the folder form, streamed, with `Range` (one range; several get the whole part), its hash checked as it streams (`Paperboat-Hash` trailer) |
 | `GET results/signals?path=` | `{ tables: [{ id, kind, unit, rows, first, last }], signals: [{ id, name, unit, display_unit, path, description, type, shape, columns, interpolation, table }] }`: `first` and `last` are the table's first and last `t` (`null` for no rows), `columns` the signal's column ids (element columns of a vector or matrix, in order) |
-| `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (comma-separated ids, default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
+| `GET results/rows?path=&table=&columns=&from=&to=&rows=&as=` | the exact rows of a table, `t` always first, then `columns` (a list of ids, 1.3; default all): `from`/`to` an inclusive time range, or `rows=a-b` the rows `a` up to `b` (0-based); `as=columns` (default) or `csv` |
 | `GET results/thin?path=&table=&columns=&from=&to=&buckets=` | for the screen: the range (default the whole table) is cut into `buckets` (at most 8 192) equal intervals of `t`, each `from + k·w ≤ t < from + (k+1)·w`, the last one closed. For each column, each bucket's first, lowest, highest and last non-missing sample, in row order, none twice, as columns frames with `t` and the column (`"for"`); the data itself is never thinned. Where cells are missing between two of these samples, one with no value (the frame's mask) stands between them, at the `t` of the first missing cell, so a line drawn of them breaks there, also when the gap is shorter than a bucket. `buckets` is required; `from` and `to` are the table's first and last `t` when not given. A NaN can be a bucket's first or last sample, never its lowest or highest; a text column is not thinned; a column with nothing in the range answers one frame of 0 rows |
-| `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
+| `GET results/at?path=&t=&columns=&side=` | `{ t, values: { <column id>: value } }`: each column's value at `t` (`columns` a list of ids, 1.3) by its signal's interpolation (`linear`, `hold`; `none` only on a sample); `null` outside the table's `t`; at an event's two rows `side=left` or `right` (default) |
 | `GET results/records?path=&part=&offset=&limit=` | `{ part, rows: [object], next }` for `events.csv`, `parameters.csv` or `log.csv`: each row an object by column (`t` a number, the rest as the file's cells, missing `null`); `next` the offset of the next page or `null` |
 | `GET sources?path=` | `{ sources: [{ path, role, sha256, bytes, copied, state: "current"\|"stale"\|"missing" }] }`: each `[[source]]`, `copied` the path of its copy or `null` (read it with `part`) |
 
@@ -240,7 +244,7 @@ A transform (scale, filter, a formula) is not an op: the caller computes the val
 
 | Route | Does |
 | --- | --- |
-| `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule. `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
+| `GET export?path=&as=&signals=&from=&to=` | `csv` (the plotted signals on one time base, `name (unit)` headers, the canonical spelling), `mat` (MATLAB v7) or `pbr` (a subset), streamed as a download named by the kit's rule; `signals` is a list of ids (1.3). `POST export` with `{ …, target: { path } \| { name, dir } }` writes it into the root instead |
 | `POST import?as=&target=&from=&init=`, or `name=&dir=` for `target` | `csv` (first column time; units given or none) or `mat` (OpenModelica's and Dymola's `dsres`, with `init=` the path of omc's `_init.xml`); the body uploaded, or `from=` a file in the root; writes a `.pbr` at `target`, or under a free name made as `POST write` makes it from `name` (`dir` is `runs` unless said), never over a file, and answers its head |
 
 Pictures (PNG, SVG, Copy picture) stay the kit's: drawn in the page from what the plot shows.
@@ -283,7 +287,7 @@ when its file has changed, so what is copied in or removed from outside is seen 
 | `pbr edit <file> --ops <ops.json> [--summary <text>]` | `POST edit`; the file (or `-`, the input) holds the `ops` array |
 | `pbr edit <file> --undo [<edit>]` | `POST undo` |
 | `pbr find [<folder>] [--deep] [--kind] [--app] [--source] [--state] [--since] [--until] [--edited]` | `GET find`; a file whose state nobody here can tell shows `-`, and no `--state` lists it |
-| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
+| `pbr export <file> [--as csv\|mat\|pbr] [--signals <ids>] [--from <t>] [--to <t>] [--out <file>]` | `GET export`; `<ids>` with commas between them, one inside brackets or parentheses being the id's own; `--as` by `--out`'s name, else `csv`, which without `--out` goes to the output |
 | `pbr convert <file.csv\|file.mat> [--out <file.pbr>] [--init <_init.xml>] [--title <text>]` | `POST import`; by default beside its source, never over a file |
 
 Every change takes `--note`, and its mark names `paperboat` as the app. A file under `.paperboat/` is not changed.
@@ -358,9 +362,11 @@ spec's later kinds are added as they are specified, and every other kind goes th
   server install's front and an app server's relay, each signed in first.
 - **One user each.** paperboatd is per user, so is its service; a signed-in user's requests reach only their own
   service and roots.
-- **Limits** (`GET limits`, settings): `manifest_bytes` 1 048 576; `entries` 100 000; `path_bytes` 255; a part
+- **Limits** (`GET limits`, settings): `manifest_bytes` 16 777 216; `entries` 100 000; `path_bytes` 255; a part
   inflates to no more than its listed size and an unlisted one to no more than `inflate_ratio` (1 000) times its
-  packed size; `upload_bytes` of an upload; `json_bytes` 8 388 608 of a request's JSON; `buckets` 8 192;
+  packed size; `upload_bytes` of an upload, and of a MAT file or an `_init.xml` named with `from=`, which are read whole
+  (a CSV named so is read in blocks, whatever its size); `json_bytes` 8 388 608 of a request's JSON (a table's signals, `results/table`,
+  may be twice `manifest_bytes`); `buckets` 8 192;
   `frame_rows` 65 536; `frame_bytes` 8 388 608 of a columns frame's values (a frame holds fewer rows when a row is
   wide); `row_bytes` 16 777 216 of one CSV row, each cell counted as at least 48 bytes (a longer row answers `limit`,
   naming the part: a hostile part can't make the service hold one line of any length); `records` 10 000, the most rows
@@ -380,12 +386,17 @@ spec's later kinds are added as they are specified, and every other kind goes th
   held to that lease's own folders, opened before its runtime starts, and to a folder of its own for its downloads, gone
   when the lease ends; nothing of the system's, and nothing another lease or an app downloads. A lease that is a
   container, or read-only, has no socket on a kernel without it, and none has one whose folder's name is not UTF-8.
-- **Large files** (the service's own business): never the whole file in memory. The first `thin` or `at` of a table past
-  4 MiB in a saved zip makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in
-  the hub: each numeric column's raw values and the lowest and highest of each block of them. Keyed by the part's hash,
-  checked as it is made, so an edit or a new file never reads a stale one; anything there can be removed at any time.
-  Calls that come for one table while its cache is made wait for it. What a service that stopped half-way left there
-  is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go.
+- **Large files** (the service's own business): never the whole file in memory. The first `thin`, `at` or `rows` as
+  columns frames of a table past 4 MiB in a saved zip, or in a finished file in the folder form (a kept run is one),
+  makes its column cache, `cache/pbr/columns/<the part's sha256>/` in Paperboat's home, never in the hub: each numeric
+  column's raw values and the lowest and highest of each block of them, in a few files however wide the table is. Keyed
+  by the part's hash, checked as it is made, so an edit or a new file never reads a stale one, and a folder's table
+  changed since is read itself. A file still being written has none. It takes about 8 bytes a row for `t` and for each
+  `f64` or `i64` column, 1 for a `bool` one, and a bit a row for each column. It goes within seconds of the deletion or
+  replacement of the last file it was made from or read for, or when the service next starts; anything there can be
+  removed at any time. Calls that come for one table while its cache is made wait for it. What a service that stopped
+  half-way left there is removed when the next one starts. Past `cache_bytes` (4 GiB) the least lately used go; one
+  table's cache that is larger than that by itself stays until another is made.
 - **Signatures later:** `signatures/` stays reserved (container.md 5.5); the API answers none.
 
 ## 7. Conformance

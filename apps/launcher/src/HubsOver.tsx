@@ -23,6 +23,7 @@ function windowBridge(initial: HubState): HubScopeBridge {
     hubStateGet: async () => initial,
     hubStateSetActive: async scope => ({...((await b.hubStateGet()) as HubState), active: scope}),
     hubRemoteSave: input => b.hubRemoteSave(input),
+    hubRemoteMake: (through, name) => b.hubRemoteMake(through, name),
     hubRemoteRemove: async idOrUrl => ({...((await b.hubRemoteRemove(idOrUrl)) as HubState), active: initial.active}),
     hubRemoteFetch: (...args) => b.hubRemoteFetch(...args),
     hubRemoteSignIn: (url, title) => b.hubRemoteSignIn(url, title),
@@ -65,7 +66,7 @@ export function HubsOver({
   return (
     <HubScopeProvider initialState={state} hubBridge={hubBridge}>
       <HelpScope id={HELP.hubs}>
-        <Dialog help={HELP.hubs} title="Hubs" className="tall hubs-dialog frame" focus={HUBS_FOCUS} onClose={close}>
+        <Dialog help={HELP.hubs} title="Hubs" type="finder" className="hubs-dialog frame" focus={HUBS_FOCUS} onClose={close}>
           <Hubs show={show} over={{app, path}} />
         </Dialog>
       </HelpScope>

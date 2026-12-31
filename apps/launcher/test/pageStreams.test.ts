@@ -24,6 +24,19 @@ test('a stream that ends by itself is let go', async () => {
   assert.equal(streams.size, 0);
 });
 
+test('the page is told of a stream that ended by itself, not of one it stopped', async () => {
+  const streams = pageStreams(),
+    ended: number[] = [],
+    one = stream(),
+    other = stream();
+  streams.follow(1, 1, one, () => ended.push(1));
+  streams.follow(1, 2, other, () => ended.push(2));
+  streams.stop(1, 2);
+  one.end();
+  await Promise.all([one.done, other.done]);
+  assert.deepEqual(ended, [1]);
+});
+
 test('one under the same id takes the place of the last, and stays when the last is over', async () => {
   const streams = pageStreams(),
     before = stream(),

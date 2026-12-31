@@ -18,6 +18,14 @@ import {guestAnswers, ListUnread} from './guest.ts';
 
 const execFileAsync = promisify(execFile);
 
+/** How long the gateway waits for a command. The Launcher gives up after 15 s and says it can't reach the hub, so a
+ *  command that hangs (a server whose podman does) is left behind well before that, and the answer says which part is
+ *  missing. */
+const ANSWER_MS = 10_000;
+/** What a command that was left behind answers with. */
+const LATE = Symbol('late');
+const unanswered = (what: string) => `The server's ${what} didn't answer.`;
+
 export interface LauncherProvider {
   /** Absolute hub root on the server (never sent to remote callers). */
   root?: string;
@@ -29,6 +37,8 @@ export interface LauncherProvider {
   runCli?: (argv: string[]) => Promise<unknown>;
   /** Test seam: list `.pst` files inside the hub. */
   listStations?: () => Promise<{stations: ScopedStation[]}>;
+  /** Test seam: how long a command is waited for. */
+  answerMs?: number;
 }
 
 export interface LauncherCommandRule {
@@ -48,7 +58,7 @@ const ALLOWED_CONSOLE_COMMANDS: readonly {
   match: readonly string[];
   maxExtra: number;
   build: (extra: string[], root?: string) => string[];
-  answer: (guest: ReturnType<typeof guestAnswers>, raw: unknown, hubName: string) => unknown;
+  answer: (guest: ReturnType<typeof guestAnswers>, raw: unknown, hubName: string, host: boolean) => unknown;
 }[] = [
   // these commands, never the CLI's own help, which has the commands of the host's apps too: `raw` is the word asked for
   {match: ['help'], maxExtra: 1, build: extra => ['help', ...extra], answer: (_g, raw) => helpFor(raw)},
@@ -80,7 +90,7 @@ const ALLOWED_CONSOLE_COMMANDS: readonly {
     maxExtra: 0,
     build: (_e, root) => (root ? ['hub', 'show', root] : ['hub', 'show']),
     // as the overview: the settings and what the hub holds, none of where it is
-    answer: (_g, raw, hubName) => toGuestOverview(raw, hubName) ?? {},
+    answer: (_g, raw, hubName, host) => toGuestOverview(raw, hubName, host) ?? {},
   },
 ];
 
@@ -158,8 +168,9 @@ const KEEPS = ['90d', '1y', 'always'] as const;
  * What a guest is told of a hub's overview, from the CLI's answer (`paperboat hub show --json`: the host's own view, with the
  * folder in `path`, `shown` and `locationLabel`): the settings, the totals and the recent files, field by field.
  * Nothing else is passed on, so a field the CLI grows later is not a path leaked by default. The hub is named by its name.
+ * Its author, the name of the server's user where the hub was made there, is for the host alone.
  */
-export function toGuestOverview(raw: unknown, hubName: string): HubOverview | null {
+export function toGuestOverview(raw: unknown, hubName: string, host = false): HubOverview | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const meta = (o.hub && typeof o.hub === 'object' ? o.hub : o) as Record<string, unknown>;
@@ -182,7 +193,7 @@ export function toGuestOverview(raw: unknown, hubName: string): HubOverview | nu
       id: text(meta.id),
       name: text(meta.name) || hubName,
       locationLabel: hubName,
-      author: text(meta.author),
+      author: host ? text(meta.author) : '',
       created: text(meta.created),
       keep,
       ignore: text(meta.ignore),
@@ -230,22 +241,22 @@ export function createLauncherService(
   const runCli = async (argv: string[]): Promise<unknown> => {
     if (provider.runCli) return provider.runCli(argv);
     const {stdout} = await execFileAsync(bin, [...argv, '--json'], {
-      timeout: 15_000,
+      timeout: provider.answerMs ?? ANSWER_MS,
       maxBuffer: 4 * 1024 * 1024,
       env: {...process.env, PAPERBOAT_FROM: 'share'},
     });
     return stdout.trim() ? JSON.parse(stdout) : null;
   };
 
-  /** The CLI's answer, or null when it gave none. */
-  const ask = (argv: string[]) => runCli(argv).catch(() => null);
+  /** The CLI's answer, null when it gave none, LATE when it was still at it. */
+  const ask = (argv: string[]) => runCli(argv).catch(e => ((e as {killed?: boolean}).killed ? LATE : null));
   /** What a guest may know now, read again for every answer: a package may have come or gone. */
   const known = async () => guestAnswers(await ask(['list', '--guest', provider.root ?? '']), hub.apps, provider.root);
 
   return {
     // `hub show` alone counts a hub's files: when it can't, that is said, never a hub with nothing in it
-    async overview() {
-      const guest = provider.root ? toGuestOverview(await ask(['hub', 'show', provider.root]), hub.name) : null;
+    async overview(host = false) {
+      const guest = provider.root ? toGuestOverview(await ask(['hub', 'show', provider.root]), hub.name, host) : null;
       if (!guest) throw new ListUnread();
       return scrub(guest);
     },
@@ -283,7 +294,8 @@ export function createLauncherService(
       const pstFiles = provider.root ? discoverHubPstFiles(provider.root, {includeAbsolutePath: false}) : [];
       const base = guest.stations(raw) as unknown as RawStation[];
       const stations = mergeScopedStations(base, pstFiles, [], {hubActive: true, remote: true});
-      return scrub({hub: {id: hub.id, name: hub.name}, stations});
+      // the hub's own .pst files are read here, so they are shown whatever the command does
+      return scrub({hub: {id: hub.id, name: hub.name}, stations, ...(raw === LATE ? {unanswered: unanswered('stations')} : {})});
     },
 
     async packages() {
@@ -292,6 +304,7 @@ export function createLauncherService(
         ask(provider.root ? ['package', 'status', '--hub', provider.root] : ['package', 'status']),
         provider.root ? ask(['package', 'check', provider.root]) : [],
       ]);
+      if (status === LATE) throw new ListUnread(unanswered('packages'));
       return scrub({
         hub: {id: hub.id, name: hub.name},
         status: {hub: {id: hub.id, name: hub.name}, ...guest.packages(status)},
@@ -309,6 +322,8 @@ export function createLauncherService(
         ask(['runtime', 'list']),
         ask(provider.root ? ['runtime', 'ps', '--hub', provider.root] : ['runtime', 'ps']),
       ]);
+      // an empty list of either would say the server has none, or runs none
+      if (catalog === LATE || instances === LATE) throw new ListUnread(unanswered('runtimes'));
       return scrub({hub: {id: hub.id, name: hub.name}, catalog: guest.runtimes(catalog), instances: guest.instances(instances)});
     },
 
@@ -316,17 +331,19 @@ export function createLauncherService(
       return remoteHelp();
     },
 
-    async consoleExec(body: unknown) {
+    async consoleExec(body: unknown, host = false) {
       const rawArgv = body && typeof body === 'object' ? (body as {argv?: unknown}).argv : undefined;
       const argv = resolveAllowlistedArgv(rawArgv, provider.root);
       if (!argv) return {ok: false as const, status: 403, error: 'command is not allowed on a remote hub'};
       const rule = ALLOWED_CONSOLE_COMMANDS.find(r => r.match.every((w, i) => argv[i] === w))!;
       try {
         const [guest, raw] = await Promise.all([known(), argv[0] === 'help' ? argv[1] : runCli(argv)]);
-        return {ok: true as const, argv: rawArgv, result: scrub(rule.answer(guest, raw, hub.name))};
-      } catch {
+        return {ok: true as const, argv: rawArgv, result: scrub(rule.answer(guest, raw, hub.name, host))};
+      } catch (e) {
         // not why: Node's words name the program's folder on this server, and the command's own may name the hub's (#752)
-        return {ok: false as const, status: 500, error: `paperboat ${(rawArgv as string[]).join(' ')} failed on the server`};
+        const late = (e as {killed?: boolean}).killed;
+        const how = late ? "didn't answer" : 'failed';
+        return {ok: false as const, status: late ? 502 : 500, error: `paperboat ${(rawArgv as string[]).join(' ')} ${how} on the server`};
       }
     },
   };

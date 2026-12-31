@@ -2,7 +2,7 @@
 // or file-wise custom `.pst` stations inside the active hub (`local` and `remote`).
 
 import {Fragment, useCallback, useEffect, useRef, useState} from 'react';
-import {AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
+import {composing, AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill, Tag} from '@paperboatlab/ui';
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun, type Act, type Show} from './act.ts';
@@ -13,6 +13,7 @@ import {useHubScope} from './hubScope.tsx';
 import {stationLanguage} from './languages.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {useReveal} from './reveal.ts';
+import {stationQuery} from './stationLink.ts';
 import {localMinute} from './when.ts';
 
 const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
@@ -58,17 +59,20 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     const myEpoch = scopeEpoch;
     const myReq = ++reqIdRef.current;
     const ac = new AbortController();
-    void scopedClient.listStations(ac.signal).then(
-      rows => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setList(rows);
-        setError('');
-      },
-      err => {
-        if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
-        setError(err instanceof Error ? err.message : 'failed');
-      },
-    );
+    let missing = ''; // what a remote hub's server didn't answer with: said above what it did
+    void scopedClient
+      .listStations(ac.signal, words => (missing = words))
+      .then(
+        rows => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setList(rows);
+          setError(missing);
+        },
+        err => {
+          if (ac.signal.aborted || epochRef.current !== myEpoch || reqIdRef.current !== myReq) return;
+          setError(err instanceof Error ? err.message : 'failed');
+        },
+      );
     return () => ac.abort();
   }, [scopedClient, scopeKey, scopeEpoch, isRemote, connectivity]);
 
@@ -139,8 +143,7 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
         return;
       }
       const base = new URL(simplicialApp.launchUrl, new URL(scope.hub.url).origin).href;
-      const openUrl = `${base}?open=${encodeURIComponent(target.relPath ?? target.path)}`;
-      bridge().openWindow(openUrl, `Simplicial · ${target.name}`);
+      bridge().openWindow(base + (stationQuery(target) ?? ''), `Simplicial · ${target.name}`);
       return;
     }
     const existing = session(target);
@@ -259,7 +262,17 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   </>
                 )}
                 {(simplicialApp || session(st)) && (
-                  <Key kind="primary" icon="link-external" onClick={() => void openInSimplicial(st)}>
+                  <Key
+                    kind="primary"
+                    icon="link-external"
+                    disabled={isRemote && stationQuery(st) === undefined}
+                    title={
+                      isRemote && stationQuery(st) === undefined
+                        ? 'From here only the hub’s own stations open. Open this one on the computer that has the hub.'
+                        : undefined
+                    }
+                    onClick={() => void openInSimplicial(st)}
+                  >
                     Open in Simplicial
                   </Key>
                 )}
@@ -364,7 +377,6 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
                   title: `Move ${st.relPath ?? st.name} to the trash?`,
                   note: `It goes to the trash of ${scope.kind === 'local' ? scope.hub.name : 'this hub'}: Malachite can restore it.`,
                   ok: 'Move to trash',
-                  danger: true,
                   run: () => void deleteHubPst(st),
                 }
               : {
@@ -388,16 +400,17 @@ function RenameHubStation({current, onClose, onRename}: {current: string; onClos
   const ok = () => valid && (onClose(), onRename(path.trim()));
   return (
     <Dialog
+      type="form"
       help={HELP['rename-station']}
       title="Rename station"
       onClose={onClose}
       actions={
         <>
-          <Key kind="primary" disabled={!valid} onClick={ok}>
-            Rename
-          </Key>
           <Key shortcut="Esc" onClick={onClose}>
             Cancel
+          </Key>
+          <Key kind="primary" disabled={!valid} onClick={ok}>
+            Rename
           </Key>
         </>
       }
@@ -409,7 +422,7 @@ function RenameHubStation({current, onClose, onRename}: {current: string; onClos
           aria-label="New station path"
           value={path}
           onChange={e => setPath(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && ok()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && ok()}
         />
       </label>
     </Dialog>

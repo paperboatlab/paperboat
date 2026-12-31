@@ -2,8 +2,9 @@
 // data while a remote hub is connecting, requires sign-in, or is unreachable.
 
 import {Icon, Key, Spinner} from '@paperboatlab/ui';
+import {HubGone} from '@paperboatlab/ui/hub';
 import {failureSays, remoteHostLabel, remoteTrouble, useHubScope} from './hubScope.tsx';
-import {RemoveFromList, TakenOut, useListedHubs} from './serverHubs.tsx';
+import {RemoveFromList, useListedHubs} from './serverHubs.tsx';
 
 export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHubs?: () => void}) {
   const {scope, connectivity, authRequired, remoteError, checkRemoteHealth, signInRemote, disconnect, forgetRemoteHub, remoteFetchFor} =
@@ -21,7 +22,7 @@ export function RemoteGate({pageLabel, onOpenHubs}: {pageLabel: string; onOpenHu
               <Icon name="hub" />
             </div>
             <b>{scope.hub.name}</b>
-            <TakenOut by={goneBy} />
+            <HubGone by={goneBy} />
             <div className="remote-gate-actions">
               <RemoveFromList primary onRemove={() => void forgetRemoteHub(scope.hub.url)} />
               {onOpenHubs && (

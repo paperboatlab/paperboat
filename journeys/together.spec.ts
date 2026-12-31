@@ -7,12 +7,10 @@ import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:f
 import {join} from 'node:path';
 import type {ElectronApplication, Page, TestInfo} from '@playwright/test';
 import {
-  atMost,
   browserLog,
   env,
   examples,
   expect,
-  knownBug,
   needsMachineToItself,
   openFolder,
   root,
@@ -21,7 +19,6 @@ import {
   stopAll,
   test,
   treeFile,
-  versionOf,
   windowAt,
   type App,
 } from './lib.ts';
@@ -85,13 +82,6 @@ test('k = 2.5 in Julix shows in Simplicial with no station running', async ({ope
   expect(sh(['session', 'list']), 'a station runs').not.toMatch(/scratchpad/);
   // the flow without a station: what its splash's "Open without a station" opens
   await page.goto(new URL('/?open=:live.psf&nostation=1', page.url()).href);
-  // a Simplicial before simplicial#97 keeps its records in /tmp/paperboat-runtime only, and a Julix after it (julix#66)
-  // reads that dir only without a runtime dir of its own, which the journeys give every app (a desktop has none, so
-  // the pair meets there). The same Julix and a Simplicial with #97 meet in the runtime dir.
-  if (!atMost(versionOf('julix'), '0.1.0-beta.14'))
-    knownBug('simplicial#97', 'a Julix after julix#66 reads no /tmp records with its own PAPERBOAT_RUNTIME_DIR', {
-      simplicial: '0.1.0-beta.14',
-    });
   // without a station a flow's blocks are unknown (no params to bind): k is listed From Julix, read-only
   const fromJulix = page.locator('.var-group[aria-label="From Julix"]');
   await expect(fromJulix).toContainText('k', {timeout: 60_000});
@@ -162,13 +152,8 @@ const direct = test.extend({
 direct('a .md clicked in Julix turns the window into Malachite; New window opens a second window', async ({open, launcher}, info) => {
   test.setTimeout(300_000);
   const lab = join(root, 'work', 'morph');
-  // The hub's settings under both names: a Malachite reads the folder of its own generation only (`.malachite/` up to 0.13,
-  // `.paperboat/` from 0.14) and takes the other for nothing, so the folder is a hub to whichever is installed. Test data, not
-  // a compatibility of any app: the old name goes once every app these journeys install reads `.paperboat/`.
-  for (const dot of ['.malachite', '.paperboat']) {
-    mkdirSync(join(lab, dot), {recursive: true});
-    writeFileSync(join(lab, dot, 'hub.toml'), 'id = "h_morphjourney"\nname = "morph"\nschema = 3\n');
-  }
+  mkdirSync(join(lab, '.paperboat'), {recursive: true});
+  writeFileSync(join(lab, '.paperboat', 'hub.toml'), 'id = "h_morphjourney"\nname = "morph"\nschema = 3\n');
   writeFileSync(join(lab, 'step.md'), '# Step response\n\nThe tank settles in 40 s.\n');
   writeFileSync(join(lab, 'fit.jl'), 'k = 2.5\n');
   const julix = await openFolder(launcher, await open('julix'), lab);
@@ -218,10 +203,6 @@ direct('Julix → Simplicial by a .psf, the hub tree, Alt Left back to Julix, Al
   expect(launcher.windows()).toHaveLength(windows);
 
   // the well's Files key: the hub tree over the bay, every file of the folder in it
-  // in Simplicial 0.4.1 (simplicial#417, the kit at 2c6d8fe), its first release since
-  knownBug('paperboat-ui#129', 'the hub tree, Switch app… and Back through a morph are newer than this Simplicial', {
-    simplicial: '0.3.0',
-  });
   await page.getByRole('button', {name: 'Files', exact: true}).click();
   const tree = page.locator('.hub-fly');
   await expect(tree.getByRole('treeitem', {name: /^fit\.jl/})).toBeVisible({timeout: 30_000});

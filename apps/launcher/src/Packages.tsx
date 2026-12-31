@@ -6,7 +6,7 @@
 // hub's packages are their own group, From your hubs.
 
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
+import {composing, Dialog, Icon, Key, MenuKey, Spinner, Tabs, Tag} from '@paperboatlab/ui';
 import {
   AddonTable,
   appOf,
@@ -40,6 +40,7 @@ import {
   type PackageAddonStatus,
   type PackageStatus,
   type PackageStatusItem,
+  type Waits,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
@@ -53,7 +54,13 @@ import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 import {localDay} from './when.ts';
 
-type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage};
+type Item = PackageItem & {status?: PackageStatusItem; entry?: IndexPackage; waits?: Waits};
+
+/** Nothing in its index fits this Paperboat: no Install of it can succeed. */
+const tooNew = (p: Item) => Boolean(p.waits && !p.waits.instead);
+
+/** What a message calls a package: its label, else its name. */
+const called = (p: Item) => p.status?.label || p.entry?.label || p.name;
 
 const addon = (a: PackageAddonStatus) => ({kind: a.kind, name: a.name, version: a.version, state: a.state, goesTo: a.goes_to});
 // a file in the package's kept copy: an image, never run
@@ -83,6 +90,7 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
       addons: p.addons.map(addon),
       examples: p.addons.filter(a => a.kind === 'example').length || undefined,
       update: newest && compareVersions(newest.version, p.version) > 0 ? newest.version : undefined,
+      waits: newest?.waits && compareVersions(newest.waits.version, p.version) > 0 ? newest.waits : undefined,
       pinnedBy: p.pinned_by ?? null,
       fromHub: p.hub ? {id: p.hub.id, name: p.hub.name} : null,
       step: busy[p.name],
@@ -194,6 +202,7 @@ export function Packages({
             description: e.description,
             license: e.license,
             entry: e,
+            waits: e.waits ?? undefined,
             step: busy[e.name],
             addons: (e.addons ?? []).map(a => ({kind: a.kind, name: a.name, goesTo: status?.kinds.find(k => k.kind === a.kind) ?? null})),
           })),
@@ -348,13 +357,19 @@ export function Packages({
                   <Key
                     size="sm"
                     kind="primary"
-                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${p.name}`, p.name))}
+                    disabled={tooNew(p)}
+                    title={tooNew(p) ? p.waits!.words : undefined}
+                    onClick={e => (e.stopPropagation(), void run(`package install ${q(p.name)}`, `Installing ${called(p)}`, p.name))}
                   >
                     Install
                   </Key>
                 )
               }
-              empty={isRemote ? 'Index browsing is available for local hubs and this machine.' : availableEmpty(indexes, query, reading)}
+              empty={
+                isRemote
+                  ? 'Packages can’t be added from here. Install them on the computer that has this hub, in Paperboat or with paperboat package install.'
+                  : availableEmpty(indexes, query, reading)
+              }
             />
           )}
           {tab === 'waiting' && <Waiting waiting={waiting} />}
@@ -452,18 +467,20 @@ function Detail({
         <Key
           kind="primary"
           icon="cloud-download"
-          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${pkg.name} to ${pkg.update}`, pkg.name)}
+          onClick={() => void run(`package update ${q(pkg.name)}`, `Updating ${called(pkg)} to ${pkg.update}`, pkg.name)}
         >
           Update to {pkg.update}
         </Key>
       )}
-      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${pkg.name}`, pkg.name, 'removing…')}>Remove</Key>
+      <Key onClick={() => void run(`package remove ${q(pkg.name)}`, `Removing ${called(pkg)}`, pkg.name, 'removing…')}>Remove</Key>
     </>
   ) : (
     <Key
       kind="primary"
       icon="cloud-download"
-      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name)}
+      disabled={tooNew(pkg)}
+      title={tooNew(pkg) ? pkg.waits!.words : undefined}
+      onClick={() => void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name)}
     >
       Install
     </Key>
@@ -515,6 +532,8 @@ function Detail({
       <div className="scroll">
         <div className="dbody">
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
+          {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
+          {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {pkg.pinnedBy && (
             <div className="detail-card">
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />
@@ -550,8 +569,10 @@ function Detail({
                     ) : (
                       <Key
                         size="sm"
+                        disabled={tooNew(pkg)}
+                        title={tooNew(pkg) ? pkg.waits!.words : undefined}
                         onClick={() =>
-                          void run(`package install ${q(pkg.name)}`, `Installing ${pkg.name}`, pkg.name).then(
+                          void run(`package install ${q(pkg.name)}`, `Installing ${called(pkg)}`, pkg.name).then(
                             j => void (j.state === 'done' && run(`example open ${q(x.name)}`, `Opening ${x.name}`)),
                           )
                         }
@@ -773,15 +794,16 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
   const go = () => (onClose(), void run(`package install --from ${q(from.trim())}`, `Installing from ${from.trim()}`));
   return (
     <Dialog
+      type="form"
       help={HELP['install-from']}
       title="Install from Git or disk"
       onClose={onClose}
       actions={
         <>
+          <Key onClick={onClose}>Cancel</Key>
           <Key kind="primary" disabled={!from.trim()} onClick={go}>
             Install
           </Key>
-          <Key onClick={onClose}>Cancel</Key>
         </>
       }
     >
@@ -795,7 +817,7 @@ function InstallFrom({run, onClose}: {run: (line: string, title: string) => Prom
           autoFocus
           value={from}
           onChange={e => setFrom(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && from.trim() && go()}
+          onKeyDown={e => e.key === 'Enter' && !composing(e) && from.trim() && go()}
         />
         <Key
           onClick={() =>

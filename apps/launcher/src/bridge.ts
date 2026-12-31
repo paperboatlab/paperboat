@@ -10,6 +10,8 @@ declare global {
 }
 
 export const bridge = () => window.paperboat;
+/** A shared hub's page in a browser (src/webBridge.ts), not the Launcher's own window. */
+export const isBrowser = () => window.paperboat.browser === true;
 
 /** Remote fetch routed through the saved hub's isolated Electron session partition. */
 export function partitionRemoteFetch(hubId: string, b: Bridge = window.paperboat): RemoteFetchFn {
@@ -41,13 +43,15 @@ export const settingsIO: SettingsIO = {
 
 export function bridgeTransport(b: Bridge = window.paperboat): Transport {
   return {
-    async call(argv, onLine, json = true) {
-      const r = await b.call(argv, json, l => onLine?.(l));
+    async call(argv, onLine, json = true, _signal, run) {
+      const r = await b.call(argv, json, l => onLine?.(l), run);
       if (!r.ok) throw new CliError(r.error ?? 'failed', r.code ?? 1, r.extra ?? {});
       return r.value;
     },
     stream(argv, onItem) {
-      return {stop: b.stream(argv, onItem), done: new Promise(() => {})};
+      let end = () => {};
+      const done = new Promise<void>(r => (end = r));
+      return {stop: b.stream(argv, onItem, () => end()), done};
     },
   };
 }

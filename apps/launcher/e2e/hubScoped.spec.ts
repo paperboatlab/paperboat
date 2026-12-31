@@ -18,6 +18,7 @@ import {join} from 'node:path';
 import {gateway} from '../../share/src/gateway.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -480,19 +481,19 @@ test('a narrow window folds the hub list to a slim bar, which opens it over the 
   // the view keeps 420 px beside the list; a window without that room folds the list. Measure the hub's own view: until
   // `hub list` answers, `.bay > .panel` is the "Select a hub" panel, which the view then replaces
   await expect(dialog.locator('.detail-name')).toBeVisible();
-  await page.setViewportSize({width: 810, height: 820});
+  await page.setViewportSize({width: 792, height: 820});
   await expect(newHub).toBeVisible();
   await expect.poll(width).toBe(420);
-  await page.setViewportSize({width: 800, height: 820});
+  await page.setViewportSize({width: 780, height: 820});
   await expect(slim).toBeVisible();
   await expect(slim).toHaveAccessibleName('Show Hubs');
   await expect(newHub).toBeHidden();
-  await expect.poll(width).toBe(684); // the slim bar in the list's place: the view takes the rest, once it has slid
+  await expect.poll(width).toBe(682); // the slim bar in the list's place: the view takes the rest, once it has slid
 
   // the bar opens the list over the view, which keeps its width; Escape folds it again and leaves the window open
   await slim.click();
   await expect(newHub).toBeVisible();
-  expect(await width()).toBe(684);
+  expect(await width()).toBe(682);
   await shot(page, '09-hubs-list-over-view');
   await page.keyboard.press('Escape');
   await expect(newHub).toBeHidden();
@@ -532,7 +533,7 @@ test('folding and docking the hub list keeps what is typed in the view, and a re
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
   const newHub = dialog.getByRole('button', {name: 'New hub…'});
   const narrow = async () => {
-    await page.setViewportSize({width: 800, height: 820});
+    await page.setViewportSize({width: 780, height: 820});
     await expect(newHub).toBeHidden();
   };
   const wide = async () => {
@@ -558,6 +559,7 @@ test('folding and docking the hub list keeps what is typed in the view, and a re
   const rename = page.getByRole('dialog', {name: 'Rename the hub'});
   const name = rename.getByRole('textbox', {name: 'Name'});
   await name.fill('Pump Stu');
+  await windowFits(app, page);
   for (const resize of [narrow, wide]) {
     await resize();
     await expect(name).toHaveValue('Pump Stu');
@@ -625,8 +627,10 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   // 1. Apps page: Open launches Demo on `hubA`, and sessions filter to `hubA`.
   await page.keyboard.press('Alt+1');
   await expect(page.locator('.phead')).toHaveCount(0); // the hub's name stands in the top bar
+  // waited for before the click: on a slow computer the window is there before the click has returned
+  const opening = app.waitForEvent('window');
   await page.locator('.acard.app-demo').getByRole('button', {name: 'Open'}).click();
-  const appWin = await app.waitForEvent('window');
+  const appWin = await opening;
   // its row has no folder while a hub is open: every session listed is in that hub
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('.detail-card', {hasText: 'Active sessions'}).locator('tbody b')).toHaveText('Demo');
@@ -666,6 +670,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
   await page.getByRole('button', {name: 'Rename…'}).click();
   const renDlg = page.getByRole('dialog', {name: 'Rename station'});
   await renDlg.getByRole('textbox', {name: 'New station path'}).fill('stations/valve-v2.pst');
+  await windowFits(app, page);
   await renDlg.getByRole('button', {name: 'Rename'}).click();
   await expect(stationsList).toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(true);
@@ -673,6 +678,7 @@ test('activating local hubs populates top-bar pill, Recently connected hubs peek
 
   await page.getByRole('button', {name: 'Move to trash…'}).click();
   const delDlg = page.getByRole('dialog', {name: /Move stations\/valve-v2\.pst to the trash/});
+  await windowFits(app, page);
   await delDlg.getByRole('button', {name: 'Move to trash'}).click();
   await expect(stationsList).not.toContainText('valve-v2');
   expect(existsSync(join(hubA, 'stations', 'valve-v2.pst'))).toBe(false);
@@ -740,10 +746,12 @@ test('missing local folder flags the hub and the top-bar pill', async () => {
 test('remote hub connection, top-bar divider + status, isolated window launch, and zero silent fallback', async () => {
   await page.locator('header.bar .pb-hub-pill').click();
   const dialog = page.getByRole('dialog', {name: 'Hubs'});
+  await windowFits(app, page); // the Hubs window
   await dialog.getByRole('button', {name: 'Connect to remote hub…'}).click();
 
   const conn = page.getByRole('dialog', {name: 'Connect to remote hub'});
   await conn.getByRole('textbox', {name: 'Remote hub URL'}).fill(remoteUrl);
+  await windowFits(app, page);
   await conn.getByRole('textbox', {name: 'Label (optional)'}).fill('Shared Lab');
   await conn.getByLabel('Developer code (optional)').fill(shareCode);
   await conn.getByRole('textbox', {name: 'Your name'}).fill('Ada');
@@ -772,8 +780,9 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.locator('.agrid')).not.toContainText('A demo app');
 
   // Opening Malachite opens isolated remote partition window!
+  const remoteOpening = app.waitForEvent('window');
   await page.locator('.acard.app-malachite').getByRole('button', {name: 'Open'}).click();
-  const remoteWin = await app.waitForEvent('window');
+  const remoteWin = await remoteOpening;
   await expect(remoteWin).toHaveTitle('Malachite remote');
   await remoteWin.close();
 
@@ -784,6 +793,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await page.getByRole('region', {name: 'Stations'}).locator('.item-row', {hasText: 'oscillator'}).click();
   await expect(page.locator('.bay .detail-name')).toHaveText('oscillator');
   await expect(page.locator('.bay')).not.toContainText(/builtin:|ws:\/\/|Location/);
+  // a station that has no address there keeps its key, greyed with why
+  const inSimplicial = page.locator('.bay').getByRole('button', {name: 'Open in Simplicial'});
+  await expect(inSimplicial).toBeDisabled();
+  await expect(inSimplicial).toHaveAttribute('title', /on the computer that has the hub/);
 
   // The server couldn't read what it has: the Packages page says that, not that there are none. The next look asks again.
   await page.keyboard.press('Alt+3');
@@ -798,6 +811,10 @@ test('remote hub connection, top-bar divider + status, isolated window launch, a
   await expect(page.getByRole('button', {name: 'Add a package'})).toHaveCount(0);
   await expect(page.getByRole('listbox', {name: 'Packages'})).toContainText('srvpkg');
   await expect(page.getByRole('listbox', {name: 'Packages'})).not.toContainText('hosts-own'); // the host's, not the hub's
+  // nothing is added from here, and the page says where it is
+  await page.getByRole('tab', {name: /^Available/}).click();
+  await expect(page.locator('.packages-page')).toContainText('Install them on the computer that has this hub');
+  await page.getByRole('tab', {name: /^Installed/}).click();
 
   // Ctrl K lists what the server shares and nothing to install, nor anything of this computer's (Demo, the package userkit)
   await page.keyboard.press('ControlOrMeta+k');

@@ -9,6 +9,7 @@ import {once} from 'node:events';
 import {connect, type AddressInfo} from 'node:net';
 import {createServer, type Server} from 'node:http';
 import {closeLauncher, tempHome, removeHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -57,6 +58,7 @@ test.beforeAll(async () => {
     '#!/bin/sh\n# no folder (the Start page): serve the demo hub anyway\n[ "$1" = --port ] && set -- "' +
       project +
       '" "$@"\n' +
+      "printf '\\033[32mserving\\033[0m the demo hub\\n'\n" + // a program that prints in colour
       // slow to stop, as a real app that saves on SIGTERM: a stop still running when the next Open comes (pb#99)
       'trap "sleep 2; exit" TERM\npython3 -m http.server "$3" --bind 127.0.0.1 --directory "$1" & wait; wait\n',
   );
@@ -283,6 +285,11 @@ test('apps: install a checkout, open it in its own window, stop it', async () =>
   await expect(row).toBeVisible();
   await expect(card.locator('.pill')).toHaveText('running');
   await shot('apps-running');
+  await row.getByRole('button', {name: 'Logs'}).click();
+  // what the app printed in colour reads as its text alone
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('serving the demo hub');
+  await windowFits(app, page);
+  await page.keyboard.press('Escape');
   // the table fits its card at the least width: the page never scrolls sideways
   const size = page.viewportSize() ?? {width: 1440, height: 900};
   await page.setViewportSize({width: 960, height: 720});
@@ -1107,6 +1114,7 @@ test('about: the versions, from the rail foot', async () => {
   await expect(about).toContainText(`Launcher ${version}`); // the CLI's (pb#145)
   await expect(about).toContainText('Electron');
   await expect(about).not.toContainText(/CodeMirror|uPlot|KaTeX|xyflow/); // only what this build ships
+  await windowFits(app, page);
   await shot('about');
   await page.keyboard.press('Escape');
   await expect(about).toHaveCount(0);
@@ -1163,7 +1171,7 @@ test('help: F1 in the rail, a page or a dialog opens its page in the Interface r
     shell.openExternal = (async (url: string) => void g.opened!.push(url)) as typeof shell.openExternal;
   });
   const opened = () => app.evaluate(() => (globalThis as {opened?: string[]}).opened!);
-  // a checkout's build opens the next docs; a release's, its own version's (scripts/build.ts)
+  // a checkout's build opens the next docs; a release's, its own version's (scripts/page.ts)
   const at = (id: string) =>
     new RegExp(`^https://paperboatlab\\.org/docs/launcher/(next|\\d[\\w.-]*)/help/${id.replace(/\./g, '\\.')}\\.html$`);
   const f1 = async (id: string) => {
@@ -1218,6 +1226,7 @@ test('settings: the theme, the channel and the keys, from the rail foot or Ctrl+
   await expect(settings.getByRole('radiogroup', {name: 'Update channel'})).toBeVisible();
   await settings.getByRole('button', {name: 'Shortcuts'}).click();
   await expect(settings).toContainText(process.platform === 'darwin' ? '⌘ K' : 'Ctrl K'); // the kit's describe: ⌘ on a Mac
+  await windowFits(app, page);
   await shot('settings-shortcuts');
   await page.keyboard.press('Escape');
   await expect(settings).toHaveCount(0);

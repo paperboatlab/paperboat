@@ -46,7 +46,7 @@ import {closeHubsOver, overDrawn, pageOver, showHubsOver, showQuestionOver, wind
 import {readTo, switching} from './hub-switch.ts';
 import {allowedAppWindowTarget, createHubStateStore, isLocalAppUrl, parseGotoArgs, sessionOn, validateOpenHubFolder} from './hubHost.ts';
 import {renameHubStation, trashHubStation} from './hubStations.ts';
-import {invitationHost} from './join-host.ts';
+import {hubMaker, invitationHost} from './join-host.ts';
 import {appLink, isAppLink, pageLink, withoutLinks} from './joinLink.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
@@ -60,8 +60,9 @@ import {closeQuestions, readFiles, readWhy} from './unsaved.ts';
 // brew and the engines for all it runs (paths::add_tool_dirs in src/lib/paths.cpp).
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
-// what the CLI tells paperboatd a package change came from (pb#258): the bell says "from the Launcher"
-const t = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher'});
+// what the CLI tells paperboatd a command came from (pb#258): the bell says "from the Launcher", and so does the Console
+const env = {...process.env, PAPERBOAT_FROM: 'launcher'};
+const t = cliTransport(bin, env);
 const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
 function transportForActiveHub(argv: readonly string[]) {
   const active = hubStateStore().read().active;
@@ -79,7 +80,7 @@ function transportForActiveHub(argv: readonly string[]) {
   }
   let cached = scopedCliTransports.get(checked.path);
   if (!cached) {
-    cached = cliTransport(bin, {...process.env, PAPERBOAT_FROM: 'launcher', PAPERBOAT_ACTIVE_HUB: checked.path});
+    cached = cliTransport(bin, {...env, PAPERBOAT_ACTIVE_HUB: checked.path});
     scopedCliTransports.set(checked.path, cached);
   }
   return cached;
@@ -181,7 +182,7 @@ function lastClosed(origin: string) {
   void known?.then(s => s && stopSession(s));
 }
 function stopSession({id, app}: {id: string; app: string}) {
-  const p = spawn(bin, ['session', 'stop', id], {detached: true, stdio: 'ignore'});
+  const p = spawn(bin, ['session', 'stop', id], {env, detached: true, stdio: 'ignore'});
   p.unref();
   // after any stop of the app still running too: two of its sessions may end together
   const done: Promise<unknown> = Promise.all([stopping.get(app), new Promise(r => p.on('exit', r).on('error', r))]).then(() => {
@@ -456,7 +457,7 @@ function window(
   const {id: page} = w.webContents;
   if (opts.app) {
     w.webContents.on('input-event', (_e, input) => PRESSES.has(input.type) && presses.set(page, Date.now()));
-    w.on('closed', () => presses.delete(page));
+    w.on('closed', () => (presses.delete(page), printing.delete(page)));
   }
   const leave = (url: string) => {
     if (opts.remote && !pressed(page)) return;
@@ -596,6 +597,8 @@ const invitations = invitationHost(hubStateStore, {
     ownWindow()?.webContents.send('launcher:joined', hub);
   },
 });
+const makeHubOn = hubMaker(hubStateStore);
+ipcMain.handle('hub:remote:make', (e, through: unknown, name: unknown) => (launcherOnly(e), makeHubOn(String(through), String(name))));
 // a Join on its way is waited for before Paperboat quits (the last window closed, or Quit): the link may be used up by
 // then, and only this run would have the sign-in it gave
 app.on('will-quit', e => {
@@ -673,7 +676,7 @@ async function opening(argv: string[]) {
 // The flush (the page going) is the same write, nothing waited for: main outlives the page.
 function settingsCli(argv: string[], input?: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, [...argv, '--json'], {stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']});
+    const p = spawn(bin, [...argv, '--json'], {env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']});
     let out = '';
     const late = setTimeout(() => (p.kill('SIGKILL'), reject(new Error(`paperboat ${argv.join(' ')}: no answer in 10 s`))), 10_000);
     p.stdout!.on('data', d => (out += d));
@@ -699,12 +702,28 @@ ipcMain.on(
   (e, patch: unknown) => (launcherOnly(e), void settingsCli(['settings', 'set'], JSON.stringify(patch)).catch(() => {})),
 );
 
-ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean): Promise<CallResult> => {
+// what a page's Console runs ends when that page goes: its window closed, its renderer gone, another page loaded. With
+// the Launcher itself it ends by the transport's own means, a crash too.
+const typedOn = new WeakMap<WebContents, AbortController>();
+function pageSignal(page: WebContents) {
+  if (!typedOn.has(page)) {
+    typedOn.set(page, new AbortController());
+    const gone = () => (typedOn.get(page)!.abort(), typedOn.set(page, new AbortController()));
+    page.on('did-navigate', gone);
+    page.on('render-process-gone', gone);
+    page.once('destroyed', gone);
+  }
+  return typedOn.get(page)!.signal;
+}
+
+ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean, run?: string): Promise<CallResult> => {
   launcherOnly(e);
+  const signal = run === undefined ? undefined : pageSignal(e.sender);
   const app = await opening(argv);
   if (app) await stopping.get(app);
   try {
-    return {ok: true, value: await transportForActiveHub(argv).call(argv, line => e.sender.send('pb:line', id, line), json)};
+    const onLine = (line: string) => !e.sender.isDestroyed() && e.sender.send('pb:line', id, line);
+    return {ok: true, value: await transportForActiveHub(argv).call(argv, onLine, json, signal, run)};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};
@@ -718,6 +737,7 @@ ipcMain.on('pb:stream', (e, id: number, argv: string[]) => {
     wid,
     id,
     t.stream(argv, item => !sender.isDestroyed() && sender.send('pb:item', id, item)),
+    () => !sender.isDestroyed() && sender.send('pb:ended', id),
   );
   if (!followed.has(wid)) {
     followed.add(wid);
@@ -940,6 +960,22 @@ ipcMain.on('win:zoom', (e, factor: unknown) => {
 });
 ipcMain.handle('win:is-maximized', e => own(e)?.isMaximized() ?? false);
 
+// an app's page as a PDF (window-preload.ts): only the page that asks, and only for a person's click or key in its
+// window, taken as they ask and spent when the page has drawn what goes on the paper
+const printing = new Set<number>(); // webContents ids with a press taken for a PDF
+const LETTER = new Set('BZ CA CL CO CR GT MX NI PA PH PR SV US VE'.split(' ')); // countries on Letter (CLDR); else A4
+ipcMain.handle('win:pdf-press', e => {
+  const id = e.sender.id;
+  const taken = appPages.has(id) && !!e.senderFrame && !e.senderFrame.parent && pressed(id);
+  if (taken) printing.add(id);
+  return taken;
+});
+ipcMain.handle('win:pdf', e => {
+  if (!e.senderFrame || e.senderFrame.parent || !printing.delete(e.sender.id)) throw new Error('not for this page');
+  const pageSize = LETTER.has(app.getLocaleCountryCode()) ? 'Letter' : 'A4';
+  return e.sender.printToPDF({printBackground: true, preferCSSPageSize: true, pageSize});
+});
+
 // an app's page names its files with unsaved work, and says how the save it was asked for went (window-preload.ts)
 const fromAppPage = (e: IpcMainEvent) => appPages.has(e.sender.id) && !!e.senderFrame && !e.senderFrame.parent;
 ipcMain.on('win:unsaved', (e, files: unknown, keys: unknown) => {
@@ -1071,6 +1107,10 @@ app.on('web-contents-created', (_e, contents) =>
 );
 
 app.setName('Paperboat Launcher');
+// A browser keeps six requests open to one address, and a window of an app holds its event stream for as long as it is
+// open: the sixth window of one app then stopped them all, and nothing typed was saved. The apps of this computer are
+// at 127.0.0.1, and requests to that address alone don't count against the six.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1');
 // the Launcher keeps its state with its home, so a second home (a test's) is a second instance
 if (process.env.PAPERBOAT_HOME) app.setPath('userData', join(process.env.PAPERBOAT_HOME, 'launcher'));
 // `--version`: the version and out, before any window or lock (the packages' start check).

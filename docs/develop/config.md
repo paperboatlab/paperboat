@@ -319,7 +319,7 @@ These files are in `share/paperboat` beside the program. The variable `PAPERBOAT
 
 - **`apps.toml`** has an `[[apps]]` for each app of Paperboat Lab, with the keys of `app.toml` and `repo`, the repository on GitHub with its releases. Once an app is installed, its own `app.toml` counts.
 - **`indexes.toml`** has an `[[index]]` for the index of Paperboat Lab, with the `key` it is signed with.
-- **`kinds.toml`** has a `[[handles]]` for each kind that Paperboat installs itself: `app`, `runtime` and `example`. Its key `via` says how.
+- **`kinds.toml`** has a `[[handles]]` for each kind that Paperboat installs itself: `app`, `runtime`, `example` and `tool`. Its key `via` says how.
 
 A change to them is a pull request to [the repository](https://github.com/paperboatlab/paperboat).
 

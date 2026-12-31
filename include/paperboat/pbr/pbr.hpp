@@ -34,7 +34,7 @@ namespace paperboat::pbr {
 inline constexpr std::string_view kVersion = "1.0";
 inline constexpr int kMajor = 1;
 inline constexpr std::string_view kManifest = "manifest.toml";
-inline constexpr std::size_t kManifestLimit = std::size_t{1} << 20;
+inline constexpr std::size_t kManifestLimit = std::size_t{16} << 20;  // signals are named in it: about 100 000 with units and descriptions
 
 using files::Beneath;
 using files::Error;        // a container, a part or a value that breaks the container's rules
@@ -234,6 +234,14 @@ struct Part {
 };
 
 struct ZipEntry;  // zip.cpp's
+struct Copied;    // another zip's entry, to be put into a zip as it is
+
+// What an open made of a file's manifest, for the next open of the same file to take instead of reading and checking
+// it again (the pbr service: a manifest of 100 000 signals takes most of a second).
+struct Parsed {
+  Value manifest;
+  std::vector<std::string> unknown;
+};
 
 enum class Opens { kind,
                    container };
@@ -241,7 +249,8 @@ enum class Opens { kind,
 // A container opened for reading, from a zip or a folder. Between reads only the folder it is in stays open.
 class Container {
  public:
-  static Container open(const std::filesystem::path& source);  // Refused when a reader must refuse it
+  // Refused when a reader must refuse it. `parsed`: its manifest isn't read again.
+  static Container open(const std::filesystem::path& source, const Parsed* parsed = nullptr);
   Container(Container&&) noexcept;
   Container& operator=(Container&&) noexcept;
   ~Container();
@@ -269,11 +278,12 @@ class Container {
   std::unique_ptr<Stream> raw(const std::string& path) const;
   void open_folder();
   void open_zip();
-  void read_manifest();
+  void read_manifest(const Parsed* parsed);
   std::vector<std::string> find_unknown() const;
   std::unique_ptr<const Beneath> at_;
   std::set<std::string> files_;                                // the folder form's
   std::map<std::string, std::unique_ptr<ZipEntry>> entries_;  // the zip form's
+  friend class Writer;                                         // which keeps an entry as it is
 };
 
 // ---- the edit marks (container.md 2.8, container 1.1) ----
@@ -345,8 +355,9 @@ class Writer {
   // A text part written as it goes (a run's table): a stream to write and flush, closed at close().
   std::ofstream& append(const std::string& path, const std::string& type, const std::string& role = {},
                         const Value& extra = {});
-  // A part kept as it was, by a rewrite: its bytes, and its [[part]] entry as it was (nullopt: not listed).
-  void keep(const std::string& path, std::string_view data, const std::optional<Value>& entry);
+  // A part of `from` kept as it was, by a rewrite, and its [[part]] entry as it was (nullopt: not listed). Into a zip
+  // from a zip, its entry goes over as it is, neither inflated nor read whole; else its bytes, a block at a time.
+  void keep(const Container& from, const std::string& path, const std::optional<Value>& entry);
   // A part begun with append(), written anew: `make` gets what it was and where it goes now, which append() goes on with.
   void again(const std::string& path, const std::function<void(std::unique_ptr<Stream> was, std::ostream& out)>& make);
   void close(Form form = Form::zip);
@@ -367,6 +378,7 @@ class Writer {
   Writing writing_;
   std::map<std::string, Value> parts_;      // path -> its [[part]] entry, without bytes and sha256
   std::map<std::string, Value> as_is_;      // path -> an entry kept as it was (a rewrite's parts it doesn't change)
+  std::map<std::string, std::shared_ptr<const Copied>> copied_;  // path -> a zip's entry that isn't in the folder
   std::map<std::string, std::ofstream> open_;
   bool done_ = false;
 };
@@ -378,16 +390,7 @@ void rewrite(const std::filesystem::path& source, const std::filesystem::path& t
              const std::function<void(Value&)>& edit = {}, const std::map<std::string, std::string>& replace = {},
              Form form = Form::zip);
 
-// ---- what the tests look at ----
-
-// A zip's entries as its central directory lists them, in the order of their data.
-struct ZipInfo {
-  std::string name;
-  int method = 0;
-  std::uint16_t flags = 0, dos_time = 0, dos_date = 0;
-};
-std::vector<ZipInfo> list_zip(const std::filesystem::path& zip);
-
+// SHA-256 as lowercase hex.
 std::string sha256_hex(std::string_view data);
 
 }  // namespace paperboat::pbr

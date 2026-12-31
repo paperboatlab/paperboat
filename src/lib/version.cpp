@@ -153,6 +153,18 @@ Past past_of(std::string_view version, std::string_view range) {
   return out;
 }
 
+std::string needed(std::string_view version, std::string_view range) {
+  if (fits(version, range) || past(version, range)) return "";
+  const auto parts = read_range(range);
+  if (!parts) return "";
+  std::optional<Version> floor;
+  for (const auto& [op, want] : *parts)
+    if ((op == "^" || op == ">=" || op == "=") && (!floor || want > *floor)) floor = want;
+  if (!floor) return "";
+  const Version& f = *floor;
+  return std::to_string(f[0]) + "." + std::to_string(f[1]) + "." + std::to_string(f[2]);
+}
+
 bool valid_range(std::string_view range) { return read_range(range).has_value(); }
 
 bool valid_version(std::string_view version) {

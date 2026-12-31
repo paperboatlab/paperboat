@@ -2,7 +2,7 @@
 // paperboatd passes on after each transaction (docs/control.md), and those events in words, the same in the bell and the
 // TUI's transcript.
 
-import type {RuntimeEvent} from './types.ts';
+import type {RuntimeEvent, Waits} from './types.ts';
 
 export interface PackageAddonStatus {
   kind: string;
@@ -66,6 +66,8 @@ export interface IndexPackage {
   /** Other words for it, for a search. */
   alias?: string[];
   addons?: {kind: string; name: string; provides: string[]; description?: string; alias?: string[]; app?: string}[];
+  /** Its newer version that waits for a newer Paperboat (`package search`). */
+  waits?: Waits | null;
 }
 
 export interface PackagesChanged extends RuntimeEvent {
@@ -73,13 +75,41 @@ export interface PackagesChanged extends RuntimeEvent {
   kinds: string[];
   added: {kind: string; name: string; version: string; owners: string[]}[];
   removed: {kind: string; name: string; version: string; owners: string[]}[];
-  packages: {name: string; version: string; was: string}[];
+  packages: {name: string; version: string; was: string; label?: string}[];
   from: string;
+  /** With `package install --hub`: what became of that hub's needs (its hub.toml [packages]). */
+  hub?: HubListing;
 }
+
+export interface HubListing {
+  /** the hub's name */
+  name: string;
+  /** false: the package is installed, and the hub.toml couldn't be written (`why`) */
+  listed: boolean;
+  /** `own`: the hub names the package by a folder of its own, which stays */
+  state?: 'added' | 'changed' | 'listed' | 'own';
+  range?: string;
+  was?: string;
+  why?: string;
+}
+
+/** What an install did for the hub, in a few words; nothing where the hub's needs stayed as they were. */
+export const hubWords = (hub?: HubListing) =>
+  !hub
+    ? ''
+    : !hub.listed
+      ? `${hub.name} doesn’t list it: ${hub.why} · `
+      : hub.state === 'added'
+        ? `added to ${hub.name} · `
+        : hub.state === 'changed'
+          ? `${hub.name} now asks for ${hub.range} · `
+          : '';
 
 export interface PackagesFailed extends RuntimeEvent {
   event: 'packages.failed';
   package: string;
+  /** what messages call the package, when it says */
+  label?: string;
   why: string;
   command: string;
   from: string;
@@ -132,7 +162,7 @@ export function packageNote(
     const verb = /update/.test(e.command) ? 'updated' : /remove/.test(e.command) ? 'removed' : 'installed';
     const reason = refusalReason(e.why);
     return {
-      title: `${e.package} can't be ${verb}`,
+      title: `${e.label || e.package} can't be ${verb}`,
       detail: `${reason ? `${reason} · ` : ''}nothing was changed · from ${fromWords(e.from, label)}`,
       failed: true,
       why: e.why,
@@ -143,8 +173,8 @@ export function packageNote(
   if (p) {
     const n = Math.max(e.added.length, e.removed.length);
     // an update reads as the new version installed, as the bell says it
-    const title = `${p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
-    return {title, detail: `${plural(n, 'app package')} · ${from}`, failed: false};
+    const title = `${p.label || p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
+    return {title, detail: `${plural(n, 'app package')} · ${hubWords(e.hub)}${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];
   return {

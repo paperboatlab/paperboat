@@ -44,7 +44,7 @@
       "response": {
         "status": 200,
         "json": {
-          "manifest_bytes": 1048576,
+          "manifest_bytes": 16777216,
           "entries": 100000,
           "path_bytes": 255,
           "inflate_ratio": 1000,

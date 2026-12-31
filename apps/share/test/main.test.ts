@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdirSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import {dirname, join} from 'node:path';
 import type {Duplex} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -16,10 +17,13 @@ import {findShare} from '@paperboatlab/collab/share';
 
 import {PeopleStore, type Invitation} from '../src/people.ts';
 import {installed, type Julix, type More} from './installed.ts';
+import {ownBlock} from './own-ports.ts';
+
+type Apps = ReturnType<typeof installed>;
 
 type Env = NodeJS.ProcessEnv | (() => Promise<NodeJS.ProcessEnv>);
-async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}) {
-  const apps = installed(julix, more);
+async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: Julix = 'new', more: More = {}, had?: Apps) {
+  const apps = had ?? installed(julix, more);
   const clean = {...process.env};
   for (const name of ['PAPERBOAT_SHARE_JULIX', 'PAPERBOAT_SHARE_CELLS', 'PAPERBOAT_BIN']) delete clean[name];
   const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, ...args], {
@@ -33,6 +37,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     },
   });
   const ended = once(child, 'exit');
+  const closed = once(child, 'close'); // its last words are all here by then
   t.after(async () => {
     child.kill();
     await ended;
@@ -58,7 +63,7 @@ async function start(t: TestContext, args: string[] = [], env: Env = {}, julix: 
     child.kill('SIGKILL');
     await ended;
   };
-  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill};
+  return {out, err, log: () => err, ...given, home: apps.home, origin, root: apps.root, run: apps.run, said: apps.said, stop, kill, closed};
 }
 
 async function signIn(origin: string, name: string) {
@@ -157,10 +162,10 @@ test('without --run-code no app is given a way to run code', async t => {
 });
 
 /** A system that gives out the first of these ports nobody holds: one let go is the next one given. They and the share's
- *  are in a row below the ports a system picks from by itself, so no other test is given one of them. */
+ *  are in a block of this test's own (own-ports.ts), so no other test is given one of them. */
 const firstFree = async () => {
-  const from = 10_000 + Math.floor(Math.random() * 20_000);
-  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + i);
+  const from = await ownBlock();
+  const [first, shared, ...rest] = Array.from({length: 6}, (_, i) => from + 1 + i);
   const patch = `import net from 'node:net';
 const {listen} = net.Server.prototype, held = new Set();
 const ports = [${first}, Number(process.env.PAPERBOAT_SHARE_PORT), ${rest}];
@@ -177,6 +182,57 @@ net.Server.prototype.listen = function (port, ...more) {
 test("each app gets a port of its own, none the share's, also where a port let go is given out again at once", async t => {
   const s = await start(t, [], firstFree);
   assert.equal(s.err, '');
+});
+
+test('a share started again has its station where the pages left open look for it', async t => {
+  const apps = installed('new', {});
+  let cookie = '';
+  const port = async () => {
+    const s = await start(t, [], {}, 'new', {}, apps);
+    cookie ||= await signIn(s.origin, 'Ada');
+    const listed = await fetch(s.origin + '/h/h_test/simplicial/__paperboat/stations', {headers: {cookie}});
+    const [station] = (await listed.json()) as {engine: string; port: number}[];
+    await s.stop();
+    return station.port;
+  };
+  const first = await port();
+  assert.equal(await port(), first);
+  // unless something else has it by then
+  const other = http.createServer().listen(first, '127.0.0.1');
+  t.after(() => void other.close());
+  await once(other, 'listening');
+  assert.notEqual(await port(), first);
+});
+
+test('a share started again, whose station’s port is taken before the station listens, keeps the one it got instead', async t => {
+  const apps = installed('new', {});
+  const at = (file: string) => join(dirname(apps.root), 'seen', file);
+  let cookie = '';
+  const port = async (starting = start(t, [], {}, 'new', {}, apps)) => {
+    const s = await starting;
+    cookie ||= await signIn(s.origin, 'Ada');
+    const listed = await fetch(s.origin + '/h/h_test/simplicial/__paperboat/stations', {headers: {cookie}});
+    const [station] = (await listed.json()) as {engine: string; port: number}[];
+    await s.stop();
+    return station.port;
+  };
+  const first = await port();
+  rmSync(at('scratchpad.port'));
+  writeFileSync(at('hold-station'), '');
+  const starting = start(t, [], {}, 'new', {}, apps);
+  await soon(async () => existsSync(at('scratchpad.port')) && !!readFileSync(at('scratchpad.port'), 'utf8'));
+  // the share found its last port free and started the station on it
+  assert.equal(Number(readFileSync(at('scratchpad.port'), 'utf8')), first);
+  const other = http.createServer((_, r) => r.writeHead(404).end()).listen(first, '127.0.0.1');
+  t.after(() => void other.close());
+  await once(other, 'listening');
+  rmSync(at('hold-station'));
+  const second = await port(starting);
+  assert.notEqual(second, first);
+  // also when the first one is free again
+  other.closeAllConnections();
+  await once(other.close(), 'close');
+  assert.equal(await port(), second);
 });
 
 test('--run-code is the one permission for Julix, cells and Simplicial, said above the code', async t => {
@@ -516,7 +572,10 @@ test('an app whose new start ends is started again after a while, and the share 
   const mika = await comeIn(s.origin, codes.host, 'Mika');
   writeFileSync(broken, '');
   await comeIn(s.origin, codes.edit, 'Jonas');
-  await soon(async () => /Simplicial did not start again: its server ended\./.test(s.log()));
+  // a new start is waited for as long as its server lives, a minute at most, and so is what the share says of it
+  for (const late = Date.now() + 90_000; !s.log().includes('Simplicial did not start again') && Date.now() < late; ) await delay(50);
+  // a failure shows all that the share said
+  assert.match(s.log(), /Simplicial did not start again: its server ended\./);
   rmSync(broken);
   // the request waits for the next start
   const reply = await fetch(s.origin + '/h/h_test/simplicial/', {headers: {cookie: mika}});
@@ -527,6 +586,54 @@ test('an app whose new start ends is started again after a while, and the share 
   assert.equal(await s.stop(), 0);
 });
 
+// another program takes the port the share found free, before Malachite's server listens there: one that answers, or not
+const others = {
+  'answers there': () => http.createServer((_, r) => r.writeHead(404).end()),
+  'says nothing': () => net.createServer(socket => socket.on('error', () => {})),
+};
+for (const [how, other] of Object.entries(others))
+  for (const again of [false, true])
+    test(`a server whose port is another’s when it ${again ? 'starts again' : 'first starts'}, which ${how}, gets another`, async t => {
+      const {codes, before} = links();
+      let seen = '';
+      const at = (file: string) => join(seen, file);
+      const starting = start(t, ['--run-code'], {}, 'leaves', {
+        before: home => {
+          seen = join(dirname(home), 'seen');
+          before(home);
+          if (!again) writeFileSync(at('hold'), '');
+        },
+      });
+      const taker = other();
+      const sockets = new Set<net.Socket>();
+      taker.on('connection', socket => sockets.add(socket));
+      t.after(() => {
+        for (const socket of sockets) socket.destroy();
+        taker.close();
+      });
+      // to have it started again, somebody who may only edit comes in
+      let cookie = '';
+      if (again) {
+        const {origin} = await starting;
+        await comeIn(origin, codes.host, 'Mika');
+        rmSync(at('malachite.port'));
+        writeFileSync(at('hold'), '');
+        cookie = await comeIn(origin, codes.edit, 'Jonas');
+      }
+      await soon(async () => existsSync(at('malachite.port')) && !!readFileSync(at('malachite.port'), 'utf8'));
+      const port = Number(readFileSync(at('malachite.port'), 'utf8'));
+      taker.listen(port, '127.0.0.1');
+      await once(taker, 'listening');
+      rmSync(at('hold'));
+      const s = await starting;
+      cookie ||= await comeIn(s.origin, codes.host, 'Mika');
+      // the request waits for a server that is started again
+      const reply = await fetch(s.origin + '/h/h_test/malachite/', {headers: {cookie}});
+      assert.equal(reply.status, 403);
+      assert.notEqual(Number(s.said('malachite.port')), port);
+      assert.equal(await s.stop(), 0);
+    });
+
 test('without --run-code nothing is started again, whoever comes', async t => {
   const {codes, before} = links();
   const s = await start(t, [], {}, 'leaves', {articula: 401, before});
@@ -535,4 +642,22 @@ test('without --run-code nothing is started again, whoever comes', async t => {
   const jonas = await comeIn(s.origin, codes.edit, 'Jonas');
   assert.deepEqual(await reached(s.origin, jonas), [403, 403, 401, 200]);
   assert.deepEqual([s.said('malachite.pid'), s.said('cells'), s.err], [first, 'none', '']);
+});
+
+test("an app's server that ends stops the share, which says which one ended and how", async t => {
+  for (const [app, program] of [
+    ['engine', 'apps/simplicial/bin/simplicial-engine'],
+    ['malachite', 'apps/malachite/server/main.ts'],
+  ]) {
+    const share = await start(t);
+    process.kill(Number(share.said(app + '.pid')), 'SIGKILL');
+    assert.equal((await share.closed)[0], 1);
+    assert.ok(share.log().includes(join(share.home, program) + ' was ended by SIGKILL, so the share stops.\n'), share.log());
+  }
+});
+
+test("an app's server that never comes up is named by the share that gives up", async t => {
+  const apps = installed('new', {});
+  writeFileSync(join(dirname(apps.root), 'seen', 'break-engine'), '');
+  await assert.rejects(start(t, [], {}, 'new', {}, apps), /paperboat share: Simplicial did not start: its server ended/);
 });

@@ -8,6 +8,7 @@ import {
   engineStatuses,
   isPathWithinRoot,
   MAKE_MACHINE,
+  plainText,
   quoteWord as q,
   refusalReason,
   type Client,
@@ -478,7 +479,7 @@ function Running({
             </span>
           </div>
           <div className="pad">
-            <pre className="screen">{logs.text || 'No output yet.'}</pre>
+            <pre className="screen">{plainText(logs.text) || 'No output yet.'}</pre>
           </div>
         </div>
       )}

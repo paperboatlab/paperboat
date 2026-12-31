@@ -20,7 +20,7 @@ import {PeopleStore} from './people.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
-import {freePorts} from './ports.ts';
+import {freePorts, keepPort, lastPort} from './ports.ts';
 
 const host = '127.0.0.1';
 
@@ -63,8 +63,8 @@ export type How = {
   julix: boolean;
   /** The public listener's port, never given to an app. */
   port: number;
-  /** An app's server ended, or could not be started. */
-  fault: (program: string) => void;
+  /** An app's server ended, or could not be started: which one, and how. */
+  fault: (program: string, how: string) => void;
 };
 
 export class HubShare {
@@ -157,9 +157,15 @@ export class HubShare {
     if (installed) this.julix = await startJulix(installed, root, hub.id, grant);
     const julix = this.julix;
     const token = randomBytes(32).toString('hex');
-    const [malachitePort, simplicial, station] = await freePorts(3, how.port);
+    const [malachitePort, simplicial, free] = await freePorts(3, how.port);
+    // A guest's page is told the station's port and stays open while the share is started again, after an update say.
+    const stationPort = join(kept, 'station-port');
+    const scratchpadPort = await lastPort(stationPort, free, [how.port, malachitePort, simplicial]);
     const ports = {malachite: malachitePort, simplicial};
+    let station = scratchpadPort;
     const run = (program: string, args: string[], backend: boolean, own?: NodeJS.ProcessEnv) => {
+      // Node's own path says nothing of which app's server it runs
+      const app = program === process.execPath ? args[0] : program;
       const child = spawn(program, args, {
         cwd: root,
         env: {
@@ -182,11 +188,11 @@ export class HubShare {
         this.children.delete(child);
         if (!unstarted.has(program)) console.error('Could not start', program);
         unstarted.add(program);
-        if (!this.replaced.has(child)) how.fault(program);
+        if (!this.replaced.has(child)) how.fault(app, 'could not be started');
       });
-      child.once('exit', () => {
+      child.once('exit', (code, signal) => {
         this.children.delete(child);
-        if (!this.closing && !this.replaced.has(child)) how.fault(program);
+        if (!this.closing && !this.replaced.has(child)) how.fault(app, signal ? 'was ended by ' + signal : 'ended with exit code ' + code);
       });
       return child;
     };
@@ -202,13 +208,43 @@ export class HubShare {
           true,
           {PAPERBOAT_SHARE_RUN_CODE: execute ? '1' : undefined},
         ),
+      scratchpad: () => run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false),
     };
-    const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute)};
-    const scratchpad = run(join(simp, 'bin/paperboat-scratchpad'), ['--port', String(station)], false);
+    const running = {malachite: starts.malachite(execute), simplicial: starts.simplicial(execute), scratchpad: starts.scratchpad()};
+    // A port found free may be another program's by the time a server listens there. So one that does not come up is given
+    // another port, none of those the others have.
+    const move = async (name: keyof typeof running) => {
+      let port: number;
+      do [port] = await freePorts(1, how.port);
+      while (port === ports.malachite || port === ports.simplicial || port === station);
+      if (name === 'scratchpad') station = port;
+      else ports[name] = port;
+    };
+    // the end of one while it first starts is no fault: it is started again
+    for (const child of Object.values(running)) this.replaced.add(child);
+    const says = {malachite: 'Malachite', simplicial: 'Simplicial', scratchpad: "Simplicial's station"};
+    /** Waits for a server's first start, which is made three times at most. Whether it knows each person's right. */
+    const first = async (name: keyof typeof running) => {
+      for (let tries = 1; ; tries++) {
+        const child = running[name];
+        try {
+          const rights = await answered(name === 'scratchpad' ? station : ports[name], child);
+          if (child.exitCode !== null || child.signalCode !== null) throw Error('its server ended');
+          this.replaced.delete(child);
+          return rights;
+        } catch (error) {
+          await ended(child);
+          if (this.closing || tries === 3) throw Error(says[name] + ' did not start: ' + (error as Error).message);
+          await move(name);
+          if (this.closing) throw error;
+          this.replaced.add((running[name] = starts[name](execute)));
+        }
+      }
+    };
     // those that don't know each person's right are started again whenever who may run code changes
     const older: Older[] = [];
     for (const name of ['malachite', 'simplicial'] as const) {
-      if (await answered(ports[name], running[name])) continue;
+      if (await first(name)) continue;
       older.push({
         name,
         execute,
@@ -223,6 +259,7 @@ export class HubShare {
             await answered(ports[name], child);
           } catch (error) {
             await ended(child);
+            await move(name); // for the next try
             throw error;
           }
           this.replaced.delete(child);
@@ -230,7 +267,9 @@ export class HubShare {
         },
       });
     }
-    await answered(station, scratchpad);
+    await first('scratchpad');
+    // the port it was started on is the one kept, also when the last one was taken before it listened
+    keepPort(stationPort, station);
     if (julix && !julix.rights)
       older.push({
         name: 'julix',

@@ -1,6 +1,6 @@
 // Updating Paperboat from the Launcher (pb#94, pb#61, pb#63): `update --check --json` and `update --install --yes
 // --json` in words for toasts, and what a restart has to restart. The CLI does the work; nothing here installs.
-import {compareVersions} from '@paperboatlab/ui';
+import {clockTime, compareVersions} from '@paperboatlab/ui';
 import type {Lease, Session} from '@paperboat/client/browser';
 import {offerOf, shortVersion, type Candidate} from './channel.ts';
 import {say, type Said} from './messages.ts';
@@ -36,6 +36,13 @@ export interface Installed extends Check {
 export type AutoUpdate = 'off' | 'ask';
 /** "Check and ask" looks this often (and once at start). */
 export const CHECK_EVERY_MS = 6 * 3600_000;
+/** The Launcher looks by itself no more often than this. */
+export const LOOK_EVERY_MS = 10 * 60_000;
+/** Whether an open Launcher looks by itself now, after its first check: when it is brought to the front (`front`), and
+ *  when no check has answered for six hours. By the clock, which goes on while the computer sleeps, as a timer does not.
+ *  `tried` and `answered`: when the last check began, and the last one that answered. */
+export const lookDue = (now: number, {tried, answered}: {tried: number; answered: number}, front: boolean) =>
+  tried > 0 && now - tried >= LOOK_EVERY_MS && (front || now - answered >= CHECK_EVERY_MS);
 
 /** The check as a toast's words (the catalogue's, messages.ts), never the CLI's text (pb#63). */
 export function checkWords(c: Check, offer = checkOffer(c)): Said {
@@ -99,6 +106,6 @@ export const running = (instances: Lease[]) => instances.filter(alive).length;
  *  CLI asks again. The releases shown are the last it read. */
 export const lateWords = (stale: {reason: 'limit' | 'offline'; retry: number} | null | undefined): string => {
   if (!stale) return '';
-  const at = new Date(stale.retry * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  const at = clockTime(stale.retry * 1000);
   return stale.reason === 'limit' ? `GitHub limit reached, retrying at ${at}` : `GitHub out of reach, retrying at ${at}`;
 };

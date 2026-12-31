@@ -26,6 +26,8 @@ import {findShare, openDoor} from '@paperboatlab/collab/share';
 import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 import type {Julix} from '../src/julix.ts';
+import './own-ports.ts';
+import {socketEnd} from './shared-hub.ts';
 
 /** As Simplicial's servers: one answer on a connection, and no word of closing it, so what comes on it next is lost. */
 function answersOnce() {
@@ -41,7 +43,7 @@ function answersOnce() {
 async function start(
   t: import('node:test').TestContext,
   lifetime?: number,
-  mount = false,
+  mount: boolean | 'both' = false, // Julix's server, or Articula's too
   packages: PackageStation[] = [],
   stations?: StationLifecycle,
   hubFiles: () => {kind: string; path: string; station?: {name: string; version: string}}[] = () => [
@@ -96,7 +98,17 @@ async function start(
       if (lost(socket)) return;
       upgrades.push(req);
       socket.on('error', () => socket.destroy());
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      // an event stream's socket is taken, and says one text frame; the others are refused
+      if (!/\/(api\/|live\/|__paperboat\/pbr\/)?events(\?|$)/.test(req.url!))
+        return void socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      const accept = createHash('sha1')
+        .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+        .digest('base64');
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n',
+      );
+      socket.write(Buffer.from([0x81, 2, 0x68, 0x69]));
+      socket.on('end', () => socket.end());
     });
     await once(server, 'listening');
     t.after(() => {
@@ -130,7 +142,8 @@ async function start(
         close() {},
       }
     : undefined;
-  const a = {...(await make('a')), julix, packages, stations, station: await backend()},
+  const articula: Julix | undefined = mount === 'both' ? {...julix!, port: await backend()} : undefined;
+  const a = {...(await make('a')), julix, articula, packages, stations, station: await backend()},
     b = await make('b');
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
@@ -235,7 +248,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('the windows of the user who shares are one more person, who comes in by a socket of the share', async t => {
-  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, true);
+  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, 'both');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
@@ -256,7 +269,8 @@ test('the windows of the user who shares are one more person, who comes in by a 
   // each app hears the hub's author, whatever the request says
   const forged = {'x-paperboat-person-id': 'forged', 'x-paperboat-gateway': 'wrong', cookie: 'pb_a=1'};
   const heard = [];
-  for (const path of ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps']) {
+  const theirs = ['/malachite/api/live/join', '/simplicial/__paperboat/hub/live?hub=a&path=one.psf', '/julix/steps'];
+  for (const path of [...theirs, '/articula/live/join', '/articula/live/moved']) {
     const {status, text} = await ask(path, 'POST', forged);
     assert.equal(status, 200, path);
     heard.push(JSON.parse(text) as Record<string, string>);
@@ -280,7 +294,11 @@ test('the windows of the user who shares are one more person, who comes in by a 
     ['/malachite/_paperboat/revoke', 'POST'],
     ['/simplicial/__paperboat/station/start?hub=a&path=one.pst', 'POST'],
     ['/julix/', 'GET'],
-    ['/articula/live/join', 'POST'],
+    ['/articula/live/moved', 'GET'],
+    ['/articula/live/access', 'GET'],
+    ['/articula/live/moved/..', 'POST'],
+    ['/julix/moved', 'POST'],
+    ['/malachite/api/live/moved', 'POST'],
     ['/auth/session', 'GET'],
     ['/h/a/malachite/api/live/join', 'POST'],
     ['/toString/', 'POST'],
@@ -397,6 +415,102 @@ test('Julix sessions and upgrades belong to their hub and are revoked together',
   await upgrade(base + path);
   assert.equal(upgrades.length, 1);
   assert.equal((await fetch(base + '/julix/access', {headers})).status, 401);
+});
+
+test('each event stream of an app goes over a socket, with what its request carries, and ends with the sign-in', async t => {
+  const {base, origin, login, post, a, upgrades, door} = await start(t, undefined, 'both');
+  const cookie = await login();
+  const window = crypto.randomUUID();
+  type Plug = {socket?: import('node:stream').Duplex; said?: Buffer};
+  const upgrade = (url: string, headers: http.OutgoingHttpHeaders = {cookie, origin}) =>
+    new Promise<Plug>(resolve => {
+      http
+        .get(url, {
+          headers: {
+            ...headers,
+            connection: 'Upgrade',
+            upgrade: 'websocket',
+            'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+            'sec-websocket-version': '13',
+          },
+          agent: false,
+        })
+        .once('error', () => resolve({}))
+        .once('response', res => {
+          res.resume();
+          resolve({});
+        })
+        .once('upgrade', (_res, socket, head) => {
+          socket.on('error', () => socket.destroy());
+          if (head.length) resolve({socket, said: head});
+          else socket.once('data', said => resolve({socket, said}));
+        });
+    });
+  const carried = (headers: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(headers).filter(([name]) => name === 'origin' || name.startsWith('x-paperboat-')));
+  const open: import('node:stream').Duplex[] = [];
+  for (const [app, path, port] of [
+    ['malachite', '/events?window=' + window, a.ports.malachite],
+    ['malachite', '/__paperboat/pbr/events?dir=runs&last-event-id=7', a.ports.malachite],
+    ['simplicial', '/__paperboat/pbr/events?path=a.pbr', a.ports.simplicial],
+    ['julix', '/events?window=' + window + '&actor=someone', a.julix!.port],
+    ['julix', '/api/events?actor=someone', a.julix!.port],
+    ['julix', '/__paperboat/pbr/events?dir=runs', a.julix!.port],
+    ['articula', '/live/events?window=' + window, a.articula!.port],
+    ['articula', '/__paperboat/pbr/events?dir=runs', a.articula!.port],
+  ] as const) {
+    const {socket, said} = await upgrade(base + '/' + app + path);
+    assert.deepEqual(said, Buffer.from([0x81, 2, 0x68, 0x69]), app + path);
+    open.push(socket!);
+    const got = upgrades.at(-1)!;
+    assert.equal(got.url, path);
+    assert.equal(got.headers.host, '127.0.0.1:' + port, app + path);
+    assert.equal(got.headers.cookie, undefined);
+    // as a request of the page's to the same app is told
+    const asked = (await (await fetch(base + '/' + app + '/as-asked', {headers: {cookie}})).json()) as Record<string, string>;
+    assert.deepEqual(carried(got.headers), carried(asked), app + path);
+  }
+  // nothing else, nobody else and from nowhere else
+  const taken = upgrades.length;
+  for (const path of [
+    '/julix/api/other',
+    '/julix/events/more',
+    '/malachite/api/events',
+    '/malachite/api/live/events',
+    '/simplicial/events',
+    '/articula/events',
+    '/malachite/__paperboat/pbr/head',
+    '/launcher/events',
+  ])
+    await upgrade(base + path);
+  await upgrade(base + '/julix/events', {cookie, origin: 'https://other.invalid'});
+  await upgrade(base + '/julix/events', {origin});
+  await upgrade(origin + '/h/b/julix/events');
+  assert.equal(upgrades.length, taken);
+  // the windows of the user who shares have theirs by the share's own socket
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const shared = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
+  shared.open({live: {malachite: ['md']}, ...door});
+  t.after(shared.close);
+  for (const path of ['/malachite/events?window=' + window, '/julix/events?window=' + window, '/articula/live/events?window=' + window]) {
+    await new Promise<void>(resolve => {
+      http
+        .get({socketPath: shared.socket, path, headers: {connection: 'Upgrade', upgrade: 'websocket'}, agent: false})
+        .once('error', () => resolve())
+        .once('response', res => res.resume().on('end', resolve))
+        .once('upgrade', (_res, socket) => {
+          socket.on('error', () => socket.destroy()).destroy();
+          resolve();
+        });
+    });
+    assert.equal(upgrades.at(-1)!.headers['x-paperboat-person-id'], 'host', path);
+  }
+  assert.equal(upgrades.length, taken + 3);
+  // signed out: the streams end
+  const ended = open.map(socket => once(socket.resume(), 'close'));
+  await post('/auth/sign-out', new URLSearchParams(), cookie);
+  await Promise.all(ended);
 });
 
 test('hub switches and presence use one identity, the mounted apps and the same grants', async t => {
@@ -610,9 +724,6 @@ test('operator bindings are consumed before child processes inherit the environm
   const env = {PAPERBOAT_SHARE_STATIONS: 'private configuration'} as NodeJS.ProcessEnv;
   assert.equal(takeBindings(env), 'private configuration');
   assert.equal(env.PAPERBOAT_SHARE_STATIONS, undefined);
-  const legacy = {PAPERBOAT_SHARE_STATION: 'old configuration'} as NodeJS.ProcessEnv;
-  assert.throws(() => takeBindings(legacy), /replaced/);
-  assert.equal(legacy.PAPERBOAT_SHARE_STATION, undefined);
 });
 
 test('a station hears who opens its socket, and is told when they sign out, however the socket ended', async t => {
@@ -775,10 +886,10 @@ test('two approved stations stay isolated from the default scratchpad', async t 
     });
   const connectStation = (path: string, from = origin, session = cookie) => connect(path, from, session);
   assert.equal(await connectStation(wsOne, 'https://other.invalid'), null);
-  assert.equal(await connectStation(wsOne, origin, ''), null);
+  assert.deepEqual(await socketEnd(origin + wsOne, {origin}), [4401, '{}']);
   assert.equal(await connectStation(wsOne + '?extra=1'), null);
   assert.equal(await connectStation('/h/a/simplicial/ws/station/1'), null);
-  assert.equal(await connectStation('/h/b/simplicial/ws/station/' + oneEndpoint.port), null);
+  assert.deepEqual(await socketEnd(origin + '/h/b/simplicial/ws/station/' + oneEndpoint.port, {origin, cookie}), [4401, '{}']);
   assert.equal((await fetch(app + '/?station=' + encodeURIComponent('ws://127.0.0.1:1'), {headers: {cookie}})).status, 403);
   assert.equal(await connectStation(wsScratchpad), null);
   assert.equal(upgrades.at(-1)?.headers['x-paperboat-station-token'], a.token);

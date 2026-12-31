@@ -22,6 +22,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <paperboat/pbr/pbr.hpp>
 
 namespace paperboat::pbrd {
 
@@ -82,7 +83,7 @@ struct Door {
 };
 
 struct Limits {
-  std::uint64_t manifest_bytes = std::uint64_t{1} << 20;
+  std::uint64_t manifest_bytes = pbr::kManifestLimit;
   std::uint64_t entries = 100000;
   std::uint64_t path_bytes = 255;
   std::uint64_t inflate_ratio = 1000;
@@ -147,6 +148,8 @@ class Service {
   void confined(Reach reach);
   // Removes what a service that stopped half-way left of a column cache: for the one that has the socket, at its start.
   void tidy();
+  // Removes the column caches of files that are deleted, or replaced: the helper calls it as time goes by.
+  void drop_left_caches();
   void stamp(Stamp s);  // the tests give their cases' own
   // What becomes of the files the service writes, for paperboatd's subscribers (api.md 4): follow_changes() before the
   // first request, then each news() waits for some and answers it.

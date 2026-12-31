@@ -9,8 +9,10 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {gateway, type Hub} from '../../share/src/gateway.ts';
+import {NotMade} from '../../share/src/make.ts';
 import {PeopleStore} from '../../share/src/people.ts';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
+import {windowFits} from './windows.ts';
 
 const here = new URL('.', import.meta.url).pathname;
 const bin = process.env.PAPERBOAT_BIN || join(here, '../../../build/paperboat');
@@ -32,6 +34,8 @@ let page: Page;
 const servers: http.Server[] = [];
 let origin = '';
 const stores: Record<string, PeopleStore> = {};
+/** What New hub… asked the server for: the name and who asked. */
+const asked: [string, string][] = [];
 /** What the Launcher asked of a hub to change it: method and path, with the right each request came with. */
 const changes: string[] = [];
 
@@ -113,7 +117,17 @@ test.beforeAll(async () => {
   free.close();
   await once(free, 'close');
   origin = `http://127.0.0.1:${port}`;
-  const server = gateway([await hub('rig', 'Rig Bench'), await hub('lab', 'Furuta Lab')], origin);
+  // what `paperboat share --serve` does for New hub…, without a folder in ~/Hubs: a hub more, with the asker its host
+  const server = gateway([await hub('rig', 'Rig Bench'), await hub('lab', 'Furuta Lab')], origin, {
+    make: async (name, maker) => {
+      asked.push([name, maker]);
+      if (name === 'Rig Bench') throw new NotMade(409, 'There is already something at ~/Hubs/Rig Bench on the server. Pick another name.');
+      const made = await hub('tank', name);
+      server.add(made);
+      made.people!.makeHost(maker);
+      return {id: made.id, name, url: `${origin}/h/${made.id}/`, code: made.people!.hostLink(60_000).code};
+    },
+  });
   server.on('request', req => {
     if (req.method !== 'GET' && req.method !== 'HEAD' && /Electron\//.test(req.headers['user-agent'] ?? ''))
       changes.push(`${req.method} ${req.url}`);
@@ -184,12 +198,15 @@ test('the host sees who is there, invites, changes what a guest may do and takes
   await expect(people.getByRole('listitem')).toContainText(['Mika you']);
   await expect(people.getByRole('listitem')).toHaveCount(1);
   expect(tom()).toBeUndefined();
+  await expect(row('Rig Bench')).toContainText('1 person');
   await expect(page.locator('.toast').filter({hasText: /Couldn't/})).toHaveCount(0);
 });
 
 test('a guest sees who is there and changes nothing', async () => {
   changes.length = 0;
   await row('Furuta Lab').click();
+  // the other row keeps what its People last showed
+  await expect(row('Rig Bench')).toContainText('1 person');
   await hubs()
     .getByRole('tab', {name: /^People/})
     .click();
@@ -211,4 +228,39 @@ test('somebody taken out reads the two sentences in the hub’s place, and takes
   await hubs().getByRole('button', {name: 'Remove from the list'}).click();
   await expect(row('Furuta Lab')).toHaveCount(0);
   await expect(row('Rig Bench')).toBeVisible();
+});
+
+test('New hub… makes one on the server this person is a host on, and its host needs no link', async () => {
+  const dialog = page.getByRole('dialog', {name: 'New hub'});
+  const make = async (name: string) => {
+    await hubs().getByRole('button', {name: 'New hub…'}).click();
+    await dialog.getByRole('textbox', {name: 'Name'}).fill(name);
+    await dialog.getByRole('button', {name: 'Make'}).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await hubs().getByRole('button', {name: 'New hub…'}).click();
+  const on = dialog.getByRole('radiogroup', {name: 'On'});
+  await expect(on.getByRole('radio')).toHaveText(['This computer', 'Server']);
+  await expect(on.getByRole('radio', {name: 'Server'})).toBeChecked();
+  await windowFits(app, page);
+  await expect(dialog.getByRole('button', {name: 'Make'})).toBeDisabled();
+  await expect(dialog.locator('code')).toHaveText('~/Hubs/Pump Study');
+  await on.getByRole('radio', {name: 'This computer'}).click();
+  await expect(dialog.locator('code')).toHaveText('~/Documents/paperboat/Pump Study');
+  await dialog.getByRole('button', {name: /^Cancel/}).click();
+
+  await make('Rig Bench');
+  await expect(page.locator('.toast').filter({hasText: 'Rig Bench wasn’t made'})).toContainText('Pick another name.');
+
+  await make('Tank study');
+  const group = hubs().getByRole('listbox', {name: 'Server'});
+  await expect(group.getByRole('option', {name: /^Tank study/})).toHaveAttribute('aria-selected', 'true');
+  await expect(row('Tank study')).toContainText('1 person');
+  expect(asked).toEqual([
+    ['Rig Bench', 'Mika'],
+    ['Tank study', 'Mika'],
+  ]);
+  expect(stores.tank.people().map(p => [p.name, p.role])).toEqual([['Mika', 'host']]);
+  // the hub in use stays: none was
+  await expect(hubs().getByRole('button', {name: 'Use this hub'})).toBeVisible();
 });

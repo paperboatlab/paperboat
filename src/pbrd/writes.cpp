@@ -338,19 +338,20 @@ void frame_rows(const std::string& body, const std::vector<std::string>& ids, co
     };
     std::vector<Column> columns;
     std::set<std::size_t> seen;
+    const auto column_at = pbr::places(ids);
     std::size_t row_bytes = 0, masks = 0;  // bytes a row, and columns with a mask
     for (const auto& c : head["columns"]) {
       if (!c.is_object()) invalid("a column of a frame is { id, type }");
       const std::string id = text_of(c, "id"), type = text_of(c, "type");
-      const auto it = std::find(ids.begin(), ids.end(), id);
-      if (it == ids.end()) invalid("the table has no column " + id);
-      const std::size_t i = static_cast<std::size_t>(it - ids.begin());
+      const auto it = column_at.find(id);
+      if (it == column_at.end()) invalid("the table has no column " + id);
+      const std::size_t i = it->second;
       if (!seen.insert(i).second) invalid("column " + id + " is twice in a frame");
       if (type != types[i]) invalid("column " + id + " is " + types[i] + ", not " + type);
       if (type == "text") invalid("column " + id + " is text, which no frame carries: send text/csv");
       columns.push_back({i, type == "bool" ? std::size_t{1} : std::size_t{8}, c.contains("missing") && c["missing"] == true});
       row_bytes += columns.back().width;
-      masks += columns.back().missing_some ? 1 : 0;
+      masks += columns.back().missing_some ? 1u : 0u;
     }
     if (seen.size() != ids.size()) invalid("a frame holds every column of the table");
     const std::size_t left = body.size() - at;
@@ -660,7 +661,8 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits, 
   }
 
   if (what == "results/table") {
-    const ojson body = json_body(r, limits);
+    // a table's signals as JSON are what a manifest may hold, and longer than as TOML
+    const ojson body = json_body(r, limits, 2 * limits.manifest_bytes);
     if (!body.contains("table") || !body["table"].is_object() || !body.contains("signals") || !body["signals"].is_array())
       invalid("results/table takes { table, signals }");
     const ojson& given = body["table"];
@@ -711,10 +713,12 @@ Response Writes::feed(const Root& root, const Request& r, const Limits& limits, 
     if (body.contains("columns")) {  // the order they have in the table, when it is not the signals'
       const ojson& order = body["columns"];
       Write::Table asked;
+      std::map<std::string, std::size_t> at_id;  // a table may have 100 000 columns: not searched one by one
+      for (std::size_t i = 0; i < t.ids.size(); ++i) at_id.emplace(t.ids[i], i);
       for (const auto& c : order.is_array() ? order : ojson::array())
-        if (const auto at = std::find(t.ids.begin(), t.ids.end(), c.is_string() ? c.get<std::string>() : std::string()); at != t.ids.end()) {
-          asked.ids.push_back(*at);
-          asked.types.push_back(t.types[static_cast<std::size_t>(at - t.ids.begin())]);
+        if (const auto at = at_id.find(c.is_string() ? c.get<std::string>() : std::string()); at != at_id.end()) {
+          asked.ids.push_back(at->first);
+          asked.types.push_back(t.types[at->second]);
         }
       const std::set<std::string> once(asked.ids.begin(), asked.ids.end());
       if (!order.is_array() || order.size() != t.ids.size() || once.size() != t.ids.size() || asked.ids[0] != "t")

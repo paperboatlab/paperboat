@@ -3,7 +3,7 @@
 import {execFileSync} from 'node:child_process';
 import {cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {bin, env, examples, expect, knownBug, openFolder, root, shot, test} from './lib.ts';
+import {bin, env, examples, expect, openFolder, root, shot, test} from './lib.ts';
 
 const RIG = '10-train-pantograph-cpp';
 /** JulixBase with From and To series (JulixBase.jl#38, #39), added as a user adds a package from its repository. */
@@ -41,8 +41,6 @@ test('a step test recorded in Simplicial plays back in Julix bit for bit', async
   // as typed in the folder; the first run pulls the build image and builds the rig's module
   const typed = (argv: string[]) => execFileSync(bin, argv, {cwd: dir, env, timeout: 900_000, stdio: ['ignore', 'pipe', 'pipe']});
 
-  // Paperboat builds the rig's module, so it is its build image's engine that has to have the blocks
-  knownBug('julix#265', 'its module build image has no From series or To series blocks', {paperboat: '0.12.2'});
   typed(['run', `${RIG}/flows/record.psf`]);
   for (const f of ['force', 'contact']) expect(existsSync(join(rig, 'flows/out', `${f}.pbr`)), `${f}.pbr`).toBe(true);
   typed(['pack', RIG, '--out', join(dir, 'rig.pst')]);

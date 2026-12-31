@@ -7,8 +7,15 @@ import {exposeWindow} from './window-preload.ts';
 let next = 1;
 const lines = new Map<number, (l: string) => void>();
 const items = new Map<number, (i: unknown) => void>();
+const ends = new Map<number, () => void>();
 ipcRenderer.on('pb:line', (_e, id: number, l: string) => lines.get(id)?.(l));
 ipcRenderer.on('pb:item', (_e, id: number, i: unknown) => items.get(id)?.(i));
+ipcRenderer.on('pb:ended', (_e, id: number) => {
+  const end = ends.get(id);
+  items.delete(id);
+  ends.delete(id);
+  end?.();
+});
 // a toast the main process says, kept until the page listens: it may come before the page has drawn
 const unsaid: [string, Record<string, string>][] = [];
 let sayTo: ((id: string, values: Record<string, string>) => void) | null = null;
@@ -24,21 +31,23 @@ ipcRenderer.on('launcher:joined', (_e, hub: RemoteHubConnection) => {
 
 const bridge: Bridge = {
   home: process.env.HOME,
-  async call(argv, json, onLine) {
+  async call(argv, json, onLine, run) {
     const id = next++;
     lines.set(id, onLine);
     try {
-      return await ipcRenderer.invoke('pb:call', id, argv, json);
+      return await ipcRenderer.invoke('pb:call', id, argv, json, run);
     } finally {
       lines.delete(id);
     }
   },
-  stream(argv, onItem) {
+  stream(argv, onItem, onEnd) {
     const id = next++;
     items.set(id, onItem);
+    if (onEnd) ends.set(id, onEnd);
     ipcRenderer.send('pb:stream', id, argv);
     return () => {
       items.delete(id);
+      ends.delete(id);
       ipcRenderer.send('pb:stop', id);
     };
   },
@@ -63,6 +72,7 @@ const bridge: Bridge = {
   hubStateGet: () => ipcRenderer.invoke('hub:state:get'),
   hubStateSetActive: scope => ipcRenderer.invoke('hub:state:set-active', scope),
   hubRemoteSave: input => ipcRenderer.invoke('hub:remote:save', input),
+  hubRemoteMake: (through, name) => ipcRenderer.invoke('hub:remote:make', through, name),
   hubRemoteRemove: idOrUrl => ipcRenderer.invoke('hub:remote:remove', idOrUrl),
   hubRemoteFetch: (hubId, url, init) => ipcRenderer.invoke('hub:remote:fetch', hubId, url, init),
   hubRemoteSignIn: (hubUrl, title) => ipcRenderer.invoke('hub:remote:sign-in', hubUrl, title),

@@ -65,6 +65,7 @@ flowchart LR
 | `src/files/` | `paperboat::files` (header in `include/paperboat/files/`): files opened beneath a folder and never through a link, and put in place whole, in C++, as the kit's `write-server.js` does for the servers in Node; `src/pbr/` opens its files with it, and Simplicial and Articula build it at a paperboat commit | `tests/files_test.cpp` |
 | `src/local/` | `paperboat::local` (header in `include/paperboat/local/`): whose a connection within this computer is, for a server in C++ that answers its own user's programs, as the kit's `app-server.js` asks it for the servers in Node; an app builds it at a paperboat commit | `tests/local_test.cpp` |
 | `src/pbr/` | `paperboat::pbr` (headers in `include/paperboat/pbr/`): the `.pbr` container and its results kind in C++, its kinds from `docs/pbr/kinds/`, and the client of the pbr service, the writer of a run through it and the relay an app's server gives its page (`client.hpp`, `service_writer.hpp`, `relay.hpp`); Simplicial builds it at a paperboat commit | `tests/pbr_test.cpp`, `tests/pbr_relay_test.cpp`, `tests/pbr_writer_test.cpp` |
+| `src/shares/` | `paperboat::shares` (header in `include/paperboat/shares/`): the running `paperboat share` of a hub, found by its socket, and a request passed on to it, its event stream and its WebSocket, for a server in C++, as paperboat-collab's `share.ts` does for the servers in Node; an app builds it at a paperboat commit | `tests/shares_test.cpp` |
 | `src/trash/` | `paperboat::trash` (header in `include/paperboat/trash/`): the trash every app writes, for the apps whose server is C++, as the kit's `trash-server.js` has it for the others; Simplicial builds it at a paperboat commit | `tests/trash_test.cpp` |
 | `src/daemon/` | `paperboatd`: the socket server, the cleaner child, signals, idle exit | `tests/manager_test.cpp`, `tests/container_test.cpp` |
 | `src/cli/` | `paperboat`: `commands.toml` (the command registry), `main.cpp` (every command), `update.cpp` (self-update decisions), `channel.cpp` (what each update channel offers) | `tests/cli_test.cpp`, `tests/update_test.cpp`, `tests/channel_test.cpp` |
@@ -181,7 +182,7 @@ server asks `paperboatd` for leases itself, and talks to its runtimes over `pape
 | change what the front ends know | `packages/client/src/client.ts` (and `test/cli.test.ts`, which runs against the real CLI) |
 | change self-update | `src/cli/update.cpp` decides (`tests/update_test.cpp`); the `update --install` section of `main.cpp` runs it |
 | change what a channel offers | `src/cli/channel.cpp` (`tests/channel_test.cpp`) for `update --check`, `app list` and `app update`; the Launcher's same rule is `apps/launcher/src/channel.ts` (`apps/launcher/test/channel.test.ts`), for Check for updates and the app cards |
-| change packaging | `CMakeLists.txt` (`install`, CPack), `cmake/`, `apps/launcher/electron-builder.cjs`, `.github/workflows/package.yml` |
+| change packaging | `CMakeLists.txt` (`install`, CPack), `cmake/`, `apps/launcher/electron-builder.cjs`, `.github/workflows/package.yml`, `macos-packages.yml` |
 | bump the version | `project(paperboat VERSION …)` in `CMakeLists.txt`, `apps/cli/package.json`, `apps/launcher/package.json` and `package-lock.json` together; `scripts/check_version.py` checks they agree |
 
 ## Read next

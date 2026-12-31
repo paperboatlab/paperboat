@@ -1,5 +1,5 @@
 // What every journey shares: the installed Paperboat's environment, the Launcher driven by Playwright, an app's
-// window opened the way a user opens it, a screenshot per journey, and expected failures tied to their issue.
+// window opened the way a user opens it, and a screenshot per journey.
 import {_electron as electron, test as base, expect, type ElectronApplication, type Page, type TestInfo} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -123,13 +123,14 @@ export const versionOf = (what: App | 'paperboat') =>
         .replace(/^paperboat /, '')
     : (installed()[what] ?? '');
 
-/** A known bug in the releases up to `upTo` (e.g. {simplicial: '0.1.0-beta.13'}): called just before the step that
- *  shows it, the journey must fail there on those builds. A newer build must pass, so a release that carries the fix
- *  is never held back by the mark. Without `upTo` (not fixed anywhere yet) it applies to every build. */
-export function knownBug(issue: string, why: string, upTo?: Partial<Record<App | 'paperboat', string>>) {
-  const [what, last] = Object.entries(upTo ?? {})[0] ?? [];
-  if (what && !atMost(versionOf(what as App), last!)) return;
-  test.fail(true, `${issue}${what ? ` (${what} ≤ ${last})` : ''}: ${why}`);
+/** Waits until the page has heard that what it wrote is saved. A file is on disk a moment before its page knows, and a
+ *  reload or a close in that moment is asked about: the window then waits for an answer. */
+export async function heardSaved(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => !dispatchEvent(new Event('beforeunload', {cancelable: true}))), {
+      message: 'the page says nothing is left unsaved',
+    })
+    .toBe(false);
 }
 
 export async function shot(page: Page, info: TestInfo, name = 'end') {
@@ -306,14 +307,19 @@ export async function pick(launcher: ElectronApplication, path: string) {
  *  shows them open (an older app) has none to open. A chain of single folders is one row, at its deepest folder's path. */
 export async function treeFile(page: Page, path: string) {
   const parts = path.split('/');
-  for (let i = 1; i < parts.length; i++) {
-    const folder = page.locator(`[role=treeitem][data-path="${parts.slice(0, i).join('/')}"][aria-expanded="false"]`);
-    if (await folder.count()) await folder.first().click();
-  }
-  return page
-    .locator(`[role=treeitem][data-path="${path}"]`)
+  const row = (n: number) => `[role=treeitem][data-path="${parts.slice(0, n).join('/')}"]`;
+  const file = page
+    .locator(row(parts.length))
     .or(page.getByRole('treeitem', {name: parts[parts.length - 1]}))
     .first();
+  for (let i = 1; i < parts.length; i++) {
+    // the tree may not have drawn its rows yet: waited for, this folder's row, or a deeper one (a chain's), or the file's
+    const rows = Array.from({length: parts.length - i}, (_, k) => row(i + k)).join(', ');
+    await page.locator(rows).or(file).first().waitFor({timeout: 60_000});
+    const closed = page.locator(`${row(i)}[aria-expanded="false"]`);
+    if (await closed.count()) await closed.first().click();
+  }
+  return file;
 }
 
 /** Malachite's Files panel: its "Important files only" filter set to `on`; whether it was on before. Where the build keeps
@@ -452,24 +458,11 @@ export const test = base.extend<{open: (app: App) => Promise<Page>}, Fixtures>({
 });
 export {expect};
 
-// Malachite's note, as the build draws it: one mode (Blocks, malachite#141), or up to 0.1.7 Read, Live and Edit.
-// The journeys take either, so a release of either passes them, whatever order the releases and pins move in.
-/** Whether this Malachite is one-mode: its note open, is it drawn by Blocks (`.pm-doc`) rather than CodeMirror? */
-export async function oneMode(page: Page) {
-  await page.locator('.pm-doc, .note .cm-content').first().waitFor();
-  return (await page.locator('.pm-doc').count()) > 0;
-}
-/** The note's Markdown in CodeMirror: Ctrl K › Edit source in one mode (true), else Live's editor already is (false). */
+/** A Malachite note's Markdown in CodeMirror: Ctrl K › Edit source, once the note is drawn. */
 export async function noteSource(page: Page) {
-  if (!(await oneMode(page))) return false;
+  await page.locator('.pm-doc').first().waitFor();
   await page.keyboard.press('Control+K');
   await page.keyboard.type('Edit source');
   await page.keyboard.press('Enter');
   await page.locator('.note .cm-content').first().waitFor();
-  return true;
-}
-/** Read's whole-note view where the build has one (one mode draws the whole note already). */
-export async function readView(page: Page) {
-  const read = page.getByRole('radio', {name: 'Read', exact: true});
-  if (!(await oneMode(page)) && (await read.count())) await read.click();
 }

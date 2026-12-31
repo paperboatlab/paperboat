@@ -8,14 +8,13 @@ import {
   browserLog,
   examples,
   expect,
+  heardSaved,
   hubOrOffer,
   importantFilesOnly,
-  knownBug,
   label,
   needsMachineToItself,
   openFolder,
   pick,
-  readView,
   root,
   sh,
   shot,
@@ -64,9 +63,6 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
   // Articula's Files list the .mo files at the folder's top: it opens the pedal's folder
   const page = await openFolder(launcher, await open(app()), app() === 'articula' ? join(hub, 'pedal') : hub);
   const readOnly = async () => {
-    // a Julix up to beta.17 refuses every write in another app's example, but shows no banner for it (julix#69)
-    if (app() === 'julix')
-      knownBug('julix#69', "a Malachite hub in the examples opens in Julix without the example's banner", {julix: '0.1.0-beta.17'});
     await expect(banner(page)).toContainText('read-only', {timeout: 60_000});
   };
   if (app() !== 'julix') await readOnly();
@@ -93,8 +89,8 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await expect(page.getByLabel('Equation and unknown balance')).toContainText('2 / 2', {timeout: 300_000}); // the balance itself (the old card's or the run notch's), not its live region
     await page.keyboard.press('Escape'); // the Console window the Check may have opened
     await page.keyboard.press('Control+r'); // Simulate (Ctrl R): its key is in the run notch since articula#100
-    // the run reached its end: its card has the time and no word on how it stopped. Up to articula 0.11 a line said it
-    const ended = page.getByRole('button', {name: /^Run 1 \d{1,2}:\d{2} as the model$/});
+    // the run reached its end: its card has the time and no word on how it stopped. Up to articula 0.11 a line said it; 0.13 dropped "as the model"
+    const ended = page.getByRole('button', {name: /^Run 1 \d{1,2}:\d{2}(?: as the model)?$/});
     await expect(page.locator('.sim-status').filter({hasText: 'completed'}).or(ended)).toBeVisible({timeout: 300_000});
     await shot(page, info);
   }
@@ -158,7 +154,6 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
       .poll(() => readFileSync(join(copy, 'start-here.md'), 'utf8'), {message: 'the cell saved'})
       .toContain('| Numerics homework 4 (done) |');
 
-    await readView(mine);
     await mine.locator('a.wl.miss, .pm-doc .miss', {hasText: 'reading-list'}).first().click(); // the link in the text: not written yet
     await expect.poll(() => existsSync(join(copy, 'reading-list.md')), {message: 'reading-list.md created', timeout: 30_000}).toBe(true);
 
@@ -179,15 +174,13 @@ test('My Hub opens read-only, and its tutorial step works', async ({open, launch
     await expect
       .poll(() => readFileSync(join(copy, 'pedal/diagrams/pedal-1.diagram.svg'), 'utf8'), {message: 'the box saved'})
       .toContain('"text":"Battery"');
+    await heardSaved(mine); // the window closes as the test ends
     await shot(mine, info, 'copy');
   }
 });
 
 test('My Hub: the coffee cards run in Julia, and plot.jl draws its JulixPlot figure', async ({open, launcher}, info) => {
   test.skip(app() !== 'malachite', "Malachite's notes");
-  // as malachite.spec's Julia cell: on CI runners the hub's first Julia install ends at once on some runs (malachite#93);
-  // there the golden check `plot` (hubs/my-hub/example.toml) runs plot.jl and checks its figure instead
-  test.skip(!!process.env.CI, "malachite#93: on CI runners the hub's Julia install exits 0 with no log on some runs");
   test.setTimeout(900_000);
   const page = await openFolder(launcher, await open('malachite'), hub);
   await (await treeFile(page, 'uni/numerics-hw4/hw4.md')).click();
@@ -212,14 +205,9 @@ test('My Hub: the coffee cards run in Julia, and plot.jl draws its JulixPlot fig
 test('My Hub: a note embeds its flow and a part of it; a CSV, a model and a note section embed too', async ({open, launcher}, info) => {
   test.skip(app() !== 'malachite', "Malachite's notes");
   const page = await openFolder(launcher, await open('malachite'), hub);
-  knownBug('malachite#103, malachite#104', 'flow, CSV, Modelica and note embeds (malachite#105, #106) are newer than this Malachite', {
-    malachite: '0.1.0-beta.20',
-  });
   // tutorial step 2: balcony.md embeds watering.psf, then its frame "Each pot"
-  // the whole note at once: Read (Live draws only the lines in view), or the note in one mode (malachite#141)
   const read = async (note: string) => {
     await (await treeFile(page, note)).click();
-    await readView(page);
   };
   await read('balcony/balcony.md');
   const flow = page.getByRole('group', {name: /^Flow .*watering\.psf$/});

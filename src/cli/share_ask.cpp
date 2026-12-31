@@ -1,5 +1,6 @@
 #include "share_ask.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -12,11 +13,14 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "said.hpp"
+
 namespace paperboat::share {
 namespace {
 
-const std::array<std::pair<const char*, const char*>, 2> kOpen{{{"anywhere", "people you invite, from anywhere"},
-                                                                {"tailscale", "people in your Tailscale network"}}};
+const std::array<std::pair<const char*, const char*>, 3> kOpen{{{"anywhere", "people you invite, from anywhere"},
+                                                                {"tailscale", "people in your Tailscale network"},
+                                                                {"network", "people you invite, on this network only"}}};
 constexpr std::size_t kLongest = 60;  // a hub's name, in characters: its line stays one line
 
 bool colours() {
@@ -90,9 +94,12 @@ struct Form {
                                                                         : asked.folder(shown)));
     if (asked.open) {
       out.push_back(dim("Open to") + "  " + open_words(*asked.open));
+      if (*asked.open == "network") out.push_back("         " + dim(said::words("paperboat.msg.share-unencrypted")));
     } else {
-      for (std::size_t i = 0; i < kOpen.size(); ++i)
+      for (std::size_t i = 0; i < kOpen.size(); ++i) {
         out.push_back((i ? std::string("         ") : dim("Open to") + "  ") + (i == open ? "● " : "○ ") + kOpen[i].second);
+        if (std::string_view(kOpen[i].first) == "network") out.push_back("           " + dim(said::words("paperboat.msg.share-unencrypted")));
+      }
     }
     if (keys) out.push_back("         " + dim(at_open ? "↑ ↓  choose    Enter  share" : asked.open ? "Enter  share"
                                                                                                    : "Enter  next"));
@@ -158,6 +165,10 @@ std::string open_words(const std::string& open) {
   for (const auto& [value, words] : kOpen)
     if (open == value) return words;
   return open;
+}
+
+bool is_way(const std::string& open) {
+  return std::ranges::any_of(kOpen, [&](const auto& way) { return open == way.first; });
 }
 
 std::optional<Answers> ask(const Questions& questions) {

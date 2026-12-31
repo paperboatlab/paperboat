@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.18.0",
+  "version": "0.20.2",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
@@ -232,6 +232,11 @@
       "id": "paperboat.msg.unpack-failed",
       "kind": "message",
       "title": "could not unpack {file}: {error}"
+    },
+    {
+      "id": "paperboat.msg.disk-full",
+      "kind": "message",
+      "title": "not enough disk space to install {file}: it needs {size} free in {folder}"
     },
     {
       "id": "paperboat.msg.not-a-folder",
@@ -631,7 +636,7 @@
     {
       "id": "paperboat.msg.share-open",
       "kind": "message",
-      "title": "--open takes anywhere or tailscale, not {open}"
+      "title": "--open takes anywhere, tailscale or network, not {open}"
     },
     {
       "id": "paperboat.msg.share-name",
@@ -646,7 +651,7 @@
     {
       "id": "paperboat.msg.share-say-open",
       "kind": "message",
-      "title": "say who may reach the hub: --open anywhere|tailscale"
+      "title": "say who may reach the hub: --open anywhere|tailscale|network"
     },
     {
       "id": "paperboat.msg.share-not-a-hub",
@@ -674,6 +679,16 @@
       "title": "{name} is now open to {now}. It couldn't be put back to {before}: {why}"
     },
     {
+      "id": "paperboat.msg.share-moves",
+      "kind": "message",
+      "title": "{name} moves from {from} to {to}: saved hubs and links sent before no longer reach it"
+    },
+    {
+      "id": "paperboat.msg.share-not-moved",
+      "kind": "message",
+      "title": "{name} stays at its address; nothing was changed"
+    },
+    {
       "id": "paperboat.msg.share-not-shared",
       "kind": "message",
       "title": "{folder} is not shared"
@@ -682,6 +697,56 @@
       "id": "paperboat.msg.share-list-unreadable",
       "kind": "message",
       "title": "{file} isn't a list of shared hubs, so nothing was changed"
+    },
+    {
+      "id": "paperboat.msg.share-unencrypted",
+      "kind": "message",
+      "title": "Not encrypted: others on this network can read what you send."
+    },
+    {
+      "id": "paperboat.msg.share-firewall",
+      "kind": "message",
+      "title": "If others can't open the link, let them through this computer's firewall: sudo firewall-cmd --permanent --add-port={port}/tcp --add-port=5353/udp && sudo firewall-cmd --reload"
+    },
+    {
+      "id": "paperboat.msg.share-name-unanswered",
+      "kind": "message",
+      "title": "Others can't open the link until this computer answers for {name}: sudo apt install avahi-daemon"
+    },
+    {
+      "id": "paperboat.msg.share-old",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but your shared hubs still run {was}: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-old-terminal",
+      "kind": "message",
+      "title": "Paperboat {now} is installed, but the share in a terminal still runs {was}: end it there with Ctrl C and share again"
+    },
+    {
+      "id": "paperboat.msg.share-apps-restarting",
+      "kind": "message",
+      "title": "Your shared hubs are starting again, to run {apps} as updated"
+    },
+    {
+      "id": "paperboat.msg.share-apps-not-restarted",
+      "kind": "message",
+      "title": "Your shared hubs still run {apps} as before the update: systemctl --user restart paperboat-share"
+    },
+    {
+      "id": "paperboat.msg.share-apps-terminal",
+      "kind": "message",
+      "title": "The share in a terminal still runs {apps} as before the update: end it there with Ctrl C and share again"
+    },
+    {
+      "id": "paperboat.msg.share-as-root",
+      "kind": "message",
+      "title": "Sharing as root: a guest who may run code works with the rights of root on this computer. To share with fewer rights, start it as an ordinary user."
+    },
+    {
+      "id": "paperboat.msg.share-root-no-address",
+      "kind": "message",
+      "title": "as root, Paperboat shares a hub on this network only: add --open network"
     },
     {
       "id": "paperboat.msg.packages-wrong-runtime",
@@ -847,6 +912,16 @@
       "id": "paperboat.msg.example-addon-what",
       "kind": "message",
       "title": "an example app package is a folder with an example.toml, or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.tool-addon-what",
+      "kind": "message",
+      "title": "a tool app package is a folder, or a repository URL"
+    },
+    {
+      "id": "paperboat.msg.tool-link-full-path",
+      "kind": "message",
+      "title": "the tool has a link by its full path ({link} → {to}), so nothing was installed"
     },
     {
       "id": "paperboat.msg.bad-name",
@@ -1149,9 +1224,54 @@
       "title": "{file} can't be read: {error}"
     },
     {
+      "id": "paperboat.msg.hub-link",
+      "kind": "message",
+      "title": "{path} is a link: nothing was written through it"
+    },
+    {
       "id": "paperboat.msg.hub-has-package",
       "kind": "message",
       "title": "{hub} already has {package} in its [packages]"
+    },
+    {
+      "id": "paperboat.msg.hub-listed",
+      "kind": "message",
+      "title": "{hub} lists it now: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-range-changed",
+      "kind": "message",
+      "title": "{hub} now asks for {package} = \"{range}\" (it asked for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-lists-already",
+      "kind": "message",
+      "title": "{hub} lists it already: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-lists-own",
+      "kind": "message",
+      "title": "{hub} lists its own {package}: its entry stays"
+    },
+    {
+      "id": "paperboat.msg.hub-would-list",
+      "kind": "message",
+      "title": "{hub} would list it: {package} = \"{range}\""
+    },
+    {
+      "id": "paperboat.msg.hub-would-change",
+      "kind": "message",
+      "title": "{hub} would ask for {package} = \"{range}\" (it asks for \"{was}\")"
+    },
+    {
+      "id": "paperboat.msg.hub-not-listed",
+      "kind": "message",
+      "title": "{package} is installed, but {hub} doesn't list it: {why}"
+    },
+    {
+      "id": "paperboat.msg.hub-changed",
+      "kind": "message",
+      "title": "{file} was changed meanwhile"
     },
     {
       "id": "paperboat.msg.hub-remove-declined",
@@ -1432,6 +1552,11 @@
       "id": "paperboat.msg.index-unsigned",
       "kind": "message",
       "title": "index {index} isn't signed (no {file}), but a key is recorded for it: refused"
+    },
+    {
+      "id": "paperboat.msg.index-no-ssh-keygen",
+      "kind": "message",
+      "title": "index {index}: checking its signature needs ssh-keygen, which isn't on PATH: {install}"
     },
     {
       "id": "paperboat.msg.index-signature",

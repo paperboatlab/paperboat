@@ -10,6 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {gateway, type Hub} from '../src/gateway.ts';
+import type {Make} from '../src/join.ts';
 import {PeopleStore, type Invitation} from '../src/people.ts';
 
 const host = '127.0.0.1';
@@ -39,7 +40,19 @@ export async function listen(t: TestContext, server: http.Server) {
 /** `a`: shared with a developer code and with links; `b`: with links alone. */
 export async function shared(
   t: TestContext,
-  more: {home?: string; runCode?: boolean; code?: () => string; origin?: string; starting?: number; a?: (hub: Hub) => Partial<Hub>} = {},
+  more: {
+    home?: string;
+    runCode?: boolean;
+    code?: () => string;
+    origin?: string;
+    starting?: number;
+    a?: (hub: Hub) => Partial<Hub>;
+    b?: Partial<Hub>;
+    /** The folder of the hub's page, as built. */
+    page?: string;
+    /** How the service makes a hub for a host. */
+    make?: Make;
+  } = {},
 ) {
   const home = more.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'join-')));
   if (!more.home) t.after(() => rmSync(home, {recursive: true, force: true}));
@@ -73,14 +86,14 @@ export async function shared(
     codeRuns: more.runCode,
   };
   const a: Hub = {...plain, ...more.a?.(plain)};
-  const b = await hub('b', 'Rig <Bench>');
+  const b: Hub = {...(await hub('b', 'Rig <Bench>')), ...more.b};
   // the gateway is told its address before it listens: this holds the port, and the gateway takes it over
   const held = http.createServer().listen(0, host);
   await once(held, 'listening');
   const {port} = held.address() as AddressInfo;
   const origin = more.origin ?? `http://${host}:${port}`;
   // how long a request waits for an app that is being started
-  const server = gateway([a, b], origin, {starting: more.starting});
+  const server = gateway([a, b], origin, {starting: more.starting, page: more.page, make: more.make});
   server.listen(held);
   await once(server, 'listening');
   t.after(() => {
@@ -166,6 +179,15 @@ export async function shared(
   };
   return {unwritable, home, origin, port, server, a, b, ask, comeIn, hostOf, invite, people, signIn, stream, cookieOf, later, revoked};
 }
+/** How a socket that is refused ends, heard by a browser's own kind of client: the close code and the reason. */
+export const socketEnd = (url: string, headers: Record<string, string>, protocols?: string[]) =>
+  new Promise<[number, string]>(resolve => {
+    // Node's WebSocket takes the headers that a browser sends by itself
+    const socket = new WebSocket(url.replace(/^http/, 'ws'), {headers, protocols} as unknown as string[]);
+    socket.onclose = ({code, reason}) => resolve([code, reason]);
+    // one that was not let in may end in an error alone: the test fails on it, and doesn't wait for good
+    socket.onerror = () => resolve([1006, '']);
+  });
 export const until = async (done: () => boolean) => {
   for (let i = 0; i < 200 && !done(); i++) await delay(10);
   assert.ok(done());

@@ -62,14 +62,17 @@ jobs:
     outputs:
       projects: ${{ steps.p.outputs.projects }}
     steps:
-      # each app's own journeys, Julix's and Simplicial's together, the Launcher's with paperboat
+      # each app's own journeys, Julix's and Simplicial's together, the Launcher's with paperboat, and the shared hub's on a
+      # server (server.spec.ts) for the two apps it walks
       - id: p
         env: { APP: "${{ inputs.app || 'paperboat' }}" }
         run: |
           case "$APP" in
-            simplicial|julix) p="[\"$APP\",\"together\"]" ;;
-            malachite|articula) p="[\"$APP\"]" ;;
-            *) p='["simplicial","julix","malachite","articula","together","launcher"]' ;;
+            simplicial) p='["simplicial","together","server"]' ;;
+            julix) p='["julix","together"]' ;;
+            malachite) p='["malachite","server"]' ;;
+            articula) p='["articula"]' ;;
+            *) p='["simplicial","julix","malachite","articula","together","launcher","server"]' ;;
           esac
           echo "projects=$p" >> "$GITHUB_OUTPUT"
 
@@ -86,7 +89,7 @@ jobs:
       JOURNEYS_DIST: ${{ github.workspace }}/dist
       JOURNEYS_PREFIX: /                                         # the rpms' files where rpm puts them, /opt/paperboat-launcher too
       # what each project's journeys use (Articula's Export station packs with Simplicial's `paperboat pack`)
-      JOURNEYS_APPS: ${{ matrix.project == 'together' && 'simplicial julix malachite' || matrix.project == 'articula' && 'articula simplicial' || matrix.project == 'launcher' && 'none' || matrix.project }}
+      JOURNEYS_APPS: ${{ matrix.project == 'together' && 'simplicial julix malachite' || matrix.project == 'articula' && 'articula simplicial' || matrix.project == 'launcher' && 'none' || matrix.project == 'server' && 'simplicial malachite' || matrix.project }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -94,9 +97,12 @@ jobs:
           # a caller's run checks out its pin (inputs.ref), not its own repository; a run of this repository's, its commit
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || github.sha }}
+          # apps/share/test: the stand-in for Tailscale; docs/pbr: the routes the server journey asks
           sparse-checkout: |
             journeys
             scripts
+            apps/share/test
+            docs/pbr
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: paperboatlab/paperboat-examples
@@ -113,7 +119,9 @@ jobs:
       # a runtime installs packages (Julia's, the Modelica library) from a container with the network: it must reach it
       - run: |
           podman info --format '{{.Host.NetworkBackend}} {{.Host.Pasta.Executable}} {{.Host.Slirp4NetNS.Executable}}'
-          podman run --rm docker.io/library/python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b \
+          image=docker.io/library/python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+          scripts/image-pull.sh podman "$image"  # a registry that doesn't answer is asked again
+          podman run --rm "$image" \
             python3 -c "import socket; print('containers resolve github.com:', socket.gethostbyname('github.com'))"
       # the newest releases (or the versions asked for), then the calling run's own files over them
       - env: { VERSIONS: "${{ inputs.versions }}" }
@@ -129,12 +137,20 @@ jobs:
         run: |
           for f in own/*.rpm own/*.tar.gz; do  # each replaces the fetched one of its package (paperboat-cli, julix, …)
             [ -e "$f" ] || continue
-            n=$(basename "$f") && rm -f "$JOURNEYS_DIST/${n%%-[0-9]*}"-[0-9]*
+            n=$(basename "$f")
+            rm -f "$JOURNEYS_DIST/${n%%-[0-9]*}"-[0-9]*
             cp "$f" "$JOURNEYS_DIST"/
             echo "| $n | this run's own build |" >> "$GITHUB_STEP_SUMMARY"
           done
           ls -l "$JOURNEYS_DIST"
       - run: npm ci
+        working-directory: journeys
+      # the server journey's browser is a Chromium in a network namespace of its own, which Ubuntu lets no program make
+      # without a profile of its own
+      - if: matrix.project == 'server'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npx playwright install --with-deps chromium
         working-directory: journeys
       # the guard first: a run only ever wipes folders it made (owned.ts), never the user's own; and a release's Linux
       # archive only, never a Mac's beside it (archives.ts)

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace paperboat::share {
 
@@ -18,15 +19,30 @@ void set_environment();
 /** Becomes the service: Node on the share server's `script`. Returns only when it can't run. */
 void serve(const std::filesystem::path& script);
 
+/** Said by a share that is started as root (effective user 0), before anything is shared: on standard output where it
+ *  asks on a terminal, so that it is read before the answers, else on standard error. Nothing for anybody else. */
+void warn_as_root(bool terminal);
+
 // what the command line said; the rest is asked
 struct Asked {
   std::optional<std::filesystem::path> folder;  // `share <hub folder>`
-  std::optional<std::string> name, open;        // --name, --open anywhere|tailscale
+  std::optional<std::string> name, open;        // --name, --open anywhere|tailscale|network
   bool json = false;
 };
 int share(const std::filesystem::path& script, const Asked& asked);
 
 /** Stops sharing the hub in `folder`, or every hub when it is "". */
 int stop(const std::string& folder, bool json);
+
+// A share that runs goes on with what it started with, however new the files are by now. The package's script has a
+// user's service start again (cmake/cli-posttrans.sh); what is left is said.
+
+/** On standard error, where a share of this user's runs another version than this: one sentence for the service's, one
+ *  for a terminal's (`unit` false: the service's is left unsaid, for a command that starts it again itself). */
+void say_old(const std::filesystem::path& script, bool unit = true);
+
+/** After an app the share serves (`apps`, as said) became another version: its servers run, or are loaded, so the
+ *  user's service starts again, and a terminal's share is said. */
+void apps_updated(const std::filesystem::path& script, const std::string& apps);
 
 }  // namespace paperboat::share

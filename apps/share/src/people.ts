@@ -50,6 +50,8 @@ export type Invitation = {
 /** Only the hash: the link is shown once. `used`: who came with it. */
 export type HostLink = {hash: string; until: string; made: string; used?: string};
 type Data = {version: 1; people: Person[]; invitations: Invitation[]; hostLinks: HostLink[]};
+/** A session of somebody the host took out, so that its browser hears who did it. `person`: who they were; `by`: who did. */
+type Removal = {hash: string; person: string; by: string; made: string};
 
 /** What a code is good for. No link at all is one that is unknown, ran out or was taken back. */
 export type Link = {kind: 'host' | 'guest'; state: 'open' | 'used'; may: May};
@@ -63,7 +65,7 @@ export class PeopleUnwritten extends Error {}
 export const DAY = 86_400_000;
 /** A session that nobody has used for so long is over. */
 export const IDLE = 400 * DAY;
-const MOST = {people: 200, open: 100, invitations: 300, hostLinks: 20, sessions: 20, name: 30, bytes: 8 << 20};
+const MOST = {people: 200, open: 100, invitations: 300, hostLinks: 20, sessions: 20, removed: 1000, name: 30, bytes: 8 << 20};
 /** The kit has five person colours. The host's is the first. */
 const COLORS = [1, 2, 3, 4, 5];
 const GUEST_COLORS = COLORS.slice(1);
@@ -184,6 +186,19 @@ function read(file: string): Data | undefined {
   return data as Data;
 }
 
+const removedShape = shape({version: oneOf(1), removed: list(shape({hash: text, person: text, by: text, made: time}))});
+/** The removals on the disk; none where the file can't be taken at its word: that only loses who did it. */
+function removals(file: string): Removal[] {
+  try {
+    const found = lstatSync(file);
+    if (!found.isFile() || found.size > MOST.bytes) return [];
+    const data: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    return removedShape(data) ? (data as {removed: Removal[]}).removed : [];
+  } catch {
+    return [];
+  }
+}
+
 const isOpen = (i: Invitation, now: number) => (i.until === null || Date.parse(i.until) > now) && (i.many || !i.used.length);
 /** The entries over `most` that may go, the oldest first. */
 function trim<T>(entries: T[], most: number, may: (entry: T) => boolean) {
@@ -196,6 +211,7 @@ export class PeopleStore {
   #folders: string[];
   #file: string;
   #data: Data;
+  #removed: Removal[];
   #now: () => number;
   /** When each session was last used; the file has it to the day. */
   #used = new Map<string, number>();
@@ -206,6 +222,7 @@ export class PeopleStore {
     this.#folders = folders;
     this.#file = join(folders[folders.length - 1], 'people.json');
     this.#data = data;
+    this.#removed = removals(this.#beside('removed.json'));
     this.#now = now;
   }
 
@@ -226,7 +243,7 @@ export class PeopleStore {
     const folders = PeopleStore.folders(home, hub);
     // what a crash left of a write: the codes are in it in clear
     for (const name of readdirSync(folders[1]))
-      if (/^people\.json\.[0-9a-f]{16}$/.test(name)) rmSync(join(folders[1], name), {force: true});
+      if (/^(people|removed)\.json\.[0-9a-f]{16}$/.test(name)) rmSync(join(folders[1], name), {force: true});
     const data = read(join(folders[1], 'people.json')) ?? {version: 1, people: [], invitations: [], hostLinks: []};
     return new PeopleStore(folders, data, now);
   }
@@ -241,9 +258,13 @@ export class PeopleStore {
     return data && new PeopleStore([folder], data, now).link(code);
   }
 
+  #beside(name: string) {
+    return join(this.#folders[this.#folders.length - 1], name);
+  }
+
   /** Beside and renamed, so that the file is always whole, and never through a link. */
-  #write(data: Data) {
-    const beside = this.#file + '.' + randomBytes(8).toString('hex');
+  #write(data: unknown, file = this.#file) {
+    const beside = file + '.' + randomBytes(8).toString('hex');
     try {
       for (const path of this.#folders) folder(path);
       const fd = openSync(beside, 'wx', 0o600);
@@ -253,13 +274,13 @@ export class PeopleStore {
       } finally {
         closeSync(fd);
       }
-      renameSync(beside, this.#file);
+      renameSync(beside, file);
     } catch (error) {
       try {
         rmSync(beside, {force: true});
       } catch {}
       const {code, message} = error as NodeJS.ErrnoException;
-      throw new PeopleUnwritten(code ? `Who is in the hub could not be written to ${this.#file} (${code}).` : message);
+      throw new PeopleUnwritten(code ? `Who is in the hub could not be written to ${file} (${code}).` : message);
     }
     // the new name itself; where a folder can't be opened so (Windows), the system sees to it
     try {
@@ -427,10 +448,15 @@ export class PeopleStore {
     });
   }
 
-  /** A link that makes its opener the host, once, for 24 hours. */
-  hostLink() {
+  /** The host of a hub that was made for them, before they have come in: their links then add their sessions. */
+  makeHost(name: string) {
+    if (!this.host()) this.#change(data => void this.#person(data, name, 'host', 'run'));
+  }
+
+  /** A link that makes its opener the host, once, for `ms`. */
+  hostLink(ms = DAY) {
     const code = newCode();
-    const until = this.#iso(this.#now() + DAY);
+    const until = this.#iso(this.#now() + ms);
     this.#change(data => {
       data.hostLinks.push({hash: digest(code), until, made: this.#iso()});
       data.hostLinks.splice(0, data.hostLinks.length - MOST.hostLinks);
@@ -511,6 +537,29 @@ export class PeopleStore {
       data.people = data.people.filter(p => p.id !== id);
     });
     return person;
+  }
+
+  /** Who took out whoever had this session; nothing for any other. */
+  removedBy(hash: string) {
+    return this.#removed.find(r => r.hash === hash)?.by;
+  }
+
+  /** `by` took this person out: kept for their sessions, over a restart too. */
+  tookOut(person: Person, by: string) {
+    const made = this.#iso();
+    this.#keepRemoved([...this.#removed, ...person.sessions.map(({hash}) => ({hash, person: person.id, by, made}))]);
+  }
+
+  /** Whoever had this session was invited again and has come in: their removal is said no more, to any session of theirs. */
+  cameBack(hash: string) {
+    const person = this.#removed.find(r => r.hash === hash)?.person;
+    if (person !== undefined) this.#keepRemoved(this.#removed.filter(r => r.person !== person));
+  }
+
+  /** In a file of its own, as `people.json` takes no field it doesn't know. None outlasts the cookie it is about. */
+  #keepRemoved(next: Removal[]) {
+    this.#removed = next.filter(r => this.#now() - Date.parse(r.made) < IDLE).slice(-MOST.removed);
+    this.#write({version: 1, removed: this.#removed}, this.#beside('removed.json'));
   }
 
   /** Ends the sessions that `over` picks. A guest without another one leaves; the host stays. */

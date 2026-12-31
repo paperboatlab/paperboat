@@ -1,0 +1,6 @@
+# Arduino boards, by Arduino's own USB numbers (2341 and 2a03). The person at this computer may use one, as they may
+# its screen and sound, without joining a group, and ModemManager leaves it alone: it would open a new board to look for
+# a modem, and opening a board restarts it. The common serial chips are in too many other things to be here.
+# The file's name sorts before 73-seat-late.rules, which hands out the access.
+ATTRS{idVendor}=="2341|2a03", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2341|2a03", TAG+="uaccess"

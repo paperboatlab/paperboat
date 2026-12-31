@@ -1,11 +1,15 @@
 // The Station page over a station's module (module_page.hpp, pb#301).
 #include "module_page.hpp"
 
+#include <paperboat/core/board_step.hpp>
+#include <paperboat/core/run.hpp>
 #include <paperboat/core/sample.hpp>
 #include <paperboat/paths.hpp>
 #include <paperboat/sha256.hpp>
 #include <paperboat/pbr/results.hpp>
 #include <paperboat/system.h>
+#include <paperboat/toolkit/descriptor.hpp>
+#include <paperboat/toolkit/registry.hpp>
 #include <paperboat/toolkit/variables.hpp>
 
 #include <unistd.h>
@@ -27,6 +31,7 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -158,6 +163,8 @@ struct RunHooks {
   const std::stop_token& stop;
   std::optional<tk::KeySet> keys_sent = std::nullopt;
   bool out_of_memory = false;
+  // where a model runs behind a board's pins (live.board): the pins that the board's block reads and writes
+  std::size_t board_reads = 0, board_writes = 0;
   // What the run's samples point into, alive while the run lasts: a core::Sample's node and port are views
   // (simplicial#410), and its components a pointer. The module's names by their index in the run, once read; a
   // vector's component names and units by theirs; and the series of each (node, port), by their names' indices.
@@ -240,6 +247,8 @@ class Instance {
 
   int32_t page() const { return page_; }
   bool broken() const { return broken_; }
+
+  bool runs_behind_pins() { return has_function("pb_run_board"); }
 
   bool has_page_data() {
     return has_function("pb_page_data") && has_function("pb_page_data_discard");
@@ -420,10 +429,24 @@ class Instance {
     }
   }
 
-  // paperboat_host.input: a system run's callback input. A page never asks for one.
-  static wasm_trap_t* on_input(void*, wasmtime_caller_t*, const wasmtime_val_t*, size_t, wasmtime_val_t* results, size_t) {
-    results[0] = F(0.0);
-    return nullptr;
+  // paperboat_host.input: a system run's callback input, which a page never asks for, or, as input PB_INPUT_BOARD, a
+  // step of the board while the module computes the model behind its pins (paperboat/system.h): 0, the step is done.
+  static wasm_trap_t* on_input(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t, wasmtime_val_t* results, size_t) {
+    const bool board = args[1].of.i32 == PB_INPUT_BOARD;
+    results[0] = F(board ? 1.0 : 0.0);
+    if (!board) return nullptr;
+    return guarded(env, caller, [&](Instance& self) {
+      if (!self.hooks_ || !self.hooks_->live.board) return;
+      const RunHooks& h = *self.hooks_;
+      const int32_t at = self.i32("pb_run_board", {I(args[0].of.i32)});
+      if (at == 0) throw std::runtime_error("pb_run_board: " + self.error());
+      std::vector<double> step(h.board_reads + h.board_writes);
+      self.bounds(at, step.size() * sizeof(double));
+      std::memcpy(step.data(), self.data() + at, h.board_reads * sizeof(double));
+      if (!h.live.board(args[2].of.f64, std::span(step).first(h.board_reads), std::span(step).subspan(h.board_reads))) return;
+      std::memcpy(self.data() + at + h.board_reads * sizeof(double), step.data() + h.board_reads, h.board_writes * sizeof(double));
+      results[0] = F(0.0);
+    });
   }
 
   static wasm_trap_t* on_emit(void* env, wasmtime_caller_t* caller, const wasmtime_val_t* args, size_t, wasmtime_val_t*, size_t) {
@@ -432,8 +455,10 @@ class Instance {
       const int32_t at = args[1].of.i32, n = args[2].of.i32;
       self.bounds(at, static_cast<size_t>(n));
       json m = json::parse(std::string_view(reinterpret_cast<const char*>(self.data() + at), static_cast<size_t>(n)));
-      // the C++ library's word for memory the module couldn't have: in a module, its 1 GiB
-      if (m.value("type", "") == "log" && m.value("level", "") == "error" && m.value("text", "").find("bad_alloc") != std::string::npos) {
+      // memory the module couldn't have, in a module its 1 GiB: the engine's words for it, or the C++ library's in a module
+      // built with an older SDK
+      const std::string text = m.value("type", "") == "log" && m.value("level", "") == "error" ? m.value("text", "") : "";
+      if (text == core::kOutOfMemory || text.find("bad_alloc") != std::string::npos) {
         m["text"] = out_of_memory();
         self.hooks_->out_of_memory = true;
       }
@@ -537,6 +562,17 @@ class Instance {
   bool broken_ = false;
   RunHooks* hooks_ = nullptr;
 };
+
+// The pins that the board's block of a run reads and writes: the ports that its params `names` and `gives` list.
+std::pair<std::size_t, std::size_t> board_pins(const json& graph) {
+  if (graph.is_object())
+    for (const json& node : graph.value("nodes", json::array()))
+      if (node.value("type", "") == core::kBoardType) {
+        const json& params = node.at("params");
+        return {tk::parse_names(params.value("names", "")).size(), tk::parse_names(params.value("gives", "")).size()};
+      }
+  return {};
+}
 
 core::PageError page_error(const json& out) {
   const auto kind = out.value("kind", "") == "variables" ? core::PageError::Kind::variables : core::PageError::Kind::station;
@@ -727,8 +763,13 @@ class ModulePage final : public core::Page {
 
   core::PageHello hello() override {
     const json h = ui("pb_page_hello", {});
+    describe(h.value("catalog", json()));
     return {.station_view = h.value("station_view", json()), .flows = h.value("flows", json()), .catalog = h.value("catalog", json()), .graph = h.value("graph", json())};
   }
+
+  // A board's program is written here, of the built-in blocks and of what the module's catalog says of the station's
+  // own: their code is in the module, which computes them when they are the model behind the board's pins.
+  const core::Station* station() const override { return board_ ? &*board_ : nullptr; }
 
   std::vector<json> show(const json& station, const json& variables, bool report) override {
     json out;
@@ -780,6 +821,7 @@ class ModulePage final : public core::Page {
       return "failed";
     }
     RunHooks hooks{.emit = emit, .records = records, .live = live, .stop = stop};
+    if (live.board) std::tie(hooks.board_reads, hooks.board_writes) = board_pins(graph);
     int32_t status = PB_E_FAILED;
     bool staged = false;
     const auto discard = [&] {
@@ -844,9 +886,30 @@ class ModulePage final : public core::Page {
     }
   }
 
+  // Once: a board's job holds what this makes. A module built before it could compute the model behind a board's pins
+  // has to be exported again for that.
+  void describe(const json& catalog) {
+    if (board_ || !catalog.is_object()) return;
+    bool runs = false;
+    {
+      std::lock_guard lock(ui_mutex_);
+      runs = ui_ && ui_->runs_behind_pins();
+    }
+    try {
+      catalog_ = tk::described_catalog(catalog.dump(), registry_);
+      catalog_.behind_pins = runs ? tk::BehindPins::runs : tk::BehindPins::export_again;
+      board_ = core::Station{.engine = info_.engine, .catalog = &catalog_, .run = info_.run};
+    } catch (const std::exception& e) {
+      std::cerr << "paperboat-station: no flow of this station runs on a board: " << e.what() << '\n';
+    }
+  }
+
   const StationModule& module_;
   core::PageStart start_;
   core::PageInfo info_;
+  tk::Registry registry_ = tk::builtins();
+  tk::Catalog catalog_;
+  std::optional<core::Station> board_;
   std::mutex ui_mutex_, run_mutex_;
   std::unique_ptr<Instance> ui_;      // the session's calls, on its socket's thread
   std::unique_ptr<Instance> runner_;  // runs, on the run's thread

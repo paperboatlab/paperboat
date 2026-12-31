@@ -11,6 +11,7 @@ import {gateway} from '../src/gateway.ts';
 import {PeopleStore} from '../src/people.ts';
 import {guestAnswers, ListUnread} from '../src/guest.ts';
 import {createLauncherService, resolveAllowlistedArgv, toGuestOverview} from '../src/launcher.ts';
+import {shared} from './shared-hub.ts';
 
 test('resolveAllowlistedArgv enforces strict read-only hub-scoped allowlist', () => {
   assert.deepEqual(resolveAllowlistedArgv(['package', 'status'], '/srv/hubs/a'), ['package', 'status', '--hub', '/srv/hubs/a']);
@@ -390,6 +391,110 @@ test('a guest is told nothing of where the host keeps the hub (the real CLI)', {
       (e: Error) => ({error: e.message}),
     ),
   );
+});
+
+// A server whose podman and docker hang: `runtime list` takes as long as both of their probes. The Launcher gives up
+// after 15 s and says it can't reach the hub, so the gateway has to answer well before that.
+test('a podman that hangs is said as runtimes that did not answer, not as a hub out of reach (the real CLI)', {
+  skip: !existsSync(realCli) || process.platform === 'win32',
+}, async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-slow-'));
+  const names = ['HOME', 'PATH', 'PAPERBOAT_HOME', 'PAPERBOAT_RUNTIME_DIR', 'PAPERBOAT_FROM'] as const;
+  const saved = names.map(k => [k, process.env[k]] as const);
+  const env = {HOME: join(base, 'user'), PAPERBOAT_HOME: join(base, 'data'), PAPERBOAT_RUNTIME_DIR: join(base, 'run')};
+  const bin = join(base, 'bin');
+  mkdirSync(bin);
+  mkdirSync(env.PAPERBOAT_RUNTIME_DIR, {mode: 0o700});
+  for (const engine of ['podman', 'docker']) writeFileSync(join(bin, engine), '#!/bin/sh\nexec sleep 30\n', {mode: 0o755});
+  Object.assign(process.env, env, {PATH: `${bin}:${process.env.PATH}`});
+  t.after(() => {
+    try {
+      execFileSync(realCli, ['daemon', 'stop'], {env: process.env, stdio: 'ignore'});
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmSync(base, {recursive: true, force: true});
+    }
+  });
+  const root = join(env.HOME, 'Documents', 'Furuta Lab');
+  mkdirSync(root, {recursive: true});
+  execFileSync(realCli, ['hub', 'new', 'Furuta Lab', '--in', root], {env: process.env});
+  const service = createLauncherService(
+    {id: 'h1', name: 'Furuta Lab', base: '/h/h1', ports: {malachite: 1}, token: 't', apps: []},
+    {root, bin: realCli},
+  );
+
+  const asked = Date.now();
+  await assert.rejects(service.runtimes(), {message: "The server's runtimes didn't answer."});
+  assert.ok(Date.now() - asked < 14_000, 'the Launcher waits 15 s');
+  // the rest of the hub is answered meanwhile
+  assert.equal((await service.overview()).hub.name, 'Furuta Lab');
+});
+
+test('what a command does not give in time is named, and what the gateway has is still answered', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pb-late-'));
+  t.after(() => rmSync(base, {recursive: true, force: true}));
+  const root = join(base, 'hub');
+  mkdirSync(join(root, 'stations'), {recursive: true});
+  writeFileSync(join(root, 'stations', 'pump.pst'), 'pst');
+  // the list a guest may know comes at once; stations, packages and the Console's own command do not
+  const bin = join(base, 'paperboat');
+  writeFileSync(bin, '#!/bin/sh\ncase "$1" in list) echo "[]" ;; *) exec sleep 30 ;; esac\n', {mode: 0o755});
+  const service = createLauncherService(
+    {
+      id: 'h1',
+      name: 'Furuta Lab',
+      base: '/h/h1',
+      ports: {malachite: 1},
+      token: 't',
+      apps: [{name: 'malachite', label: 'Malachite', opens: []}],
+    },
+    {root, bin, answerMs: 500},
+  );
+
+  const stations = (await service.stations()) as {stations: {relPath?: string}[]; unanswered?: string};
+  assert.equal(stations.unanswered, "The server's stations didn't answer.");
+  assert.deepEqual(
+    stations.stations.map(s => s.relPath),
+    ['stations/pump.pst'],
+    "the hub's own are read by the gateway",
+  );
+  await assert.rejects(service.packages(), {message: "The server's packages didn't answer."});
+  await assert.rejects(service.runtimes(), {message: "The server's runtimes didn't answer."});
+  const apps = (await service.apps()) as unknown as {apps: {name: string}[]};
+  assert.deepEqual(
+    apps.apps.map(a => a.name),
+    ['malachite'],
+    'the apps the hub shares are named whatever `app list` does',
+  );
+  assert.deepEqual(await service.consoleExec({argv: ['about']}), {
+    ok: false,
+    status: 502,
+    error: "paperboat about didn't answer on the server",
+  });
+});
+
+test("the hub's author is told to the host alone, on the overview and in the Console", async t => {
+  const launcher = {
+    root: '/srv/hubs/furuta',
+    listStations: async () => ({stations: []}),
+    runCli: async (argv: string[]) =>
+      argv[0] === 'hub' ? {id: 'a', name: 'Rig', author: 'serveruser', holds: {files: 1}, fileTypes: {notes: 1}, recent: []} : [],
+  };
+  const {ask, signIn, hostOf, a} = await shared(t, {a: () => ({launcher})});
+  const people = [await hostOf(a), await signIn('Ada')];
+  const told = [];
+  for (const cookie of people) {
+    const overview = (await ask('/h/a/api/launcher/overview', {cookie})).body;
+    const shown = (await ask('/h/a/api/launcher/console/exec', {cookie, json: {argv: ['hub', 'show']}})).body;
+    told.push([overview.hub.author, shown.result.hub.author]);
+  }
+  assert.deepEqual(told, [
+    ['serveruser', 'serveruser'],
+    ['', ''],
+  ]);
 });
 
 test('toGuestOverview keeps the whitelisted fields and nothing else', () => {

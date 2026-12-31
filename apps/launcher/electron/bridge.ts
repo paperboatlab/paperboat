@@ -2,7 +2,7 @@
 // an app's page in a Paperboat window through window.paperboatShell (app-preload.ts), and every page its own
 // window's keys through window.paperboatWindow (both). The kit mirrors Shell and WindowControls.
 
-import type {Invitation} from './join.ts';
+import type {Invitation, Made} from './join.ts';
 import type {Answer, Question} from './unsaved.ts';
 import type {RemoteHubConnection} from '@paperboat/client';
 
@@ -28,12 +28,14 @@ export interface RemoteFetchResult {
 }
 
 export interface Bridge {
+  /** Set where the page is a shared hub's page in a browser (src/webBridge.ts): this hub only, and nothing of a computer. */
+  browser?: true;
   /** The person's home folder: the page writes a path in it from `~`. */
   home?: string;
-  /** `paperboat <argv> [--json]`; progress lines come to onLine. */
-  call(argv: string[], json: boolean, onLine: (line: string) => void): Promise<CallResult>;
-  /** A command printing JSON lines (`runtime events`); returns stop. */
-  stream(argv: string[], onItem: (item: unknown) => void): () => void;
+  /** `paperboat <argv> [--json]`; progress lines come to onLine. `run`: its PAPERBOAT_RUN, on its Console lines. */
+  call(argv: string[], json: boolean, onLine: (line: string) => void, run?: string): Promise<CallResult>;
+  /** A command printing JSON lines (`runtime events`); returns stop. `onEnd`: it ended by itself. */
+  stream(argv: string[], onItem: (item: unknown) => void, onEnd?: () => void): () => void;
   /** An app's page in a window of its own (local, or an allowlisted saved remote hub URL). */
   openWindow(url: string, title: string): void;
   /** Before a Stop (an `app`'s sessions, the one `id`, or all): closes their windows in turn, each as its own × does.
@@ -67,6 +69,8 @@ export interface Bridge {
   hubStateGet(): Promise<unknown>;
   hubStateSetActive(scope: unknown): Promise<unknown>;
   hubRemoteSave(input: {url: string; name?: string}): Promise<unknown>;
+  /** New hub… on the server of the saved hub `through`: made there, signed in to and saved. */
+  hubRemoteMake(through: string, name: string): Promise<Made>;
   hubRemoteRemove(idOrUrl: string): Promise<unknown>;
   /** Authenticated HTTP request inside the remote hub's isolated Electron session partition. */
   hubRemoteFetch(
@@ -157,4 +161,8 @@ export interface WindowControls {
    *  which resolves once they are written and rejects with the reason a person reads. The page takes its beforeunload
    *  and its names back as soon as they are written. */
   unsaved?(files: string[], save?: () => Promise<unknown>): void;
+  /** An app's page only: the page as a PDF, as it prints (its print styles), on the paper of this computer's country.
+   *  Called at the click or key that asks, and at most once for it: `ready` then draws what goes on the paper, however
+   *  long that takes. Null without such a press, or when `ready` gives false. */
+  printPdf?(ready: () => Promise<boolean | void>): Promise<Uint8Array | null>;
 }

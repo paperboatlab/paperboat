@@ -130,9 +130,7 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   launcher,
 }, info) => {
   test.setTimeout(1_500_000);
-  // Boards came with Julix after 0.4.2 (julix#224); a nightly of before them has no Board key either
   const version = versionOf('julix');
-  test.skip(atMost(version, '0.4.2'), `Julix ${version} has no Board (from 0.4.3)`);
 
   // a folder of the user's with JulixPlot in its environment, pinned by the JulixPlot example's Manifest
   const dir = join(root, 'work', 'pendulum');
@@ -141,7 +139,6 @@ test('the Board: run the pendulum, drag θ and Figure 1 to a Board, split, pin, 
   for (const f of ['Project.toml', 'Manifest.toml']) cpSync(join(examples, 'julix/03-julixplot', f), join(dir, f));
   writeFileSync(join(dir, 'pendulum.jl'), PENDULUM);
   const page = await openFolder(launcher, await open('julix'), dir);
-  if (/nightly/.test(version)) test.skip(!(await page.locator('.bar .board-key').count()), `Julix ${version} was built before the Board`);
   await expect(page.locator('.bar .board-key')).toBeVisible();
   // Julix calls its console REPL from 0.10.0
   await expect(page.getByRole('region', {name: /^(Console|REPL)$/})).not.toContainText('Julia is starting', {

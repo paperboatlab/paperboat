@@ -3,21 +3,7 @@
 import {execFileSync} from 'node:child_process';
 import {accessSync, constants, existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {
-  browserLog,
-  examples,
-  expect,
-  knownBug,
-  label,
-  needsMachineToItself,
-  pick,
-  root,
-  shot,
-  test,
-  treeFile,
-  windowAt,
-  type App,
-} from './lib.ts';
+import {browserLog, examples, expect, label, needsMachineToItself, pick, root, shot, test, treeFile, windowAt, type App} from './lib.ts';
 import type {ElectronApplication, Page} from '@playwright/test';
 
 /** The example each app opens, and how a user would try to change it. */
@@ -33,10 +19,6 @@ const app = () => test.info().project.metadata.app as App;
 test.beforeEach(() => {
   if (app() === 'simplicial') needsMachineToItself();
 });
-/** Simplicial up to beta.13: its windows wait on "Connecting to the station" and never draw (simplicial#88). */
-const noStationPage = () =>
-  app() === 'simplicial' &&
-  knownBug('simplicial#88', 'every Simplicial window waits on "Connecting to the station"', {simplicial: '0.1.0-beta.13'});
 const example = /[?&]example=/;
 
 /** Simplicial starts on its station picker: the user picks the station there (on a fresh install, the scratchpad
@@ -62,7 +44,6 @@ async function openExample(launcher: ElectronApplication, page: Page) {
 test('with no file, the app opens on its Start page', async ({open}, info) => {
   const page = await open(app());
   if (app() === 'simplicial') {
-    noStationPage();
     const picker = page.getByRole('dialog', {name: 'Choose a station'});
     await expect(picker).toBeVisible();
     await expect(picker.getByRole('button', {name: /Open .*\.pst/})).toBeVisible();
@@ -74,17 +55,14 @@ test('with no file, the app opens on its Start page', async ({open}, info) => {
 });
 
 test('Ctrl K › Open example opens it in a Paperboat window, never the browser', async ({open, launcher}, info) => {
-  noStationPage();
   const page = await started(await open(app()));
   const {page: ex, viaBrowser} = await openExample(launcher, page);
   await shot(ex, info);
-  knownBug('paperboat#98', 'with no /usr/bin/paperboat-launcher the CLI sends the example to the browser', {paperboat: '0.2.0-beta.12'});
   expect(viaBrowser, `sent to the browser: ${browserLog()}`).toBe(false);
 });
 
 test('an example is read-only: the banner says so, an edit is refused, Copy gives a folder of your own', async ({open, launcher}, info) => {
   const {id} = EXAMPLE[app()];
-  noStationPage();
   const ex = (await openExample(launcher, await started(await open(app())))).page;
   const banner = ex.getByRole('note', {name: /an example/});
   await expect(banner).toContainText('read-only');
@@ -128,7 +106,6 @@ test('an example is read-only: the banner says so, an edit is refused, Copy give
 });
 
 test('Settings: every dropdown shows a chevron and opens a menu', async ({open}, info) => {
-  noStationPage();
   const page = await started(await open(app()));
   await page.getByRole('menubar').getByRole('menuitem', {name: 'File', exact: true}).click();
   await page.getByRole('menuitem', {name: /^Settings…/}).click();
