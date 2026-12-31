@@ -7034,7 +7034,7 @@ std::string left_waiting_by(const std::string& app, const std::string& label, co
     std::string named;
     for (std::size_t i = 0; i < parts.size(); ++i) named += (i == 0 ? "" : i + 1 == parts.size() ? " and "
                                                                                                  : ", ") +
-                                                           parts[i];
+                                                            parts[i];
     const said::Values v = {{"package", package}, {"app", label}, {"version", next}, {"parts", named}};
     out += (out.empty() ? "" : "\n") + (parts.size() == 1 ? said::words("paperboat.msg.app-update-leaves", v) : said::words("paperboat.msg.app-update-leaves-parts", v));
   }

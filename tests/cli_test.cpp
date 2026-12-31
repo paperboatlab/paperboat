@@ -18343,9 +18343,10 @@ TEST_CASE("app update: what it would switch off is said one line for each packag
   REQUIRE(cli({"package", "install", "--from", package_folder("more", part + "\"dive\"\n" + part + "\"glide\"\n").string()}, data, web()).ok());
   kit_app_entry(lab, "1.1.0");
   const json app = app_named(json::parse(cli({"app", "list", "--json"}, data, web()).stdout_text), "demoapp");
-  CHECK(app["leaves"]["words"] == "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
-                                  "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
-                                  "Everything else stays.");
+  CHECK(app["leaves"]["words"] ==
+        "Part of behind doesn't work with Demo 1.0.0 1.1.0 yet: demo-kit blink. It is switched off until behind has a version that fits.\n"
+        "Parts of more don't work with Demo 1.0.0 1.1.0 yet: demo-kit dive and demo-kit glide. They are switched off until more has a version that fits. "
+        "Everything else stays.");
   empty_home();
 }
 
@@ -18412,7 +18413,8 @@ void kit_package_entry(const fs::path& index, const std::string& version, const 
   std::ofstream(index / "packages" / "behind" / (version + ".toml"))
       << "paperboat-package = 1\n[package]\nname = \"behind\"\nversion = \"" << version << "\"\ndescription = \"Blink\"\n"
       << "repo = \"https://example.org/behind\"\n"
-      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n" << (host.empty() ? "" : "host = \"" + host + "\"\n")
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n"
+      << (host.empty() ? "" : "host = \"" + host + "\"\n")
       << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
 }
 
@@ -18481,11 +18483,10 @@ TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is o
   app_entry(lab, "rigapp", "0.14.0", 27285);
 
   // with no such app here: the package goes in and works, and not a word of the rig's need anywhere
-  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"},
-                                              {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"},
-                                              {"example", "list", "--json"}, {"app", "list", "--json"}}) {
+  for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{{"package", "install", "arduino"}, {"package", "update", "arduino"}, {"package", "doctor", "--json"}, {"package", "doctor", "--fix", "--json"}, {"package", "list", "--json"}, {"package", "search", "arduino", "--json"}, {"example", "list", "--json"}, {"app", "list", "--json"}}) {
     const auto r = run(args);
-    INFO(args[0] << " " << args[1] << "\n" << r.stdout_text << r.stderr_text);
+    INFO(args[0] << " " << args[1] << "\n"
+                 << r.stdout_text << r.stderr_text);
     CHECK(r.ok());
     CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("0.15.0"));
     if (args[1] == "doctor") CHECK(json::parse(r.stdout_text)["problems"] == json::array());
