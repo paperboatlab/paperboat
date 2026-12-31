@@ -3,7 +3,7 @@
 // A screen reader isn't read the lines as they come (a download changes one many times a second), only how commands end.
 
 import {memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {Key, Spinner} from '@paperboatlab/ui';
+import {Spinner, useFollowEnd} from '@paperboatlab/ui';
 import type {ConsoleEntry} from '@paperboat/client/browser';
 
 const time = (at: number) => new Date(at).toLocaleTimeString('en-GB', {hour12: false});
@@ -72,9 +72,6 @@ function same(a: ConsoleEntry, b: ConsoleEntry) {
 }
 
 export function ConsoleLog({entries, about, hint}: {entries: ConsoleEntry[]; about?: string; hint: string}) {
-  const box = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
-  const [below, setBelow] = useState(false);
   const kept = useRef(new Map<string, ConsoleEntry>());
   const shown = entries.map(e => {
     const was = kept.current.get(e.key);
@@ -82,28 +79,13 @@ export function ConsoleLog({entries, about, hint}: {entries: ConsoleEntry[]; abo
   });
   kept.current = new Map(shown.map(e => [e.key, e]));
 
-  const toEnd = () => {
-    const b = box.current!;
-    b.scrollTop = b.scrollHeight;
-    atEnd.current = true;
-    setBelow(false);
-  };
+  const last = shown.map(e => `${e.key}:${e.output.length}:${e.output.at(-1)?.text}:${e.running}:${e.end?.text}`).join('|');
+  const {ref, onScroll, toEnd, more} = useFollowEnd([last]);
   // what was typed here is followed, wherever the Console was scrolled to
   const typed = shown.findLast(e => e.who === 'you')?.key;
   useLayoutEffect(() => {
     if (typed) toEnd();
-  }, [typed]);
-  const last = shown.map(e => `${e.key}:${e.output.length}:${e.output.at(-1)?.text}:${e.running}:${e.end?.text}`).join('|');
-  useLayoutEffect(() => {
-    if (atEnd.current) toEnd();
-    else setBelow(true);
-  }, [last]);
-  // a window made lower or higher keeps the bottom in view
-  useEffect(() => {
-    const seen = new ResizeObserver(() => atEnd.current && toEnd());
-    seen.observe(box.current!);
-    return () => seen.disconnect();
-  }, []);
+  }, [typed, toEnd]);
 
   // said once: how each command ends that wasn't over when the Console opened
   const opened = useRef(Date.now());
@@ -123,19 +105,8 @@ export function ConsoleLog({entries, about, hint}: {entries: ConsoleEntry[]; abo
   }, [last]);
 
   return (
-    <div className="console-log">
-      <div
-        ref={box}
-        className="scroll screen transcript"
-        role="log"
-        aria-live="off"
-        aria-label="What Paperboat does"
-        onScroll={() => {
-          const b = box.current!;
-          atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 8;
-          if (atEnd.current) setBelow(false);
-        }}
-      >
+    <div className="pb-follow console-log">
+      <div ref={ref} className="scroll screen transcript" role="log" aria-live="off" aria-label="What Paperboat does" onScroll={onScroll}>
         {shown.length === 0 && (
           <div className="d">
             {about && <div>{about}</div>}
@@ -146,11 +117,7 @@ export function ConsoleLog({entries, about, hint}: {entries: ConsoleEntry[]; abo
           <Entry key={e.key} e={e} />
         ))}
       </div>
-      {below && (
-        <Key size="sm" className="more-below" onClick={toEnd}>
-          More below ↓
-        </Key>
-      )}
+      {more}
       <div className="pb-said" role="status">
         {news}
       </div>
