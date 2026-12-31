@@ -8199,6 +8199,8 @@ std::string module_name(const std::string& package) {
 // One installed package as `package list --json` gives it; `package make --dry-run` gives the same row for a name taken.
 fs::path kept_source(const std::string& name, const std::string& version);
 
+std::pair<std::string, std::string> nothing_works(const std::string& package);
+
 json package_row(const State& s, const toml::table& r) {
   const std::string name = r["name"].value_or(std::string());
   int installed = 0, pending = 0;
@@ -8210,6 +8212,7 @@ json package_row(const State& s, const toml::table& r) {
   } catch (const PackageError&) {  // being replaced, or kept by none
   }
   json j = {{"name", name}, {"label", said.label}, {"description", said.description}, {"alias", said.alias}, {"version", r["version"].value_or(std::string())}, {"source", r["source"].value_or(std::string())}, {"commit", r["commit"].value_or(std::string())}, {"addons", installed}, {"pending", pending}, {"installed", r["installed"].value_or(std::string())}, {"hub", r["hub"].is_string() ? json(r["hub_name"].value_or(std::string())) : json(nullptr)}};
+  if (const std::string needs = nothing_works(name).first; !needs.empty()) j["waits_for"] = needs;
   // its add-ons that are your own instead: what runs is yours, whatever the package's version says
   for (const auto& x : s.addons)
     for (const Addon& want : said.addons)
@@ -9356,9 +9359,9 @@ std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const St
 bool updatable(const toml::table& r, const std::string& range);
 void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, const std::string& but);
 
-// Said when every part of `package` that somebody could use here waits: what they wait for, and the command that updates
-// the app, so nobody installs a package and finds nothing. An example counts once its app is here.
-void say_if_nothing_works(std::ostream& out, const std::string& package) {
+// When every part of `package` that somebody could use here waits: what they wait for, and the command that updates the
+// app (or ""); {"", ""} while something of it works, or nothing of it waits. An example counts once its app is here.
+std::pair<std::string, std::string> nothing_works(const std::string& package) {
   const auto kinds = declared_kinds();
   const auto examples = example_kinds();
   std::vector<std::string> needs;
@@ -9367,27 +9370,32 @@ void say_if_nothing_works(std::ostream& out, const std::string& package) {
     if (!owned_by(r, package)) continue;
     const std::string kind = r["kind"].value_or(std::string());
     if (r["state"].value_or(std::string()) != "pending") {
-      if (!examples.contains(kind)) return;
+      if (!examples.contains(kind)) return {};
       std::string app;
       try {
         app = toml::parse_file((paths::home() / "examples" / r["name"].value_or(std::string()) / "example.toml").string())["app"].value_or(std::string());
       } catch (const std::exception&) {  // not there: doctor says so
       }
-      if (app.empty() || !installed(app).is_null()) return;
+      if (app.empty() || !installed(app).is_null()) return {};
       continue;
     }
     static const std::string kWaits = "waits for ";
     const std::string why = r["why"].value_or(std::string());
-    if (!why.starts_with(kWaits)) return;  // one that failed to install: said as that
+    if (!why.starts_with(kWaits)) return {};  // one that failed to install: said as that
     if (const std::string need = why.substr(kWaits.size()); std::ranges::find(needs, need) == needs.end()) needs.push_back(need);
     const std::string host = r["host"].value_or(std::string());
     if (const KindHandler* h = taker_now(kinds, kind); way.empty() && h && h->by.starts_with("app ") && !paperboat::needed(h->version, host).empty())
       way = " · paperboat app update " + h->by.substr(4);
   }
-  if (needs.empty()) return;
   std::string all;
   for (const auto& need : needs) all += (all.empty() ? "" : " or ") + need;
-  out << said::words("paperboat.msg.nothing-works-yet", {{"package", package}, {"needs", all}, {"way", way}}) << "\n";
+  return {all, way};
+}
+
+// Said by the install or update that leaves nothing of a package working here, so nobody finds nothing unawares.
+void say_if_nothing_works(std::ostream& out, const std::string& package) {
+  if (const auto [needs, way] = nothing_works(package); !needs.empty())
+    out << said::words("paperboat.msg.nothing-works-yet", {{"package", package}, {"needs", needs}, {"way", way}}) << "\n";
 }
 
 // The installed packages, with those that would go in, and each update in its place.
@@ -11495,7 +11503,7 @@ int package_list_installed(Args& a) {
   if (out.empty()) return std::cout << "No packages installed · paperboat package install --from <folder>|<git url>\n", 0;
   std::vector<std::vector<std::string>> rows;
   for (const auto& r : out)
-    rows.push_back({r["name"], r["version"].get<std::string>() + (r.contains("updating") ? " → " + r["updating"].get<std::string>() + ", updating now" : ""), std::to_string(r["addons"].get<int>()) + (r["pending"].get<int>() ? " (+" + std::to_string(r["pending"].get<int>()) + " waiting)" : ""),
+    rows.push_back({r["name"], r["version"].get<std::string>() + (r.contains("updating") ? " → " + r["updating"].get<std::string>() + ", updating now" : ""), r.contains("waits_for") ? "waits for " + r["waits_for"].get<std::string>() : std::to_string(r["addons"].get<int>()),
                     r["hub"].is_string() ? "from hub " + r["hub"].get<std::string>() : r["source"].get<std::string>()});
   print_table({"PACKAGE", "VERSION", "APP PACKAGES", "FROM"}, rows);
   for (const auto& r : out)
@@ -13524,6 +13532,7 @@ int package_status(Args& a) {
     p["yours"] = r["yours"].value_or(false);
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);
+    if (const std::string needs = nothing_works(name).first; !needs.empty()) p["waits_for"] = needs;
     p["used_by"] = json::array();
     for (const auto& [user, label, used] : users)
       if (std::ranges::any_of(its, [&](const std::string& k) { return used.contains(k); })) p["used_by"].push_back({{"app", user}, {"label", label}});
@@ -13540,7 +13549,7 @@ int package_status(Args& a) {
   if (hub) out["hub"] = {{"id", hub->id}, {"name", hub->name}, {"path", hub->root.string()}};
   if (a.json_out) return print_json(out), 0;
   using paperboat::text::count_of;
-  std::cout << count_of(packages.size(), "package") << ", " << count_of(loose.size(), "loose app package") << ", " << waiting.size() << " waiting · "
+  std::cout << count_of(packages.size(), "package") << ", " << count_of(loose.size(), "loose app package") << " · "
             << count_of(kind_list.size(), "kind") << "\n";
   return 0;
 }

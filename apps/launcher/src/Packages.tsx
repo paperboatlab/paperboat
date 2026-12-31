@@ -16,10 +16,8 @@ import {
   PackageFacts,
   PackageHead,
   PackageList,
-  PackageRow,
   PinnedNote,
   UsedBy,
-  kindLabel,
   licenceWords,
   packageSummary,
   packageTabs,
@@ -99,8 +97,14 @@ function installedItems(status: PackageStatus | null, index: IndexPackage[], bus
   });
 }
 
-/** A row's second line, in the kit's words ("the app", what waits, "1 app package"), its examples counted apart. */
+/** A package as its row has it: a part that waits for an app is said on the package's page, never in a list. */
+const working = (p: Item): Item => ({...p, addons: p.addons.filter(a => a.state !== 'pending')});
+
+/** A row's second line, in the kit's words ("the app", "1 app package"), its examples counted apart; a package nothing
+ *  of which works here yet says what it waits for. */
 function rowWords(p: Item) {
+  const waits = p.status?.waits_for;
+  if (waits) return `${p.version} · waits for ${waits}`;
   const examples = p.addons.filter(a => a.kind === 'example').length;
   return packageSummary({...p, addons: p.addons.filter(a => a.kind !== 'example'), examples: examples || undefined});
 }
@@ -190,9 +194,6 @@ export function Packages({
     opened.current = opened.current || tab === 'available';
   }, [tab, isRemote]);
 
-  // the Waiting tab goes with the last thing that waited
-  useEffect(() => void (tab === 'waiting' && status && !status.waiting.length && setTab('installed')), [tab, status]);
-
   const items = useMemo(() => installedItems(status, index, busy, apps), [status, index, busy, apps]);
   const installed = new Set(items.map(p => p.name));
   const available: Item[] = useMemo(
@@ -252,7 +253,6 @@ export function Packages({
   };
 
   const updates = updatable(items);
-  const waiting = status?.waiting ?? [];
   const list: Item[] = tab === 'available' ? available : tab === 'updates' ? updates : items;
   const chosen = list.find(p => p.name === pick) ?? list[0];
   // one Available lists that is installed is shown as installed: its own version, and the key that updates it
@@ -283,8 +283,8 @@ export function Packages({
             label="Packages"
             value={tab}
             onChange={t => (setTab(t), setPick(''))}
-            tabs={packageTabs({installed: items, waiting: waiting.length})
-              .filter(t => t.id !== 'waiting' || t.count)
+            tabs={packageTabs({installed: items, waiting: 0})
+              .filter(t => t.id !== 'waiting')
               .map(t => ({value: t.id, label: t.label, count: t.count || undefined}))}
           />
           {!isRemote && (
@@ -335,7 +335,7 @@ export function Packages({
           )}
           {(tab === 'installed' || tab === 'updates') && (
             <PackageList
-              packages={list}
+              packages={list.map(working)}
               selected={chosen?.name}
               onSelect={p => setPick(p.name)}
               groups={tab === 'installed'}
@@ -376,7 +376,6 @@ export function Packages({
               }
             />
           )}
-          {tab === 'waiting' && <Waiting waiting={waiting} />}
           {tab === 'developer' && <Loose status={status} run={run} remote={isRemote} />}
         </div>
         <div className="foot">
@@ -651,21 +650,6 @@ function Detail({
         </div>
       </div>
     </section>
-  );
-}
-
-function Waiting({waiting}: {waiting: PackageAddonStatus[]}) {
-  return (
-    <div className="pp-list" role="listbox" aria-label="Waiting">
-      {waiting.map(a => (
-        <PackageRow
-          key={`${a.kind}/${a.name}`}
-          pkg={{name: a.owners[0] ?? a.name, version: '', addons: [addon(a)]}}
-          sub={<span title={`Its kind: ${a.kind}`}>{`${kindLabel(a.kind)} ${a.name} waits for an app that can use it`}</span>}
-          end={<span className="pp-end">waiting</span>}
-        />
-      ))}
-    </div>
   );
 }
 

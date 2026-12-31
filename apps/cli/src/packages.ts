@@ -14,8 +14,8 @@ import {appPackageName} from '@paperboatlab/ui/app-packages';
 import {fit, seg, table, width, type Line} from './grid.ts';
 import {C} from './theme.ts';
 
-export type PackagesTab = 'installed' | 'available' | 'updates' | 'waiting' | 'developer';
-export const TABS: PackagesTab[] = ['installed', 'available', 'updates', 'waiting', 'developer'];
+export type PackagesTab = 'installed' | 'available' | 'updates' | 'developer';
+export const TABS: PackagesTab[] = ['installed', 'available', 'updates', 'developer'];
 
 export interface PackagesView {
   tab: PackagesTab;
@@ -153,10 +153,9 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
           ? `with ${r.with}`
           : r.update
             ? `→ ${r.update}`
-            : (() => {
-                const n = (s?.waiting ?? []).filter(a => a.owner === r.name || a.owners?.includes(r.name)).length;
-                return n ? `${n} waiting` : '';
-              })();
+            : r.status?.waits_for
+              ? `waits for ${r.status.waits_for}`
+              : '';
     return fit(
       [
         {text: v.tab === 'installed' ? '  ' : ' ', bg},
@@ -181,7 +180,7 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
     rows.forEach((r, i) => {
       out.push(row(r, i));
     });
-  if (!rows.length && v.tab !== 'waiting' && v.tab !== 'developer')
+  if (!rows.length && v.tab !== 'developer')
     out.push([
       seg(
         ' ' +
@@ -199,18 +198,6 @@ function listLines(v: PackagesView, s: PackageStatus | null, rows: Row[], pick: 
 }
 
 function detailLines(v: PackagesView, s: PackageStatus | null, r: Row | undefined, w: number): Line[] {
-  if (v.tab === 'waiting') {
-    const w = s?.waiting ?? [];
-    return w.length
-      ? [
-          [seg('Waiting', C.fg, true)],
-          ...w.map(a => [
-            seg(`${a.name}  `, C.fg),
-            seg(`${kindWords(a.kind)} · from ${a.owner || 'loose'}: waits for an app or runtime that takes ${a.kind}`, C.mu),
-          ]),
-        ]
-      : [[seg('Nothing is waiting: every app package went where its kind goes.', C.mu)]];
-  }
   if (v.tab === 'developer') {
     const d = v.doctor;
     // what couldn't be looked at stands with what is wrong, so nothing says all is well of it; wrapped, to be read whole
@@ -314,13 +301,7 @@ export function packagesLines(v: PackagesView, s: PackageStatus | null, w: numbe
   const pick = Math.min(v.pick, rows.length - 1);
   const r = rows[pick];
   const count = (t: PackagesTab) =>
-    t === 'installed'
-      ? installed.length
-      : t === 'updates'
-        ? installed.filter(x => x.update && !x.with).length
-        : t === 'waiting'
-          ? (s?.waiting.length ?? 0)
-          : 0;
+    t === 'installed' ? installed.length : t === 'updates' ? installed.filter(x => x.update && !x.with).length : 0;
   const tabs: Line = TABS.flatMap(t => {
     const n = count(t),
       label = t[0].toUpperCase() + t.slice(1);
