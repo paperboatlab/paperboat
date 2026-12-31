@@ -2,6 +2,9 @@
 // took them out only to the browser that was.
 import {test, type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import http from 'node:http';
+import type {AddressInfo} from 'node:net';
 import {code, shared, socketEnd} from './shared-hub.ts';
 
 type Share = Awaited<ReturnType<typeof shared>>;
@@ -104,4 +107,18 @@ test('a socket that asks for a protocol is refused in it', async t => {
   const s = await shared(t);
   const url = `http://127.0.0.1:${s.port}/h/a/simplicial/ws/station/1`;
   assert.deepEqual(await socketEnd(url, {origin: s.origin}, ['paperboat.one', 'paperboat.two']), [4401, '{}']);
+});
+
+// When the computer shuts down, the apps' servers end with the share, and the address answers for a moment longer.
+test('a stream asked for when its app has just ended is to be tried again, not given up', async t => {
+  const servers = [http.createServer(), http.createServer()];
+  for (const server of servers) await once(server.listen(0, '127.0.0.1'), 'listening');
+  const [malachite, simplicial] = servers.map(server => (server.address() as AddressInfo).port);
+  for (const server of servers) server.close();
+  const s = await shared(t, {b: {ports: {malachite, simplicial}}});
+  const cookie = await s.hostOf(s.b);
+  const asked = async (accept: string) => (await s.ask('/h/b/malachite/events', {cookie, headers: {accept}})).status;
+  // the kit gives a stream up on any answer but 426
+  assert.equal(await asked('text/event-stream'), 426);
+  assert.equal(await asked('*/*'), 502);
 });
