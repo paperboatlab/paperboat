@@ -5316,7 +5316,7 @@ PackageManifest package_from(const std::string& from) {
 }
 
 // What installing would do, add-on by add-on: install (to its handler), pending (no installed app or runtime takes its
-// kind: it waits), incompatible (the handler's version is out of the add-on's host range), conflict (two declare the
+// kind, or it does at a version out of the add-on's host range: it waits), conflict (two declare the
 // kind) or unlicensed (a paid add-on: not switched on until pb#262). `ok`: nothing stops the rest from installing.
 std::vector<toml::table> load_state();
 bool same_addon(const toml::table& r, const std::string& kind, const std::string& name);
@@ -5437,8 +5437,7 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
       state = "no-build", why = "no build for " + host_platform() + "; it is built for " + offered;
     } else if (by.size() > 1) state = g_restoring ? "pending" : "conflict", why = a.kind + " is declared by both " + by[0]->by + " and " + by[1]->by + ": one of them must go";
     else if (by.empty()) state = "pending", why = "waits for an app or runtime that takes " + a.kind;
-    else if (!host_takes(*by[0], a.host) && g_restoring) state = "pending", why = waits_for_fit(*by[0], a.host);
-    else if (!host_takes(*by[0], a.host)) state = "incompatible", why = a.name + " needs " + by[0]->by + " " + a.host + "; it is " + by[0]->version;
+    else if (!host_takes(*by[0], a.host)) state = "pending", why = waits_for_fit(*by[0], a.host);  // until its app is updated
     else if (!by[0]->runtime.empty() && by[0]->scope != "user") state = "skipped", why = no_user_scope(by[0]->runtime).what();
     // a runtime adds by name or URL, and a folder through add_path, which a runtime that takes files (`make`) has: a
     // made package's (#379), and a repository's subdir or an archive's folder, which paperboat fetches (P9, pb#261); a
@@ -5515,7 +5514,7 @@ json package_plan(const PackageManifest& p, const std::string& again = "", bool 
           problems.push_back(a.kind + " " + a.name + " is built on this computer, and " + needs.missing + (needs.install.empty() ? "" : ": " + needs.install));
       }
     if (!a.optional && (state == "unsupported" || state == "no-build")) problems.push_back(a.kind + " " + a.name + ": " + why);
-    if (!a.optional && (state == "conflict" || state == "incompatible")) problems.push_back(a.kind + " " + a.name + ": " + why);
+    if (!a.optional && state == "conflict") problems.push_back(a.kind + " " + a.name + ": " + why);
     x["state"] = state, x["why"] = why;
     addons.push_back(std::move(x));
   }
@@ -9357,6 +9356,40 @@ std::vector<std::string> breaks(const std::vector<FoundPackage>& order, const St
 bool updatable(const toml::table& r, const std::string& range);
 void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, const std::string& but);
 
+// Said when every part of `package` that somebody could use here waits: what they wait for, and the command that updates
+// the app, so nobody installs a package and finds nothing. An example counts once its app is here.
+void say_if_nothing_works(std::ostream& out, const std::string& package) {
+  const auto kinds = declared_kinds();
+  const auto examples = example_kinds();
+  std::vector<std::string> needs;
+  std::string way;
+  for (const auto& r : load_state()) {
+    if (!owned_by(r, package)) continue;
+    const std::string kind = r["kind"].value_or(std::string());
+    if (r["state"].value_or(std::string()) != "pending") {
+      if (!examples.contains(kind)) return;
+      std::string app;
+      try {
+        app = toml::parse_file((paths::home() / "examples" / r["name"].value_or(std::string()) / "example.toml").string())["app"].value_or(std::string());
+      } catch (const std::exception&) {  // not there: doctor says so
+      }
+      if (app.empty() || !installed(app).is_null()) return;
+      continue;
+    }
+    static const std::string kWaits = "waits for ";
+    const std::string why = r["why"].value_or(std::string());
+    if (!why.starts_with(kWaits)) return;  // one that failed to install: said as that
+    if (const std::string need = why.substr(kWaits.size()); std::ranges::find(needs, need) == needs.end()) needs.push_back(need);
+    const std::string host = r["host"].value_or(std::string());
+    if (const KindHandler* h = taker_now(kinds, kind); way.empty() && h && h->by.starts_with("app ") && !paperboat::needed(h->version, host).empty())
+      way = " · paperboat app update " + h->by.substr(4);
+  }
+  if (needs.empty()) return;
+  std::string all;
+  for (const auto& need : needs) all += (all.empty() ? "" : " or ") + need;
+  out << said::words("paperboat.msg.nothing-works-yet", {{"package", package}, {"needs", all}, {"way", way}}) << "\n";
+}
+
 // The installed packages, with those that would go in, and each update in its place.
 std::vector<toml::table> beside(std::vector<toml::table> installed, const std::vector<FoundPackage>& needed) {
   for (const auto& f : needed) {
@@ -9751,8 +9784,8 @@ int package_install(Args& a) {
   for (const auto& d : installed) std::cout << "  " << d.kind << " " << d.name << "\n";
   for (const auto& d : adopted) std::cout << "  " << d.kind << " " << d.name << " (already added: now the package's too)\n";
   for (const auto& d : shared) std::cout << "  " << d.kind << " " << d.name << " (shared with another package)\n";
-  for (const auto& x : pending) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " waits: " << x["why"].get<std::string>() << "\n";
   for (const auto& x : skipped) std::cout << "  " << x["kind"].get<std::string>() << " " << x["name"].get<std::string>() << " skipped: " << x["why"].get<std::string>() << "\n";
+  if (!a.has("again") && !g_restoring) say_if_nothing_works(std::cout, p.name);
   return 0;
 }
 
@@ -10204,7 +10237,10 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
   const int code = install_in_order(a, order, "paperboat package install " + name);
-  if (code == 0 && !a.has("--dry-run")) say_updated(a.json_out ? std::cerr : std::cout, order, name);
+  if (code == 0 && !a.has("--dry-run")) {
+    say_updated(a.json_out ? std::cerr : std::cout, order, name);
+    say_if_nothing_works(a.json_out ? std::cerr : std::cout, name);
+  }
   if (const LoadedIndex* li = owner_of(indexes, name, a.get("--index")); li && code == 0 && range.empty() && !a.has("caller-says")) {  // the newest
     if (const PackageManifest* h = li->index.held(name, taken.version, PAPERBOAT_VERSION))
       (a.json_out ? std::cerr : std::cout) << waits_words(*h) << "\n";
@@ -11128,7 +11164,7 @@ json heal_updates(Args& a, bool fix) {
         const State now = load_all();
         for (std::size_t i = 0; i < old.addons.size(); ++i) {
           const std::string st = plan["addons"][i]["state"];
-          if (st == "skipped" || st == "unlicensed" || st == "unsupported" || st == "no-build" || st == "incompatible" || st == "conflict") continue;
+          if (st == "skipped" || st == "unlicensed" || st == "unsupported" || st == "no-build" || st == "conflict") continue;
           const auto& x = old.addons[i];
           if (std::ranges::none_of(now.addons, [&](const toml::table& r) {
                 return r["kind"].value_or(std::string()) == x.kind && r["name"].value_or(std::string()) == x.name && owned_by(r, name);
@@ -11334,6 +11370,7 @@ int package_update(Args& a) {
           if (g_take_over.has(name, x.kind, x.name)) std::cout << "  " << x.kind << " " << x.name << " (the package's, in place of the one you added)\n";
       }
       if (waiting && !a.has("caller-says")) (a.json_out ? std::cerr : std::cout) << waits_words(*waiting) << "\n";
+      say_if_nothing_works(a.json_out ? std::cerr : std::cout, name);
     };
     Args sub = a;
     sub.pos.clear();

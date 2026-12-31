@@ -94,7 +94,7 @@ One table for each part. Kind and name together are used once in a package.
 | `description` | One line, 500 letters at most, which the search looks through |
 | `alias` | Other words, as for the package |
 | `blocks` | [Words for single blocks](#blocks) of a toolkit |
-| `host` | The versions of the app or runtime that the part works with. For an example, [of the app it opens in](#an-example-that-wants-a-newer-app) |
+| `host` | The versions of the app or runtime that the part works with; while it is at another, the part waits. For an example, [of the app it opens in](#an-example-that-wants-a-newer-app) |
 | `optional` | With `true`, the package installs even if this part can't |
 | `app` | For an example, the app it opens in |
 | `plugin` | A toolkit that is built already, one file for all systems |

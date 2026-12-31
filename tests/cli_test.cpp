@@ -5182,10 +5182,12 @@ TEST_CASE("package install --dry-run: each add-on goes to whoever declares its k
   CHECK_THAT(text.stdout_text, ContainsSubstring("nothing is installed"));
   CHECK_THAT(text.stdout_text, ContainsSubstring("demo toolkits"));
 
-  // too old for the add-on's host range: incompatible
+  // too old for the add-on's host range: it waits for the app's update
   fake_app("demo", "0.0.9", "toolkit");
   j = json::parse(cli({"package", "install", "--from", kPackages + "optimization", "--dry-run", "--json"}).stdout_text);
-  CHECK(addon(j, "optimization")["state"] == "incompatible");
+  CHECK(j["ok"] == true);
+  CHECK(addon(j, "optimization")["state"] == "pending");
+  CHECK_THAT(addon(j, "optimization")["why"].get<std::string>(), ContainsSubstring("waits for "));
 
   // two installed apps declaring one kind: a conflict, never both
   fake_app("demo", "0.1.6", "toolkit");
@@ -6092,6 +6094,34 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
 }
 
 // Release QA (pb#322): an add-on waiting for its kind is not a problem: nothing takes the kind yet, as designed.
+// paperboat#1254: a part whose app is too old waits, quietly, as one whose app is missing does
+TEST_CASE("package install: a part whose app is too old waits; one sentence only when nothing of the package works here", "[cli][package-install]") {
+  empty_home();
+  handler_app("demo-kit");  // demo 0.1.6
+  const std::string newer = "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-new\"\nhost = \">=0.2.0\"\nsource = { path = \"kits/kit-a\" }\n";
+
+  SECTION("beside a part that fits: nothing said of it") {
+    const auto r = cli({"package", "install", "--from", package_folder("both", kKit + newer).string()});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("kit-new"));
+    CHECK_THAT(r.stdout_text, !ContainsSubstring("nothing of it works"));
+    CHECK(record("kit-new")["state"] == "pending");
+  }
+  SECTION("alone: said once, with the key that updates the app, and it goes in with the update") {
+    const auto r = cli({"package", "install", "--from", package_folder("alone", newer).string()});
+    INFO(r.stdout_text << r.stderr_text);
+    REQUIRE(r.ok());
+    CHECK_THAT(r.stdout_text, ContainsSubstring("alone is installed, and nothing of it works here yet: it waits for demo 0.2.0 · paperboat app update demo"));
+    REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+    CHECK(record("kit-new")["state"] == "pending");  // never into a version it doesn't take
+    std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";
+    REQUIRE(cli({"package", "doctor", "--fix"}).ok());
+    CHECK(record("kit-new")["state"] == "installed");
+  }
+  remove_app("demo");
+}
+
 TEST_CASE("package doctor: an add-on waiting for its kind is not a problem (pb#322)", "[cli][package-install]") {
   handler_app("demo-kit");
   const fs::path dir = package_folder("waiter", kKit + kWaits);
@@ -6342,7 +6372,7 @@ TEST_CASE("package install: a language no app here uses is not fetched; its part
   auto r = cli({"package", "install", "--from", words.string()}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);
   REQUIRE(r.ok());
-  CHECK_THAT(r.stdout_text, ContainsSubstring("tongue-lib Words waits: waits for an app that uses Tongue"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("words is installed, and nothing of it works here yet: it waits for an app that uses Tongue"));
   CHECK(record("Words")["state"] == "pending");
   r = cli({"package", "doctor"}, {}, kNative);
   INFO(r.stdout_text << r.stderr_text);

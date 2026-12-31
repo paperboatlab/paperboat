@@ -2026,6 +2026,14 @@ meaning = "The package needs others that you don't have. They are installed firs
 fix = "Nothing to do."
 
 [[message]]
+id = "paperboat.msg.nothing-works-yet"
+level = "warning"
+title = "{package} is installed, and nothing of it works here yet: it waits for {needs}{way}"
+params = { package = "the package", needs = "what its parts wait for", way = "the command that updates the app, or nothing" }
+meaning = "Every part of the package waits for an app, or for a newer one. They go in when it comes."
+fix = "Update or install the app it names."
+
+[[message]]
 id = "paperboat.msg.needs-unpackaged"
 level = "warning"
 title = "{package} needs {kind} {name}, which is in no package: who installs {package} has to add it"

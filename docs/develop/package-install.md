@@ -12,15 +12,14 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `adopt` | You had added it by itself. It isn't installed again, and stays yours when the package goes |
 | `share` | Another package brought it. It goes with the last package that needs it |
 | `replace` | With `--replace`: the package's version takes the place of one that you added |
-| `pending` | Nothing takes its kind yet, or it is for a language that isn't here. It waits, and is installed when an app comes that takes it, at a version the part's `host` takes |
+| `pending` | Nothing takes its kind yet, its app or language is at a version the part's `host` doesn't take, or its language isn't here. It waits, and is installed when an app comes, or is updated, that takes it |
 | `skipped` | Its runtime can't install packages for you |
-| `incompatible` | The app or runtime has a version outside the part's `host` |
 | `conflict` | You have it at another version than the package pins, or two apps claim its kind |
 | `no-build` | No build of it is for this computer |
 | `unsupported` | A source from a language's registry for a kind that belongs to an app |
 | `unlicensed` | A paid part |
 
-With one of the last five, the package is refused, unless the part is `optional`. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
+With one of the last four, the package is refused, unless the part is `optional`. It is also refused if this Paperboat is outside its `paperboat` range, if a toolkit has to be built here and CMake or a compiler is missing, or if you have the package already.
 
 A part that you had added and that an app builds, such as a toolkit, is built from the package at its next update.
 
