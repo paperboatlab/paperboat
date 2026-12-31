@@ -17,7 +17,7 @@ The files that Paperboat itself reads and writes. What an app saves, such as a f
 | Folder | What is in it |
 | --- | --- |
 | `~/.local/share/paperboat` | Your settings, the apps, packages, and copies of what was downloaded |
-| `$XDG_RUNTIME_DIR/paperboat` | The logs of running sessions, and the socket of `paperboatd` |
+| `$XDG_RUNTIME_DIR/paperboat` | The logs of running sessions, what the apps print in a share that runs in a terminal (`share.log`), and the socket of `paperboatd` |
 | `~/Documents/paperboat` | New hubs, unless you choose another place |
 
 The variables `PAPERBOAT_HOME` and `PAPERBOAT_RUNTIME_DIR` move the first and the second.
