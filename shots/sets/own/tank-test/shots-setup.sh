@@ -1,7 +1,7 @@
 # the package StepTools of tutorials/own-package.md, made and installed, and a folder with one script that uses it
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend julix=0.13.0 malachite=0.19.1 simplicial=0.16.0 articula=0.13.0
+pretend julix=0.15.0 malachite=0.21.0 simplicial=0.18.0 articula=0.15.0
 rm -rf "$HOME/work/step-tools" && mkdir -p "$HOME/work/step-tools" && cd "$HOME/work/step-tools"
 cat > rise.jl <<'JL'
 "The time a step response `y(t)` takes from 10 % to 90 % of its last value."

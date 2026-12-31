@@ -21,13 +21,9 @@ Open the link. The page shows the name of the hub and who invites you. Type **Yo
 
 The address of a hub has a page of its own. It has a card for each app, and **Open** (4) on a card opens that app on this hub, in the same tab. The other pages stand at the side (3). The browser's back key brings you to the page again. In an app, {kbd}`Alt A` lists the apps, and a click on a flow in Malachite opens it in Simplicial.
 
-> [!note] Picture: paperboat-hub-page
-> **Shows:** the hub's own page in a browser, as a guest sees it: a card for each of the four apps.
-> **State:** Furuta Lab shared from a server; signed in as Tomas; Mei is in the hub too.
-> **Labels:** 1 the hub's name in the bar, 2 the discs of who is in, 3 the pages at the side, 4 **Open** on a card.
-> **Crop:** the whole page.
-> **Alt:** The page of the hub Furuta Lab with cards for Malachite, Julix, Articula and Simplicial.
-> **Caption:** The page of a hub in a browser. The hub's name opens what is in the hub and who is in it.
+![The page of the hub Furuta Lab with cards for Malachite, Julix, Articula and Simplicial.](../../shots/paperboat-hub-page-light.webp)
+
+*The page of a hub in a browser. The hub's name opens what is in the hub and who is in it.*
 
 | On the page | What you find |
 | --- | --- |
@@ -41,12 +37,9 @@ The address of a hub has a page of its own. It has a card for each app, and **Op
 
 The page fits a phone: the cards stand in one column, and the pages are in a bar at the foot.
 
-> [!note] Picture: paperboat-hub-page-phone
-> **Shows:** the hub's page on a phone.
-> **State:** as in `paperboat-hub-page`, in a window 390 points wide.
-> **Crop:** the whole page.
-> **Alt:** The page of a hub on a narrow screen, with the cards in one column and a bar of icons at the foot.
-> **Caption:** The same page on a phone.
+![The page of a hub on a narrow screen, with the cards in one column and a bar of icons at the foot.](../../shots/paperboat-hub-page-phone-light.webp)
+
+*The same page on a phone.*
 
 ## Join with the Launcher
 
@@ -66,7 +59,7 @@ A second computer joins as a second person, so ask for another link for it.
 
 ## Leave
 
-In a browser, click the hub's name in the bar and press **Sign out**. That takes you out of the hub, and a run that you started stops. The page that follows says how you come in again: with the same link, if it was made for several people and still works, and otherwise with a new one.
+In a browser, click the hub's name in the bar and press **Sign out**. That takes you out of the hub, and a cell, a script or a flow that you started stops. A simulation of a model goes on to its end. The page that follows says how you come in again: with the same link, if it was made for several people and still works, and otherwise with a new one.
 
 In the Launcher, **Close hub** goes back to your own computer, and **Forget…** takes the hub off your list. The host still sees you among the people until they remove you.
 

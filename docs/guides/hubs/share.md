@@ -43,7 +43,7 @@ Every guest needs two things: the address after *Shared hub* and the developer c
 2. They open the address in a browser. The page asks for the **Code** and **Your name**. It says that the connection isn't encrypted; through the tunnel it is, by SSH.
 3. After **Continue**, [[guides/hubs/join#the-hubs-page|the hub's page]] opens, with a card for each app. **Open** on a card opens the app on the hub.
 
-A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week, and a run that a guest started stops when they sign out.
+A guest who has Paperboat can [[guides/hubs/connect-remote|connect the Launcher to the hub]] instead of using a browser. A sign-in lasts a week. When a guest signs out, a cell, a script or a flow that they started stops.
 
 ## Take part yourself
 

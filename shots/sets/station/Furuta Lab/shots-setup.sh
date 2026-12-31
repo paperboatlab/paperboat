@@ -1,7 +1,7 @@
 # the four apps installed, and the Cart-Pole station of the examples unpacked (it shows under Installed)
 . "$SHOTS_DIR/lib.sh"
 reset
-pretend malachite=0.19.1 julix=0.13.0 articula=0.13.0 simplicial=0.16.0
+pretend malachite=0.21.0 julix=0.15.0 articula=0.15.0 simplicial=0.18.0
 rm -rf "$PAPERBOAT_HOME/stations" "$HOME/cart-pole-src"
 cp -r "$PAPERBOAT_HOME/cache/examples/simplicial/02-cart-pole-cpp" "$HOME/cart-pole-src"
 rm "$HOME/cart-pole-src/example.toml"

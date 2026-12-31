@@ -1,0 +1,53 @@
+# paperboat-hub-page: take it with shots/take.sh paperboat-hub-page
+version = 1
+app = "paperboat"
+name = "paperboat-hub-page"
+size = [1280, 720]
+
+[open]
+launch = "launcher"
+folder = "sets/server-page/pendulum"
+wait = { css = "body" }
+
+# Tomas comes in with the invitation; the field is filled and the key pressed as elements
+[[step]]
+sleep = 15
+
+[[step]]
+eval = "{ const i = document.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'Tomas'); i.dispatchEvent(new Event('input', {bubbles: true})) }"
+
+[[step]]
+sleep = 1
+
+[[step]]
+eval = "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Join').click()"
+
+[[step]]
+sleep = 25
+
+[[step]]
+eval = "document.activeElement && document.activeElement.blur()"
+
+[[mark]]
+kind = "number"
+n = 1
+on = { css = ".pb-hub-pill" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 2
+on = { css = ".pb-person" }
+place = "left"
+
+[[mark]]
+kind = "number"
+n = 3
+on = { css = ".rail-group" }
+place = "right"
+
+[[mark]]
+kind = "number"
+n = 4
+on = { text = "Open", in = { css = ".app-malachite" } }
+place = "right"

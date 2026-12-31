@@ -25,12 +25,9 @@ made Furuta Lab in ~/Documents/paperboat/Furuta Lab · …
 
 When you are the host of a [[guides/hubs/share-from-a-server|hub on a server]], the Launcher makes further hubs there, so you don't sign in to the server again. Press **New hub…**, type the name, choose **Server** under **On**, and press **Make**. **Folder** shows where the hub goes: into `~/Hubs` on the server. With several servers, **On** lists them by their addresses.
 
-> [!note] Picture: paperboat-new-hub-server
-> **Shows:** the dialog that makes a hub, with the server chosen as the place.
-> **State:** the Launcher of the host of Furuta Lab, which is on a server; **New hub…** pressed, `Pump Study` typed.
-> **Crop:** the dialog.
-> **Alt:** The dialog New hub with a name, the choice between this computer and the server, and the folder.
-> **Caption:** The hub is made on the server, which shares it at once.
+![The dialog New hub with a name, the choice between this computer and the server, and the folder.](../../shots/paperboat-new-hub-server-light.webp)
+
+*The hub is made on the server, which shares it at once.*
 
 The new hub appears under **Server** in the list, with you as its one person. Press **Use this hub** to work in it, and **Invite…** to [[guides/hubs/invite|let others in]].
 

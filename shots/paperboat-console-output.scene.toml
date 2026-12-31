@@ -9,7 +9,7 @@ pad = 0
 
 [open]
 launch = "launcher"
-folder = "sets/julix-ran/Furuta Lab"
+folder = "sets/console/Furuta Lab"
 wait = { text = "Active sessions" }
 
 [[step]]
@@ -18,6 +18,16 @@ press = "Alt+5"
 [[step]]
 sleep = 1
 
+# what setting the scene up printed, out of the way; then the command that is typed in a terminal
+[[step]]
+type = "clear"
+
+[[step]]
+press = "Enter"
+
+[[step]]
+eval = "new Promise((ok) => { const t = setInterval(() => { if (document.body.innerText.includes('Tank Lab')) { clearInterval(t); ok(1); } }, 500); })"
+
 [[step]]
 type = "app list"
 
@@ -25,7 +35,7 @@ type = "app list"
 press = "Enter"
 
 [[step]]
-sleep = 30
+sleep = 8
 
 [[step]]
 type = "runtime ps"
@@ -37,10 +47,7 @@ press = "Enter"
 sleep = 4
 
 [[step]]
-type = "package "
-
-[[step]]
-press = "Tab"
+type = "package add "
 
 [[step]]
 sleep = 3
