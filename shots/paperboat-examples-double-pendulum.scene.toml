@@ -24,7 +24,7 @@ sleep = 3
 press = "Control+r"
 
 [[step]]
-eval = "new Promise((ok) => { const t = setInterval(() => { const f = document.querySelector('section.panel.figure'); if (f && /Run 1/.test(f.textContent) && f.querySelector('[title^=\"Simulated in\"]')) { clearInterval(t); ok(1); } }, 500); })"
+eval = "new Promise((ok) => { const t = setInterval(() => { const f = document.querySelector('section.panel.figure'); if (f && /Run 1/.test(f.textContent) && f.querySelector('[title^=\"Simulated in\"]')) { clearInterval(t); ok(1); } }, 500); setTimeout(() => { clearInterval(t); ok(0); }, 240000); })"
 
 [[step]]
 sleep = 8

@@ -33,7 +33,7 @@ sleep = 5
 sleep = 2
 
 [[step]]
-eval = "{ const n = document.querySelector('[data-help=\\'malachite.panel.note\\']'); const h = [...n.querySelectorAll('*')].find(e => /^The friction of the bearings/.test(e.textContent.trim()) && e.textContent.length < 200); h.scrollIntoView({block: 'center'}); document.activeElement.blur(); }"
+eval = "{ const n = document.querySelector('[data-help=\\'malachite.panel.note\\']'); const h = [...n.querySelectorAll('*')].find(e => /^The friction of the bearings/.test(e.textContent.trim()) && e.textContent.length < 200); h.scrollIntoView({block: 'center'}); let b = h; while (b && !(b.scrollHeight > b.clientHeight && /auto|scroll/.test(getComputedStyle(b).overflowY))) b = b.parentElement; b.scrollTop -= 20; document.activeElement.blur(); }"
 
 [[step]]
 sleep = 6
