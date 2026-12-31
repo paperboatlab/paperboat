@@ -3906,6 +3906,17 @@
       "fix": "Do it again: the client starts a new paperboatd."
     },
     {
+      "id": "paperboat.msg.hold-form",
+      "level": "error",
+      "from": "server",
+      "title": "{op} needs the entry's id or port, from a process of this computer",
+      "params": {
+        "op": "the request"
+      },
+      "meaning": "A program asked paperboatd to list what it runs without saying what it is.",
+      "fix": "Update the app and Paperboat: an app's server holds its own entry."
+    },
+    {
       "id": "paperboat.msg.no-backend",
       "level": "error",
       "from": "server",
