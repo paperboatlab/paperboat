@@ -15,14 +15,14 @@
 #include "paperboat/files/drop.hpp"
 
 namespace fs = std::filesystem;
-using paperboat::files::DropPart;
-using paperboat::files::DropResult;
-using paperboat::files::DropStatus;
 using paperboat::files::drop_folder;
 using paperboat::files::drop_name;
 using paperboat::files::drop_part;
 using paperboat::files::drop_stop;
 using paperboat::files::drop_upload_id;
+using paperboat::files::DropPart;
+using paperboat::files::DropResult;
+using paperboat::files::DropStatus;
 using paperboat::files::kDropHalfKept;
 using paperboat::files::kDropMax;
 
