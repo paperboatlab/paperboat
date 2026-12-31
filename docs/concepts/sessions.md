@@ -37,7 +37,7 @@ INSTANCE  RUNTIME       KIND    BACKEND  STATE    HELD BY                   UP
 | Close the last window of the app | Ends | End |
 | Press **Stop** in the Launcher, which closes its windows first | Ends | End |
 
-With Simplicial, closing the last window also [[guides/launcher/sessions#close-the-last-window|ends every station that it started]].
+With Simplicial, closing the last window also [[guides/launcher/sessions#close-the-last-window|ends every station that it started]]. A browser tab [[guides/launcher/sessions#close-the-last-window|doesn't end every app]].
 
 Your files are not part of the session. What you saved stays, whatever ends. For what isn't saved when you close a window, see [[reference/launcher#closing-an-app-with-unsaved-changes|Closing an app with unsaved changes]].
 
