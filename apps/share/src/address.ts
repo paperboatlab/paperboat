@@ -25,6 +25,7 @@ import {delimiter, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ask, bait} from './apart.ts';
 import {keep} from './keeper.ts';
+import {say} from './say.ts';
 import {opens, type Open} from './shared.ts';
 
 /** Root of the computer itself, not of a container's user namespace: user 0 where user ids are the system's own. There
@@ -278,7 +279,7 @@ export class Tailnet {
           await this.end();
           if (this.closing) throw Error('Paperboat’s share service is ending.');
           if (!apart) {
-            if (said.trim()) console.error('paperboat share: pasta: ' + said.trim());
+            if (said.trim()) say.error('paperboat share: pasta: ' + said.trim());
             throw Error(notApart);
           }
           const why = reason(tail(log, 8000).toString()) ?? reason(said);

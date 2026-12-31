@@ -4,6 +4,7 @@
 // for one that starts. The right goes at once. It comes back once nobody without it has been in People for ten minutes:
 // who joins and leaves again and again would otherwise keep the app starting, for the host too. One that does not start
 // is tried again for as long as the hub is shared.
+import {say} from './say.ts';
 
 export type AppName = 'malachite' | 'simplicial' | 'julix' | 'articula';
 export type Older = {
@@ -41,7 +42,7 @@ export function olderApps(
     apps.map(app => [app.name, {app, execute: app.execute, starting: false, waiting: new Set<(open: boolean) => void>()}]),
   );
   const withheld = (name: AppName) =>
-    console.error(
+    say.error(
       `paperboat share: ${label(name)} doesn't know who may run code, so nobody runs code in it while somebody who may only edit is in the hub, or was in the last ten minutes. Update ${label(name)}.`,
     );
   if (shared) for (const one of all.values()) if (!one.execute) withheld(one.app.name);
@@ -77,12 +78,12 @@ export function olderApps(
       try {
         await one.app.restart(execute);
         one.execute = execute;
-        if (failed && !over) console.error(`paperboat share: ${label(name)} runs again.`);
+        if (failed && !over) say.error(`paperboat share: ${label(name)} runs again.`);
         break;
       } catch (error) {
         if (over) return;
         if (!failed)
-          console.error(
+          say.error(
             `paperboat share: ${label(name)} did not start again: ${(error as Error).message}. It is tried again while the hub is shared.`,
           );
         await new Promise<void>(again => (one.retry = setTimeout(again, failed ? RETRY.later : RETRY.first)));

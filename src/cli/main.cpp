@@ -13802,9 +13802,7 @@ int share_hub(Args& a) {
     asked.json = a.json_out;
     return share::share(script, asked);
   }
-  share::set_environment();
-  share::warn_as_root(::isatty(0) && ::isatty(1));
-  ::execlp("node", "node", script.c_str(), a.pos.front().c_str(), "--run-code", static_cast<char*>(nullptr));
+  share::share_folder(script, a.pos.front());
   return no_server();
 }
 

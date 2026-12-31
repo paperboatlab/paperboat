@@ -294,17 +294,64 @@ class Switching {
   int fd_ = -1;
 };
 
+// ── what a terminal shows of a share ──
+
+/** The apps of a shared hub print lines of their own, and some run inside the share server. So a share that a terminal
+ *  shows has their output in share.log beside its sockets, and the terminal on two descriptors of its own, which the
+ *  server is told of for Paperboat's words (apps/share/src/say.ts). Made by the command, before it forks. */
+class Apart {
+ public:
+  Apart() {
+    const fs::path log = paths::runtime_dir() / "share.log";
+    std::error_code ec;
+    fs::create_directories(log.parent_path().parent_path(), ec);
+    ::mkdir(log.parent_path().c_str(), 0700);  // fails when it is there
+    into_ = ::open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (into_ < 0) return;  // no log: the lines are shown
+    // not one of the three, and passed on to Node (which passes them on to nothing)
+    out_ = ::fcntl(STDOUT_FILENO, F_DUPFD, 3);
+    err_ = ::fcntl(STDERR_FILENO, F_DUPFD, 3);
+    if (out_ < 0 || err_ < 0) return;
+    ::setenv("PAPERBOAT_SHARE_SAY", (std::to_string(out_) + "," + std::to_string(err_)).c_str(), 1);
+    ::setenv("PAPERBOAT_SHARE_LOG", log.c_str(), 1);
+  }
+  ~Apart() {
+    for (const int fd : {into_, out_, err_})
+      if (fd >= 0) ::close(fd);
+    ::unsetenv("PAPERBOAT_SHARE_SAY");
+    ::unsetenv("PAPERBOAT_SHARE_LOG");
+  }
+  Apart(const Apart&) = delete;
+  Apart& operator=(const Apart&) = delete;
+
+  /** In the process that becomes Node, and only calls that are safe after a fork. */
+  void enter() const { to(into_, into_); }
+  /** Node didn't run: what is said next is for the terminal. */
+  void leave() const { to(out_, err_); }
+
+ private:
+  void to(int out, int err) const {
+    if (out_ < 0 || err_ < 0) return;
+    ::dup2(out, STDOUT_FILENO);
+    ::dup2(err, STDERR_FILENO);
+  }
+  int into_ = -1, out_ = -1, err_ = -1;
+};
+
 // ── a service of this terminal ──
 
 /** The service as a child that ends with this terminal. */
 class Here {
  public:
   explicit Here(const fs::path& script) {
+    const Apart apart;
     const pid_t child = ::fork();
     if (child < 0) throw said::error("paperboat.msg.share-not-started", {{"why", "it couldn't be run"}});
     if (child == 0) {
+      apart.enter();
       // --terminal: it serves what this command asks of it and leaves the list of hubs alone
       ::execlp("node", "node", script.c_str(), "--serve", "--terminal", static_cast<char*>(nullptr));
+      apart.leave();
       static constexpr char no_node[] = "paperboat: sharing needs Node 22.18 or later\n";
       [[maybe_unused]] const auto n = ::write(STDERR_FILENO, no_node, sizeof no_node - 1);  // std::cerr may lock
       ::_exit(127);
@@ -830,6 +877,16 @@ void warn_as_root(bool terminal) {
 void serve(const fs::path& script) {
   set_environment();
   ::execlp("node", "node", script.c_str(), "--serve", static_cast<char*>(nullptr));
+}
+
+void share_folder(const fs::path& script, const fs::path& folder) {
+  set_environment();
+  warn_as_root(::isatty(0) && ::isatty(1));
+  const Apart apart;
+  std::cout << std::flush;
+  apart.enter();
+  ::execlp("node", "node", script.c_str(), folder.c_str(), "--run-code", static_cast<char*>(nullptr));
+  apart.leave();
 }
 
 void say_old(const fs::path& script, bool unit) {

@@ -152,6 +152,54 @@ for (const [how, end] of [
     assert.equal(s.said('written'), 'all of it');
   });
 
+// As `paperboat share` starts it in a terminal: stdout and stderr are the log, the terminal is on two more descriptors.
+function inTerminal(t: TestContext, apps: Apps) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), apps.root, '--run-code'], {
+    env: {
+      ...process.env,
+      PAPERBOAT_RUNTIME_DIR: apps.run,
+      PAPERBOAT_SHARE_PORT: '0',
+      PAPERBOAT_SHARE_SAY: '3,4',
+      PAPERBOAT_SHARE_LOG: '/run/share.log',
+      PAPERBOAT_HOME: apps.home,
+    },
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'],
+  });
+  const wrote = ['', '', '', '', ''];
+  for (const fd of [1, 2, 3, 4]) child.stdio[fd]!.on('data', (d: Buffer) => (wrote[fd] += d));
+  const ended = once(child, 'close');
+  t.after(async () => {
+    child.kill();
+    await ended;
+    apps.remove();
+  });
+  return {wrote, ended};
+}
+
+test('a share in a terminal says only its own words there, what the apps print goes to the log', async t => {
+  const {wrote, ended} = inTerminal(t, installed('new', {says: true}));
+  for (const late = Date.now() + 30_000; !wrote[3].includes('Developer code') && Date.now() < late; ) await delay(50);
+  assert.match(
+    wrote[3],
+    /^Shared hub http:\S+\n(Running code is on:.*\n)(Give the code .*\n)Developer code in code\n$/,
+    wrote[2] + wrote[4],
+  );
+  assert.equal(wrote[4], '');
+  assert.match(wrote[1], /^Julix server on /);
+  assert.match(wrote[2], /simplicial-engine warns/);
+  assert.doesNotMatch(wrote[1] + wrote[2], /Shared hub|Developer code/);
+  void ended;
+});
+
+test('a share in a terminal names the log when an app does not start', async t => {
+  const apps = installed('new', {says: true});
+  writeFileSync(join(apps.dir, 'seen/break-engine'), '');
+  const {wrote, ended} = inTerminal(t, apps);
+  assert.equal((await ended)[0], 1);
+  assert.equal(wrote[4], 'paperboat share: Simplicial did not start: its server ended. It printed why to /run/share.log\n');
+  assert.equal(wrote[3], '');
+});
+
 // it answers at 127.0.0.1 alone, so a browser elsewhere is here through a tunnel of its own
 test('the sign-in page of the developer code does not say that the connection is unencrypted', async t => {
   const s = await start(t);

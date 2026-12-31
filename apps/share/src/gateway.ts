@@ -7,6 +7,7 @@ import {hubGoneWords} from '@paperboatlab/ui/gone-words';
 import {sendSignInPage, sendSignInStatusPage} from '@paperboatlab/ui/sign-in-server';
 
 import {people} from '@paperboatlab/collab/presence';
+import {say} from './say.ts';
 import {listPackages, runningStations, type PackageStation, type StationMetadata} from './station.ts';
 import {StationStartError, type StationLifecycle} from './station-lifecycle.ts';
 import type {Julix} from './julix.ts';
@@ -224,7 +225,7 @@ export function gateway(
   const said = new Set<string>();
   function tell(error: unknown) {
     const why = (error as Error).message;
-    if (!said.has(why)) console.error('paperboat share:', why);
+    if (!said.has(why)) say.error('paperboat share:', why);
     said.add(why);
   }
   /** Writes what a request doesn't turn on: it goes on without it. */

@@ -17,6 +17,7 @@ import {checkDoor, hold} from './lock.ts';
 import type {Older} from './older.ts';
 import {answered, ended} from './restart.ts';
 import {PeopleStore} from './people.ts';
+import {appsLog, say} from './say.ts';
 import {makeShareHome, removeShareHome} from './share-home.ts';
 import {provision} from './station.ts';
 import {installedStationHost, StationLifecycle} from './station-lifecycle.ts';
@@ -146,10 +147,10 @@ export class HubShare {
     // a read-only example is not shared in the apps that write its files through a server of their own
     const julixThere = how.julix && !example && existsSync(join(apps, 'julix/server/gateway.ts'));
     const installed = julixThere ? await installedJulix(apps) : undefined;
-    if (julixThere && !installed) console.error('Julix is not shared. Update Julix to share it.');
+    if (julixThere && !installed) say.error('Julix is not shared. Update Julix to share it.');
     if (!example && articulaShares(apps)) {
       // a file has one live copy, and a .mo file's is Articula's: a Julix beside it has to leave them to it
-      if (installed && !installed.leaves) console.error('Articula is not shared. Update Julix to share it too.');
+      if (installed && !installed.leaves) say.error('Articula is not shared. Update Julix to share it too.');
       else this.articula = await startArticula(apps, root, hub.id, execute, shareHome);
     }
     const articula = this.articula;
@@ -182,11 +183,11 @@ export class HubShare {
       this.children.add(child);
       keep(child);
       child.once('spawn', () => {
-        if (unstarted.delete(program)) console.error('Started again:', program);
+        if (unstarted.delete(program)) say.error('Started again:', program);
       });
       child.on('error', () => {
         this.children.delete(child);
-        if (!unstarted.has(program)) console.error('Could not start', program);
+        if (!unstarted.has(program)) say.error('Could not start', program);
         unstarted.add(program);
         if (!this.replaced.has(child)) how.fault(app, 'could not be started');
       });
@@ -234,7 +235,8 @@ export class HubShare {
           return rights;
         } catch (error) {
           await ended(child);
-          if (this.closing || tries === 3) throw Error(says[name] + ' did not start: ' + (error as Error).message);
+          if (this.closing || tries === 3)
+            throw Error(says[name] + ' did not start: ' + (error as Error).message + (appsLog ? '. It printed why to ' + appsLog : ''));
           await move(name);
           if (this.closing) throw error;
           this.replaced.add((running[name] = starts[name](execute)));
