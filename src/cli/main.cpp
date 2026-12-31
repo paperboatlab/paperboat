@@ -10415,8 +10415,10 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
     return nullptr;
   };
   try {
-    if (going) going->out(a);
-    test_die("install-out");
+    if (going) {
+      going->out(a);
+      test_die("install-out");
+    }
     std::vector<const FoundPackage*> todo;
     for (const auto& f : order) todo.push_back(&f);
     while (!todo.empty()) {

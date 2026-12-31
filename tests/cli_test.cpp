@@ -14235,6 +14235,16 @@ struct DepsIndex {
   DepsIndex() {
     empty_home();
     log = handler_app("demo-kit");
+    // the app says what it has, as a real one does: doctor asks it
+    const fs::path kits = kHome / "demo-kits";
+    std::ofstream{kits};  // nothing yet
+    std::ofstream(kHome / "apps" / "demo" / "bin" / "demo")
+        << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nkits='" << kits.string() << "'\n"
+        << "case \"$2\" in\n"
+        << "  install) [ \"$3\" = breaks ] && exit 3; echo \"$3\" >> \"$kits\";;\n"
+        << "  uninstall) grep -vx \"$3\" \"$kits\" > \"$kits.left\"; mv \"$kits.left\" \"$kits\";;\n"
+        << "  list) printf '['; sep=; while read -r kit; do printf '%s{\"name\":\"%s\"}' \"$sep\" \"$kit\"; sep=,; done < \"$kits\"; printf ']';;\n"
+        << "esac\nexit 0\n";
     index = index_folder("deps");
     const fs::path tree = kHome / "deps-tree";
     fs::remove_all(tree);
