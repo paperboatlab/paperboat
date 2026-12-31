@@ -3755,6 +3755,9 @@ std::string example_host(const std::string& id) {
   return "";
 }
 
+int with_report(Args& a, const Handler& run);  // (below)
+const std::map<std::string, Handler>& handlers();  // (below)
+
 // An example may name the versions of its app it opens with (`host`, pb#1254): looked at here, when it is opened, and
 // nowhere else. When the app here isn't one of them it is got: on a terminal this asks and goes on; else it fails with
 // what gets it (`needs_app`), for the Launcher or an app to offer.
@@ -3788,8 +3791,8 @@ void get_app_for(Args& a, const std::string& id, const std::string& name, const 
   Args get = as_command(a, "app." + action, {app});
   if (!leaves.empty()) get.opt["asked"] = "1";
   {
-    StdoutToStderr quiet;
-    if (const int code = have.empty() ? app_install(get) : app_update(get); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", app}}, code);
+    StdoutToStderr quiet;  // as the command itself: `example open` holds no lock and reports no change of its own
+    if (const int code = with_report(get, handlers().at("app." + action)); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", app}}, code);
   }
   if (const json now = installed(app); now.is_null() || !fits(now["version"].get<std::string>(), host))
     throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
@@ -10511,8 +10514,10 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
     return nullptr;
   };
   try {
-    if (going) going->out(a);
-    test_die("install-out");
+    if (going) {
+      going->out(a);
+      test_die("install-out");
+    }
     std::vector<const FoundPackage*> todo;
     for (const auto& f : order) todo.push_back(&f);
     while (!todo.empty()) {
@@ -12224,6 +12229,7 @@ struct PackageOffer {
   std::string index;
   PackageManifest manifest;
   std::vector<std::string> problems;  // what keeps it from going in here, as a dry run says it
+  bool installed{};                   // it is, and `problems` says why the part isn't
 };
 
 // Names only: folders, files and repositories keep their existing direct path. A component name may carry the same
@@ -12302,7 +12308,7 @@ bool direct_component_command(const Command& command) {
 
 // The packages that own the part, from the record alone: a package's manifest also lists parts that were left out
 // here (optional, or with no build for this system), which aren't installed.
-std::vector<std::string> installed_component_owners(const DirectComponent& component, const State& state) {
+std::vector<std::string> component_owners(const DirectComponent& component, const State& state) {
   std::set<std::string> owners;
   for (const auto& row : state.addons)
     if (row["kind"].value_or(std::string()) == component.kind && row["name"].value_or(std::string()) == component.name)
@@ -12310,8 +12316,29 @@ std::vector<std::string> installed_component_owners(const DirectComponent& compo
   return {owners.begin(), owners.end()};
 }
 
+// Those that have it installed, for an app's offer: a part that waits for a newer app is recorded and isn't there.
+std::vector<std::string> installed_component_owners(const DirectComponent& component, const State& state) {
+  const auto kinds = declared_kinds();
+  State there = state;
+  std::erase_if(there.addons, [&](const toml::table& row) {
+    const KindHandler* h = row["state"].value_or(std::string()) == "pending" ? taker_now(kinds, row["kind"].value_or(std::string())) : nullptr;
+    return h && !host_takes(*h, row["host"].value_or(std::string()));
+  });
+  return component_owners(component, there);
+}
+
+// A waiting one too: added on its own it would be taken from its package
 std::vector<std::string> package_owners_of_component(const std::string& kind, const std::string& name) {
-  return installed_component_owners(DirectComponent{kind, name, ""}, load_all());
+  return component_owners(DirectComponent{kind, name, ""}, load_all());
+}
+
+// The sentence for a part of `m` that waits for a newer app than the one here; "" for one that doesn't.
+std::string waits_for_newer_app(const std::vector<KindHandler>& kinds, const PackageManifest& m, const Addon& x) {
+  const KindHandler* h = taker_now(kinds, x.kind);
+  if (!h || !h->by.starts_with("app ") || host_takes(*h, x.host)) return "";
+  const std::string app = h->by.substr(4), needed = paperboat::needed(h->version, x.host);
+  if (needed.empty()) return "";  // newer than the range: never a step back
+  return said::words("paperboat.msg.newer-needs-app", {{"package", m.name}, {"version", m.version}, {"app", app_label(app)}, {"needed", needed}, {"id", app}});
 }
 
 json offer_json(const PackageOffer& offer) {
@@ -12334,20 +12361,30 @@ std::vector<PackageOffer> component_offers(const DirectComponent& component, con
       if (addon == entry.manifest.addons.end() || (entry.version().find('-') != std::string::npos && component.range.find('-') == std::string::npos) ||
           !fits(addon_version(*addon, entry.manifest), component.range) || entry.manifest.paid())
         continue;
-      if (std::ranges::any_of(state.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == entry.name(); })) continue;
-      const json plan = package_plan(entry.manifest, "", false, here);
-      // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
-      static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
-      // the plan's addons are the manifest's, in its order
-      const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
-      if (!puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
+      const auto record = std::ranges::find_if(state.packages, [&](const toml::table& r) { return r["name"].value_or(std::string()) == entry.name(); });
+      const bool installed = record != state.packages.end();
+      if (installed && (*record)["version"].value_or(std::string()) != entry.version()) continue;
+      // a part that waits for a newer app is said here, at that app's own offer (pb#1254); of an installed package
+      // nothing else is offered
+      const std::string waits = addon->optional ? std::string() : waits_for_newer_app(here.kinds, entry.manifest, *addon);
+      std::vector<std::string> stops;
+      if (!waits.empty()) stops = {waits};
+      else {
+        if (installed) continue;
+        const json plan = package_plan(entry.manifest, "", false, here);
+        // only one that would put the part in here: not one whose part is left out on this system or waits for a taker
+        static const std::set<std::string> puts_in = {"install", "replace", "adopt", "share"};
+        // the plan's addons are the manifest's, in its order
+        const auto at = static_cast<std::size_t>(addon - entry.manifest.addons.begin());
+        if (!puts_in.contains(plan["addons"][at]["state"].get<std::string>())) continue;
+        stops = stopped_here(indexes, entry.name(), entry.version(), state, here);
+      }
       // the newest that can go in; while none can, the newest, which says what it lacks
-      const auto stops = stopped_here(indexes, entry.name(), entry.version(), state, here);
       const auto have = newest.find(entry.name());
       if (have == newest.end() || (stops.empty() != have->second.problems.empty()
                                        ? stops.empty()
                                        : compare_versions(entry.version(), have->second.manifest.version) > 0))
-        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest, stops});
+        newest.insert_or_assign(entry.name(), PackageOffer{li.source.name, entry.manifest, stops, installed});
     }
   std::vector<PackageOffer> out;
   for (auto& [_, offer] : newest) out.push_back(std::move(offer));
@@ -12365,6 +12402,7 @@ std::string package_contents(const PackageOffer& offer);
 
 // An offer that can't go in on this computer, and why.
 std::string offer_stopped(const DirectComponent& component, const PackageOffer& offer) {
+  if (offer.installed) return offer.problems.front();  // installed: the part waits, and that is all there is to say
   std::string why;
   for (const auto& problem : offer.problems) why += "\n  " + problem;
   return said::words("paperboat.msg.component-offer-stopped", {{"kind", component.kind}, {"name", component.name}, {"package", offer.manifest.name}, {"version", offer.manifest.version}, {"why", why}});
