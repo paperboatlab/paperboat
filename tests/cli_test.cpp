@@ -19312,6 +19312,44 @@ TEST_CASE("package install: where nothing would work until an app is updated, on
   empty_home();
 }
 
+TEST_CASE("package install: the app's update and the package are one: a step that fails or is cut short leaves both as they were", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const auto as_it_was = [&] {
+    CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+    CHECK(package_named(json::parse(run({"package", "status", "--json"}).stdout_text)["packages"], "behind").is_null());
+    CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  };
+
+  // the package's kit doesn't build: the app, updated for it, goes back
+  std::ofstream(kHome / "demoapp-refuses") << "blink\n";
+  auto t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code != 0);
+  as_it_was();
+
+  // killed at the first change, or once the app is in: the app's note is there from before, which whatever opens the app
+  // waits for, and the next command that changes packages takes both back
+  fs::remove(kHome / "demoapp-refuses");
+  for (const char* at : {"install-out", "install-each"}) {
+    INFO(at);
+    ::setenv("PAPERBOAT_TEST_DIE_AFTER", at, 1);
+    t = cli_tty({"package", "install", "behind"}, data, "y\n");
+    ::unsetenv("PAPERBOAT_TEST_DIE_AFTER");
+    INFO(t.stdout_text);
+    CHECK(t.exit_code == 137);
+    CHECK(fs::exists(kHome / "packages" / "unfinished" / "demoapp.toml"));
+    const auto fixed = run({"package", "doctor", "--fix"});
+    INFO(fixed.stdout_text << fixed.stderr_text);
+    REQUIRE(fixed.ok());
+    as_it_was();
+    CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
+  }
+  empty_home();
+}
+
 TEST_CASE("package install: an app update that needs a newer Paperboat is named as the first step", "[cli][app][index-apps][package-install]") {
   const fs::path lab = demoapp_installed(), data = kHome / "data";
   kit_package_entry(lab, "2.0.0", ">=1.1.0");

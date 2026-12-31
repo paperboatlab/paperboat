@@ -10495,6 +10495,8 @@ std::vector<std::string> held_back_by(const std::string& app) {
   return out;
 }
 
+void update_held(Args& a, const std::vector<std::string>& held);  // (below)
+
 // `app update`, and with it each package whose newer version waited for the app: one key for both.
 int app_update_with_packages(Args& a) {
   heal_updates(a, true);  // first: what a command cut short had taken out is back before anything is read
@@ -10507,6 +10509,12 @@ int app_update_with_packages(Args& a) {
   const std::vector<std::string> held = was.empty() ? std::vector<std::string>{} : held_back_by(app);
   const int code = app_update(a);
   if (code != 0 || version() == was) return code;
+  update_held(a, held);
+  return code;
+}
+
+// Each package whose newer version waited for the app that is newer now.
+void update_held(Args& a, const std::vector<std::string>& held) {
   std::optional<StdoutToStderr> quiet;  // --json: the app's answer only
   if (a.json_out) quiet.emplace();
   for (const auto& name : held) {
@@ -10518,7 +10526,6 @@ int app_update_with_packages(Args& a) {
       std::cerr << "paperboat: " << e.what() << "\n";
     }
   }
-  return code;
 }
 
 // The newest version of `name` in `range` from the index it belongs to (owner_of), never from another: of those, one the
@@ -10791,6 +10798,24 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
 int app_update_with_packages(Args& a);
 void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name);  // (below)
 
+// A package and the newer app it needs, in one plan: all of it, or everything as it was (#1254). The app's package goes
+// in first, as any package updated with what needs it does. False: the app isn't from a package here.
+bool put_app_first(Args& a, std::vector<FoundPackage>& order, const AppStep& step, std::vector<LoadedIndex>& indexes) {
+  const std::string package = app_package(step.app);
+  const auto rec = package.empty() ? std::nullopt : package_record(package);
+  if (!rec) return false;
+  const auto next = find_in_indexes(indexes, package, step.to, step.to.find('-') != std::string::npos);
+  if (!next) return false;
+  std::vector<FoundPackage> whole = needed_first(a, next->manifest, load_all(), indexes);
+  whole.push_back(*next);
+  whole.back().have = (*rec)["version"].value_or(std::string());
+  check_found(a, whole, indexes);
+  for (auto& f : order)
+    if (std::ranges::none_of(whole, [&](const FoundPackage& x) { return x.manifest.name == f.manifest.name; })) whole.push_back(std::move(f));
+  order = std::move(whole);
+  return true;
+}
+
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
@@ -10808,7 +10833,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
   const std::string again = "paperboat package install " + name;
-  std::optional<AppStep> step;
+  std::optional<AppStep> step, with;  // the app's update this package needs; `with`: part of this plan
   KindsOnce kinds;
   if (!a.has("asked")) step = offered_app_step(order.back().manifest, range, again, kinds);
   if (step && step->paperboat.empty() && !a.has("--dry-run") && !a.json_out && ::isatty(0) && ::isatty(1)) {
@@ -10817,19 +10842,38 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
               << " [y/N] " << std::flush;
     std::string yes;
     std::getline(std::cin, yes);
-    if (yes == "y" || yes == "Y" || yes == "yes") {
-      Args update = as_command(a, "app.update", {step->app});
-      update.opt["asked"] = "1";  // said and agreed to already
-      if (const int code = app_update_with_packages(update); code != 0) return code;
+    const bool agreed = yes == "y" || yes == "Y" || yes == "yes";
+    if (agreed && !sessions_of(step->app).empty()) throw say("paperboat.msg.app-running", {{"app", step->app}}, 2);
+    if (agreed && put_app_first(a, order, *step, indexes)) {
+      with = step;
+    } else {
+      if (agreed) {  // an app from its own release: updated first, by itself
+        Args update = as_command(a, "app.update", {step->app});
+        update.opt["asked"] = "1";  // said and agreed to already
+        if (const int code = app_update_with_packages(update); code != 0) return code;
+      }
+      Args anew = a;  // asked: the plan again, for the apps as they are now
+      anew.opt["asked"] = "1";
+      return install_from_index(anew, spec_text, chain, indexes);
     }
-    Args anew = a;  // asked: the plan again, for the apps as they are now
-    anew.opt["asked"] = "1";
-    return install_from_index(anew, spec_text, chain, indexes);
   }
   if (step && a.has("--dry-run")) a.opt["app_updates"] = json::array({app_step_row(*step)}).dump();
   if (!a.has("--dry-run")) refuse_stopped(order, again, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
-  const int code = install_in_order(a, order, again);
+  const std::vector<std::string> held = with ? held_back_by(with->app) : std::vector<std::string>{};
+  int code = 0;
+  {
+    // from before the first change until what was waiting for the new version is in too: an app opened from elsewhere
+    // waits for it (paperboat#1305)
+    std::optional<UnfinishedNote> updating;
+    if (with) updating.emplace(with->app, with->to);
+    code = install_in_order(a, order, again);
+    if (code == 0 && with) {
+      reinstall_hosted_by(a, with->app);
+      update_held(a, held);
+      step.reset();  // done with it
+    }
+  }
   if (code == 0 && !a.has("--dry-run")) {
     say_updated(a.json_out ? std::cerr : std::cout, order, name);
     say_if_nothing_works(a.json_out ? std::cerr : std::cout, name);
@@ -11110,6 +11154,11 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         whole = false;
       }
     }
+    {
+      StdoutToStderr quiet;
+      put_back_apps(a, swaps);  // what an app of theirs had taken the place of
+    }
+    // after it: an app that was out for its update comes back with its package, and is none of this command's to remove
     if (going) {
       try {
         StdoutToStderr quiet;
@@ -11118,10 +11167,7 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         std::cerr << "paperboat: " << b.what() << "\n";
         whole = false;
       }
-    }
-    {
-      StdoutToStderr quiet;
-      put_back_apps(a, swaps);  // what an app of theirs had taken the place of
+      drop_put_aside(swaps);
     }
     if (under_way && whole && !app_still_aside()) under_way->over();
     const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
