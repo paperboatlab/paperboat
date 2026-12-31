@@ -229,7 +229,7 @@ class Manager {
   std::vector<std::string> settle(const std::function<bool(const std::string& daemon_id)>& daemon_alive);
   void stop_all();
 
-  nlohmann::json runtimes();            // catalog + image state per backend
+  nlohmann::json runtimes(const std::string& only = {});  // catalog + image state per backend; `only`: that id's alone
   nlohmann::json backends();
   nlohmann::json ps();
   nlohmann::json stats(const std::string& lease);

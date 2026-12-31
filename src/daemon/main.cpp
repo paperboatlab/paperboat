@@ -561,7 +561,7 @@ json handle(Manager& m, Client& c, const std::string& op, const json& args, cons
     return r;
   }
   if (op == "runtimes.list") {
-    json r = m.runtimes();
+    json r = m.runtimes(args.value("runtime", std::string()));
     r["backends"] = m.backends();
     return r;
   }

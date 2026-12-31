@@ -12,7 +12,7 @@ Before anything changes, every part gets a state. `package install --dry-run` sh
 | `adopt` | You had added it by itself. It isn't installed again, and stays yours when the package goes |
 | `share` | Another package brought it. It goes with the last package that needs it |
 | `replace` | With `--replace`: the package's version takes the place of one that you added |
-| `pending` | Nothing takes its kind yet. It waits, and is installed when an app or runtime comes that does |
+| `pending` | Nothing takes its kind yet, or it is for a language that isn't here. It waits, and is installed when an app comes that takes it |
 | `skipped` | Its runtime can't install packages for you |
 | `incompatible` | The app or runtime has a version outside the part's `host` |
 | `conflict` | You have it at another version than the package pins, or two apps claim its kind |
@@ -65,6 +65,8 @@ Julia, Python and Modelica packages are installed once for each version of the l
 | Julia | The environment `@paperboat` in the shared depot | It is on the load path, after the folder's own `Project.toml` |
 | Python | A virtual environment beside the runtime | On `sys.path`, after an environment of the folder |
 | Modelica | OpenModelica's library folder | On `OPENMODELICALIBRARY`, after the project's own |
+
+A part for a language goes in only where the language is: an installed app lists its runtime in `runtimes`, a package's part of that language is in already, or running it would fetch nothing (its image is here, or its program is on your `PATH`). Else the part waits, so nobody gets a language that nothing they use would run. It goes in with the app that uses the language. `paperboat addon add` fetches the language, because there you ask for the package yourself.
 
 The language's own tool resolves them on a copy first, and Julia installs them in a copy too, which takes the place of the old environment at the end. If something doesn't fit, the package is refused with the words of that tool, and what you have isn't touched. All parts of a package for one language are tried together. `addon add … --dry-run` runs this check alone. A check that is stopped changes nothing and says that it didn't finish.
 
