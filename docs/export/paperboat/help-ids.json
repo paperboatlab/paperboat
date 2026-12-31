@@ -609,9 +609,24 @@
       "title": "paperboat update --install --yes installs Paperboat {version} without asking"
     },
     {
+      "id": "paperboat.msg.newer-needs-app",
+      "kind": "message",
+      "title": "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
+    },
+    {
       "id": "paperboat.msg.app-update-leaves",
       "kind": "message",
-      "title": "{app} {version} leaves {parts} waiting until a version fits; the rest stays"
+      "title": "Part of {package} doesn't work with {app} {version} yet: {parts}. It is switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-leaves-parts",
+      "kind": "message",
+      "title": "Parts of {package} don't work with {app} {version} yet: {parts}. They are switched off until {package} has a version that fits."
+    },
+    {
+      "id": "paperboat.msg.app-update-rest",
+      "kind": "message",
+      "title": "Everything else stays."
     },
     {
       "id": "paperboat.msg.app-update-declined",
