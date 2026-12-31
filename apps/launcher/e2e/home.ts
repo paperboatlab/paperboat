@@ -2,6 +2,7 @@
 // macOS: tmpdir() is /var/folders/…/T/, long enough that a kernel's <home>/state/leases/<id>/ipc/runtime.sock
 // passes sun_path's 104 bytes (python: "AF_UNIX path too long"), so /tmp there; and /tmp and /var are links to
 // /private/…, which paperboatd shows resolved, so the tests expect paths as it shows them.
+import '../../../scripts/own-folders.mts';
 import type {ElectronApplication} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync} from 'node:fs';

@@ -1,5 +1,6 @@
 // Stand-ins for `tailscale`, `tailscaled`, `pasta` and what runs inside it, and for what Tailscale does with a request:
 // no test signs in to Tailscale, and none touches the computer's own.
+import '../../../scripts/own-folders.mts';
 import {appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
 import {delimiter, join} from 'node:path';

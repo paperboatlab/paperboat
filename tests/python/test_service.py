@@ -20,6 +20,7 @@ import time
 import unittest
 from unittest import mock
 
+import own_folders  # noqa: F401  a run's own folders, never the person's
 import test_conformance
 import test_library
 from paperboat import _service, pbr, results

@@ -1,3 +1,4 @@
+import '../../../scripts/own-folders.mts';
 import {defineConfig} from '@playwright/test';
 
 export default defineConfig({
