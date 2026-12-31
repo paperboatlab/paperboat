@@ -532,6 +532,8 @@ std::string ProcessRunner::read_cmdline(int) { return {}; }  // not available wi
 // No other process's environment without reading its memory. A session's stop ends its server's tree instead
 // (kill_pgid: taskkill /T, by parent pid), which holds what the server started, detached too, while the server runs.
 std::vector<int> ProcessRunner::started_with(std::string_view) { return {}; }
+std::vector<std::pair<int, std::string>> ProcessRunner::started_with(std::string_view, std::string_view) { return {}; }
+bool ProcessRunner::runs(int pid) { return is_alive(pid); }
 bool ProcessRunner::kill_started_with(std::string_view, int, int) { return true; }
 std::vector<int> ProcessRunner::in_group_under(int, const fs::path&, const std::vector<std::string>&) { return {}; }
 std::vector<int> ProcessRunner::with_open(const fs::path&, std::string_view) { return {}; }
