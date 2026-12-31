@@ -1,6 +1,7 @@
 // What a command typed in the Console leaves behind: nothing, however the one that runs it ends. No paperboat needed:
 // the program stands in for the CLI.
 
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
