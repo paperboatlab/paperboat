@@ -20,7 +20,7 @@ import {
   type Session,
 } from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
-import type {Act, Show} from './act.ts';
+import {stopSessions, type Act, type Show} from './act.ts';
 import type {Goto} from '../electron/bridge.ts';
 import {bridge, isBrowser} from './bridge.ts';
 import {HELP, jobFailed, toast} from './docs.ts';
@@ -34,7 +34,7 @@ import {runtimeTag} from './runsAs.ts';
 import {useHubScope} from './hubScope.tsx';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
 
-const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
+export const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 /** The second part of a card's Package line (M1): what the app brings (its pins), else how many app packages when its
  *  package has more than the app and its examples, else its examples; from a file, the file's name. */
 export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: string}[] = [], source = ''): string {
@@ -46,13 +46,13 @@ export function packageMore(a: Pick<App, 'source' | 'packages'>, addons: {kind: 
   return n ? `${n} example${n === 1 ? '' : 's'}` : '';
 }
 
-const since = (t: number) => {
+export const since = (t: number) => {
   const m = Math.floor((Date.now() / 1000 - t) / 60);
   return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
 
 /** An app by the name people know it, for a session of it. */
-const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.label ?? app;
+export const nameOf = (apps: App[], app: string) => apps.find(a => a.name === app)?.label ?? app;
 
 /** A session's page in a window, asked of the CLI every time: never the last poll's url, whose server may be stopping
  *  as its window just closed (pb#99). The CLI reuses a live session, else starts one; main waits out a stop first. */
@@ -205,13 +205,8 @@ export function Apps({
     const folder = await bridge().pickFolder(`A checkout of ${a.label}`);
     if (folder) await act(`app install ${a.name} --from ${q(folder)}`, `Installing ${a.label} from ${home(folder)}`);
   }
-  // Stop ends a session once its windows have closed, each asking what its × asks: one the person keeps goes on, and
-  // the command then stops only the others
-  async function stop(of: {app?: string; id?: string}, line: string, title: string) {
-    const found = await bridge().closeForStop(of);
-    if (!found.some(s => s.kept)) return void act(line, title);
-    for (const s of found) if (!s.kept) await act(`session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`);
-  }
+  const stop = (of: {app?: string; id?: string}, line: string, title: string) =>
+    void stopSessions(act, app => nameOf(apps, app), of, line, title);
   async function showLogs(id: string) {
     const job = await client.run(`session logs ${id}`);
     if (job.state === 'done') setLogs(job.result as {id: string; text: string});
@@ -241,7 +236,7 @@ export function Apps({
                   onInstall={() => void act(`app install ${a.name}`, `Installing ${a.label}`)}
                   onFrom={() => void from(a)}
                   onOpen={() => void openApp(a, {client, scope, localHubMissing, show})}
-                  onStop={() => void stop({app: a.name}, `app stop ${a.name}`, `Stopping ${a.label}`)}
+                  onStop={() => stop({app: a.name}, `app stop ${a.name}`, `Stopping ${a.label}`)}
                   onUpdate={() => (a.leaves ? setLeaving(a) : void update(a))}
                   onUninstall={() => void act(`app uninstall ${a.name}`, `Removing ${a.label}`)}
                 />
@@ -254,7 +249,7 @@ export function Apps({
                   <b>Active sessions</b>
                   <span className="detail-end">
                     {!isRemote && sessions.length > 0 && (
-                      <Key size="sm" kind="quiet" onClick={() => void stop({}, 'session stop --all', 'Stopping every session')}>
+                      <Key size="sm" kind="quiet" onClick={() => stop({}, 'session stop --all', 'Stopping every session')}>
                         Stop all
                       </Key>
                     )}
@@ -314,7 +309,7 @@ export function Apps({
                                     round
                                     icon="debug-stop"
                                     label="Stop"
-                                    onClick={() => void stop({id: s.id}, `session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
+                                    onClick={() => stop({id: s.id}, `session stop ${s.id}`, `Stopping ${nameOf(apps, s.app)}`)}
                                   />
                                 </>
                               )}

@@ -86,6 +86,7 @@ export const COMMAND_WORDS: Readonly<Record<string, Words>> = {
   'session.logs': words('output', 'messages', 'errors', 'tail'),
   'session.restart': words('reload', 'start again', 'reboot', 'reset'),
   'session.stop': words('close', 'end', 'kill', 'quit', 'stop all'),
+  'session.stations': words('what stations run', 'station list', 'started stations', 'simulations running'),
   'toolkit.list': words('blocks', 'block libraries', 'toolboxes', 'installed toolkits'),
   'toolkit.info': words('readme', 'toolkit version', 'licence', 'license', 'about a toolkit'),
   'runtime.list': words('kernels', 'engines', 'languages', 'interpreters'),

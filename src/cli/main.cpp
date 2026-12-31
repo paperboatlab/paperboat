@@ -1796,6 +1796,36 @@ std::vector<json> sessions() {
   return out;
 }
 
+// The stations running or starting now, each with the session it is in: "" for one a person started by hand. An entry
+// carries its session's tag, and the process of one is what it says it was said for, else who holds it.
+std::vector<json> stations() {
+  std::vector<json> out;
+  const json held = ask_daemon("station.list");
+  if (!held.is_array()) return out;
+  const auto ss = sessions();
+  for (const auto& h : held) {
+    if (!h.is_object() || h.value("state", "") == "failed") continue;
+    const int port = h.value("port", 0), pid = h.value("pid", 0);
+    const bool running = h.value("state", "") == "running";
+    const std::string tag = h.value("tag", ""), package = h.value("package", ""), dir = h.value("dir", "");
+    const std::string folder = !package.empty() ? package : !dir.empty() ? dir
+                                                                         : h.value("cwd", "");
+    const auto in = std::ranges::find_if(ss, [&](const json& s) { return !tag.empty() && s.value("tag", "") == tag; });
+    out.push_back({{"id", "station-" + std::to_string(port)},
+                   {"name", h.value("name", "")},
+                   {"port", port},
+                   {"state", h.value("state", "")},
+                   {"folder", folder},
+                   {"session", in == ss.end() ? "" : (*in)["id"].get<std::string>()},
+                   {"started", h.value("started_at_ms", int64_t{0}) / 1000},
+                   {"pid", h.value(running ? "for_pid" : "start_pid", pid)},
+                   {"tag", tag},
+                   {"own", h.value("own", false)}});
+  }
+  std::ranges::sort(out, {}, [](const json& s) { return s["port"].get<int>(); });
+  return out;
+}
+
 json find_session(const std::string& id) {
   for (auto& s : sessions())
     if (s["id"] == id) return s;
@@ -2144,6 +2174,17 @@ void stop_session(const json& s) {
   ended.get();
   std::error_code ec;
   fs::remove(sessions_dir() / (s["id"].get<std::string>() + ".json"), ec);
+}
+
+// One station's process (its group when it leads one). Its session goes on; what a station started by hand started
+// goes with it.
+void stop_station(const json& s) {
+  if (const int pid = s["pid"].get<int>(); pid > 1 && pid != ::getpid()) {
+    if (::getpgid(pid) == pid) ProcessRunner::kill_pgid(pid, SIGTERM, kStopGraceMs);
+    else ProcessRunner::kill_pid(pid, SIGTERM, kStopGraceMs);
+  }
+  if (const std::string tag = s.value("tag", ""); !tag.empty() && s.value("own", false))
+    ProcessRunner::kill_started_with(std::string(kSessionVar) + "=" + tag, SIGTERM, kStopGraceMs);
 }
 
 std::vector<json> sessions_of(const std::string& app) {
@@ -3577,12 +3618,36 @@ int app_stop(Args& a) {
 int session_list(Args& a) {
   const auto ss = sessions();
   if (a.json_out) return print_json(ss), 0;
-  if (ss.empty()) return std::cout << "Nothing is running.\n", 0;
+  const auto held = stations();
+  if (ss.empty() && held.empty()) return std::cout << "Nothing is running.\n", 0;
+  const auto up = [](std::time_t since) { return since ? fmt_secs(static_cast<double>(std::time(nullptr) - since)) : std::string(); };
   std::vector<std::vector<std::string>> rows;
-  for (const auto& s : ss)
+  // each session's stations under it, then those a person started
+  const auto its = [&](const std::string& session) {
+    for (const auto& s : held)
+      if (s["session"] == session)
+        rows.push_back({s["id"], "station " + s["name"].get<std::string>(), "ws://127.0.0.1:" + std::to_string(s["port"].get<int>()),
+                        up(s["started"].get<std::time_t>()), s["folder"]});
+  };
+  for (const auto& s : ss) {
     rows.push_back({s["id"], s["app"], s.contains("run") ? "run " + s["run"].get<std::string>() : s["url"].get<std::string>(),
-                    fmt_secs(static_cast<double>(std::time(nullptr) - s["started"].get<std::time_t>())), s["project"]});
+                    up(s["started"].get<std::time_t>()), s["project"]});
+    its(s["id"]);
+  }
+  its("");
   print_table({"SESSION", "APP", "URL", "UP", "FOLDER"}, rows);
+  return 0;
+}
+
+// What the Launcher's Stations page shows beside `session list`.
+int session_stations(Args& a) {
+  const auto held = stations();
+  if (a.json_out) return print_json(held), 0;
+  if (held.empty()) return std::cout << "No stations running.\n", 0;
+  std::vector<std::vector<std::string>> rows;
+  for (const auto& s : held)
+    rows.push_back({s["id"], s["name"], s["state"], s["session"], s["folder"]});
+  print_table({"STATION", "NAME", "STATE", "SESSION", "FOLDER"}, rows);
   return 0;
 }
 
@@ -3617,7 +3682,19 @@ int session_restart(Args& a) {
 int session_stop(Args& a) {
   std::vector<json> ss;
   if (a.has("--all")) ss = sessions();
-  else ss.push_back(find_session(need_arg(a, "session")));
+  else {
+    const std::string id = need_arg(a, "session");
+    // a station is stopped alone, its session goes on
+    std::vector<json> named;
+    for (auto& s : stations())
+      if (s["id"] == id) named.push_back(std::move(s));
+    if (!named.empty()) {
+      for (const auto& s : named) stop_station(s);
+      if (a.json_out) return print_json({{"stopped", named}}), 0;
+      return std::cout << "stopped " << id << "\n", 0;
+    }
+    ss.push_back(find_session(id));
+  }
   for (const auto& s : ss) {
     const AppLock lock(s["app"].get<std::string>());  // as app stop
     stop_session(s);
@@ -14895,6 +14972,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.check", app_check},
       {"app.stop", app_stop},
       {"session.list", session_list},
+      {"session.stations", session_stations},
       {"session.logs", session_logs},
       {"session.restart", session_restart},
       {"session.stop", session_stop},
