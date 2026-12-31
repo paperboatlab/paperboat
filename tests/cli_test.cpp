@@ -6059,7 +6059,7 @@ TEST_CASE("package install --from a folder: each add-on to its handler, recorded
   CHECK(slurp(log) == "kit list --json\nkit install kit-a --path " + (dir / "kits" / "kit-a").string() + "\n");  // what the app has, asked first
   CHECK(fs::exists(kHome / "runtimes" / "tinyrt" / "runtime.toml"));
   CHECK_THAT(r.stdout_text, ContainsSubstring("installed tools 1.0.0"));
-  CHECK_THAT(r.stdout_text, ContainsSubstring("later-kind waits"));
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("later-kind"));  // what waits is said on the package's page
   // what a package brings the apps is "app packages" wherever the CLI says it (the table's head, the status line)
   const auto listed = cli({"package", "list"});
   CHECK_THAT(listed.stdout_text, ContainsSubstring("APP PACKAGES"));
@@ -6109,6 +6109,7 @@ TEST_CASE("package install: a part whose app is too old waits; one sentence only
     CHECK(record("kit-new")["state"] == "pending");
   }
   SECTION("alone: said once, with the key that updates the app, and it goes in with the update") {
+    std::ofstream(kHome / "demo-list.json") << "[]";  // what the app says it has: doctor asks it
     const auto r = cli({"package", "install", "--from", package_folder("alone", newer).string()});
     INFO(r.stdout_text << r.stderr_text);
     REQUIRE(r.ok());
@@ -6116,6 +6117,7 @@ TEST_CASE("package install: a part whose app is too old waits; one sentence only
     REQUIRE(cli({"package", "doctor", "--fix"}).ok());
     CHECK(record("kit-new")["state"] == "pending");  // never into a version it doesn't take
     std::ofstream(kHome / "apps" / "demo.toml") << "version = \"0.2.0\"\nfrom = \"\"\n";
+    std::ofstream(kHome / "demo-list.json") << R"([{"name":"kit-new"}])";
     REQUIRE(cli({"package", "doctor", "--fix"}).ok());
     CHECK(record("kit-new")["state"] == "installed");
   }
@@ -14286,6 +14288,16 @@ struct DepsIndex {
   DepsIndex() {
     empty_home();
     log = handler_app("demo-kit");
+    // the app says what it has, as a real one does: doctor asks it
+    const fs::path kits = kHome / "demo-kits";
+    std::ofstream{kits};  // nothing yet
+    std::ofstream(kHome / "apps" / "demo" / "bin" / "demo")
+        << "#!/bin/sh\necho \"$*\" >> '" << log.string() << "'\nkits='" << kits.string() << "'\n"
+        << "case \"$2\" in\n"
+        << "  install) [ \"$3\" = breaks ] && exit 3; echo \"$3\" >> \"$kits\";;\n"
+        << "  uninstall) grep -vx \"$3\" \"$kits\" > \"$kits.left\"; mv \"$kits.left\" \"$kits\";;\n"
+        << "  list) printf '['; sep=; while read -r kit; do printf '%s{\"name\":\"%s\"}' \"$sep\" \"$kit\"; sep=,; done < \"$kits\"; printf ']';;\n"
+        << "esac\nexit 0\n";
     index = index_folder("deps");
     const fs::path tree = kHome / "deps-tree";
     fs::remove_all(tree);
@@ -15909,6 +15921,39 @@ TEST_CASE("a part a package leaves out on this system is neither offered nor tak
   CHECK(r.stderr_text.empty());
   CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-b\n"));
   REQUIRE(cli({"package", "remove", "part-left-out"}).ok());
+  remove_app("demo");
+}
+
+// paperboat#1254: a part that waits for a newer app is said at that app's own offer, its package installed or not
+TEST_CASE("an app's offer says a part that waits for the app's update", "[cli][index][package-offer]") {
+  empty_home();
+  const fs::path log = direct_component_app(), data = kHome / "offer-waits-data", index = index_folder("offers-waits");
+  fs::create_directories(data);
+  std::ofstream(data / "indexes.toml") << "[[index]]\nname = \"offers-waits\"\nsource = \"" << index.generic_string() << "\"\n";
+  const std::string sha = installable_offer_index(index);
+  package_index_entry(index, "demo-suite", "1.0.0",
+                      "[[addon]]\nkind = \"demo-kit\"\nname = \"kit-a\"\nhost = \">=0.2.0\"\n"
+                      "source = { url = \"https://example.org/kit-suite.tar.gz\", sha256 = \"" +
+                          sha + "\", subdir = \"kit-a\" }\n");
+  const std::string said = "demo-suite 1.0.0 needs demo 0.2.0: paperboat app update demo gets it";
+  const auto offer = [&] { return json::parse(cli({"package", "offer", "demo-kit", "kit-a", "--json"}, data).stdout_text); };
+  json found = offer();
+  CHECK(found["already_installed"] == false);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["problems"] == json::array({said}));
+
+  REQUIRE(cli({"package", "install", "demo-suite"}, data, web()).ok());
+  found = offer();
+  CHECK(found["already_installed"] == false);
+  REQUIRE(found["offers"].size() == 1);
+  CHECK(found["offers"][0]["problems"] == json::array({said}));
+  // the app's own install: said, and the words go on to the app
+  const auto r = cli({"kit", "install", "kit-a"}, data);
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(r.stderr_text == "paperboat: " + said + "\n");
+  CHECK_THAT(slurp(log), ContainsSubstring("kit install kit-a\n"));
+  REQUIRE(cli({"package", "remove", "demo-suite"}).ok());
   remove_app("demo");
 }
 
