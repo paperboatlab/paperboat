@@ -9964,6 +9964,48 @@ json newer_for_a_newer_app(const LoadedIndex& li, const std::string& name, const
   return nullptr;
 }
 
+// The packages here that keep an older version than their index's newest because `app` is older than that one takes:
+// those whose sentence says that updating the app gets it.
+std::vector<std::string> held_back_by(const std::string& app) {
+  std::vector<std::string> out;
+  const State s = load_all();
+  std::vector<LoadedIndex> indexes;
+  for (const auto& r : s.packages) {
+    const std::string name = r["name"].value_or(std::string()), source = r["source"].value_or(std::string());
+    if (!source.starts_with("index:") || !pinned_by(r).empty() || name == app_package(app)) continue;
+    if (indexes.empty()) indexes = load_indexes(true, false);
+    if (const LoadedIndex* li = owner_of(indexes, name, source.substr(6, source.find(' ') - 6)))
+      if (const json newer = newer_for_a_newer_app(*li, name, r["version"].value_or(std::string())); !newer.is_null() && newer["app"] == app)
+        out.push_back(name);
+  }
+  return out;
+}
+
+// `app update`, and with it each package whose newer version waited for the app: one key for both.
+int app_update_with_packages(Args& a) {
+  const std::string app = need_arg(a, "app");
+  const auto version = [&] {
+    const json i = installed(app);
+    return i.is_null() ? std::string() : i["version"].get<std::string>();
+  };
+  const std::string was = version();
+  const std::vector<std::string> held = was.empty() ? std::vector<std::string>{} : held_back_by(app);
+  const int code = app_update(a);
+  if (code != 0 || version() == was) return code;
+  std::optional<StdoutToStderr> quiet;  // --json: the app's answer only
+  if (a.json_out) quiet.emplace();
+  for (const auto& name : held) {
+    Args sub = as_command(a, "package.update", {name});
+    sub.json_out = false;
+    try {
+      package_update(sub);
+    } catch (const Failure& e) {  // the app is updated all the same
+      std::cerr << "paperboat: " << e.what() << "\n";
+    }
+  }
+  return code;
+}
+
 // The newest version of `name` in `range` from the index it belongs to (owner_of), never from another: of those, one the
 // apps here take, when one is.
 std::optional<FoundPackage> find_in_indexes(const std::vector<LoadedIndex>& indexes, const std::string& name, const std::string& range,
@@ -14091,7 +14133,7 @@ const std::map<std::string, Handler>& handlers() {
       {"app.list", app_list},
       {"app.open", app_open},
       {"app.install", app_install},
-      {"app.update", app_update},
+      {"app.update", app_update_with_packages},
       {"app.uninstall", app_uninstall},
       {"app.check", app_check},
       {"app.stop", app_stop},
