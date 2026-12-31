@@ -90,6 +90,12 @@ class ProcessRunner {
   // A process that changed it since (unsetenv) is still found; one it started after is not. Empty on Windows.
   static std::vector<int> started_with(std::string_view entry);
 
+  // The same processes, each with the value it was started with of `name`; those without that variable are left out.
+  static std::vector<std::pair<int, std::string>> started_with(std::string_view entry, std::string_view name);
+
+  // Alive and not ended: a zombie is not. This user's processes only.
+  static bool runs(int pid);
+
   // Terminate each of them: `sig`, then SIGKILL to those still alive after timeout_ms. True when all are gone.
   static bool kill_started_with(std::string_view entry, int sig = 15 /*SIGTERM*/, int timeout_ms = 1500);
 

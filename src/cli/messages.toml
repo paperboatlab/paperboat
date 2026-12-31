@@ -2413,6 +2413,13 @@ meaning = "paperboatd takes no new runtimes once it is stopping; a new one start
 fix = "Do it again: the client starts a new paperboatd."
 
 [[message]]
+id = "paperboat.msg.hold-form"
+title = "{op} needs the entry's id or port, from a process of this computer"
+params = { op = "the request" }
+meaning = "A program asked paperboatd to list what it runs without saying what it is."
+fix = "Update the app and Paperboat: an app's server holds its own entry."
+
+[[message]]
 id = "paperboat.msg.no-backend"
 title = "{runtime} can't run here, as {why}"
 params = { runtime = "the runtime and the version its app pins", why = "what is missing, or installed but not running, and what to start or install" }
