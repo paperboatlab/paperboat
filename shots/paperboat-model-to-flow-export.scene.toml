@@ -1,5 +1,5 @@
 # paperboat-model-to-flow-export: take it with shots/take.sh paperboat-model-to-flow-export
-# corners 14
+# corners 20
 version = 1
 app = "articula"
 name = "paperboat-model-to-flow-export"
