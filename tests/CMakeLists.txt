@@ -33,6 +33,15 @@ target_include_directories(paperboat_shares_tests PRIVATE ${PROJECT_SOURCE_DIR}/
 target_link_libraries(paperboat_shares_tests PRIVATE paperboat_shares paperboat_httplib nlohmann_json::nlohmann_json
   Catch2::Catch2WithMain paperboat_warnings)
 
+# What runs (src/daemon/holds.cpp, src/session): a paperboatd of each case's own, and stand-ins that hold their entries.
+add_executable(paperboat_test_holder holder.cpp)
+target_link_libraries(paperboat_test_holder PRIVATE paperboat::session paperboat_warnings)
+add_executable(paperboat_holds_tests holds_test.cpp)
+target_link_libraries(paperboat_holds_tests PRIVATE paperboat::session paperboat::runtime Catch2::Catch2WithMain paperboat_warnings)
+target_compile_definitions(paperboat_holds_tests PRIVATE PAPERBOAT_BIN_DIR="$<TARGET_FILE_DIR:paperboatd>"
+  PAPERBOAT_TEST_HOLDER="$<TARGET_FILE:paperboat_test_holder>")
+add_dependencies(paperboat_holds_tests paperboat_test_holder paperboatd paperboat)
+
 # The .pbr container and its results kind (src/pbr) against the conformance fixtures, docs/pbr/conformance: every
 # read/ case reads to its values, every write/ case writes its bytes; and the kinds registry, docs/pbr/kinds.
 add_executable(paperboat_pbr_tests pbr_test.cpp pbr_relay_test.cpp)
@@ -78,6 +87,7 @@ catch_discover_tests(paperboat_local_tests)
 catch_discover_tests(paperboat_shares_tests)
 catch_discover_tests(paperboat_pbr_tests)
 catch_discover_tests(paperboat_trash_tests)
+catch_discover_tests(paperboat_holds_tests)
 catch_discover_tests(paperboat_pbr_service_tests)
 catch_discover_tests(paperboat_container_tests PROPERTIES LABELS container)
 
