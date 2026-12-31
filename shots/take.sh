@@ -9,7 +9,7 @@ names=("$@")
 [ ${#names[@]} -gt 0 ] || {
   names=("$here"/*.scene.toml); names=("${names[@]##*/}"); names=("${names[@]%.scene.toml}")
   for k in "$here"/terminal/*.keys; do k=${k##*/}; names+=("${k%.keys}"); done
-  names+=(paperboat-organise-folder-menu paperboat-open-hub-over-app)
+  names+=(paperboat-organise-folder-menu paperboat-open-hub-over-app paperboat-join-page)
 }
 mkdir -p "$here/../docs/shots"
 # what the folders' setup scripts read, and the release list they write (lib.sh, pretend)
@@ -43,8 +43,25 @@ for n in "${names[@]}"; do
     continue
     ;;
   esac
+  if [ "$n" = paperboat-join-page ]; then
+    # a page in a browser (page/take.sh)
+    t=$(mktemp -d)
+    if "$here/page/take.sh" "$n" "$t" > "$t/log"; then
+      for s in light dark; do nice -n 15 magick "$t/$n-$s.png" -define webp:lossless=true "$here/../docs/shots/$n-$s.webp"; done
+      # the card's own rounded border (corners.sh)
+      "$here/corners.sh" "$(awk 'NR == 1 {print $NF}' "$t/log")" "$here/../docs/shots/$n-light.webp" "$here/../docs/shots/$n-dark.webp"
+      echo "$n ${SECONDS}s"
+    else
+      failed+=("$n"); echo "$n FAILED after ${SECONDS}s"
+    fi
+    rm -rf "$t"
+    continue
+  fi
   # <name>.env, when there is one, sets what this scene alone needs (a pretend update, no network, another program)
-  if (set -a; [ ! -f "$here/$n.env" ] || . "$here/$n.env"; nice -n 15 shots run "$here/$n.scene.toml") > /dev/null; then
+  if (set -a; [ ! -f "$here/$n.env" ] || . "$here/$n.env"; if [ -n "${SHOTS_LAUNCHER_OVERRIDE-}" ]; then
+         # another program for the Launcher: named inside the copy's mount, or its env.sh puts the usual one back
+         nice -n 15 inhome env SHOTS_LAUNCHER_BIN="$SHOTS_LAUNCHER_OVERRIDE" shots run "$here/$n.scene.toml"
+       else nice -n 15 shots run "$here/$n.scene.toml"; fi) > /dev/null; then
     mv "$here/$n-light.webp" "$here/$n-dark.webp" "$here/../docs/shots/"
     # what a scene asks for in its first comments: "# cut-top 1" and "# cut-bottom 20" drop rows the crop took too many,
     # "# corners 14" clears what lies outside its rounded border (corners.sh)

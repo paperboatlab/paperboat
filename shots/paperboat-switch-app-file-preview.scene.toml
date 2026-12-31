@@ -9,7 +9,7 @@ folder = "sets/furuta/Furuta Lab"
 wait = { text = "M ArmMotor" }
 
 [[step]]
-click = { text = "M ArmMotor" }
+click = { text = "M ArmMotor", nth = 1 }
 
 [[step]]
 sleep = 10

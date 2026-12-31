@@ -14,9 +14,14 @@ await launcher.locator('.app-julix').getByRole('button', {name: 'Open', exact: t
 const app = await opened;
 await app.getByText('~/pendulum').first().click({timeout: 60000});
 await app.getByText('design.jl').first().waitFor({timeout: 60000});
-// Julia starts with the folder: wait until it is idle, so light and dark show the same
-await app.getByText('Idle', {exact: true}).waitFor({timeout: 600000});
-await app.waitForTimeout(8000);
+// the console says that Julia starts with the first run, or that it is there already
+await app
+  .getByText(/Julia (starts with your first run|is ready)/)
+  .first()
+  .waitFor({timeout: 120000});
+await app.waitForTimeout(3000);
+// a notification that Julia is ready has to leave first
+await app.getByText('Julia is ready', {exact: true}).waitFor({state: 'hidden', timeout: 60000});
 await app.getByRole('button', {name: /^Folder: /}).click();
 
 let over = null;

@@ -1,0 +1,20 @@
+# paperboat-join-window: take it with shots/take.sh paperboat-join-window
+# corners 14
+version = 1
+app = "paperboat"
+name = "paperboat-join-window"
+
+[shots.crop]
+on = { css = ".join-dialog" }
+pad = 0
+
+[open]
+launch = "launcher"
+folder = "sets/server-guest/pendulum"
+wait = { css = ".join-dialog" }
+
+[[step]]
+sleep = 3
+
+[[step]]
+eval = "document.activeElement.blur()"

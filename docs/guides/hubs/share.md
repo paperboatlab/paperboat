@@ -1,6 +1,6 @@
 # Share a hub
 
-When you share a hub, other people work in it from their browser, with nothing to install. They see your files, edit notes, scripts, models and flows together with you, and see who has which file open. The hub stays on your computer, and it is shared for as long as the command runs.
+Let other people into the hub on your computer for a while: an afternoon, a lab session. They work in it from their browser, with nothing to install, edit notes, scripts, models and flows together with you, and see who has which file open. It is shared for as long as the command runs, and whoever has the address and the developer code comes in. For a hub that stays on a server, where each person comes in with a link of their own, see [[guides/hubs/share-from-a-server|Share a hub from a server]].
 
 ![Malachite in a browser with the note arm-motor open and, in the bar, the disc of a second person.](../../shots/paperboat-share-hub-light.webp)
 
@@ -80,12 +80,13 @@ One Julia runs for the whole hub, so everybody sees the same variables and who s
 | Problem | Cause and fix |
 | --- | --- |
 | *Julix is not shared. Update Julix to share it.* | The installed version can't be shared. [[guides/install/update\|Update the app]] |
+| *Sharing as root: a guest who may run code works with the rights of root on this computer.* | You typed the command as `root`. Stop it with {kbd}`Ctrl C`, and share the hub as an ordinary user |
 | *Choose a registered hub folder.* | The folder isn't a hub, or it isn't on your list. [[guides/hubs/create\|Make or add it]] first |
-| *This hub is shared already. Stop that share first.* | It is shared from another terminal. Press {kbd}`Ctrl C` there, or use the address and the code that this share has printed |
+| *This hub is shared already. Stop that share first.* | It is shared from another terminal: press {kbd}`Ctrl C` there, or use the address and the code that share has printed. Or it is a [[guides/hubs/share-from-a-server\|hub that stays]]: `paperboat share --stop` with its folder ends that |
 | *address already in use* | Another hub is shared at the moment, or a program holds port 30470. Set another port with `PAPERBOAT_SHARE_PORT=30480 paperboat share …`, and use it in the tunnel too |
 | The browser gets no page at an address of your own, such as a proxy's | The share answers to `127.0.0.1` and its port only. Use the tunnel, with the same port at both ends |
 
 ## See also
 
-- **Topics:** [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/organise|Rename, move or remove a hub]]
+- **Topics:** [[guides/hubs/share-from-a-server|Share a hub from a server]], [[guides/hubs/connect-remote|Connect to a remote hub]], [[guides/hubs/organise|Rename, move or remove a hub]]
 - **Reference:** [[reference/commands/hubs#share|paperboat share]]

@@ -60,6 +60,8 @@ C++ stations are the exception. Their compiler comes only in the container.
 
 A package that you add for a runtime is kept outside the container, once for each version of the language, and every session sees it. That is why it is there in every folder, and why it survives an update of the runtime's image.
 
+What you open read-only, such as an example, reads the packages that are there and keeps any that it adds to itself.
+
 ## See also
 
 - **Topics:** [[guides/launcher/runtimes|Manage runtimes]], [[guides/packages/runtime-package|Add a Julia, Python or Modelica package]], [[guides/install/linux|Install on Linux]]

@@ -10,24 +10,23 @@ pad = 0
 
 [open]
 launch = "launcher"
-folder = "sets/remote/Furuta Lab"
-wait = { text = "Active sessions" }
+folder = "sets/server-listed/Furuta Lab"
+wait = { css = ".join-dialog" }
 
-# the remote hub is saved as "Connect to remote hub…" saves it, without going there
 [[step]]
-eval = "window.paperboat.hubRemoteSave({url:'https://hub.example.org/h/furuta-lab', name:'Furuta Lab (lab server)'}).then(() => setTimeout(() => location.reload(), 100))"
+click = { text = "Join", in = { css = ".join-dialog" } }
+
+[[step]]
+wait = { text = "Active sessions" }
 
 [[step]]
 sleep = 3
 
 [[step]]
-wait = { text = "Active sessions" }
+click = { css = "header.bar .pb-hub-pill" }
 
 [[step]]
-click = { text = "connect" }
-
-[[step]]
-sleep = 2
+sleep = 3
 
 [[step]]
 click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }

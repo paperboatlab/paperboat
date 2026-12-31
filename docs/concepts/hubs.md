@@ -45,14 +45,20 @@ Put into a hub what belongs together. If two projects share one, going back in t
 
 Data that you can always make again needn't be in the history. A hub leaves out the folder `out` and temporary files, and you can [[guides/hubs/settings#leave-files-out-of-the-history|leave out more]].
 
+## Other people in a hub
+
+Sharing a hub gives other people the hub as it is on one computer: there is still one set of files and one history, which names who made each version. Nobody gets a copy of their own to keep in step.
+
+That computer can be yours, for as long as a command runs, and everybody comes in with the same developer code. Or it can be a server that stays on. The hub then has an address of its own, and you are its *host*: the one who makes a link for each person and says whether they may only edit or also run code. Code always runs on the computer where the hub is.
+
 ## Where a hub is
 
 A hub is an ordinary folder at a place of your choice, `~/Documents/paperboat` unless you say otherwise. Paperboat recognises it by a mark in its settings, not by its place or name, so you may rename or move it.
 
-Paperboat doesn't copy a hub to your other computers. A cloud folder can do that: when two computers changed the same file, the list of hubs tells you about the *conflict copy*. To work in one hub at the same time, share it instead, and the others open it in their browsers.
+Paperboat doesn't copy a hub to your other computers. A cloud folder can do that: when two computers changed the same file, the list of hubs tells you about the *conflict copy*. To work in one hub at the same time, share it instead.
 
 ## See also
 
-- **Topics:** [[guides/hubs/create|Make a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/share|Share a hub]]
+- **Topics:** [[guides/hubs/create|Make a hub]], [[guides/hubs/history|Go back to an earlier version]], [[guides/hubs/share|Share a hub]], [[guides/hubs/share-from-a-server|Share a hub from a server]]
 - **Examples:** [[tutorials/hub-with-history|Make a hub and go back in its history]]
 - **Reference:** [[reference/formats#hub-toml|The file hub.toml]], [History and sealing in Malachite](pb:malachite/concepts/history-and-sealing)

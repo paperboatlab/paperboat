@@ -108,7 +108,7 @@ runtime.stopped  {…,"reason":"released","runtime":"julia@1.11.9"}
 
 ## runtime prune
 
-Removes packages that were kept for folders that are gone, and station modules that weren't used for 30 days.
+Removes packages that were kept for folders that are gone, and station builds and modules that weren't used for 30 days.
 
 ```sh
 paperboat runtime prune [--dry-run]

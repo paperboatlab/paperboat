@@ -16,15 +16,20 @@ shots/take.sh paperboat-trash-dialog     # one or more
 - A scene that builds a station or runs Julia from its setup needs `podman-sandbox.conf` in its `.env`: podman
   cannot use systemd from inside the picture tool's sandbox. Building a station also needs the apps' toolchain
   images, which the test copy brings.
-- `install-updates` and `launcher-apps` need a copy with an older Julix (0.10.1), so that an update is offered.
+- `install-updates` and `launcher-apps` need a copy with an older Julix (0.12.0), so that an update is offered.
 - `open-hub-over-app` and `organise-folder-menu` need a window of the Launcher, which a browser tab is not:
   `window/` opens Julix from its card, in a virtual display.
+- `invite-*`, `join-*`, `connect-remote-hubs` and `launcher-hubs` show a hub on a server. `server-hub/up.sh` makes
+  one that isn't: the released `paperboat share` serves it at a made-up address, with stand-ins for Tailscale and
+  systemd. `server-hub/launcher` is the Launcher given the link of an invitation, and `page/` opens the same link in
+  a browser. No code in a picture lets anybody in.
 - `screenshots-marks` draws every kind of mark with the picture tool, not by hand in the annotate window.
 
 | Scene (`paperboat-…`) | Folder | Page |
 | --- | --- | --- |
 | `channel-settings` | `sets/none/Furuta Lab` | [guides/install/channel](../docs/guides/install/channel.md) |
 | `connect-remote-dialog` | `sets/none/Furuta Lab` | [guides/hubs/connect-remote](../docs/guides/hubs/connect-remote.md) |
+| `connect-remote-hubs` | `sets/server-guest/pendulum` | [guides/hubs/connect-remote](../docs/guides/hubs/connect-remote.md) |
 | `console-output` | `sets/julix-ran/Furuta Lab` | [guides/launcher/console](../docs/guides/launcher/console.md), [reference/launcher](../docs/reference/launcher.md) |
 | `controller-in-julix-result` | `sets/furuta/Furuta Lab` | [index](../docs/index.md), [workflows/controller-in-julix](../docs/workflows/controller-in-julix.md), [workflows/index](../docs/workflows/index.md) |
 | `controller-in-julix-variable` | `sets/julix-var/Furuta Lab` | [workflows/controller-in-julix](../docs/workflows/controller-in-julix.md) |
@@ -49,10 +54,14 @@ shots/take.sh paperboat-trash-dialog     # one or more
 | `interface-bar` | `sets/furuta/Furuta Lab` | [reference/interface](../docs/reference/interface.md) |
 | `interface-panels` | `sets/furuta/Furuta Lab` | [reference/interface](../docs/reference/interface.md) |
 | `interface-preview-tab` | `sets/furuta/Furuta Lab` | [reference/interface](../docs/reference/interface.md) |
+| `invite-link` | `sets/server-people/Furuta Lab` | [guides/hubs/invite](../docs/guides/hubs/invite.md) |
+| `invite-people` | `sets/server-people/Furuta Lab` | [guides/hubs/invite](../docs/guides/hubs/invite.md) |
+| `join-page` | `page/` | [guides/hubs/join](../docs/guides/hubs/join.md) |
+| `join-window` | `sets/server-guest/pendulum` | [guides/hubs/join](../docs/guides/hubs/join.md) |
 | `keep-the-trail-result` | `sets/furuta/Furuta Lab` | [index](../docs/index.md), [workflows/index](../docs/workflows/index.md), [workflows/keep-the-trail](../docs/workflows/keep-the-trail.md) |
 | `launcher-apps` | `sets/apps/Furuta Lab` | [reference/launcher](../docs/reference/launcher.md) |
 | `launcher-commands` | `sets/bare-installed/Furuta Lab` | [guides/launcher/index](../docs/guides/launcher/index.md) |
-| `launcher-hubs` | `sets/remote/Furuta Lab` | [reference/launcher](../docs/reference/launcher.md) |
+| `launcher-hubs` | `sets/server-listed/Furuta Lab` | [reference/launcher](../docs/reference/launcher.md) |
 | `launcher-packages` | `sets/optimization/Furuta Lab` | [reference/launcher](../docs/reference/launcher.md) |
 | `launcher-runtimes` | `sets/julix-ran/Furuta Lab` | [reference/launcher](../docs/reference/launcher.md) |
 | `launcher-stations` | `sets/station/Furuta Lab` | [guides/launcher/stations](../docs/guides/launcher/stations.md), [reference/launcher](../docs/reference/launcher.md) |
