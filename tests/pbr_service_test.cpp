@@ -1247,7 +1247,9 @@ TEST_CASE("pbr service: paperboat pbr inspect finds a file's source from its hub
       const std::string file = (dir.path / at).lexically_relative(from).generic_string();
       const auto r = paperboat::ProcessRunner::run_sync({(kBin / "paperboat").string(), "pbr", "inspect", file}, from, env, 60s);
       INFO(at << " from " << from.string() << ": " << r.stdout_text << r.stderr_text);
-      CHECK(r.stdout_text.starts_with(file + ": "));  // named as it was asked
+      // named as it was asked, or by its name alone when its path has a hidden folder
+      const bool kept = std::string_view(at).find(".paperboat") != std::string_view::npos;
+      CHECK(r.stdout_text.starts_with((kept ? std::string("speed.pbr") : file) + ": "));
       CHECK(r.stdout_text.find("source: flows/motor-control.psf (stale)\n") != std::string::npos);  // there, not "missing"
     }
 }

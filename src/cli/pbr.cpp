@@ -274,12 +274,14 @@ int inspect(Client& c, const std::string& path, const std::string& file, const s
   ojson state = c.get("state", {{"path", path}});
   // A kept file's source has its path from the folder that keeps it (container.md 2.3). That folder is no root to read the
   // file from, since a request names nothing hidden: the source is looked at here.
-  if (const auto folder = keeper(file); folder && state.contains("source"))
-    for (const auto& s : c.get("sources", {{"path", path}})["sources"])
+  if (const auto folder = keeper(file); folder && state.contains("source")) {
+    const ojson sources = c.get("sources", {{"path", path}});  // named, so that it lasts as long as the loop
+    for (const auto& s : sources["sources"])
       if (s["path"] == state["source"]["path"] && s["role"] == state["source"]["role"]) {
         state["stale"] = pbrd::source_state_of({.id = {}, .dir = *folder}, s["path"].get<std::string>(), s["sha256"].get<std::string>(), {});
         break;
       }
+  }
   const ojson edits = c.get("edits", {{"path", path}});
   if (json_out) {
     std::cout << ojson{{"head", head},
