@@ -18,7 +18,7 @@ Before anything changes, Paperboat checks that the new package fits those you ha
 
 - it needs a package that no index has,
 - it needs another version of a package that you have, and yours can't be updated for it: it is newer than the package takes, didn't come from an index, or came with an app,
-- a package that you have takes only the old version of one that would be updated,
+- a package that you have takes only the old version of one that would be updated, and has no version that takes the new one,
 - a part of it has the name of one that you have from another package,
 - something in it isn't what its checksum or commit says,
 - it needs a newer Paperboat than yours,
@@ -27,7 +27,7 @@ Before anything changes, Paperboat checks that the new package fits those you ha
 
 The message names what disagrees. Nothing was changed.
 
-A package that you have too old for the new one is updated with it. All of it goes in, or everything stays as it was.
+A package that you have too old for the new one is updated with it. So is one that takes only the old version of that, where it has a version that takes the new one. All of it goes in, or everything stays as it was.
 
 ## Which version is installed
 
