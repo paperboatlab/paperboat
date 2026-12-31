@@ -182,7 +182,8 @@ export function packageNote(
     const n = Math.max(e.added.length, e.removed.length);
     // an update reads as the new version installed, as the bell says it
     const title = `${p.label || p.name}${p.version ? ` ${p.version} installed` : ' removed'}${e.packages.length > 1 ? ` and ${plural(e.packages.length - 1, 'other package')}` : ''}`;
-    return {title, detail: `${plural(n, 'app package')} · ${hubWords(e.hub)}${from}`, failed: false};
+    // none counted: a package that only waited, installed or removed
+    return {title, detail: `${n ? `${plural(n, 'app package')} · ` : ''}${hubWords(e.hub)}${from}`, failed: false};
   }
   const a = e.added[0] ?? e.removed[0];
   return {
