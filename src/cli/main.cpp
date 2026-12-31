@@ -8915,6 +8915,8 @@ std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix) {
     };
   };
   for (const auto& app : apps) {
+    // one this command is putting in place is its package's by the end: its record isn't written yet
+    if (std::ranges::any_of(g_app_swaps, [&](const AppSwap& s) { return s.app == app; })) continue;
     const json inst = installed(app);
     if (inst.is_null()) continue;
     const std::string version = inst["version"].get<std::string>(), from = inst["from"].get<std::string>();
