@@ -1,3 +1,4 @@
+import '../../../scripts/own-folders.mts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {engineStatuses, type Job} from '../src/index.ts';

@@ -1,5 +1,6 @@
 // What keeps a second share from writing a hub's people: it lies with them, so it holds whatever a process takes for its
 // runtime folder, and it is let go with its process.
+import '../../../scripts/own-folders.mts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';

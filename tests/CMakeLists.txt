@@ -158,3 +158,12 @@ if(TARGET paperboat-station)
     catch_discover_tests(paperboat_station_host_tests PROPERTIES LABELS station-host)
   endif()
 endif()
+
+# The programs without sandbox_guard.cpp give a run made directly folders of its own.
+foreach(program paperboat_tests paperboat_files_tests paperboat_local_tests paperboat_shares_tests paperboat_pbr_tests
+    paperboat_trash_tests paperboat_pbr_service_tests paperboat_cli_tests paperboat_module_host_tests
+    paperboat_station_host_tests)
+  if(TARGET ${program})
+    target_sources(${program} PRIVATE own_folders.cpp)
+  endif()
+endforeach()
