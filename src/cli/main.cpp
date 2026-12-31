@@ -9006,6 +9006,8 @@ std::vector<AppAdoption> adopt_release_apps(Args& a, bool fix) {
     };
   };
   for (const auto& app : apps) {
+    // one this command is putting in place is its package's by the end: its record isn't written yet
+    if (std::ranges::any_of(g_app_swaps, [&](const AppSwap& s) { return s.app == app; })) continue;
     const json inst = installed(app);
     if (inst.is_null()) continue;
     const std::string version = inst["version"].get<std::string>(), from = inst["from"].get<std::string>();
@@ -10506,11 +10508,17 @@ int package_remove(Args& a) {
     if (d.done) std::cerr << "paperboat: " << d.what << "\n";
   const std::string name = need_arg(a, "package");
   test_hold("remove");
-  if (const auto r = package_record(name); r && !pinned_by(*r).empty())
+  // one whose app is gone (an uninstall up to 0.20 left it behind) is yours to remove
+  if (const auto r = package_record(name); r && !pinned_by(*r).empty() && !installed(pinned_by(*r)).is_null())
     throw say("paperboat.msg.comes-with-app", {{"package", name}, {"app", app_label(pinned_by(*r))}}, 2);
+  std::vector<std::string> apps;  // the apps it brought: what comes with them goes with them, as `app uninstall` of any app
+  for (const auto& r : load_state())
+    if (r["kind"].value_or(std::string()) == "app" && owned_by(r, name)) apps.push_back(r["name"].value_or(std::string()));
   remove_package(a, name, true);
   std::error_code ec;
   fs::remove_all(packages_root() / "src" / name, ec);
+  for (const auto& app : apps)
+    if (installed(app).is_null()) drop_pins(a, app);
   if (a.json_out) return print_json({{"name", name}, {"removed", true}}), 0;
   std::cout << "removed " << name << "\n";
   return 0;
@@ -13069,8 +13077,8 @@ int package_status(Args& a) {
       if (owned_by(x, name)) p["addons"].push_back(addon(x)), its.insert(x["kind"].value_or(std::string()));
     const std::string app = pinned_by(r);
     const json app_installed = app.empty() ? json() : installed(app);
-    p["pinned_by"] = app.empty() ? json(nullptr)
-                                 : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed.is_null() ? "" : app_installed["version"].get<std::string>()}};
+    p["pinned_by"] = app_installed.is_null() ? json(nullptr)
+                                             : json{{"app", app}, {"label", app_label(app)}, {"version", app_installed["version"].get<std::string>()}};
     p["yours"] = r["yours"].value_or(false);
     p["hub"] = r["hub"].is_string() ? json{{"id", r["hub"].value_or(std::string())}, {"name", r["hub_name"].value_or(std::string())}, {"path", r["hub_path"].value_or(std::string())}}
                                     : json(nullptr);
