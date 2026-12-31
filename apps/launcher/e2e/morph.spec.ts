@@ -33,13 +33,13 @@ const settings = (s: object) => writeFileSync(join(home, 'settings.json'), JSON.
 let app: ElectronApplication;
 
 test.beforeAll(async () => {
-  for (const name of ['alpha', 'beta', 'dev']) ports[name] = await freePort();
+  for (const name of ['alpha', 'beta', 'dev', 'gamma']) ports[name] = await freePort();
   // the sessions on alpha's and beta's ports, as paperboat session list has them (dev is a server that is none); every
   // other call written down
   const list = JSON.stringify(['alpha', 'beta'].map(a => ({id: `${a}-${ports[a]}`, app: a, port: ports[a]})));
   writeFileSync(cli, `#!/bin/sh\ncase "$1 $2" in\n  "session list") echo '${list}' ;;\n  *) echo "$*" >> '${stops}'; echo '{}' ;;\nesac\n`);
   chmodSync(cli, 0o755);
-  for (const name of ['alpha', 'beta', 'dev']) {
+  for (const name of ['alpha', 'beta', 'dev', 'gamma']) {
     const dir = join(home, name);
     mkdirSync(dir);
     // titled as the apps title themselves, the workspace first: the window's app is never read from it
@@ -200,4 +200,28 @@ test('the time over, a server that still counts a window is left running until i
   expect(stopped()).toBe('');
   say(0); // what ran there is done
   await expect.poll(stopped, {timeout: 20_000}).toBe(`session stop alpha-${ports.alpha}\n`);
+});
+
+test('a closed window stops the session it was opened on, not the one that has its port by then', async () => {
+  const listed = join(home, 'listed'),
+    asked = join(home, 'asked');
+  const say = (key: string) => writeFileSync(listed, JSON.stringify([{id: `gamma-${ports.gamma}`, app: 'gamma', port: ports.gamma, key}]));
+  say('the-first');
+  await app.firstWindow(); // (run alone: the one the Launcher was started with is there)
+  writeFileSync(
+    cli,
+    `#!/bin/sh\ncase "$1 $2" in\n  "session list") cat '${listed}'; echo >> '${asked}' ;;\n  *) echo "$*" >> '${stops}'; echo '{}' ;;\nesac\n`,
+  );
+  const next = app.waitForEvent('window');
+  await app.evaluate(
+    ({app}, to) => app.emit('second-instance', {}, [], '/', {argv: ['electron', '--open', to, '--title', 'Gamma']}),
+    url('gamma'),
+  );
+  const w = await next;
+  await expect(w).toHaveTitle('lab · Gamma');
+  await expect.poll(() => existsSync(asked)).toBe(true); // the window has asked what runs on its port
+  say('the-second'); // that server went, and another has its port
+  writeFileSync(stops, '');
+  await w.close();
+  await expect.poll(stopped, {timeout: 5000}).toBe('session stop the-first\n');
 });

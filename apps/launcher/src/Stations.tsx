@@ -6,17 +6,16 @@ import {composing, AskDialog, Dialog, formatBytes, ItemList, Key, NameTags, Pill
 import {quoteWord as q, type Client, type ScopedStation, type StationKind} from '@paperboat/client/browser';
 import {useStore} from '@paperboat/client/react';
 import {stopRun, type Act, type Show} from './act.ts';
-import {reopen} from './Apps.tsx';
-import {bridge} from './bridge.ts';
+import {home, reopen} from './Apps.tsx';
+import {bridge, isBrowser} from './bridge.ts';
 import {HELP, toast} from './docs.ts';
 import {useHubScope} from './hubScope.tsx';
 import {stationLanguage} from './languages.ts';
 import {Failure, RemoteGate} from './RemoteGate.tsx';
+import {Running} from './Running.tsx';
 import {useReveal} from './reveal.ts';
 import {stationQuery} from './stationLink.ts';
 import {localMinute} from './when.ts';
-
-const home = (p: string) => p.replace(/^\/(home|Users)\/[^/]+/, '~');
 
 const USER_GROUPS: [StationKind[], string][] = [
   [['builtin'], 'Built-in'],
@@ -148,11 +147,11 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
     }
     const existing = session(target);
     if (existing) {
-      await reopen(client, existing, 'Simplicial');
+      await reopen(client, existing, 'Simplicial', show);
       return;
     }
     const folder = target.kind === 'custom-pst' && scope.kind === 'local' ? scope.hub.path : target.path;
-    await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`);
+    await reopen(client, {app: 'simplicial', project: folder}, `Simplicial · ${target.name}`, show);
   }
 
   const isCustomHubPst = (x: ScopedStation) => hubActive && x.kind === 'custom-pst';
@@ -217,6 +216,8 @@ export function Stations({client, act, show, onOpenHubs}: {client: Client; act: 
       </section>
 
       <div className="bay">
+        {/* what runs on this computer: a browser and a remote hub have none of it to stop */}
+        {!isRemote && !isBrowser() && <Running client={client} act={act} apps={apps} />}
         {st && (
           <section className="panel" aria-label={st.name}>
             <div className="detail-head">

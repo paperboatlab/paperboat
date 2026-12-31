@@ -317,6 +317,18 @@
       "fix": "Take the extension out of one of the two entries."
     },
     {
+      "id": "paperboat.msg.app-opens-without",
+      "level": "warning",
+      "from": "server",
+      "title": "{app} opens without {what}: finishing its update failed",
+      "params": {
+        "app": "the app",
+        "what": "the packages or parts that aren't back"
+      },
+      "meaning": "An update of the app was cut short, and finishing it couldn't put everything back. The app opens as it is.",
+      "fix": "Run paperboat package doctor: it says what is wrong and what to run."
+    },
+    {
       "id": "paperboat.msg.app-running",
       "level": "error",
       "from": "server",
