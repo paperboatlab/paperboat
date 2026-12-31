@@ -50,7 +50,7 @@ paperboat app install <app> --from <folder>
 
 | Option | What it does |
 | --- | --- |
-| `@<version>` | Installs this version instead of the newest |
+| `@<version>` | Installs this version instead of the newest that runs with your Paperboat |
 | `--from <folder>` | Links a folder with the app in it, for example your own copy of its source |
 
 ```text
@@ -62,13 +62,13 @@ installed malachite 0.19.1 · paperboat app open malachite
 
 ## app update
 
-Installs the newest version of an app on your channel.
+Installs the newest version of an app on your channel that runs with your Paperboat. `app list` says under its table which newer versions need a newer Paperboat.
 
 ```sh
 paperboat app update <app>
 ```
 
-For Simplicial, it also builds your toolkits again for the new version. An app that you linked with `--from` is updated in its own folder, with Git.
+For Simplicial, it also builds your toolkits again for the new version. An update never removes a package: a part that doesn't work with the new version is switched off until the package has a version that fits. In a terminal the command names such a part and asks before it goes on. An app that you linked with `--from` is updated in its own folder, with Git.
 
 ## app uninstall
 
@@ -83,7 +83,7 @@ $ paperboat app uninstall julix
 removed julix; your projects stay
 ```
 
-Packages that came with the app, such as `julixplot` with Julix, go too. `--all` removes every app.
+Packages that came with the app, such as `julixplot` with Julix, go too; one that you installed yourself stays. `--all` removes every app.
 
 ## app stop
 

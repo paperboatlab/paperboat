@@ -1,5 +1,5 @@
 # paperboat-launcher-hubs: take it with shots/take.sh paperboat-launcher-hubs
-# corners 14
+# corners 20
 version = 1
 app = "paperboat"
 name = "paperboat-launcher-hubs"
@@ -29,10 +29,11 @@ click = { css = "header.bar .pb-hub-pill" }
 sleep = 3
 
 [[step]]
-click = { text = "Furuta Lab", in = { help = "launcher.dialog.hubs" }, nth = 1 }
+# pressed as elements: in the Hubs window of a server hub the tool's pointer lands beside them
+eval = "[...document.querySelectorAll('.dialog *')].find(e => !e.childElementCount && e.textContent === 'Furuta Lab').click()"
 
 [[step]]
-click = { text = "Use this hub" }
+eval = "[...document.querySelectorAll('.dialog button')].find(e => e.textContent.trim() === 'Use this hub').click()"
 
 [[step]]
 sleep = 3

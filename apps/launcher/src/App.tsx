@@ -40,6 +40,7 @@ import {
   KIT_CREDITS,
 } from '@paperboatlab/ui';
 import {HubButton, useHubPeople} from '@paperboatlab/ui/hub';
+import {compareVersions} from '@paperboatlab/ui/versions';
 import {useStore} from '@paperboat/client/react';
 import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
@@ -298,6 +299,12 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
   ];
   const pages = base.map((p, i) => ({...p, keys: `Alt ${i + 1}`}));
   const checkUpdates = () => void updates.check('asked');
+  // Paperboat's own update, for what needs a newer one: the release the last check offers, else a check that says
+  const updatePaperboat = (needed: string) => {
+    const offered = updates.paperboat;
+    if (offered && compareVersions(offered.version.split('-')[0], needed) >= 0) offered.run();
+    else checkUpdates();
+  };
   const openChannel = () => {
     toChannel.current = true;
     setSettings('launcher');
@@ -496,7 +503,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
           onApps={name => (setPage('apps'), setWant({page: 'apps', app: name}))}
           onClose={() => setSearch(false)}
         />
-        <ExampleApp client={client} show={show} dismiss={dismiss} />
+        <ExampleApp client={client} show={show} dismiss={dismiss} updatePaperboat={scope.kind === 'remote' ? undefined : updatePaperboat} />
         {aboutOpen && (
           <HelpScope id={HELP.about}>
             <About
@@ -544,7 +551,7 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
                         body: (
                           <>
                             <AppSettings app="launcher" settings={shared} set={set} />
-                            <SettingsSection title="Updates">
+                            <SettingsSection title="Channel and version">
                               <SettingRow
                                 setting={CHANNEL_SETTING.key}
                                 label={CHANNEL_SETTING.label}

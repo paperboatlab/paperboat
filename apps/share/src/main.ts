@@ -7,6 +7,7 @@ import http from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {gateway} from './gateway.ts';
 import {HubShare} from './hub-share.ts';
+import {appsLog, say} from './say.ts';
 import {serve} from './service.ts';
 import {takeBindings} from './station.ts';
 
@@ -20,9 +21,9 @@ function takeGone() {
   delete process.env.PAPERBOAT_SHARE_JULIX;
   delete process.env.PAPERBOAT_SHARE_CELLS;
   if (cells !== undefined)
-    console.error('PAPERBOAT_SHARE_CELLS is gone: only --run-code lets guests run code, any code on this computer. Unset it.');
+    say.error('PAPERBOAT_SHARE_CELLS is gone: only --run-code lets guests run code, any code on this computer. Unset it.');
   if (list !== undefined)
-    console.error(
+    say.error(
       'Julix is not shared: the script list is gone. Unset PAPERBOAT_SHARE_JULIX to share the whole hub, and add --run-code only if guests may run any code on this computer.',
     );
   return {julix: list === undefined};
@@ -49,7 +50,10 @@ async function start() {
     port,
     fault: (program, how) => {
       // without a line the share would be gone, and nobody would know why
-      if (!stopping) console.error('paperboat share: ' + program + ' ' + how + ', so the share stops.');
+      if (!stopping) {
+        say.error('paperboat share: ' + program + ' ' + how + ', so the share stops.');
+        if (appsLog) say.error('What the apps printed is in ' + appsLog);
+      }
       stop(1);
     },
   });
@@ -64,12 +68,12 @@ async function start() {
     const server = gateway([hub], origin);
     server.listen(held);
     door?.open({live, ...server.door(hub.id)});
-    console.log('Shared hub', origin + '/h/' + hub.id + '/');
+    say.log('Shared hub', origin + '/h/' + hub.id + '/');
     if (runCode) {
-      console.log('Running code is on: anyone who signs in can run any code on this computer, as your user.');
-      console.log('Give the code only to people you trust with this computer.');
+      say.log('Running code is on: anyone who signs in can run any code on this computer, as your user.');
+      say.log('Give the code only to people you trust with this computer.');
     }
-    console.log('Developer code', process.stdout.isTTY ? code : 'in ' + codeFile);
+    say.log('Developer code', say.terminal ? code : 'in ' + codeFile);
   } catch (error) {
     fail(error as Error);
     stop(1);
@@ -77,8 +81,11 @@ async function start() {
 }
 
 function fail(error: Error) {
-  console.error('paperboat share:', error.message);
+  say.error('paperboat share:', error.message);
 }
+
+// what ends the process unasked would be in the log alone
+if (appsLog) process.on('uncaughtExceptionMonitor', fail);
 
 (process.argv[2] === '--serve' ? serve(process.argv[3] === '--terminal') : start()).catch(error => {
   fail(error as Error);

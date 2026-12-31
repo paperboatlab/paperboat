@@ -16,18 +16,21 @@ The parts are called *app packages*, and each has a *kind*, which says who takes
 | Subsystem library | Subsystems, made of blocks | Simplicial |
 | Modelica library | Models and components | Articula, through OpenModelica |
 | Julia package, Python package | Functions | Every script and cell in that language |
+| Tool | Programs that an app runs, such as the compiler that the toolkit `arduino` needs | Paperboat |
 | Template | Notes to start from | Malachite |
 | Example | Finished work to open | The app it was made in |
 
 A package can also need others. `control` needs `optimization`, so installing the first brings the second.
 
-If a part belongs to an app that you don't have, the package installs all the same. That part waits, and goes in when you install the app.
+A tool is kept in Paperboat's own folder, `~/.local/share/paperboat/tools`, and isn't added to your `PATH`.
+
+If a part belongs to an app that you don't have, or needs a newer version of one, the package installs all the same. That part waits, and goes in when the app is installed or updated.
 
 ## Installed for you
 
 A package is installed for you, on this computer, and works in every folder. There is no installation for one folder only, with one exception from Julia itself: a folder that has its own `Project.toml` keeps its own versions, and they come first there.
 
-Because there is one set for everything, versions must fit together. An install that would change a package you already have is refused, and the message says which two disagree. Nothing is changed then.
+Because there is one set for everything, versions must fit together. Where a package needs a newer version of one that you have, the install updates that one too. Where the two can't be made to fit, the install is refused, and the message says which disagree. Nothing is changed then.
 
 Some packages come with an app, such as `julixplot` with Julix. The app needs a certain version, so these follow the app and can't be updated or removed by themselves.
 

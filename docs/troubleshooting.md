@@ -39,7 +39,7 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 
 | Problem | Cause and fix |
 | --- | --- |
-| An install is refused | The package would change one that you have. The message names both. Update or remove the other one first. |
+| An install is refused | The package doesn't fit one that you have, and that one can't be updated for it. The message names both. Remove the other one, or update the app that it came with. |
 | *… is running; try again when it is done* | Another window or terminal is changing packages. Wait for it. |
 | *an install of … was cut short* | The computer went off, or a window was closed, while a package was installed. Install it again: what was half in is taken out first. |
 | A block or an example of a package is gone | It was taken out in its app. **Repair** on the tab **Developer** of the **Packages** page [[guides/packages/repair\|puts it back]]. |
@@ -57,7 +57,7 @@ What goes wrong most often, and what to do. If Paperboat shows a message, look f
 | *No versions yet* | Malachite hasn't had the hub open, and it is Malachite that records the versions. |
 | The list shows a *conflict copy* | Two computers changed a file while a cloud folder was catching up. Compare the two files, keep one, and put the other in the trash. |
 | Others can't open a shared hub | The app is missing or too old on your computer. Install its newest version and share again. |
-| Nobody reaches a hub that stays on a server | Type `paperboat share` on the server. It says whether the hub runs, and what Tailscale asks for. [[guides/hubs/share-from-a-server#troubleshooting\|Share a hub from a server]] has the messages. |
+| Nobody reaches a hub that stays on a server | Type `paperboat share` on the server. It says whether the hub runs, and what Tailscale asks for where the hub uses it. [[guides/hubs/share-from-a-server#troubleshooting\|Share a hub from a server]] has the messages. |
 | *The host hasn't let you run code in this hub.* | Ask the host for **Edit and run code**. [[guides/hubs/invite#what-a-guest-may-do\|What a guest may do]] |
 
 ## If nothing helps

@@ -2,7 +2,7 @@
 
 Open apps, and see and manage everything Paperboat runs on your computer.
 
-The Launcher is Paperboat's own window, and its rail has five pages. **Apps** installs and opens the apps, and lists the sessions that are open: a session is one app running on one folder. **Runtimes** shows the Julia, Python and OpenModelica that do the computing. **Stations** lists the programs that Simplicial's diagrams run in. **Packages** has the toolkits, libraries and examples, which have [[guides/packages/index|pages of their own]]. **Console** takes any `paperboat` command.
+The Launcher is Paperboat's own window, and its rail has five pages. **Apps** installs and opens the apps, and lists the sessions that are open: a session is one app running on one folder. **Runtimes** shows the Julia, Python and OpenModelica that do the computing. **Stations** lists the programs that Simplicial's diagrams run in. **Packages** has the toolkits, libraries and examples, which have [[guides/packages/index|pages of their own]]. **Console** shows what Paperboat does as it happens, and takes any `paperboat` command.
 
 You can close the Launcher while you work. The apps keep running without it, and it shows them again when you open it.
 

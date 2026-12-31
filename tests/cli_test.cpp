@@ -1048,6 +1048,40 @@ TEST_CASE("share gives root of the computer an address on this network only, and
   CHECK_THAT(local.stderr_text, ContainsSubstring("Sharing as root"));
 }
 
+// The apps of a shared hub print lines of their own: a share that a terminal shows has them in share.log, and only what
+// Paperboat says of itself on the terminal, on the two descriptors the server is told of.
+TEST_CASE("share keeps what the apps print off the terminal", "[cli]") {
+  ShareStandIn share;
+  const fs::path log = share.own / "run" / "share.log";
+  const std::string prints =
+      "echo 'Articula server (articula/0) on ws://localhost:1'\necho 'an app warns' >&2\n"
+      "echo 'Shared hub' >&\"${PAPERBOAT_SHARE_SAY%,*}\"\necho 'paperboat share: said' >&\"${PAPERBOAT_SHARE_SAY#*,}\"\n"
+      "[ \"$PAPERBOAT_SHARE_LOG\" = \"$PAPERBOAT_RUNTIME_DIR/share.log\" ] || exit 7\n";
+  const auto check = [&](const ProcessResult& r) {
+    INFO(r.stdout_text);
+    INFO(r.stderr_text);
+    CHECK_THAT(r.stdout_text, ContainsSubstring("Shared hub"));
+    CHECK_THAT(r.stderr_text, ContainsSubstring("paperboat share: said"));
+    CHECK_THAT(r.stdout_text + r.stderr_text, !ContainsSubstring("Articula server") && !ContainsSubstring("an app warns"));
+    std::ifstream in(log);
+    const std::string kept{std::istreambuf_iterator<char>(in), {}};
+    CHECK_THAT(kept, ContainsSubstring("Articula server") && ContainsSubstring("an app warns"));
+    fs::remove(log);
+  };
+  // the share of a hub folder
+  share.stub("node", prints);
+  const auto folder = share.run({"share", share.hub.string(), "--run-code"});
+  CHECK(folder.exit_code == 0);
+  check(folder);
+  // and the service of a terminal, where the computer has no systemd
+  share.flag("no-systemd");
+  share.flag("once");
+  share.stub("node", prints + "exec python3 \"$FAKE_OWN/server.py\" \"$@\"\n");
+  const auto service = share.run({"share", share.hub.string(), "--open", "anywhere"});
+  CHECK(service.exit_code == 0);
+  check(service);
+}
+
 // Linux's: a Mac has no /run/user
 TEST_CASE("a shell without XDG_RUNTIME_DIR looks under /run/user", "[cli]") {
   const ShareStandIn share;
@@ -18933,6 +18967,7 @@ TEST_CASE("an example's host: the Motor rig's app is asked for when the rig is o
   auto t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "n\n");
   CHECK(t.exit_code != 0);
   CHECK_THAT(t.stdout_text, ContainsSubstring("Update it and open the example? [y/N]"));
+  CHECK_THAT(t.stdout_text, ContainsSubstring("nothing was updated: paperboat app update rigapp updates it"));
   CHECK(version_here()["version"] == "0.14.0");
   t = cli_tty({"example", "open", "arduino/motor-rig", "--no-open"}, data, "y\n");
   INFO(t.stdout_text);
@@ -18972,6 +19007,7 @@ TEST_CASE("package install: where nothing would work until an app is updated, on
   REQUIRE(r.ok());
   CHECK_THAT(r.stdout_text, ContainsSubstring("nothing of it works here yet") && ContainsSubstring("paperboat app update demoapp") && !ContainsSubstring("[y/N]"));
   CHECK(app_version() == "1.0.0");
+  CHECK(package_named(json::parse(run({"package", "status", "--json"}).stdout_text)["packages"], "behind")["waits_for"] == "Demo 1.0.0 1.1.0");  // the fixture's label names its version
   REQUIRE(run({"package", "remove", "behind"}).ok());
 
   // asked: with no it is installed and waits, with yes the app is updated and it goes in
@@ -19006,6 +19042,10 @@ TEST_CASE("package install: an app update that needs a newer Paperboat is named 
   CHECK(t.exit_code == 0);
   CHECK_THAT(t.stdout_text, !ContainsSubstring("[y/N]") && ContainsSubstring("paperboat update --install first, then paperboat app update demoapp"));
   CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+  // the package's page is told of that step too (`package status`)
+  const json behind = package_named(json::parse(run({"package", "status", "--json"}).stdout_text)["packages"], "behind");
+  CHECK(behind["waits_for"] == "Demo 1.0.0 1.1.0, which needs Paperboat 99.0.0");  // "Demo 1.0.0" is the fixture's label
+  CHECK(behind["addons"][0]["why"] == "waits for Demo 1.0.0 1.1.0, which needs Paperboat 99.0.0");
   // and at the app's own offer of the part that waits
   const json offered = json::parse(run({"package", "offer", "demo-kit", "blink", "--json"}).stdout_text);
   REQUIRE(offered["offers"].size() == 1);
@@ -19025,6 +19065,10 @@ TEST_CASE("package install: an app update that needs a newer Paperboat is named 
   INFO(r.stdout_text << r.stderr_text);
   CHECK(r.exit_code == 2);
   CHECK_THAT(r.stderr_text, ContainsSubstring("which needs Paperboat 99.0.0: paperboat update --install first, then paperboat app install rigapp"));
+  // and an app or the Launcher is told the same to draw its offer from
+  const json needed = json::parse(run({"example", "open", "arduino/motor-rig", "--no-open", "--json"}).stdout_text)["needs_app"];
+  CHECK(needed["paperboat"] == "99.0.0");
+  CHECK(needed["action"] == "install");
   empty_home();
 }
 
@@ -19076,6 +19120,12 @@ TEST_CASE("apps through the index: an app that comes with a package is recorded 
   REQUIRE(r.ok());
   CHECK_THAT(r.stderr_text, !ContainsSubstring("adopted"));
   once("1.1.0", "0.6.0");
+
+  r = cli({"app", "update", "demoapp"}, data, web());  // nothing newer: said for the app, not for its package too
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("demoapp 1.1.0 is the newest (package demoapp)"));
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("is the newest"));
   CHECK(cli({"app", "uninstall", "demoapp"}, data).ok());  // its examples are read-only: gone before the folder is
   remove_app("demo");
   fs::remove_all(kHome);

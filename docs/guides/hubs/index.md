@@ -36,7 +36,7 @@ Make one hub for each project or course. Nothing is locked in: the files stay pl
 
 ### Work together
 
-A hub can be shared in two ways. From your own computer, for a while: whoever has the address and the developer code comes in, until you stop. Or as a hub that stays on a server: it is there when your computer is off, and each person comes in with a link.
+A hub can be shared in two ways. From your own computer, for a while: whoever has the address and the developer code comes in and may run code, until you stop. Or as a hub that stays shared, on a server for one: each person comes in with a link, and you say who may run code. It can be open to people anywhere, to your Tailscale network, or to your own network only, which needs no account.
 
 ```toctree hidden
 [[guides/hubs/share]]

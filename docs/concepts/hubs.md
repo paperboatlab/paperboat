@@ -49,7 +49,7 @@ Data that you can always make again needn't be in the history. A hub leaves out 
 
 Sharing a hub gives other people the hub as it is on one computer: there is still one set of files and one history, which names who made each version. Nobody gets a copy of their own to keep in step.
 
-That computer can be yours, for as long as a command runs, and everybody comes in with the same developer code. Or it can be a server that stays on. The hub then has an address of its own, and you are its *host*: the one who makes a link for each person and says whether they may only edit or also run code. Code always runs on the computer where the hub is.
+That computer can be yours, for as long as a command runs, and everybody comes in with the same developer code and may run code. Or it can be a server that stays on. The hub then has an address of its own, on the internet, in your Tailscale network or on the server's own network only, and you are its *host*: the one who makes a link for each person and says whether they may only edit or also run code. Code always runs on the computer where the hub is.
 
 ## Where a hub is
 

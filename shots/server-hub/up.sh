@@ -45,3 +45,9 @@ if [ "$mode" = people ]; then
   setsid nohup node "$SHOTS_DIR/server-hub/presence.mjs" "$d" $port > "$d/presence.log" 2>&1 < /dev/null &
   echo $! > "$d/presence.pid"
 fi
+# Mei has Malachite open too, for a page that shows who is in
+if [ -n "${PRESENCE_MEI-}" ]; then
+  setsid nohup node "$SHOTS_DIR/server-hub/presence.mjs" "$d" $port mei > "$d/presence.log" 2>&1 < /dev/null &
+  echo $! > "$d/presence.pid"
+  sleep 15
+fi

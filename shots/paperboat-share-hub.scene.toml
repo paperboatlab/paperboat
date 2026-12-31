@@ -19,7 +19,14 @@ eval = "{ const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype
 click = { text = "Continue" }
 
 [[step]]
-sleep = 12
+sleep = 6
+
+# the hub's own page first: into Malachite from its card
+[[step]]
+click = { text = "Open", in = { css = ".app-malachite" } }
+
+[[step]]
+sleep = 8
 
 [[step]]
 click = { text = "arm-motor.md", nth = 1 }

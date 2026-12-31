@@ -1134,6 +1134,17 @@
       "fix": "Run the command it gives when you want it."
     },
     {
+      "id": "paperboat.msg.not-updated-app",
+      "level": "error",
+      "from": "server",
+      "title": "nothing was updated: {command} updates it",
+      "params": {
+        "command": "the command that updates it"
+      },
+      "meaning": "You said no to updating the app that the example opens with, so nothing was opened.",
+      "fix": "Run the command it gives when you want it."
+    },
+    {
       "id": "paperboat.msg.package-not-installed",
       "level": "error",
       "from": "server",

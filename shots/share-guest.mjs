@@ -10,6 +10,12 @@ await page.goto(url);
 await page.getByLabel('Code').fill(code);
 await page.getByLabel('Your name').fill(name);
 await page.getByRole('button', {name: 'Continue'}).click();
+// the hub's own page first: Malachite's card is the first
+await page
+  .getByRole('button', {name: 'Open'})
+  .or(page.getByRole('link', {name: 'Open'}))
+  .first()
+  .click();
 await page.getByText('arm-motor.md', {exact: true}).first().click();
 console.log('in');
 await page.waitForTimeout(600_000);

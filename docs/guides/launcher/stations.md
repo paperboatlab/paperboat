@@ -50,6 +50,10 @@ A station in C++ has to be compiled before it runs. That happens by itself when 
 
 **Run** starts the station by itself, for a program of yours that talks to it at the address in the card **Location**. While it runs, the key is **Stop**, and the station is a row under [[guides/launcher/sessions|Active sessions]], where **Logs** shows what it prints. It goes on when you close the Launcher. In a terminal, `paperboat run` does the same, and {kbd}`Ctrl C` ends it.
 
+## Run a station on a board
+
+A station that was exported, for example [from Articula](pb:articula/guides/share/export-a-station), has a page of its own with its flow, at the address in the card **Location** while it runs. The page can run the flow on a board that is plugged into the computer: with the board's **Real pins**, or with the station's own **Model** behind them, as you choose in the run controls. It needs the board's package, such as `arduino`, and the station has to import the toolkit `pins`, which has the blocks for the pins. If a run with the model is refused with *export this station again to run its model behind a board's pins, or choose Real pins*, export the station again.
+
 ## Pack a station into one file
 
 **Pack…** asks for a folder and writes a file that ends in `.pst`. It has everything the station needs, for C++ the built program too. Whoever gets it opens it in Simplicial, without a compiler.

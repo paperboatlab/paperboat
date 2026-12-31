@@ -171,6 +171,8 @@ test('settings: automatic updates are off until asked, and never install on thei
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings'});
   await settings.getByRole('button', {name: 'Launcher'}).click();
+  // each group says what is in it: the kit's Updates, and the Launcher's own
+  await expect(settings.getByRole('heading', {level: 3})).toHaveText(['Updates', 'Channel and version']);
   const auto = settings.getByRole('radiogroup', {name: 'Automatic updates'});
   await expect(auto.getByRole('radio', {name: 'Off'})).toBeChecked();
   await expect(settings).toContainText('Nothing installs on its own');

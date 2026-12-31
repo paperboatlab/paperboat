@@ -2,6 +2,7 @@
 // signed in, and the gateway forwards to it with a token of its own.
 import {randomBytes} from 'node:crypto';
 import type {IncomingMessage} from 'node:http';
+import {say} from './say.ts';
 
 type Person = {
   session: string;
@@ -60,7 +61,7 @@ export async function mount<Backend extends {port: number; close(): void}>(
       try {
         backend.close();
       } catch (error) {
-        console.error('paperboat share: ' + app + ' did not close:', (error as Error).message);
+        say.error('paperboat share: ' + app + ' did not close:', (error as Error).message);
       }
     },
   };

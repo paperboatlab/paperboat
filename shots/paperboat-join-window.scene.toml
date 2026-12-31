@@ -1,5 +1,6 @@
 # paperboat-join-window: take it with shots/take.sh paperboat-join-window
 # corners 14
+# cut-bottom 1
 version = 1
 app = "paperboat"
 name = "paperboat-join-window"

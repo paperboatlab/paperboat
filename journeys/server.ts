@@ -147,7 +147,7 @@ export async function shareHub(folder: string): Promise<Served> {
   try {
     const row = await printed<{url: string; link: string}>(child, () => said);
     const wrapper = join(dir, 'browser.sh');
-    const inside = [process.execPath, '--experimental-strip-types', join(here, 'netns.ts'), door.socket, chromium.executablePath()];
+    const inside = [process.execPath, '--experimental-strip-types', join(here, 'netns.ts'), door.socket, process.env.JOURNEYS_CHROMIUM!];
     writeFileSync(
       wrapper,
       `#!/bin/sh\nexec /usr/bin/unshare --user --map-root-user --net ${inside.map(word => `'${word}'`).join(' ')} "$@"\n`,

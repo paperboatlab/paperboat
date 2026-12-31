@@ -11,7 +11,7 @@ This page is for a hub that somebody shares with an address and a developer code
 ## Connect
 
 1. In the Launcher, click the button in the middle of the bar. In the Hubs window press **Connect to remote hub…**, the last of the three keys above the list.
-2. Paste the address. It ends in `/h/` and the hub's number or name.
+2. Paste the address. It ends in `/h/` and the hub's number or name. It begins with `https://`, or with `http://` for a computer on your own network, such as one whose name ends in `.local`.
 3. Type a label for your list, or leave it empty.
 4. Type the developer code. It is hidden as you type. A field for your name appears below it.
 5. Press **Connect**.
@@ -50,6 +50,7 @@ Everything that would change the other computer is off in the Launcher: installi
 | The hub doesn't answer | The other person has stopped sharing, or the tunnel is closed. Then press **Try again** |
 | *The server could not read what it has* | The other computer couldn't list its packages or stations. Go to another page and back, and the Launcher asks again. If the message stays, tell the person who shares the hub |
 | *Julix isn't shared on this hub* | The app isn't installed there, or its version can't share |
+| *An address outside your network needs https.* | The address begins with `http://` and isn't one of your own network. Ask for the address with `https://`, or open a tunnel to it |
 | *… has taken you out of this hub.* | The host removed you. Press **Remove from the list**, or ask for a new invitation |
 
 ## See also

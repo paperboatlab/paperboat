@@ -75,7 +75,7 @@ paperboat package install --from <folder, .pbpkg file or Git address> [options]
 | `--index <index>` | Takes the package from this index, if several have it |
 | `--pre` | Also takes versions that are still being tested |
 | `--replace` | Puts the package's version in the place of a part that you added by hand |
-| `--hub <hub folder>` | Installs a package that this hub brings |
+| `--hub <hub folder>` | Also lists the package in the hub's `hub.toml`, under `[packages]`, as `^<version>`; one that is installed already is only listed. With `--from`, installs a package from the hub's own folder `packages` |
 | `--accept-rewrite` | Installs a version whose contents have changed since you last had it. Ask its author first why |
 
 ```text
@@ -84,13 +84,15 @@ modelica-standard-library 4.0.0: the plan (a dry run: nothing is installed)
   modelica-library  Modelica  install       → omc 1.27.1 runtime
 ```
 
-What the package needs and you don't have comes from the indexes, and is installed first. This holds with `--from` as well, but not with `--hub`: there the message names the command that installs it.
+What the package needs and you don't have, or have too old, comes from the indexes, and is installed or updated first. This holds with `--from` as well, but not with `--from` and `--hub` together: there the message names the command that installs it.
+
+Without a range in `@<range>`, the newest version that runs with your Paperboat and that your apps take is installed; a line says what a newer one waits for. Where an app has to be updated for anything of the package to work, or for the version that you name, the command asks in a terminal whether to update it with the install. In a script nothing is asked: the package is installed and waits, and a line names the command that updates the app.
 
 A package that can't be installed on your computer changes nothing. The message says what is missing, and for a missing program the command that installs it. If the install is cut short, the next command that changes packages takes out what was in.
 
 ## package update
 
-Installs the newer version of the packages you name, or of all.
+Installs the newer version of the packages you name, or of all: the newest that runs with your Paperboat and that your apps take. What a new version needs comes with it, as at an install.
 
 ```sh
 paperboat package update [<package>…] [--pre] [--dry-run]
@@ -118,19 +120,19 @@ A package that others need is removed only after them. If it lives in a hub, its
 
 ## package status
 
-Says in one line how many packages you have, and whether something waits for an app.
+Says in one line how many packages you have.
 
 ```sh
 paperboat package status [--hub <hub folder>]
 ```
 
 ```text
-2 packages, 1 loose app package, 0 waiting · 9 kinds
+2 packages, 1 loose app package · 9 kinds
 ```
 
 *Loose* are the app packages that you added one by one, without a package.
 
-`--json` gives the whole list behind these numbers. With `--hub`, it also has the name, the number and the folder of that hub.
+`--json` gives the whole list behind these numbers, and the app packages that wait for an app. With `--hub`, it also has the name, the number and the folder of that hub.
 
 ## package doctor
 

@@ -29,7 +29,8 @@ click = { css = "header.bar .pb-hub-pill" }
 sleep = 6
 
 [[step]]
-click = { text = "Invite…" }
+# pressed as elements: in the Hubs window of a server hub the tool's pointer lands beside them
+eval = "[...document.querySelectorAll('.dialog button')].find(e => e.textContent.trim() === 'Invite…').click()"
 
 [[step]]
 wait = { css = ".pb-invite-qr svg" }
@@ -64,3 +65,4 @@ kind = "number"
 n = 4
 on = { css = ".pb-invite-link" }
 place = "right"
+dx = -8
