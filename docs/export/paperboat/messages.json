@@ -414,6 +414,30 @@
       "fix": "Start it again yourself once the update is in."
     },
     {
+      "id": "paperboat.msg.reopen-ends-person",
+      "level": "info",
+      "from": "server",
+      "title": "1 person is in {hub}; what runs there ends",
+      "params": {
+        "hub": "the hub",
+        "count": "how many"
+      },
+      "meaning": "Said before an app is updated while it is open: the share starts again with the new version, and somebody is in a shared hub.",
+      "fix": "Ask them to save and finish first, or go on."
+    },
+    {
+      "id": "paperboat.msg.reopen-ends-people",
+      "level": "info",
+      "from": "server",
+      "title": "{count} people are in {hub}; what runs there ends",
+      "params": {
+        "hub": "the hub",
+        "count": "how many"
+      },
+      "meaning": "Said before an app is updated while it is open: the share starts again with the new version, and people are in a shared hub.",
+      "fix": "Ask them to save and finish first, or go on."
+    },
+    {
       "id": "paperboat.msg.no-app-toml",
       "level": "error",
       "from": "server",

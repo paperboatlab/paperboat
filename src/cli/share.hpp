@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace paperboat::share {
@@ -48,5 +49,9 @@ void say_old(const std::filesystem::path& script, bool unit = true);
 /** After an app the share serves (`apps`, as said) became another version: its servers run, or are loaded, so the
  *  user's service starts again, and a terminal's share is said. */
 void apps_updated(const std::filesystem::path& script, const std::string& apps);
+
+/** The shared hubs with others in them now, by name, and how many: who a restart of the service interrupts. None where
+ *  the share runs in a terminal, which isn't restarted. */
+std::vector<std::pair<std::string, int>> people_here();
 
 }  // namespace paperboat::share
