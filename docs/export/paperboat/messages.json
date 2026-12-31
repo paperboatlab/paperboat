@@ -419,8 +419,7 @@
       "from": "server",
       "title": "1 person is in {hub}; what runs there ends",
       "params": {
-        "hub": "the hub",
-        "count": "how many"
+        "hub": "the hub"
       },
       "meaning": "Said before an app is updated while it is open: the share starts again with the new version, and somebody is in a shared hub.",
       "fix": "Ask them to save and finish first, or go on."
