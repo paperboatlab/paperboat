@@ -3755,6 +3755,9 @@ std::string example_host(const std::string& id) {
   return "";
 }
 
+int with_report(Args& a, const Handler& run);  // (below)
+const std::map<std::string, Handler>& handlers();  // (below)
+
 // An example may name the versions of its app it opens with (`host`, pb#1254): looked at here, when it is opened, and
 // nowhere else. When the app here isn't one of them it is got: on a terminal this asks and goes on; else it fails with
 // what gets it (`needs_app`), for the Launcher or an app to offer.
@@ -3788,8 +3791,8 @@ void get_app_for(Args& a, const std::string& id, const std::string& name, const 
   Args get = as_command(a, "app." + action, {app});
   if (!leaves.empty()) get.opt["asked"] = "1";
   {
-    StdoutToStderr quiet;
-    if (const int code = have.empty() ? app_install(get) : app_update(get); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", app}}, code);
+    StdoutToStderr quiet;  // as the command itself: `example open` holds no lock and reports no change of its own
+    if (const int code = with_report(get, handlers().at("app." + action)); code != 0) throw say("paperboat.msg.package-not-installed", {{"package", app}}, code);
   }
   if (const json now = installed(app); now.is_null() || !fits(now["version"].get<std::string>(), host))
     throw say("paperboat.msg.example-app-not-out", {{"example", id}, {"app", needs}}, 2);
