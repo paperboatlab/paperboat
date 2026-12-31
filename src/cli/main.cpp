@@ -2632,7 +2632,7 @@ std::string left_waiting_by(const std::string& app, const std::string& label, co
 
 // what a command that was cut short had left (finish_unfinished): a read looks, and heals on the way
 bool may_be_cut_short();
-void heal_on_the_way(Args& a, bool untried_only = false);
+void heal_on_the_way(Args& a, bool untried_only = false, bool say = false);
 
 // `--kept`: what this computer has, however old, never the network (paperboat#994): what is shown before anything is
 // asked, and the answer to what is installed.
@@ -3447,7 +3447,7 @@ void get_app_for_folder(Args& a, const std::string& example, const std::string& 
 // example's folder> --no-open`) keeps it one, read-only with its banner, never a plain folder (QA of Morph mode, X3).
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
-  if (may_be_cut_short()) heal_on_the_way(a, true);
+  if (may_be_cut_short()) heal_on_the_way(a, true, true);
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
   // a folder given with it is kept (QA of 0.7.0, P9): the folder's session, not the Start page
   const bool start = a.has("--start") && a.arg(1).empty();
@@ -11681,6 +11681,28 @@ json finish_unfinished(Args& a, bool fix) {
   return out;
 }
 
+// What `app open` is about to spend its time on, minutes with a toolkit that has a Julia half, so that whoever opens an
+// app reads why it isn't there yet. "": nothing to finish.
+bool g_say_finishing = false;
+std::string finishing_line() {
+  std::error_code ec;
+  bool addons = false;
+  for (const auto& f : fs::directory_iterator(Unfinished::folder(), ec)) try {
+      const Unfinished u = Unfinished::read(f.path());
+      if (u.running() || u.failed) continue;
+      if (!u.app.empty()) return "Finishing " + app_label(u.app) + "'s update";
+      addons = true;
+    } catch (const std::exception&) {  // it ended meanwhile
+    }
+  for (const auto& f : fs::directory_iterator(packages_root() / "updating", ec)) try {
+      const std::string name = f.path().stem().string();
+      if (f.path().extension() != ".toml" || !PackageLock(name, false).held) continue;  // its update still runs
+      if (!toml::parse_file(f.path().string())["failed"].value_or(false)) return "Finishing " + name + "'s update";
+    } catch (const std::exception&) {
+    }
+  return addons ? "Finishing the add-ons' install" : "";
+}
+
 // Every update cut short: finished (the new version is in), forgotten (the old one is still in) or undone (neither:
 // the old one back). `fix` false only reports them, as `package doctor` does.
 json heal_updates(Args& a, bool fix) {
@@ -11690,6 +11712,10 @@ json heal_updates(Args& a, bool fix) {
   // tries it: held by another command, the journals are left be and only said
   std::optional<WriteLock> writing;
   if (fix && !(writing.emplace(command_words(a), false), writing->held)) fix = false;
+  if (fix && g_say_finishing) {
+    g_say_finishing = false;  // once
+    if (const std::string line = finishing_line(); !line.empty()) std::cerr << line << "\n";
+  }
   // a kill in an update's own install leaves that note too: taken back before the journal is read
   if (fix && std::ranges::any_of(installs_cut_short(), &InstallNote::step)) take_back_installs(a);
   std::error_code ec;
@@ -11780,9 +11806,9 @@ bool may_be_cut_short() {
 
 // A read heals on the way. An install of its own that was cut short waits for a command that changes packages; the note of
 // an update's step doesn't. `untried_only`: a read of the apps, asked for over and over, leaves what failed once.
-void heal_on_the_way(Args& a, bool untried_only) {
-  const Holding once(g_untried_only);
-  g_untried_only = untried_only;
+void heal_on_the_way(Args& a, bool untried_only, bool say) {
+  const Holding once(g_untried_only), said(g_say_finishing);
+  g_untried_only = untried_only, g_say_finishing = say;
   heal_updates(a, std::ranges::all_of(installs_cut_short(), &InstallNote::step));
 }
 

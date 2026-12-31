@@ -18875,6 +18875,19 @@ TEST_CASE("app update cut short at any step: the next command finishes it or put
     CHECK(json::parse(r.stdout_text)["problems"] == json::array());
     CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
   }
+  // whoever opens an app is told what it waits for; the app opened here isn't installed, after the finishing
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  REQUIRE(cli({"package", "install", "--from", behind_package("").string()}, data, web()).ok());
+  kit_app_entry(lab, "1.1.0");
+  std::ofstream(kHome / "die-at") << "before install speed";
+  REQUIRE(cli({"app", "update", "demoapp"}, data, web()).exit_code == 137);
+  auto r = cli({"app", "open", "nothere"}, data, web());
+  INFO(r.stderr_text);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("Finishing Demo ") && ContainsSubstring("'s update\n"));  // its label: "Demo <version>"
+  CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
+  CHECK_THAT(slurp(kHome / "demoapp-kits"), ContainsSubstring("blink") && ContainsSubstring("speed"));
+  r = cli({"app", "open", "nothere"}, data, web());
+  CHECK_THAT(r.stderr_text, !ContainsSubstring("Finishing"));
   empty_home();
 }
 
