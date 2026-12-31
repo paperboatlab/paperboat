@@ -220,7 +220,10 @@ a package one folder installed and precompiled, the next folder that wants the s
 folder's first packages of their kind take time. Each project's environment (its Project.toml and Manifest.toml)
 stays in its folder. An example (a read-only
 folder) reads the shared volume and never writes it: what it adds goes to a volume of its own, first on its
-`JULIA_DEPOT_PATH`. `paperboat runtime prune` removes the volumes each folder had before Julia's were shared, and
+`JULIA_DEPOT_PATH`. A read-only session of Python or OpenModelica does the same with a volume `<hash>-ro`, and reads
+what its folder has installed at `/work/shared-deps`: Python looks in the session's venv, then the folder's, then the
+user's, and OpenModelica's library path has the same order. A runtime of your own with a volume per folder finds the
+folder's packages in a read-only session only if it looks in `/work/shared-deps` too. `paperboat runtime prune` removes the volumes each folder had before Julia's were shared, and
 never the shared one: to reclaim what no project uses any more, run `import Pkg; Pkg.gc()` in a Julia session.
 
 **Packages for every folder** (pb#257; the only packages Paperboat installs since 2026-12-06):

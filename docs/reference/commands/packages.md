@@ -19,6 +19,8 @@ step-tools  0.1.0    1             /home/mei/made/step-tools
 
 With the name of a runtime, such as `paperboat package list julia`, it lists what that language can use.
 
+Where a part of a package is one that you added yourself, a line under the table says that yours is the one that loads, and names the command that removes it.
+
 ## package search
 
 Searches the indexes: names, descriptions, and what is in the packages. Without a word it lists every package.
@@ -112,7 +114,7 @@ Removes a package, with everything it brought.
 paperboat package remove <package>
 ```
 
-A package that others need is removed only after them. If it lives in a hub, its folder and its line in the hub stay.
+A package that others need is removed only after them. If it lives in a hub, its folder and its line in the hub stay. A part that is gone already counts as removed.
 
 ## package status
 
@@ -132,7 +134,7 @@ paperboat package status [--hub <hub folder>]
 
 ## package doctor
 
-Compares the list of what is installed with what is there: toolkits, libraries of subsystems, templates, examples, runtimes and apps. A Julia, Python or Modelica package that was deleted by hand isn't noticed.
+Compares the list of what is installed with what is there: toolkits, libraries of subsystems, templates, examples, runtimes, apps, and the Julia, Python and Modelica packages that Paperboat added.
 
 ```sh
 paperboat package doctor [--fix]
@@ -143,7 +145,7 @@ $ paperboat package doctor
 Nothing to fix: every app package is where its record says.
 ```
 
-`--fix` puts back what is gone and takes out what an install left that was cut short. [[guides/packages/repair|Repair packages]] shows it with an example.
+`--fix` puts back what is gone, at the version that was there, and takes out what an install left that was cut short. A runtime that can't be asked is named as not checked. [[guides/packages/repair|Repair packages]] shows it with an example.
 
 ## package check
 

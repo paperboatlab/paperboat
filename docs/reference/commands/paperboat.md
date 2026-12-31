@@ -11,9 +11,9 @@ paperboat about
 ```
 
 ```text
-paperboat 0.15.1 (release)
+paperboat 0.18.0 (release)
 paperboatd not running (it starts when needed)
-apps: malachite 0.15.5 julix 0.10.1 articula 0.10.1 simplicial 0.14.1
+apps: malachite 0.19.1 julix 0.13.0 articula 0.13.0 simplicial 0.16.0
 toolkits: none installed
 ```
 
@@ -33,7 +33,7 @@ paperboat update [--check | --install [--yes]]
 
 ```text
 $ paperboat update
-Paperboat 0.15.1: nothing newer on release.
+Paperboat 0.18.0: nothing newer on release.
 ```
 
 If GitHub can't be reached, it says when it tries again, and ends with exit code 1.
@@ -96,9 +96,9 @@ paperboat daemon stop [--if-idle]
 
 ```text
 $ paperboat daemon status
-paperboatd 0.15.1 (pid 1221051) on /run/user/1000/paperboat/control.sock
+paperboatd 0.18.0 (pid 1221051) on /run/user/1000/paperboat/control.sock
 $ paperboat daemon stop --if-idle
-paperboatd 0.15.1 keeps running: 4 runtimes run in it
+paperboatd 0.18.0 keeps running: 4 runtimes run in it
 ```
 
 `stop` ends every computation. With `--if-idle` it stops only if nothing computes.

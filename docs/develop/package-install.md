@@ -102,7 +102,7 @@ A copy of every installed package is kept in `packages/src`, so that an update c
 
 ## Removing
 
-Removing a package takes its name off its parts. A part goes from the disk only when no package needs it any more and you hadn't added it yourself. A package that another one needs can't be removed.
+Removing a package takes its name off its parts. A part goes from the disk only when no package needs it any more and you hadn't added it yourself. A package that another one needs can't be removed. A part that is gone already counts as removed. Where a runtime's files stand out of its reach, as after its environment moved, the record stays and the message names the folder to delete.
 
 ## Updating
 
@@ -137,11 +137,13 @@ Installing, updating and removing apps count too, because they change packages. 
 
 ## Checking: `package doctor`
 
-It compares the record with what is there. The app that takes a kind says what it has. Examples, runtimes and apps are looked for in Paperboat's folder:
+It compares the record with what is there. The app that takes a kind says what it has, and so does each runtime for its packages. Examples, runtimes and apps are looked for in Paperboat's folder:
 
 | What it finds | What `--fix` does |
 | --- | --- |
 | A part that a package brought is gone | Puts it back from the copy that Paperboat keeps of the package |
+| A Julia, Python or Modelica package is gone | Installs the recorded version again, from git the recorded commit, from a folder that folder. No other version: where that one can't be had, the record stays and doctor says what else to run |
+| A runtime that doesn't answer within 60 seconds, or isn't downloaded | Nothing. It says that the runtime's packages weren't checked |
 | A loose part is gone | Forgets it |
 | A part that is there, but not recorded | Records it as loose |
 | A part that waits although something takes its kind | Tries to install it again |
@@ -153,7 +155,7 @@ It compares the record with what is there. The app that takes a kind says what i
 | An app from its release that an index has as a package | Records it as that package |
 | Two apps that claim one kind, or an `addons.toml` with a mistake | Nothing. It names them |
 
-It never deletes a part. The exit code is 1 while something is left. A Julia, Python or Modelica package that was deleted by hand isn't noticed, because the record isn't compared with the languages. What Julia or Python have installed inside a project of your own isn't checked either: that belongs to the project.
+It never deletes a part. The exit code is 1 while something is left. A record that never noted a version isn't judged. What Julia or Python have installed inside a project of your own isn't checked: that belongs to the project.
 
 ## Telling the apps
 

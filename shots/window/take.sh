@@ -16,7 +16,9 @@ inhome paperboat runtime ps >/dev/null 2>&1 || true
   PAPERBOAT_BIN=$PBD/pb/usr/bin/paperboat exec setsid inhome xvfb-run -a -s "-screen 0 3200x2200x24" nice \
   "$launcher" --no-sandbox --ozone-platform=x11 --force-device-scale-factor=2 --remote-debugging-port=$port) >/dev/null 2>&1 &
 pid=$!
-stop() { kill -- -$pid 2>/dev/null || true; paperboat session stop --all >/dev/null 2>&1 || true; paperboat daemon stop >/dev/null 2>&1 || true; }
+stop() { kill -- -$pid 2>/dev/null || true; paperboat session stop --all >/dev/null 2>&1 || true; paperboat daemon stop >/dev/null 2>&1 || true
+  # its folders: Shots refuses one of the same name that it did not make
+  inhome sh -c 'rm -rf "$HOME/pendulum" "$HOME/Furuta Lab"'; }
 trap stop EXIT
 for i in $(seq 60); do curl -sf "http://127.0.0.1:$port/json/list" | grep -q '"page"' && break; sleep 1; done
 node "$here/take.mjs" "$port" "$name" "$out"
