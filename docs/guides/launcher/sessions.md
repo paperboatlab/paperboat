@@ -17,6 +17,8 @@ A session is one app running on one folder. Each app you open starts one, and th
 
 A station that you started with **Run** on the [[guides/launcher/stations|Stations page]] is a row too. It has no window, so there are only **Logs** and **Stop**.
 
+The **Stations** page shows more in its list [[guides/launcher/stations#see-which-stations-run|Running]]: under each app the stations that it started, and also the stations that somebody started in a terminal. **Stop** there ends one station alone.
+
 **Stop all**, above the table, ends every session.
 
 **Stop** and **Stop all** first close the windows of the app, one at a time, as their own close button does. A window with a change that isn't saved, or one that is still working, [[reference/launcher#closing-an-app-with-unsaved-changes|asks about it]], and with **Cancel** or **Keep open** that window and its session stay. An app then has up to 15 seconds to finish a file that it is writing.
@@ -43,7 +45,9 @@ $ paperboat session stop julix-30473
 stopped julix-30473
 ```
 
-`paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. In the Console it prints the last lines and ends. `paperboat session stop --all` ends everything.
+`paperboat session logs <session>` prints what the app writes and goes on as more comes; {kbd}`Ctrl C` ends it. In the Console it prints the last lines and ends. `paperboat session stop --all` ends every session.
+
+The list has the stations too, each under its session, with a name such as `station-51302`. `paperboat session stop station-51302` ends that station alone, and its app goes on. A station that you started with `paperboat run` isn't a session, so `--all` leaves it.
 
 A session that is stopped in a terminal or in the [[guides/launcher/console|Console]] ends without a question, and so does one that you have open in a browser tab. After 3 seconds the command says what it waits for, such as *paperboat: waiting for Malachite to finish writing*.
 

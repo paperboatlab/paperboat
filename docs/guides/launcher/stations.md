@@ -50,6 +50,20 @@ A station in C++ has to be compiled before it runs. That happens by itself when 
 
 **Run** starts the station by itself, for a program of yours that talks to it at the address in the card **Location**. While it runs, the key is **Stop**, and the station is a row under [[guides/launcher/sessions|Active sessions]], where **Logs** shows what it prints. It goes on when you close the Launcher. In a terminal, `paperboat run` does the same, and {kbd}`Ctrl C` ends it.
 
+## See which stations run
+
+At the top of the page, the list **Running** has what runs on your computer. Each app has its folder and address, with the stations that it started under it. After them, under *Started in a terminal*, come the stations that somebody started with `paperboat run`. **Stop** on a station's row ends that station alone, and its app goes on. **Stop** on an app's row does what it does under [[guides/launcher/sessions|Active sessions]].
+
+The list isn't there in a browser, or while a remote hub is in use. In a terminal, `paperboat session stations` shows the same stations:
+
+```text
+$ paperboat session stations
+STATION        NAME    STATE    SESSION  FOLDER
+station-51302  spring  running           /home/mei/spring
+$ paperboat session stop station-51302
+stopped station-51302
+```
+
 ## Run a station on a board
 
 A station that was exported, for example [from Articula](pb:articula/guides/share/export-a-station), has a page of its own with its flow, at the address in the card **Location** while it runs. The page can run the flow on a board that is plugged into the computer: with the board's **Real pins**, or with the station's own **Model** behind them, as you choose in the run controls. It needs the board's package, such as `arduino`, and the station has to import the toolkit `pins`, which has the blocks for the pins. If a run with the model is refused with *export this station again to run its model behind a board's pins, or choose Real pins*, export the station again.

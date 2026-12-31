@@ -48,6 +48,8 @@ $ paperboat package doctor
 
 Where that version can't be had any more, for example because the folder it came from is gone, `--fix` installs nothing, keeps its note and says what else you can run. A runtime that can't be asked is named, with a line such as *julia's packages weren't checked* and the reason.
 
+A package that has [[guides/packages/update-remove#a-package-that-has-left-its-index|left its index]] is named too, with what to install instead.
+
 ## Your own copy of a package
 
 A package that you added yourself from an address or a folder stays in the place of the one that a Paperboat package brings. `paperboat package list` says so under its table, and **Doctor** does too, with the command that removes your copy and puts the package's back.
@@ -55,6 +57,10 @@ A package that you added yourself from an address or a folder stays in the place
 ## When the system's Python was updated
 
 Python's environment for your folders is tied to the Python that made it. After an update or a move of that Python, the next package that you add makes the environment again and puts back what was in it, at the same versions. What you put into it with `pip` yourself is on no list and is gone.
+
+## After an update that was cut short
+
+You have nothing to repair. An update of an app that was cut short is [[guides/install/update#update-an-app|finished by the next command, or as the Launcher starts]], and so is an update of a package.
 
 ## After an install that was cut short
 

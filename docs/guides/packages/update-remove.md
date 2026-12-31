@@ -15,6 +15,17 @@ modelica-standard-library 4.0.0 is the newest
 lab-tools 0.1.0: a .pbpkg doesn't update · for a new file: paperboat package …
 ```
 
+## A package that has left its index
+
+When another package takes the place of one, the old one leaves the index. Your copy keeps working, and gets no more updates. `paperboat package update` and `paperboat package doctor` say since when and name the package to install instead, and the page of the old one in the Launcher says the same:
+
+```text
+$ paperboat package update step-tools
+step-tools left its index on 2026-12-31: install step-kit instead
+```
+
+Nothing moves over by itself. Install the package that the sentence names, then remove the old one.
+
 ## Remove
 
 Open **Installed**, choose the package and press **Remove**. In a terminal it is `paperboat package remove lab-tools`. Everything that the package brought goes with it. Your own files stay, also those that used it. If the package lives in a hub, its folder there stays too.
