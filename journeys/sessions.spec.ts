@@ -2,8 +2,7 @@
 // the four apps: a window with something running in it, a reload and one of two windows closing, the last one closing,
 // two folders, one folder three times, the server killed and the Launcher itself killed. After each, paperboatd's list,
 // the processes and the Launcher say the same.
-import {cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import net from 'node:net';
+import {cpSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {ElectronApplication, Page} from '@playwright/test';
 import {
@@ -23,6 +22,7 @@ import {
   versionOf,
   windowAt,
 } from './lib.ts';
+import {alive, grace, list, marked, running, steady} from './running.ts';
 
 /** The apps whose servers don't hold their session yet: the pull request that makes one hold takes it off here. */
 const NOT_YET: App[] = ['julix', 'malachite', 'articula'];
@@ -41,67 +41,6 @@ test.afterEach(async ({launcher}) => {
   for (const w of launcher.windows()) if (/^https?:/.test(w.url())) await w.close().catch(() => {});
   await stopAll();
 });
-
-type Entry = {port: number; pid: number; app?: string; state?: string; windows?: number; dir?: string};
-
-/** paperboatd's list, as the Launcher reads it. */
-function list(op: 'session.list' | 'station.list') {
-  return new Promise<Entry[]>((done, no) => {
-    const socket = net.connect(join(env.PAPERBOAT_RUNTIME_DIR, 'control.sock'));
-    let said = '';
-    socket.on('error', no);
-    socket.on('connect', () => socket.write(`${JSON.stringify({id: 1, op, args: {}})}\n`));
-    socket.on('data', d => {
-      said += d;
-      for (const line of said.split('\n').slice(0, -1)) {
-        const answer = JSON.parse(line);
-        if (answer.id !== 1) continue;
-        socket.destroy();
-        if (answer.ok) done(answer.result);
-        else no(new Error(`${op}: ${answer.error}`));
-      }
-    });
-  });
-}
-
-const running = async () => (await list('station.list')).filter(s => s.state === 'running');
-
-/** Whether `pid` still runs (a process that has ended and is not yet reaped does not). */
-function alive(pid: number) {
-  try {
-    return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'));
-  } catch {
-    return false;
-  }
-}
-
-/** The processes of this run that a session started: each carries the mark of one. */
-function marked() {
-  const mark = `PAPERBOAT_OWNED=${env.PAPERBOAT_RUNTIME_DIR}`;
-  return readdirSync('/proc')
-    .filter(p => /^\d+$/.test(p))
-    .map(Number)
-    .filter(pid => {
-      try {
-        return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(mark) && alive(pid);
-      } catch {
-        return false;
-      }
-    });
-}
-
-/** Every process on the list and every one a session started, to see them all gone later. */
-async function processes() {
-  const listed = [...(await list('session.list')), ...(await list('station.list'))].map(e => e.pid);
-  return [...new Set([...listed, ...marked()])];
-}
-
-/** What runs and goes on running: not a command that is over in a moment. */
-async function steady() {
-  const first = await processes();
-  await new Promise(done => setTimeout(done, 5_000));
-  return (await processes()).filter(pid => first.includes(pid));
-}
 
 /** The Launcher's Apps page says the same: a row for each of `count` sessions, or that nothing is running. */
 async function launcherShows(launcher: ElectronApplication, count: number) {
@@ -206,9 +145,6 @@ async function opened(launcher: ElectronApplication, dir: string) {
   await STARTS[app()].start(page, had);
   return page;
 }
-
-/** Past the time a session is given after its last window has gone. */
-const grace = () => new Promise(done => setTimeout(done, 25_000));
 
 test('a reload and one of two windows closing end nothing; the last one closing ends all', async ({launcher}) => {
   const page = await opened(launcher, folder('one'));
