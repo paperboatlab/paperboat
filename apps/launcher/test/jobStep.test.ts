@@ -29,6 +29,11 @@ test('a download, counted or not', () => {
   assert.equal(said('downloading paperboat.rpm: 0.0 of 45.0 MB'), 'downloading 0.0 of 45.0 MB');
 });
 
+test('a cut update that opening an app finishes, maybe another app', () => {
+  assert.equal(said("Finishing Simplicial's update", 'app open julix --start --no-open'), "finishing Simplicial's update");
+  assert.equal(said("Finishing the add-ons' install", 'app open julix --start --no-open'), "finishing the add-ons' install");
+});
+
 test('waiting for a host that says nothing yet', () => {
   assert.equal(said('paperboat: waiting for github.com, 2 min at most'), 'waiting');
 });
