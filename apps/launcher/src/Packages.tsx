@@ -540,9 +540,11 @@ function Detail({
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {needsApp?.installed && !remote && !pkg.step && (
-            <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
-              Update {needsApp.label}
-            </Key>
+            <div>
+              <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
+                Update {needsApp.label}
+              </Key>
+            </div>
           )}
           {asking && needsApp && <UpdateQuestion app={needsApp} onClose={() => setAsking(false)} onUpdate={() => void updateApp()} />}
           {pkg.pinnedBy && (
