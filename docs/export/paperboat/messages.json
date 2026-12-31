@@ -3716,8 +3716,8 @@
         "next": "the newest",
         "version": "the version you have"
       },
-      "meaning": "Another package needs a version the update would leave.",
-      "fix": "Update that one first."
+      "meaning": "Another package needs a version the update would leave, and has no newer version that takes it.",
+      "fix": "It can update once that package has a version that takes the newer one."
     },
     {
       "id": "paperboat.msg.update-cant-install",

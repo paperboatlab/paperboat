@@ -9353,6 +9353,7 @@ struct FoundPackage {
   fs::path entry;
   std::string have{};   // installed at this version, too old for `range`: the plan updates it
   std::string range{};  // what the package that needs it takes
+  std::string leaves{};  // brought along: the package whose new version its old one doesn't take
 };
 
 // `package install --from`: what the package needs and you don't have, from the indexes, dependencies first. They are read
@@ -10102,13 +10103,18 @@ bool updatable(const toml::table& r, const std::string& range) {
 json update_rows(const std::vector<FoundPackage>& order) {
   json rows = json::array();
   for (const auto& f : order)
-    if (!f.have.empty()) rows.push_back({{"name", f.manifest.name}, {"range", f.range}, {"from", f.have}, {"to", f.manifest.version}});
+    if (!f.have.empty()) {
+      rows.push_back({{"name", f.manifest.name}, {"range", f.range}, {"from", f.have}, {"to", f.manifest.version}});
+      if (!f.leaves.empty()) rows.back()["with"] = f.leaves;
+    }
   return rows;
 }
 
 std::string update_line(const json& u) {
-  return "needs package " + u["name"].get<std::string>() + " " + u["range"].get<std::string>() + ": " + u["from"].get<std::string>() + " → " +
-         u["to"].get<std::string>() + ", updated first";
+  const std::string name = u["name"].get<std::string>(), range = u["range"].get<std::string>(),
+                    versions = u["from"].get<std::string>() + " → " + u["to"].get<std::string>();
+  if (u.contains("with")) return "package " + name + " needs " + u["with"].get<std::string>() + " " + range + ": " + versions + ", updated too";
+  return "needs package " + name + " " + range + ": " + versions + ", updated first";
 }
 
 void say_updated(std::ostream& out, const std::vector<FoundPackage>& order, const std::string& but) {
@@ -10177,6 +10183,44 @@ void plan_from_index(const std::vector<LoadedIndex>& indexes, const std::string&
   order.push_back(*found);
 }
 
+// A package here that takes the version you have of a planned update, and not the new one, is updated in the same step
+// when the newest of its own index takes every version of the plan, with what that newest needs. `asked`, the plan's own,
+// stays last. One that can't be brought stays as it is, and breaks() says so.
+void bring_needers(std::vector<FoundPackage>& order, const std::vector<LoadedIndex>& indexes, const State& s, bool pre, const std::string& asked) {
+  std::set<std::string> tried;
+  for (bool more = true; more;) {
+    more = false;
+    for (const auto& r : s.packages) {
+      const std::string name = name_of_package(r);
+      const auto* deps = r["dependencies"].as_table();
+      if (!deps || name == asked || tried.contains(name) || std::ranges::any_of(order, [&](const FoundPackage& f) { return f.manifest.name == name; })) continue;
+      const auto left = std::ranges::find_if(order, [&](const FoundPackage& f) {
+        return !f.have.empty() && deps->contains(f.manifest.name) && !fits(f.manifest.version, (*deps)[f.manifest.name].value_or(std::string()));
+      });
+      if (left == order.end()) continue;
+      const std::string with = left->manifest.name, range = (*deps)[with].value_or(std::string());
+      const std::string version = r["version"].value_or(std::string()), source = r["source"].value_or(std::string());
+      tried.insert(name);
+      if (!updatable(r, "")) continue;
+      auto next = find_in_indexes(indexes, name, "", pre, source.substr(6, source.find(' ') - 6));
+      if (!next || compare_versions(next->manifest.version, version) <= 0) continue;
+      const std::size_t before = order.size();
+      std::vector<std::string> chain{name};
+      try {
+        for (const auto& [dep, dep_range] : next->manifest.dependencies) plan_from_index(indexes, dep, dep_range, pre, s, order, chain);
+      } catch (const Failure&) {  // the newest takes another version than the plan's, or needs what isn't to be had
+        order.resize(before);
+        continue;
+      }
+      next->have = version, next->range = range, next->leaves = with;
+      order.push_back(*next);
+      const auto own = std::ranges::find_if(order, [&](const FoundPackage& f) { return f.manifest.name == asked; });
+      if (own != order.end()) std::rotate(own, own + 1, order.end());
+      more = true;
+    }
+  }
+}
+
 // What keeps these packages (plan_from_index's order, the one asked for last) from going in here, in the words of a dry
 // run; none: nothing does. An app among them brings kinds, and may be what the next one needs: from there on each is
 // planned at its turn.
@@ -10199,6 +10243,7 @@ std::vector<std::string> stopped_here(const std::vector<LoadedIndex>& indexes, c
   std::vector<std::string> chain;
   try {
     plan_from_index(indexes, name, version, version.find('-') != std::string::npos, s, order, chain);
+    bring_needers(order, indexes, s, version.find('-') != std::string::npos, name);
   } catch (const Failure& e) {  // what it needs isn't to be had, or doesn't fit
     return {e.what()};
   }
@@ -10251,6 +10296,7 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
     throw say("paperboat.msg.no-index", {{"index", a.get("--index")}}, 2);
   std::vector<FoundPackage> order;
   plan_from_index(indexes, name, range, a.has("--pre"), s, order, chain, a.get("--index"));
+  bring_needers(order, indexes, s, a.has("--pre"), name);
   g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
   if (!a.has("--dry-run")) refuse_stopped(order, "paperboat package install " + name, a.has("--replace"));
@@ -10581,6 +10627,7 @@ std::vector<FoundPackage> needed_first(Args& a, const PackageManifest& p, const 
       throw say("paperboat.msg.needs-package-nowhere", {{"package", p.name}, {"dep", dep}, {"range", range}, {"why", unread.empty() ? std::string(e.what()) : unread + " can't be read now"}}, e.code);
     }
   }
+  bring_needers(order, indexes, s, a.has("--pre"), p.name);
   check_found(a, order, indexes);
   return order;
 }
@@ -11257,7 +11304,9 @@ int package_update(Args& a) {
     std::cout << (some ? "nothing to update here: every package came with an app, and updates with it (paperboat app update <app>)\n"
                        : "no package to update: none is installed\n");
   json done = json::array();
+  std::set<std::string> brought;  // updated already, with another
   for (const auto& name : names) {
+    if (brought.contains(name)) continue;
     // held for this package's whole update, and taken before its record is read: another command's update or remove
     // of it is refused, never read half done (pb#351, pb#352). Updating every package, one being updated is said and left.
     std::optional<PackageLock> live;
@@ -11341,6 +11390,20 @@ int package_update(Args& a) {
     } catch (const Failure& e) {
       unmet = e;
     }
+    const bool left = std::ranges::any_of(s.packages, [&](const toml::table& r) {
+      const auto* d = r["dependencies"].as_table();
+      return d && d->contains(name) && !fits(next->version, (*d)[name].value_or(std::string()));
+    });
+    if (left && !unmet) {  // one that needs it and doesn't take the newer version comes along, where it has one that does
+      if (needs_from.empty()) needs_from = load_indexes();
+      std::vector<FoundPackage> order = needed;
+      order.push_back(from_index ? *from_index : FoundPackage{"", *next, {}});
+      order.back().have = version;
+      bring_needers(order, needs_from, s, a.has("--pre"), name);
+      order.pop_back();  // itself
+      if (order.size() > needed.size()) check_found(a, {order.begin() + static_cast<std::ptrdiff_t>(needed.size()), order.end()}, needs_from);
+      needed = std::move(order);
+    }
     for (const auto& r : s.packages)
       if (const auto* d = r["dependencies"].as_table(); d && d->contains(name) && std::ranges::none_of(needed, [&](const FoundPackage& f) { return f.manifest.name == name_of_package(r); }))
         if (const std::string range = (*d)[name].value_or(std::string()); !fits(next->version, range))
@@ -11415,6 +11478,8 @@ int package_update(Args& a) {
         throw say("paperboat.msg.update-failed-back", {{"package", name}, {"version", next->version}, {"error", e.what()}, {"was", version}});
       }
       keep_hub();
+      for (const auto& f : needed)
+        if (!f.have.empty()) brought.insert(f.manifest.name);
       say_updated(a.json_out ? std::cerr : std::cout, needed, name);
       updated();
       continue;
@@ -11818,7 +11883,9 @@ int package_index_search(Args& a) {
           try {
             const State s = load_all();
             plan_from_index(indexes, dep, range, false, s, order, chain);
-            if (breaks(order, s).empty()) to = order.back().manifest.version;
+            const std::string newer = order.back().manifest.version;
+            bring_needers(order, indexes, s, false, dep);
+            if (breaks(order, s).empty()) to = newer;
           } catch (const Failure&) {
           }
           updates.push_back({{"name", dep}, {"from", (*rec)["version"].value_or(std::string())}, {"to", to}});

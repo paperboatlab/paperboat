@@ -2257,8 +2257,8 @@ fix = "Install that one if you want it; keep yours as it is."
 id = "paperboat.msg.update-doesnt-fit"
 title = "{needer} needs {package} {range}: {next} doesn't fit, so {package} stays at {version}"
 params = { needer = "the package that needs it", package = "the package", range = "the versions it takes", next = "the newest", version = "the version you have" }
-meaning = "Another package needs a version the update would leave."
-fix = "Update that one first."
+meaning = "Another package needs a version the update would leave, and has no newer version that takes it."
+fix = "It can update once that package has a version that takes the newer one."
 
 [[message]]
 id = "paperboat.msg.update-cant-install"

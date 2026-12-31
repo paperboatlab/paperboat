@@ -14483,6 +14483,46 @@ TEST_CASE("package update: if the new version can't go in, what it updated is ba
   remove_app("demo");
 }
 
+TEST_CASE("package update: a package that takes only the old version of what is updated comes along", "[cli][index][package-install]") {
+  const DepsIndex d;
+  d.entry("base", "1.0.0");
+  d.entry("keeper", "1.0.0", "base = \"^1.0.0\"\n");
+  REQUIRE(d.run({"package", "install", "keeper"}).ok());
+  d.entry("base", "2.0.0");
+  d.entry("top", "1.0.0", "base = \">=2.0.0\"\n");
+
+  // no version of keeper takes base 2.0.0 yet: base waits, and the sentence says for whom
+  auto r = d.run({"package", "update", "base"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK_FALSE(r.ok());
+  CHECK_THAT(r.stderr_text, ContainsSubstring("keeper needs base ^1.0.0: 2.0.0 doesn't fit, so base stays at 1.0.0"));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+
+  d.entry("keeper", "2.0.0", "base = \"^2.0.0\"\n");
+  const std::string line = "package keeper needs base ^1.0.0: 1.0.0 → 2.0.0, updated too";
+  r = d.run({"package", "update", "base", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  r = d.run({"package", "install", "top", "--dry-run"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(line));
+  const json found = json::parse(d.run({"package", "search", "top", "--json"}).stdout_text);
+  REQUIRE(found.size() == 1);
+  CHECK(found[0]["updates"] == json::array({{{"name", "base"}, {"from", "1.0.0"}, {"to", "2.0.0"}}}));
+  CHECK(d.have() == Have{{"base", "1.0.0"}, {"keeper", "1.0.0"}});
+
+  r = d.run({"package", "update", "base"});
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated keeper 1.0.0 → 2.0.0"));
+  CHECK_THAT(r.stdout_text, ContainsSubstring("updated base 1.0.0 → 2.0.0"));
+  CHECK(d.have() == Have{{"base", "2.0.0"}, {"keeper", "2.0.0"}});
+  CHECK(json::parse(d.run({"package", "doctor", "--json"}).stdout_text)["problems"].empty());
+  remove_app("demo");
+}
+
 TEST_CASE("package search says what installing would update", "[cli][index][package-install]") {
   const DepsIndex d;
   d.entry("base", "1.0.0");
