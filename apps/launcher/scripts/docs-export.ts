@@ -21,6 +21,7 @@ const root = path.join(import.meta.dirname, '..');
 const NAMES = {
   'launcher.msg.command-running': 'Command running',
   'launcher.msg.command-done': 'Command done',
+  'launcher.msg.app-reopens': 'App updated while open',
   'launcher.msg.packages-changed': 'Packages changed',
   'launcher.msg.packages-refused': 'Package change refused',
 };

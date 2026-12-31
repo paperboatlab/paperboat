@@ -51,6 +51,7 @@ import {appLink, isAppLink, pageLink, withoutLinks} from './joinLink.ts';
 import {pageStreams} from './pageStreams.ts';
 import {mayAsk} from './permissions.ts';
 import {mayReach} from './remote-reach.ts';
+import {reopenWords} from './reopen.ts';
 import {pbrArg, resultsApp, withOpen, type ListedApp} from './results.ts';
 import {startFolder} from './startFolder.ts';
 import {closeQuestions, readFiles, readWhy} from './unsaved.ts';
@@ -61,12 +62,15 @@ import {closeQuestions, readFiles, readWhy} from './unsaved.ts';
 const onPath = (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, 'paperboat')));
 const bin = process.env.PAPERBOAT_BIN || (!onPath && existsSync('/usr/local/bin/paperboat') ? '/usr/local/bin/paperboat' : 'paperboat');
 // what the CLI tells paperboatd a command came from (pb#258): the bell says "from the Launcher", and so does the Console
-const env = {...process.env, PAPERBOAT_FROM: 'launcher'};
+// never an app's session, though the Launcher may have been started from one: a command it runs is its own
+const env: NodeJS.ProcessEnv = {...process.env, PAPERBOAT_FROM: 'launcher'};
+delete env.PAPERBOAT_SESSION;
 const t = cliTransport(bin, env);
 const scopedCliTransports = new Map<string, ReturnType<typeof cliTransport>>();
 function transportForActiveHub(argv: readonly string[]) {
   const active = hubStateStore().read().active;
-  if (active.kind !== 'local') return t;
+  // an app's own command, handed over (--reopen): it says which hub it means, whatever hub is in use here
+  if (active.kind !== 'local' || argv.includes('--reopen')) return t;
   const checked = validateOpenHubFolder(active.hub.path);
   if (!checked.ok) {
     // The hub in use isn't where the Launcher has it (moved or deleted by hand): the commands that find, move or remove a hub need none,
@@ -233,6 +237,24 @@ async function closeWindowsOn(port: number) {
     stopAsked.delete(port);
   }
 }
+
+/** Each window on a server of `app`, closed in turn as its × does, what it asks included: the addresses of those that
+ *  closed, and `closed` false when one was kept open. For `--reopen`, which opens them again (src/cli/main.cpp). */
+async function closeAppWindows(app: string) {
+  const windows: string[] = [];
+  for (const s of (await t.call(['session', 'list'])) as {app: string; port: number}[]) {
+    if (s.app !== app) continue;
+    for (let w = windowOn(s.port); w; w = windowOn(s.port)) {
+      const url = w.webContents.getURL();
+      if (!(await closeForStop(w))) return {closed: false, windows};
+      windows.push(url);
+    }
+  }
+  return {closed: true, windows};
+}
+
+// The --reopen commands that run: quitting waits for them, as the app they update is open again only after
+const reopens = new Set<Promise<unknown>>();
 
 // Morph mode (paperboat-ui#116): an app's window that turns into another app leaves its server running for the
 // settings' keepMinutes, so coming back is quick (`app open` hands back the running session); then, if no window
@@ -536,7 +558,8 @@ const hubStateStore = () => (_hubStateStore ??= createHubStateStore(join(app.get
 // "args": {"url", "title"}}` lines on <userData>/launcher.sock, told to every child as PAPERBOAT_LAUNCHER_SOCKET (a
 // terminal's CLI knows the path: src/cli/main.cpp launcher_socket). No
 // second start: one whose Chromium has no usable sandbox (no setuid helper, no user namespaces) dies before it hands
-// --open over. The socket is the user's only (0600, in userData).
+// --open over. The socket is the user's only (0600, in userData). `--reopen` asks two more (docs/control.md): `close`
+// an app's windows, and run a command as a `job` of the Launcher's.
 function listenForOpen() {
   const sock = join(app.getPath('userData'), 'launcher.sock');
   // one request line: its reply, never a throw (an error in the main process is a modal dialog that blocks it)
@@ -547,9 +570,24 @@ function listenForOpen() {
     } catch {
       return {ok: false, error: 'not JSON'};
     }
-    const r = (m && typeof m === 'object' ? m : {}) as {id?: unknown; op?: unknown; args?: {url?: unknown; title?: unknown} | null};
+    const r = (m && typeof m === 'object' ? m : {}) as {
+      id?: unknown;
+      op?: unknown;
+      args?: {url?: unknown; title?: unknown; app?: unknown; args?: unknown} | null;
+    };
     const id = typeof r.id === 'number' ? r.id : null,
       args = r.args && typeof r.args === 'object' ? r.args : {};
+    if (r.op === 'close' && typeof args.app === 'string')
+      return closeAppWindows(args.app).then(
+        result => ({id, ok: true, result}),
+        (e: Error) => ({id, ok: false, error: e.message}),
+      );
+    if (r.op === 'job') {
+      const words = reopenWords(args.args);
+      if (!words) return {id, ok: false, error: 'not a --reopen command'};
+      runInLauncher(words);
+      return {id, ok: true, result: {}};
+    }
     const o = r.op === 'open' ? opened(['--open', String(args.url ?? ''), '--title', String(args.title || 'Paperboat')]) : null;
     if (!o) return {id, ok: false, error: "not an app's local page"};
     window(o.url, {title: o.title, app: true});
@@ -571,7 +609,8 @@ function listenForOpen() {
             } catch (e) {
               reply = {ok: false, error: (e as Error).message};
             }
-            c.write(JSON.stringify(reply) + '\n');
+            // a `close` answers once its windows have, which may be after their questions
+            void Promise.resolve(reply).then(said => c.destroyed || c.write(JSON.stringify(said) + '\n'));
           }
           if (buf.length > 65536) c.destroy(); // a line that never ends
         });
@@ -624,7 +663,7 @@ ipcMain.handle('hub:remote:make', (e, through: unknown, name: unknown) => (launc
 // a Join on its way is waited for before Paperboat quits (the last window closed, or Quit): the link may be used up by
 // then, and only this run would have the sign-in it gave
 app.on('will-quit', e => {
-  const pending = invitations.pending();
+  const pending = invitations.pending() ?? (reopens.size ? Promise.allSettled(reopens) : null);
   if (!pending) return;
   e.preventDefault();
   // a window opened meanwhile keeps Paperboat running
@@ -641,6 +680,15 @@ function followLink(arg: string) {
 function say(id: string, values: Record<string, string>) {
   const w = ownWindow() ?? launcherWindow(null);
   const send = () => w.webContents.send('launcher:say', id, values);
+  if (w.webContents.isLoading()) w.webContents.once('dom-ready', send);
+  else send();
+  front(w);
+}
+
+// A --reopen command an app handed over, run by the Launcher's page as a job of its own, in sight until it is done
+function runInLauncher(words: string[]) {
+  const w = ownWindow() ?? launcherWindow(null);
+  const send = () => w.webContents.send('launcher:job', words);
   if (w.webContents.isLoading()) w.webContents.once('dom-ready', send);
   else send();
   front(w);
@@ -745,7 +793,12 @@ ipcMain.handle('pb:call', async (e, id: number, argv: string[], json: boolean, r
   if (app) await stopping.get(app);
   try {
     const onLine = (line: string) => !e.sender.isDestroyed() && e.sender.send('pb:line', id, line);
-    return {ok: true, value: await transportForActiveHub(argv).call(argv, onLine, json, signal, run)};
+    const called = transportForActiveHub(argv).call(argv, onLine, json, signal, run);
+    if (argv.includes('--reopen')) {
+      reopens.add(called);
+      void called.catch(() => {}).finally(() => reopens.delete(called));
+    }
+    return {ok: true, value: await called};
   } catch (err) {
     const c = err instanceof CliError ? err : null;
     return {ok: false, error: (err as Error).message, code: c?.code ?? 1, extra: c?.extra ?? {}};

@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import http from 'node:http';
+import {createConnection} from 'node:net';
 import type {AddressInfo} from 'node:net';
 import {join} from 'node:path';
 import {closeLauncher, removeHome, tempHome} from './home.ts';
@@ -311,6 +312,43 @@ test('Stop all asks window by window: what is kept goes on, what was closed stay
   await press(await asked(), "Don't save");
   await closed;
   await expect.poll(running).toEqual([]);
+});
+
+/** A request on the Launcher's socket, as the CLI sends it, and its answer. */
+const ask = async (op: string, args: object) => {
+  const sock = (await app.evaluate(() => process.env.PAPERBOAT_LAUNCHER_SOCKET))!;
+  return new Promise<{ok: boolean; result?: unknown}>((done, fail) => {
+    let got = '';
+    const c = createConnection(sock, () => c.write(JSON.stringify({id: 1, op, args}) + '\n'));
+    c.setEncoding('utf8')
+      .on('data', (d: string) => {
+        got += d;
+        if (got.includes('\n')) c.end(), done(JSON.parse(got));
+      })
+      .on('error', fail);
+  });
+};
+
+test("--reopen: an app's windows close as their × closes them, and one kept open says so", async () => {
+  const w = await openCard();
+  const url = w.url();
+  let answer = ask('close', {app: 'drafts'});
+  await press(await asked(), 'Cancel');
+  expect(await answer).toEqual({id: 1, ok: true, result: {closed: false, windows: []}});
+  expect(w.isClosed()).toBe(false);
+  await gone();
+  const closed = w.waitForEvent('close');
+  answer = ask('close', {app: 'drafts'});
+  await press(await asked(), "Don't save");
+  await closed;
+  expect(await answer).toEqual({id: 1, ok: true, result: {closed: true, windows: [url]}});
+  expect(await ask('close', {app: 'ledger'})).toEqual({id: 1, ok: true, result: {closed: true, windows: []}});
+});
+
+test('--reopen: a command an app hands over runs as a job, in sight, and nothing else is run', async () => {
+  expect((await ask('job', {args: ['app', 'remove', 'drafts', '--reopen']})).ok).toBe(false);
+  expect((await ask('job', {args: ['app', 'update', 'drafts', '--reopen']})).ok).toBe(true);
+  await expect(launcher.locator('.toast', {hasText: 'Drafts'}).first()).toBeVisible();
 });
 
 // last: a quit closes the Launcher's other windows too
