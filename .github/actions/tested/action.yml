@@ -1,0 +1,15 @@
+name: tested
+description: Whether the merge queue's run of ci.yml for this very commit was green, so that main's run can leave its jobs out
+outputs:
+  queued:
+    description: "true: it was, and this is a push to main; anything else: run everything"
+    value: ${{ steps.ask.outputs.queued }}
+
+runs:
+  using: composite
+  steps:
+    - id: ask
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}  # the job needs `actions: read`
+      run: '"$GITHUB_ACTION_PATH/tested.sh"'
