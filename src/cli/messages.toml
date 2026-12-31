@@ -919,9 +919,9 @@ fix = "Add --yes to install without asking."
 id = "paperboat.msg.newer-needs-app"
 level = "info"
 title = "{package} {version} needs {app} {needed}: paperboat app update {id} gets it"
-params = { package = "the package", version = "its newer version", app = "the app it needs newer", needed = "the oldest version of that app it takes", id = "the app's name on the command line" }
-meaning = "A newer version of the package has parts for a newer version of an app than you have, so the newest one your apps take is the one installed or kept."
-fix = "Update the app: the package comes with it."
+params = { package = "the package", version = "its version", app = "the app it needs newer", needed = "the oldest version of that app it takes", id = "the app's name on the command line" }
+meaning = "A version of the package has parts for a newer version of an app than you have: the newest one your apps take is the one installed or kept, or the parts wait."
+fix = "Update the app: the package comes with it, and what waited goes in."
 
 [[message]]
 id = "paperboat.msg.newer-needs-app-after-paperboat"
