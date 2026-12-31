@@ -499,7 +499,7 @@ test('stations and runtimes from the keyboard alone: one Tab stop a list, the ar
 
 // before the demo app is uninstalled below: its Stations page goes with it
 test("a station's run: Run turns to Stop, it stands in Active sessions, and Ctrl C ends it in the Console", async () => {
-  const stations = page.locator('.bay');
+  const stations = page.locator('.bay > .panel:not(.running)'); // the station's own panel; Running has a Stop of its own
   const toStation = async () => {
     await page.keyboard.press('Alt+2');
     await page.locator('.item-row', {hasText: '02-cart-pole'}).click(); // the page opens on its first station
