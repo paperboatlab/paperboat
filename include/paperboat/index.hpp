@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -50,12 +51,18 @@ using FitsHere = std::function<bool(const PackageManifest&)>;
 // when none can, the newest, which says so.
 bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat, const FitsHere& here = {});
 
+// A package that has left the index (a line of its left.toml): when, and the package that takes its place.
+struct LeftPackage {
+  std::string date, instead;
+};
+
 struct Index {
   std::string name, description;
   std::filesystem::path root;
   std::vector<IndexEntry> entries;
   std::vector<std::string> warnings;  // the entries skipped, and why: one bad entry never hides the rest
   std::vector<NewerEntry> newer;      // the entries passed over as of a later format: `index list` says how many packages
+  std::map<std::string, LeftPackage> left;  // the packages that have left, by name (read_left)
   std::string signing_key;            // what index.toml's [signing] key says (the key it is signed with), if any
   std::int64_t serial = 0;            // index.toml's `serial`: a signed index's goes up with every signing, so an older one is refused
 
@@ -89,5 +96,11 @@ inline constexpr const char* kIndexTrees[] = {"packages", "packages-2"};
 // `signature_checked`: the caller checked SHA256SUMS.sig against a key it trusts (and drops entries that don't match);
 // without it, an index whose index.toml declares [signing] is refused, so it is never read unchecked.
 Index load_index(const std::filesystem::path& root, const std::string& only = "", const IndexLimits& limits = {}, bool signature_checked = false);
+
+// Reads the index's left.toml into `left`, a line for each package that has left:
+// `<name> = { date = 2026-12-31, instead = "<package>" }`. A line counts where the name has no entry any more and the
+// index has `instead`. A signed index's file is checked against the signature before this is called.
+inline constexpr const char* kIndexLeft = "left.toml";
+void read_left(Index& index, const IndexLimits& limits = {});
 
 }  // namespace paperboat

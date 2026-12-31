@@ -550,6 +550,7 @@ function Detail({
       <div className="scroll">
         <div className="dbody">
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
+          {p?.left && <p className="pp-desc">{p.left}</p>}
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
           {step && <p className="pp-desc">{step.words}</p>}
