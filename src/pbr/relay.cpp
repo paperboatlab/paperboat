@@ -179,7 +179,9 @@ ServiceAnswer Relay::answer(const Request& request) try {
       in_spool = !own.empty() && v == own;
     }
   }
-  if (in_spool && options_.runs_by_name && ((request.method != "GET" && request.method != "HEAD") || !of_file || route == "find" || route == "events"))
+  // `hello` is of the service and of no run: by it a page learns what it can ask of a run it has the name of
+  if (in_spool && options_.runs_by_name && route != "hello" &&
+      ((request.method != "GET" && request.method != "HEAD") || !of_file || route == "find" || route == "events"))
     return said(403, "refused", "a kept run is only read and saved here, by its name");
   std::string root;  // the folder's registered one, when this request is on it
   if (!kept) call.query.emplace_back("root", in_spool ? own : (root = root_of(*open)));
