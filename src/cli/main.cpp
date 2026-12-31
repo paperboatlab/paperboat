@@ -9809,6 +9809,8 @@ const LoadedIndex* owner_of(const std::vector<LoadedIndex>& indexes, const std::
   return nullptr;
 }
 
+FitsHere apps_take();  // (below)
+
 // An example of a package that isn't installed, from the indexes (pb#296): the newest version of <package> that has an
 // example add-on <example>, as {package, version, addons}; none when no index has it.
 std::optional<json> index_example(const std::string& id) {
