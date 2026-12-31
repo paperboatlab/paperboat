@@ -46,6 +46,7 @@ import {useStore} from '@paperboat/client/react';
 import type {Show} from './act.ts';
 import {bridge} from './bridge.ts';
 import {MakeDialog} from './Make.tsx';
+import {UpdateQuestion} from './UpdateQuestion.tsx';
 import type {Goto} from '../electron/bridge.ts';
 import {availableEmpty, indexFoot, indexInUse, indexSentence, type IndexRow} from './indexes.ts';
 import {expectEvent, settle} from './notes.ts';
@@ -439,6 +440,10 @@ function Detail({
   // app's label from the apps installed
   const apps = useStore(client, s => s.apps);
   const appEntry = app ? apps.find(a => a.name === app) : undefined;
+  // the app a newer version of this package waits for: its update is offered here, asked as on its card
+  const needsApp = pkg.waits?.app ? apps.find(a => a.name === pkg.waits?.app) : undefined;
+  const [asking, setAsking] = useState(false);
+  const updateApp = () => run(`app update ${needsApp?.name}`, `Updating ${needsApp?.label}`, pkg.name, 'updating its app…');
   const examples = ((p?.addons ?? e?.addons ?? []) as {kind: string; name: string; app?: string}[])
     .filter(a => a.kind === 'example')
     .map(x => ({name: x.name, app: x.app ?? '', appLabel: apps.find(a => a.name === x.app)?.label || x.app || 'an app'}));
@@ -534,6 +539,12 @@ function Detail({
           {pkg.description && <p className="pp-desc">{pkg.description}</p>}
           {/* a newer version that waits for a newer Paperboat (`package search`'s waits) */}
           {pkg.waits && <p className="pp-desc">{pkg.waits.words}</p>}
+          {needsApp?.installed && !remote && !pkg.step && (
+            <Key size="sm" icon="cloud-download" onClick={() => (needsApp.leaves ? setAsking(true) : void updateApp())}>
+              Update {needsApp.label}
+            </Key>
+          )}
+          {asking && needsApp && <UpdateQuestion app={needsApp} onClose={() => setAsking(false)} onUpdate={() => void updateApp()} />}
           {pkg.pinnedBy && (
             <div className="detail-card">
               <PinnedNote pkg={{...pkg, pinnedBy: pkg.pinnedBy}} />

@@ -26,6 +26,7 @@ import {bridge, isBrowser} from './bridge.ts';
 import {HELP, jobFailed, toast} from './docs.ts';
 import {jobStep, type Step} from './jobStep.ts';
 import {appIcon} from './Packages.tsx';
+import {UpdateQuestion} from './UpdateQuestion.tsx';
 import {hasNoBuild, offerOf, pickOf, shortVersion} from './channel.ts';
 import {noteRows} from './releasePage.ts';
 import {runtimeTag} from './runsAs.ts';
@@ -328,31 +329,7 @@ export function Apps({
             <pre className="screen tall">{plainText(logs.text) || 'No output yet.'}</pre>
           </Dialog>
         )}
-        {leaving?.leaves && (
-          <Dialog
-            type="question"
-            title={`Update ${leaving.label}?`}
-            onClose={() => setLeaving(null)}
-            actions={
-              <>
-                <Key shortcut="Esc" onClick={() => setLeaving(null)}>
-                  Cancel
-                </Key>
-                <Key
-                  kind="primary"
-                  onClick={() => {
-                    setLeaving(null);
-                    void update(leaving);
-                  }}
-                >
-                  Update
-                </Key>
-              </>
-            }
-          >
-            <p>{leaving.leaves.words}</p>
-          </Dialog>
-        )}
+        {leaving && <UpdateQuestion app={leaving} onClose={() => setLeaving(null)} onUpdate={() => void update(leaving)} />}
       </section>
     </div>
   );

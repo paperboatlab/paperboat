@@ -18385,6 +18385,58 @@ TEST_CASE("a part that waits for an app goes into no version of it outside its h
   empty_home();
 }
 
+// ── a package newer than the app (paperboat#1254): the newest the apps here take ──
+
+namespace {
+
+// `behind` in the index, a kit for demoapp from an archive; `host`: the versions of demoapp it works with
+void kit_package_entry(const fs::path& index, const std::string& version, const std::string& host) {
+  const fs::path dir = kHome / "rel" / ("behind-" + version);
+  fs::create_directories(dir);
+  std::ofstream(dir / "kit.toml") << "name = \"blink\"\n";
+  const std::string file = "behind-" + version + ".tar.gz", sha = publish(file, kHome / "rel", {"behind-" + version});
+  fs::create_directories(index / "packages" / "behind");
+  std::ofstream(index / "packages" / "behind" / (version + ".toml"))
+      << "paperboat-package = 1\n[package]\nname = \"behind\"\nversion = \"" << version << "\"\ndescription = \"Blink\"\n"
+      << "repo = \"https://example.org/behind\"\n"
+      << "[[addon]]\nkind = \"demo-kit\"\nname = \"blink\"\n" << (host.empty() ? "" : "host = \"" + host + "\"\n")
+      << "source = { url = \"https://example.org/" << file << "\", sha256 = \"" << sha << "\" }\n";
+}
+
+}  // namespace
+
+TEST_CASE("package install and update: the newest version the apps here take, and one sentence on the newer one", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "1.0.0", "");
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  const std::string newer = "behind 2.0.0 needs Demo 1.0.0 1.1.0: paperboat app update demoapp gets it";
+  const auto row = [&] { return package_named(json::parse(cli({"package", "search", "behind", "--json"}, data, web()).stdout_text), "behind"); };
+  CHECK(row()["version"] == "1.0.0");
+  CHECK(row()["waits"]["app"] == "demoapp");
+  CHECK(row()["waits"]["words"] == newer);
+
+  auto r = cli({"package", "install", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring("installed behind 1.0.0") && ContainsSubstring(newer));
+  r = cli({"package", "update", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK_THAT(r.stdout_text, ContainsSubstring(newer) && !ContainsSubstring("is the newest"));
+
+  // with the app updated it is the newest that is taken, and nothing more is said
+  kit_app_entry(lab, "1.1.0");
+  REQUIRE(cli({"app", "update", "demoapp"}, data, web()).ok());
+  CHECK(row()["version"] == "2.0.0");
+  CHECK(row()["waits"].is_null());
+  r = cli({"package", "update", "behind"}, data, web());
+  INFO(r.stdout_text << r.stderr_text);
+  REQUIRE(r.ok());
+  CHECK_THAT(r.stdout_text, !ContainsSubstring("needs Demo"));
+  CHECK(package_named(json::parse(cli({"package", "list", "--json"}, data, web()).stdout_text), "behind")["version"] == "2.0.0");
+  empty_home();
+}
+
 TEST_CASE("apps through the index: offline with a cached index, and with none cached app list says so", "[cli][app][index-apps]") {
   fs::remove_all(kHome);
   const fs::path data = no_apps(), remote = index_folder("remote-apps");

@@ -32,9 +32,11 @@ bool built(const PackageManifest& m) {
 }
 }  // namespace
 
-bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat) {
+bool preferred(const PackageManifest& a, const PackageManifest& b, std::string_view paperboat, const FitsHere& here) {
   if (built(a) != built(b)) return built(a);
   if (const bool mine = fits(paperboat, a.paperboat); mine != fits(paperboat, b.paperboat)) return mine;
+  if (here)
+    if (const bool mine = here(a); mine != here(b)) return mine;
   return compare_versions(a.version, b.version) > 0;
 }
 
@@ -47,12 +49,12 @@ const PackageManifest* Index::held(const std::string& package, const std::string
   return best;
 }
 
-const PackageManifest* Index::newest(const std::string& package, const std::string& range, std::string_view paperboat) const {
+const PackageManifest* Index::newest(const std::string& package, const std::string& range, std::string_view paperboat, const FitsHere& here) const {
   const bool pre = range.find('-') != std::string::npos;  // 1.2.0-beta.1 in the range: pre-releases may fit
   const PackageManifest* best = nullptr;
   for (const auto& e : entries)
     if (e.name() == package && fits(e.version(), range) && (pre || e.version().find('-') == std::string::npos) &&
-        (!best || preferred(e.manifest, *best, paperboat)))
+        (!best || preferred(e.manifest, *best, paperboat, here)))
       best = &e.manifest;
   return best;
 }
