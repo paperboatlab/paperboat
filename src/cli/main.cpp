@@ -10233,6 +10233,7 @@ void with_plans(json& plan, const std::map<std::string, json>& dep_plans) {
 }
 
 int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std::string& again, const Args* own = nullptr);
+void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name);  // (below)
 
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
