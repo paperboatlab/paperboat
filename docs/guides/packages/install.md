@@ -86,7 +86,7 @@ paperboat: control 0.3.0 can't be installed; nothing was changed:
 | Problem | Cause and fix |
 | --- | --- |
 | *… can't be installed* or *… was not installed*, with a reason | Nothing was changed. Read the reason, and press **Details**, when the message has it, for the rest. Repair the cause and install again |
-| A part of a package does nothing | Its app isn't installed or is too old for it, or its language isn't here. The package's page says what waits. It goes in when you install or update the app |
+| A part of a package does nothing | Its app isn't installed or is too old for it, or its language isn't here. The package's page shows the part as *waiting*. It goes in when you install or update the app |
 | *… is running; try again when it is done* | One command changes packages at a time. Wait for the other |
 | Something you added by hand is in the way | The message says so. In a terminal, `--replace` puts the package's version in its place |
 
