@@ -8,6 +8,8 @@
 /** What the question shows. */
 export interface Question {
   files: string[];
+  /** Closing the window also stops something running. */
+  running?: boolean;
   /** Save was chosen: the page is saving. */
   saving?: boolean;
   /** Why the last Save didn't. */
@@ -67,6 +69,7 @@ interface Asked<W> {
 /** The app windows' unsaved files and questions, by their WebContents id. */
 export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
   const files = new Map<number, string[]>();
+  const running = new Set<number>();
   const asked = new Map<number, Asked<W>>();
   const given = new Set<number>(); // the person gave the work up: the page holds nothing back
   const undrawn = new Set<number>(); // the question couldn't be drawn: asked about as before
@@ -83,12 +86,13 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
     asked.delete(id);
     x.close(a.w);
   }
-  /** The window goes: saved, or (`discard`) given up, and then whatever its page does. */
-  function leave(id: number, discard: boolean) {
+  /** The window goes: saved, or (`discard`) given up, and then whatever its page does. If the question already asked
+   *  about stopping what runs, let the close through without a second prompt. */
+  function leave(id: number, discard: boolean, stopsRun = false) {
     const {w} = asked.get(id)!;
     end(id);
+    if (discard || stopsRun) given.add(id);
     if (discard) {
-      given.add(id);
       const late = setTimeout(() => w.isDestroyed() || w.destroy(), wait.close); // a page that hangs
       w.once('closed', () => clearTimeout(late));
     }
@@ -100,18 +104,24 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
     if (a?.save?.n !== n) return;
     clearTimeout(a.save.timer);
     a.save = undefined;
-    say(a, {files: files.get(id) ?? a.q.files, why});
+    say(a, {files: files.get(id) ?? a.q.files, ...(running.has(id) ? {running: true} : {}), why});
   }
 
   return {
-    /** The page's unsaved files, as they are now. */
-    declare(id: number, names: string[]) {
+    /** The page's unsaved files, and whether closing this window also stops something running, as they are now. */
+    declare(id: number, names: string[], isRunning = false) {
       if (names.length) files.set(id, names);
       else files.delete(id);
+      if (isRunning) running.add(id);
+      else running.delete(id);
       const a = asked.get(id);
       if (!a) return;
-      if (names.length) say(a, {...a.q, files: names});
-      else if (a.save?.said) leave(id, false);
+      if (names.length) {
+        const next: Question = {...a.q, files: names};
+        if (isRunning) next.running = true;
+        else delete next.running;
+        say(a, next);
+      } else if (a.save?.said) leave(id, false, !!a.q.running || isRunning);
     },
     /** A close of the window: true when it waits for the question's answer. */
     hold(w: W) {
@@ -119,7 +129,7 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
       if (asked.has(id)) return true; // one that comes while it asks is ignored (#711)
       const names = files.get(id);
       if (!names || given.has(id) || undrawn.has(id)) return false;
-      asked.set(id, {w, q: {files: names}});
+      asked.set(id, {w, q: {files: names, ...(running.has(id) ? {running: true} : {})}});
       x.open(w, drawn => {
         if (!asked.has(id)) return;
         end(id);
@@ -144,7 +154,7 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
       else if (answer === 'discard') leave(id, true);
       else {
         const n = ++saves;
-        say(a, {files: a.q.files, saving: true});
+        say(a, {files: a.q.files, ...(a.q.running ? {running: true} : {}), saving: true});
         a.save = {n, said: false, timer: setTimeout(() => failed(id, n, `no answer after ${wait.save / 1000} seconds`), wait.save)};
         x.save(a.w, n);
       }
@@ -155,7 +165,7 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
       if (a?.save?.n !== n) return;
       if (why !== undefined) return failed(id, n, why);
       a.save.said = true;
-      if (!files.has(id)) return leave(id, false);
+      if (!files.has(id)) return leave(id, false, !!a.q.running || running.has(id));
       // the page takes its list back once it has drawn what was saved
       clearTimeout(a.save.timer);
       a.save.timer = setTimeout(() => failed(id, n, 'not everything was saved'), wait.list);
@@ -163,7 +173,7 @@ export function closeQuestions<W extends Window>(x: Launcher<W>, wait = WAITS) {
     /** Another page in the window, or none: what the one before said goes with it. */
     forget(id: number) {
       end(id);
-      for (const set of [files, given, undrawn]) set.delete(id);
+      for (const set of [files, running, given, undrawn]) set.delete(id);
     },
   };
 }

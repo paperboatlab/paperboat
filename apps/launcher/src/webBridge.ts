@@ -63,6 +63,7 @@ export function webBridge(): Bridge {
     hubStationDelete: refuse,
     onGoto: never,
     onSay: never,
+    onJob: never,
     onSessions: never,
     onSettings: on => settings.watch!(on),
     settingsGet: () => settings.get(),

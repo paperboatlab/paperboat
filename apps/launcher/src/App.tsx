@@ -42,9 +42,10 @@ import {
 import {HubButton, useHubPeople} from '@paperboatlab/ui/hub';
 import {compareVersions} from '@paperboatlab/ui/versions';
 import {useStore} from '@paperboat/client/react';
+import {quoteWord} from '@paperboat/client/browser';
 import {runtimeRows} from './runtimesKey.ts';
 import type {Goto} from '../electron/bridge.ts';
-import {makeAct} from './act.ts';
+import {doneTitle, makeAct} from './act.ts';
 import {bridge, isBrowser} from './bridge.ts';
 import {PageHub} from './PageHub.tsx';
 import {Apps, start} from './Apps.tsx';
@@ -65,7 +66,7 @@ import {Runtimes} from './Runtimes.tsx';
 import {Stations} from './Stations.tsx';
 import {Packages} from './Packages.tsx';
 import {noteEvent} from './notes.ts';
-import {GUIDE_ITEMS, HELP, docsAt, f1, failed, toast} from './docs.ts';
+import {GUIDE_ITEMS, HELP, docsAt, f1, failed, jobFailed, toast} from './docs.ts';
 import type {MessageId} from './messages.ts';
 import {KEYS, MENUS, SEARCH_KEY, SETTINGS_KEY} from './keys.ts';
 import {LauncherSearch} from './LauncherSearch.tsx';
@@ -264,6 +265,23 @@ export function App({settings: loaded, hubWhere = ''}: {settings: LoadedSettings
         else show({...toast(id as MessageId, values)});
       }),
     [show],
+  );
+  // an app's own update, asked for while it is open (--reopen): run here, in sight until its windows are open again
+  useEffect(
+    () =>
+      bridge().onJob(words => {
+        // the app's name on its card, or the package's, as the command says it (`julix`, `solver@2`)
+        const name = words[2]?.split('@')[0] ?? '';
+        const label = words[0] === 'app' ? localClient.getState().apps?.find(x => x.name === name)?.label : undefined;
+        const title = `${words[1] === 'update' ? 'Updating' : 'Installing'} ${label ?? name}`;
+        const id = show({...toast('launcher.msg.app-reopens', {title}), state: 'working'});
+        void localClient.run(words.map(quoteWord).join(' '), {text: true}).then(job => {
+          const said = String(job.result ?? '').trim() || 'done';
+          if (job.state === 'failed') show({id, ...jobFailed('launcher.msg.command-failed', job, {title})});
+          else show({id, ...toast('launcher.msg.command-done', {title: doneTitle(title), said})});
+        });
+      }),
+    [localClient, show],
   );
   // a second `paperboat launcher --page …`, `--hubs` or `--update`: the running Launcher goes there
   useEffect(() => bridge().onSessions(() => void client.refresh()), [client]);

@@ -196,7 +196,7 @@ struct Args {
 
 Args* g_command = nullptr;  // the running command's, for what a plan has to ask paperboatd
 
-const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init", "--guest"};
+const std::vector<std::string> kValued = {"--app", "--from", "--name", "--license", "--index", "--key", "--backend", "--socket", "--tail", "--source", "--kind", "--port", "--time", "--var", "--page", "--runtime", "--to", "--needs", "--hub", "--package", "--in", "--limit", "--title", "--description", "--note", "--summary", "--ops", "--since", "--until", "--state", "--as", "--signals", "--out", "--init", "--guest", "--example"};
 
 // Whether the flag `s` takes `next` as its value, after the plain words `plain`: a valued flag takes the next word, never
 // another flag (`example search lqr --index --json`); `share <hub folder> --open <who>` takes any word, so that a wrong
@@ -1985,7 +1985,7 @@ json start_session(const std::string& app, const fs::path& project, int port = 0
     ProcessRunner::kill_pgid(pid);
     throw say("paperboat.msg.app-not-listening", {{"app", app}, {"port", std::to_string(p)}, {"log", last_lines(log, 20)}});
   }
-  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}, {"key", key.empty() ? tag : key}};
+  const json s = {{"id", id}, {"app", app}, {"project", project.string()}, {"example", example}, {"port", p}, {"pid", pid}, {"url", "http://127.0.0.1:" + std::to_string(p) + "/"}, {"log", log.string()}, {"started", std::time(nullptr)}, {"tag", tag}, {"key", key.empty() ? tag : key}, {"for_window", for_window}};
   std::ofstream(sessions_dir() / (id + ".json")) << s.dump(2);
   return s;
 }
@@ -2542,6 +2542,15 @@ void unpack(const fs::path& tgz, const fs::path& into, const std::string& file) 
 fs::path put_aside(const std::string& app);
 void drop_aside(const std::string& app);
 void test_die(const std::string& step);
+bool reopening();                                     // this command was given --reopen (below)
+void before_app_changes(const std::string& app);      // with --reopen: its windows close and its sessions end, once
+json ended_by(const std::set<std::string>& apps);     // what --reopen ends and doesn't start again, in words
+void reopen_left(Args& a);                            // the windows of a --reopen that was killed
+
+// Before an app is changed: refused while it runs, unless the command was given --reopen, which closes it at the change.
+void refuse_running(const std::string& app) {
+  if (!reopening() && !sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+}
 
 // Unpack a release's archive for this machine (host_platform()), `<app>-<version>-<os>-<cpu>.tar.gz` (one top folder), over
 // <home>/apps/<app>, once its SHA-256 matches the release's (as `paperboat update` checks its packages). The plain
@@ -2588,6 +2597,7 @@ void install_release(const std::string& app, const json& rel) {
     throw say("paperboat.msg.sha-mismatch", {{"asset", asset}});
   }
   unpack(tgz, fresh, asset);
+  before_app_changes(app);
   // the one there waits aside until the new one is recorded (drop_aside): a command cut short leaves one of the two whole
   drop_aside(app);
   const bool there = fs::exists(fs::symlink_status(app_dir(app), ec));
@@ -2686,6 +2696,7 @@ void heal_on_the_way(Args& a, bool untried_only = false, bool say = false);
 int app_list(Args& a) {
   const bool kept = a.has("--kept");
   if (!kept && may_be_cut_short()) heal_on_the_way(a, true);  // not the read the Launcher shows its first page from
+  if (const char* from = std::getenv("PAPERBOAT_FROM"); !kept && from && std::string_view(from) == "launcher") reopen_left(a);
   const auto max_age = kept ? kKeptOnly : a.has("--refresh") ? std::chrono::seconds(0)
                                                              : std::chrono::seconds(std::chrono::hours(1));
   json out = json::array();
@@ -3055,7 +3066,7 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
   const toml::table& e = *listed;
   if (std::error_code ec; !fs::is_regular_file(from / e["launch"].value_or(std::string()), ec))
     throw say("paperboat.msg.app-addon-no-launch", {{"app", app}, {"launch", e["launch"].value_or(std::string())}}, 2);
-  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  refuse_running(app);
   refuse_clashes(app, e);
   refuse_app_links_out(app, from);
   const fs::path apps = paths::home() / "apps", fresh = apps / ("." + app + ".new");
@@ -3072,6 +3083,7 @@ void install_app_copy(Args& a, const std::string& app, const fs::path& from, con
     std::ifstream in(app_marker(app));
     swap.marker.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   }
+  before_app_changes(app);
   fs::remove_all(put_aside(app), ec);
   note_app(swap);
   if (swap.had) {  // a release, or a link to a checkout: only the link moves
@@ -3191,7 +3203,7 @@ bool install_channel_offer(Args& a, const std::string& app, const toml::table& e
   const json rel = release_of(list, channels::offer(ch, installed(app)["version"].get<std::string>(), as_releases(list)));
   if (rel.is_null() && !stale.is_null()) throw github_unanswered("the releases of " + github_slug(repo), stale);
   if (rel.is_null()) return false;
-  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  refuse_running(app);
   say_what_waits(a, app, rel["version"].get<std::string>());
   const UnfinishedNote note(app, rel["version"].get<std::string>());
   install_release(app, rel);
@@ -3245,7 +3257,7 @@ int app_install(Args& a) {
         return 0;
       }
   const toml::table e = own ? *own : registry_entry(app);
-  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  refuse_running(app);
   refuse_clashes(app, e);
   fs::create_directories(paths::home() / "apps");
   std::string version, from;
@@ -3330,7 +3342,7 @@ int app_update(Args& a) {
         if (d.done) std::cerr << "paperboat: " << d.what << "\n";
       if (app_package(app).empty()) {
         if (compare_versions(i["version"].get<std::string>(), x->version) > 0) return app_newer_than_index(a, app, *x);
-        if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+        refuse_running(app);
         say_what_waits(a, app, x->version);
         auto rows = load_state();
         const auto rec = std::ranges::find_if(rows, [&](const toml::table& r) { return r["kind"].value_or(std::string()) == "app" && r["name"].value_or(std::string()) == app; });
@@ -3365,7 +3377,7 @@ int app_update(Args& a) {
     if (const auto x = index_app(app); x && x->package == package && compare_versions(was, x->version) > 0)
       if (const auto rec = package_record(package); rec && (*rec)["source"].value_or(std::string()).starts_with("index:"))
         return app_newer_than_index(a, app, *x);
-    if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+    refuse_running(app);
     if (const auto x = index_app(app); x && x->package == package && compare_versions(x->version, was) > 0) say_what_waits(a, app, x->version);
     Args sub = as_command(a, "package.update", {package});
     sub.opt["caller-says"] = "1";  // what waits for a newer Paperboat is said here, with the app
@@ -3395,7 +3407,7 @@ int app_update(Args& a) {
   const bool newer = !rel.is_null();
   std::optional<UnfinishedNote> note;  // until the packages that come with it are in too
   if (newer) {
-    if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+    refuse_running(app);
     say_what_waits(a, app, rel["version"].get<std::string>());
     note.emplace(app, rel["version"].get<std::string>());
     install_release(app, rel);
@@ -3413,6 +3425,7 @@ int app_update(Args& a) {
 }
 
 void remove_app(const std::string& app) {
+  before_app_changes(app);
   for (const auto& s : sessions_of(app)) stop_session(s);
   std::error_code ec;
   fs::remove_all(app_dir(app), ec);  // a link to a checkout: only the link goes
@@ -3496,6 +3509,7 @@ std::string wait_for_update(Args& a, const std::string& app);                   
 int app_open(Args& a) {
   const std::string app = need_arg(a, "app");
   const std::string without = wait_for_update(a, app);  // and what a command cut short had still to do is done
+  reopen_left(a);
   // --start (the desktop's entry): the window it has, else its Start page, on no folder
   // a folder given with it is kept (QA of 0.7.0, P9): the folder's session, not the Start page
   const bool start = a.has("--start") && a.arg(1).empty();
@@ -3511,6 +3525,181 @@ int app_open(Args& a) {
   std::cout << (fresh ? "started " : "running ") << s["id"].get<std::string>() << " on " << (s["project"].get<std::string>().empty() ? "its Start page" : s["project"].get<std::string>()) << " · "
             << s["url"].get<std::string>() << "\n";
   return 0;
+}
+
+// ── update and open again: --reopen (#1254) ──
+//
+// `app update`, `app install` and `package install` with --reopen change an app while it is open. Every file is
+// downloaded and checked first. Then, before the first change, the app's windows close as their × closes them (the
+// Launcher, on its socket: Save, Don't save, Cancel, and "is still working") and its sessions end, and once the command
+// is over each window opens again where it was, whether the new version went in or not. What closed is written down in
+// <home>/reopen until then, so that a command that is killed, or a computer that goes off, doesn't lose it.
+
+int example_open(Args& a);
+int with_report(Args& a, const Handler& run);
+void take_back_installs(Args& a);
+json heal_updates(Args& a, bool fix);
+
+// One request on the Launcher's socket; null: no Launcher of this user is there. Throws where it says no.
+json launcher_ask(const std::string& op, const json& args, int timeout_ms) {
+  const fs::path sock = launcher_socket();
+  if (!own_socket(sock)) return nullptr;
+  ControlClient c(sock, false);
+  if (timeout_ms > 0) c.timeout(timeout_ms);  // 0: as long as the person takes to answer
+  return c.call(op, args);
+}
+
+struct Reopen {
+  std::vector<json> windows;  // {app, project, example, at}: closed, to open again
+  std::set<std::string> done;
+  fs::path note;
+
+  static fs::path folder() { return paths::home() / "reopen"; }
+  void write() {
+    if (note.empty()) note = folder() / (std::to_string(::getpid()) + ".json");
+    fs::create_directories(folder());
+    write_whole(note, json{{"pid", ::getpid()}, {"boot", paths::boot_id()}, {"windows", windows}}.dump() + "\n");
+  }
+  void close(const std::string& app) {
+    if (!done.insert(app).second) return;
+    const auto before = sessions_of(app);
+    if (std::ranges::any_of(before, [](const json& s) { return s.value("for_window", false) || s.value("windows", 0) > 0; })) {
+      json said;
+      try {
+        said = launcher_ask("close", {{"app", app}}, 0);
+      } catch (const std::exception&) {  // an older Launcher
+      }
+      // no Launcher that can close them: the app runs, as far as this command can tell
+      if (said.is_null()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+      for (const auto& w : said.value("windows", json::array())) {
+        const std::string url = w.get<std::string>();
+        for (const auto& s : before)
+          if (const std::string base = s.value("url", ""); !base.empty() && url.starts_with(base)) {
+            windows.push_back({{"app", app}, {"project", s.value("project", "")}, {"example", s.value("example", "")}, {"at", url.substr(base.size())}});
+            break;
+          }
+      }
+      if (!windows.empty()) write();
+      if (!said.value("closed", false)) throw say("paperboat.msg.reopen-kept", {{"app", app_label(app)}}, 2);
+      // a window the Launcher doesn't have, a browser's tab: its session isn't ended under it
+      const auto watched = [&] { return std::ranges::any_of(sessions_of(app), [](const json& s) { return s.value("windows", 0) > 0; }); };
+      for (int i = 0; watched(); ++i) {
+        if (i == 50) throw say("paperboat.msg.reopen-browser", {{"app", app_label(app)}}, 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    }
+    for (const auto& s : sessions_of(app)) stop_session(s);
+  }
+  void open_again(const Args& a) {
+    for (const auto& w : std::exchange(windows, {})) try {
+        Args open = as_command(a, "app.open", {w.value("app", "")});
+        bool fresh = false;
+        const std::string project = w.value("project", "");
+        open_app(open, w.value("app", ""), project, fresh, w.value("at", ""), w.value("example", ""));
+      } catch (const std::exception& e) {
+        std::cerr << "paperboat: " << e.what() << "\n";
+      }
+    std::error_code ec;
+    if (!note.empty()) fs::remove(note, ec);
+  }
+};
+Reopen* g_reopen = nullptr;
+
+bool reopening() { return g_reopen != nullptr; }
+void before_app_changes(const std::string& app) {
+  if (g_reopen) g_reopen->close(app);
+}
+
+json ended_by(const std::set<std::string>& apps) {
+  json out = json::array();
+  for (const auto& app : apps)
+    for (const auto& s : sessions_of(app)) {
+      const said::Values v = {{"app", app_label(app)}, {"run", s.value("run", "")}, {"folder", s.value("project", "")}};
+      if (s.contains("run"))
+        out.push_back({{"kind", "run"}, {"app", app}, {"words", said::words("paperboat.msg.reopen-ends-run", v)}});
+      else if (!s.value("for_window", false) && s.value("windows", 0) == 0)
+        out.push_back({{"kind", "server"}, {"app", app}, {"words", said::words("paperboat.msg.reopen-ends-server", v)}});
+    }
+  // the share's service starts again with an app's new version: whoever is in a hub of it is interrupted
+  for (const auto& [hub, count] : share::people_here())
+    out.push_back({{"kind", "people"}, {"words", said::words(count == 1 ? "paperboat.msg.reopen-ends-person" : "paperboat.msg.reopen-ends-people", {{"hub", hub}, {"count", std::to_string(count)}})}});
+  return out;
+}
+
+// A --reopen that was killed, or whose computer went off: what it was putting in is taken back or finished, and the
+// windows it had closed open again. One whose command still runs isn't touched.
+void reopen_left(Args& a) {
+  std::error_code ec;
+  std::vector<fs::path> notes;
+  for (const auto& f : fs::directory_iterator(Reopen::folder(), ec))
+    if (f.path().extension() == ".json") notes.push_back(f.path());
+  for (const auto& f : notes) {
+    Reopen left;
+    try {
+      const json n = json::parse(std::ifstream(f));
+      const auto pid = n.at("pid").get<pid_t>();
+      if (n.at("boot") == paths::boot_id() && (::kill(pid, 0) == 0 || errno != ESRCH)) continue;
+      const WriteLock writing(command_words(a), false);
+      if (!writing.held) return;  // another command changes packages: at the next start
+      take_back_installs(a);
+      heal_updates(a, true);
+      if (!fs::exists(f)) continue;  // another command took it meanwhile
+      for (const auto& w : n.at("windows")) left.windows.push_back(w);
+      left.note = f;
+    } catch (const std::exception&) {
+      continue;
+    }
+    left.open_again(a);
+  }
+}
+
+// --reopen inside a session can't end that session and go on: the Launcher runs the command instead, outside every
+// session, as one of its jobs.
+int hand_to_launcher(const Args& a) {
+  json args = json::array();
+  for (const auto& w : a.raw)
+    if (w != "--json") args.push_back(w);
+  json said;
+  try {
+    said = launcher_ask("job", {{"args", args}}, 5000);
+  } catch (const std::exception&) {  // an older Launcher
+  }
+  if (said.is_null()) throw say("paperboat.msg.reopen-no-launcher", {}, 2);
+  if (a.json_out) return print_json({{"handed", true}}), 0;
+  std::cout << said::words("paperboat.msg.reopen-handed", {}) << "\n";
+  return 0;
+}
+
+int with_reopen(Args& a, const Handler& run) {
+  if (a.has("--dry-run") && a.cmd->id != "package.install") {  // an app's: what would end (a package's plan says it)
+    const std::string spec = need_arg(a, "app"), app = spec.substr(0, spec.find('@'));
+    const json ends = ended_by({app});
+    if (a.json_out) return print_json({{"app", app}, {"ends", ends}}), 0;
+    for (const auto& e : ends) std::cout << e["words"].get<std::string>() << "\n";
+    return 0;
+  }
+  if (a.has("--dry-run")) return with_report(a, run);
+  if (const char* s = std::getenv("PAPERBOAT_SESSION"); s && *s) return hand_to_launcher(a);
+  Reopen reopen;
+  g_reopen = &reopen;
+  int code = 0;
+  try {
+    code = with_report(a, run);
+  } catch (const network::Interrupted&) {
+    g_reopen = nullptr;
+    throw;
+  } catch (...) {
+    g_reopen = nullptr;
+    reopen.open_again(a);
+    throw;
+  }
+  g_reopen = nullptr;
+  reopen.open_again(a);
+  if (code != 0 || !a.has("--example")) return code;
+  std::optional<StdoutToStderr> quiet;  // --json: the update's answer only
+  if (a.json_out) quiet.emplace();
+  Args open = as_command(a, "example.open", {a.get("--example")});
+  return example_open(open);
 }
 
 // An app's folder against the app.toml format (P9): what its CI runs, and what `app install --from` refuses on.
@@ -9590,7 +9779,7 @@ void repair_app(Args& a, const std::string& app, const std::string& package) {
   const auto in = app_in_package(app, package);
   if (!in) return;
   const auto& [m, x] = *in;
-  if (!sessions_of(app).empty()) throw say("paperboat.msg.app-running", {{"app", app}}, 2);
+  refuse_running(app);
   const std::string version = addon_version(x, m);
   const fs::path from = x.source.type == "url"   ? fs::path(in_subdir(fetch_archive(x.source.url, x.source.sha256).string(), x.source.subdir, "archive"))
                         : x.source.type == "git" ? fs::path(in_subdir(kept_addon(package, m.version, x.kind, x.name, x.source.commit).string(), x.source.subdir))
@@ -9956,6 +10145,7 @@ int package_install(Args& a) {
     }
     if (a.has("updates")) plan["updates"] = json::parse(a.get("updates"));  // install_in_order's, of the whole plan
     if (a.has("app_updates")) plan["app_updates"] = json::parse(a.get("app_updates"));  // install_from_index's
+    if (a.has("ends")) plan["ends"] = json::parse(a.get("ends"));
     if (a.has("blocked"))
       for (const auto& b : json::parse(a.get("blocked"))) plan["problems"].push_back(b), plan["ok"] = false;
     const int plan_code = dry_run_with_needed(plan, needed, again);
@@ -10054,8 +10244,8 @@ int package_install(Args& a) {
   };
   // an app whose copy gives way to the package's: never while it runs, as `app update` refuses it, and before any download
   for (std::size_t i = 0; i < p.addons.size(); ++i)
-    if (const Addon& x = p.addons[i]; plan["addons"][i]["state"] == "replace" && x.source.type != "registry" && !sessions_of(x.name).empty())
-      throw say("paperboat.msg.app-running", {{"app", x.name}}, 2);
+    if (const Addon& x = p.addons[i]; plan["addons"][i]["state"] == "replace" && x.source.type != "registry")
+      refuse_running(x.name);
   const std::size_t swaps = g_app_swaps.size();
   Installing under_way(p.name, p.version);
   test_die("install-noted");
@@ -10495,6 +10685,8 @@ std::vector<std::string> held_back_by(const std::string& app) {
   return out;
 }
 
+void update_held(Args& a, const std::vector<std::string>& held);  // (below)
+
 // `app update`, and with it each package whose newer version waited for the app: one key for both.
 int app_update_with_packages(Args& a) {
   heal_updates(a, true);  // first: what a command cut short had taken out is back before anything is read
@@ -10507,6 +10699,12 @@ int app_update_with_packages(Args& a) {
   const std::vector<std::string> held = was.empty() ? std::vector<std::string>{} : held_back_by(app);
   const int code = app_update(a);
   if (code != 0 || version() == was) return code;
+  update_held(a, held);
+  return code;
+}
+
+// Each package whose newer version waited for the app that is newer now.
+void update_held(Args& a, const std::vector<std::string>& held) {
   std::optional<StdoutToStderr> quiet;  // --json: the app's answer only
   if (a.json_out) quiet.emplace();
   for (const auto& name : held) {
@@ -10518,7 +10716,6 @@ int app_update_with_packages(Args& a) {
       std::cerr << "paperboat: " << e.what() << "\n";
     }
   }
-  return code;
 }
 
 // The newest version of `name` in `range` from the index it belongs to (owner_of), never from another: of those, one the
@@ -10791,6 +10988,24 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
 int app_update_with_packages(Args& a);
 void fetch_ahead(const PackageManifest& next, const json& plan, const std::string& name);  // (below)
 
+// A package and the newer app it needs, in one plan: all of it, or everything as it was (#1254). The app's package goes
+// in first, as any package updated with what needs it does. False: the app isn't from a package here.
+bool put_app_first(Args& a, std::vector<FoundPackage>& order, const AppStep& step, std::vector<LoadedIndex>& indexes) {
+  const std::string package = app_package(step.app);
+  const auto rec = package.empty() ? std::nullopt : package_record(package);
+  if (!rec) return false;
+  const auto next = find_in_indexes(indexes, package, step.to, step.to.find('-') != std::string::npos);
+  if (!next) return false;
+  std::vector<FoundPackage> whole = needed_first(a, next->manifest, load_all(), indexes);
+  whole.push_back(*next);
+  whole.back().have = (*rec)["version"].value_or(std::string());
+  check_found(a, whole, indexes);
+  for (auto& f : order)
+    if (std::ranges::none_of(whole, [&](const FoundPackage& x) { return x.manifest.name == f.manifest.name; })) whole.push_back(std::move(f));
+  order = std::move(whole);
+  return true;
+}
+
 // `package install <name>[@<range>]`: the plan first (every dependency not installed, each once, dependencies first),
 // then each installed in that order.
 int install_from_index(Args& a, const std::string& spec_text, std::vector<std::string>& chain, std::vector<LoadedIndex>& indexes) {
@@ -10808,28 +11023,52 @@ int install_from_index(Args& a, const std::string& spec_text, std::vector<std::s
   g_labelled = {name, order.back().manifest.label};
   check_found(a, order, indexes, name);
   const std::string again = "paperboat package install " + name;
-  std::optional<AppStep> step;
+  std::optional<AppStep> step, with;  // the app's update this package needs; `with`: part of this plan
   KindsOnce kinds;
   if (!a.has("asked")) step = offered_app_step(order.back().manifest, range, again, kinds);
-  if (step && step->paperboat.empty() && !a.has("--dry-run") && !a.json_out && ::isatty(0) && ::isatty(1)) {
+  if (step && step->paperboat.empty() && !a.has("--reopen") && !a.has("--dry-run") && !a.json_out && ::isatty(0) && ::isatty(1)) {
     if (const std::string leaves = left_waiting_by(step->app, app_label(step->app), step->to); !leaves.empty()) std::cout << leaves << "\n";
     std::cout << said::words("paperboat.msg.install-with-app", {{"package", name}, {"version", order.back().manifest.version}, {"app", app_label(step->app)}, {"needed", step->needed}, {"from", step->from}, {"to", step->to}})
               << " [y/N] " << std::flush;
     std::string yes;
     std::getline(std::cin, yes);
-    if (yes == "y" || yes == "Y" || yes == "yes") {
-      Args update = as_command(a, "app.update", {step->app});
-      update.opt["asked"] = "1";  // said and agreed to already
-      if (const int code = app_update_with_packages(update); code != 0) return code;
+    const bool agreed = yes == "y" || yes == "Y" || yes == "yes";
+    if (agreed && !sessions_of(step->app).empty()) throw say("paperboat.msg.app-running", {{"app", step->app}}, 2);
+    if (agreed && put_app_first(a, order, *step, indexes)) {
+      with = step;
+    } else {
+      if (agreed) {  // an app from its own release: updated first, by itself
+        Args update = as_command(a, "app.update", {step->app});
+        update.opt["asked"] = "1";  // said and agreed to already
+        if (const int code = app_update_with_packages(update); code != 0) return code;
+      }
+      Args anew = a;  // asked: the plan again, for the apps as they are now
+      anew.opt["asked"] = "1";
+      return install_from_index(anew, spec_text, chain, indexes);
     }
-    Args anew = a;  // asked: the plan again, for the apps as they are now
-    anew.opt["asked"] = "1";
-    return install_from_index(anew, spec_text, chain, indexes);
   }
-  if (step && a.has("--dry-run")) a.opt["app_updates"] = json::array({app_step_row(*step)}).dump();
+  // --reopen: the key that was pressed is the yes, and the app's step is part of this plan
+  if (step && step->paperboat.empty() && a.has("--reopen") && !a.has("--dry-run") && put_app_first(a, order, *step, indexes)) with = step;
+  if (step && a.has("--dry-run")) {
+    a.opt["app_updates"] = json::array({app_step_row(*step)}).dump();
+    if (a.has("--reopen")) a.opt["ends"] = ended_by({step->app}).dump();
+  }
   if (!a.has("--dry-run")) refuse_stopped(order, again, a.has("--replace"));
   const PackageManifest taken = order.back().manifest;
-  const int code = install_in_order(a, order, again);
+  const std::vector<std::string> held = with ? held_back_by(with->app) : std::vector<std::string>{};
+  int code = 0;
+  {
+    // from before the first change until what was waiting for the new version is in too: an app opened from elsewhere
+    // waits for it (paperboat#1305)
+    std::optional<UnfinishedNote> updating;
+    if (with) updating.emplace(with->app, with->to);
+    code = install_in_order(a, order, again);
+    if (code == 0 && with) {
+      reinstall_hosted_by(a, with->app);
+      update_held(a, held);
+      step.reset();  // done with it
+    }
+  }
   if (code == 0 && !a.has("--dry-run")) {
     say_updated(a.json_out ? std::cerr : std::cout, order, name);
     say_if_nothing_works(a.json_out ? std::cerr : std::cout, name);
@@ -10972,22 +11211,29 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
   std::map<std::string, json> dep_plans;
   int plan_code = 0;
   std::optional<Needers> going;  // what goes out for the updates
-  if (!dry && !updated.empty()) {
-    // what the new versions download, downloaded and checked while the old ones are still there
+  if (!dry && (!updated.empty() || reopening())) {
+    // what the new versions download, downloaded and checked while the old ones are still there; with --reopen all
+    // of the plan, so that no app closes before every file of it is here
     for (const auto& f : order) {
-      if (f.have.empty()) continue;
+      if (f.have.empty() && !reopening()) continue;
       try {
         const TakingOver taking(taken_over(f.manifest.name));
         StdoutToStderr quiet;
         fetch_ahead(f.manifest, package_plan(f.manifest, again), f.manifest.name);
       } catch (const std::exception& e) {
         if (under_way) under_way->over();
+        if (f.have.empty()) throw;
         const auto* x = dynamic_cast<const Failure*>(&e);
         throw say("paperboat.msg.update-not-fetched", {{"package", f.manifest.name}, {"version", f.manifest.version}, {"error", e.what()}, {"was", f.have}}, x && x->code ? x->code : 1);
       }
     }
-    going.emplace(with_needers(load_all().packages, updated));
-    if (g_note) g_note->was = going->records, g_note->write();
+    for (const auto& f : order)
+      for (const Addon& x : f.manifest.addons)
+        if (x.kind == "app" && !f.have.empty()) before_app_changes(x.name);
+    if (!updated.empty()) {
+      going.emplace(with_needers(load_all().packages, updated));
+      if (g_note) g_note->was = going->records, g_note->write();
+    }
   }
   const auto was = [&](const std::string& package) -> const toml::table* {  // its record from before, if it went out
     if (going)
@@ -11022,7 +11268,7 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         sub.opt["--from"] = stage.p.string();
       }
       sub.opt["again"] = again;
-      if (f.manifest.name != name) sub.opt.erase("app_updates");
+      if (f.manifest.name != name) sub.opt.erase("app_updates"), sub.opt.erase("ends");
       if (dry && f.manifest.name == name && !updates.empty()) sub.opt["updates"] = updates.dump(), sub.opt["blocked"] = json(breaks(order, load_all())).dump();
       sub.json_out = sub.json_out && (f.manifest.name == name || dry_json);
       std::optional<TakingOver> taking;  // an update takes over what the old version had taken over from you
@@ -11110,6 +11356,11 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         whole = false;
       }
     }
+    {
+      StdoutToStderr quiet;
+      put_back_apps(a, swaps);  // what an app of theirs had taken the place of
+    }
+    // after it: an app that was out for its update comes back with its package, and is none of this command's to remove
     if (going) {
       try {
         StdoutToStderr quiet;
@@ -11118,10 +11369,7 @@ int install_in_order(Args& a, const std::vector<FoundPackage>& order, const std:
         std::cerr << "paperboat: " << b.what() << "\n";
         whole = false;
       }
-    }
-    {
-      StdoutToStderr quiet;
-      put_back_apps(a, swaps);  // what an app of theirs had taken the place of
+      drop_put_aside(swaps);
     }
     if (under_way && whole && !app_still_aside()) under_way->over();
     const int code = dynamic_cast<const Failure*>(&e) ? dynamic_cast<const Failure*>(&e)->code : 1;
@@ -12262,6 +12510,8 @@ int package_update(Args& a) {
       const auto* f = dynamic_cast<const Failure*>(&e);
       throw say("paperboat.msg.update-not-fetched", {{"package", name}, {"version", next->version}, {"error", e.what()}, {"was", version}}, f && f->code ? f->code : 1);
     }
+    for (const Addon& x : next->addons)
+      if (x.kind == "app") before_app_changes(x.name);  // here, so one kept open stops the update before it starts
     fs::create_directories(update_journal(name).parent_path());
     const auto journal = [&](const char* step) {  // written whole before each step, so a cut-short update says where it stopped
       std::ostringstream out;
@@ -15216,7 +15466,12 @@ int main(int argc, char** argv) {
     // meanwhile is theirs to see to
     std::optional<SharedAppsWatch> watch;
     if (a.cmd->id != "paperboat.share" && a.cmd->id != "app.open") watch.emplace();
-    const int code = with_report(a, it->second);
+    // --example says what --reopen opens last; an app command has a dry run only with it
+    if (!a.has("--reopen"))
+      for (const char* flag : {"--example", "--dry-run"})
+        if (a.has(flag) && (std::string_view(flag) == "--example" || a.cmd->id == "app.update" || a.cmd->id == "app.install"))
+          throw say("paperboat.msg.reopen-first", {{"command", a.cmd->name}, {"flag", flag}}, 2);
+    const int code = a.has("--reopen") ? with_reopen(a, it->second) : with_report(a, it->second);
     console::end(code == 0);
     return code;
   } catch (const network::Interrupted& i) {  // what it ran is ended and its folders are gone: this command ends as the signal ends one

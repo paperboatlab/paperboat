@@ -172,7 +172,7 @@ async function start(
     assert.equal(reply.headers.get('location'), '/h/a/simplicial/?open=Private.psf');
     return reply.headers.get('set-cookie')!.split(';')[0];
   };
-  return {origin, base, login, post, a, revoked, told, upgrades, lookup, door: server.door('a')};
+  return {origin, base, login, post, a, revoked, told, upgrades, lookup, door: server.door('a'), here: () => server.present('a')};
 }
 type Told = {token: string; length: string | undefined; body: unknown};
 /** A station's end of a sign-out: what it was told, and with which token. */
@@ -248,7 +248,7 @@ test('only an authenticated same-origin note socket reaches the designated hub',
   assert.equal(upgrades.length, 1);
 });
 test('the windows of the user who shares are one more person, who comes in by a socket of the share', async t => {
-  const {base, origin, login, a, upgrades, lookup, door} = await start(t, undefined, 'both');
+  const {base, origin, login, a, upgrades, lookup, door, here} = await start(t, undefined, 'both');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'door-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const {socket, open, close} = await openDoor({runtimeDir: dir, hub: 'a', root: dir});
@@ -330,8 +330,11 @@ test('the windows of the user who shares are one more person, who comes in by a 
   const where = (path: string) => new URLSearchParams({app: 'malachite', path, window: crypto.randomUUID()});
   const guest = async () =>
     (await (await fetch(base + '/auth/workspace', {method: 'POST', headers: {cookie, origin}, body: where('guest.md')})).json()) as Listed;
+  assert.equal(here(), 0);
   assert.deepEqual((await guest()).people, []);
+  assert.equal(here(), 1); // the guest, and only others are counted
   const mine = JSON.parse((await ask('/auth/workspace', 'POST', form, String(where('mine.md')))).text) as Listed;
+  assert.equal(here(), 1);
   assert.deepEqual(
     mine.people.map(p => [p.name, p.document]),
     [['Ada', 'guest.md']],

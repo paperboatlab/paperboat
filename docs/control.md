@@ -172,6 +172,24 @@ when the connection goes, and says all of it again.
 Ending is SIGTERM to the server (its process group, when it leads one) and to everything with its tag, and SIGKILL to
 what still lives 10 seconds later.
 
+## Updating an app that is open
+
+`app update <app>`, `app install <app>` and `package install <name>` take `--reopen` (`--example <id>`: the example to
+open afterwards). Every file is downloaded and checked first; then the app's windows close as their × closes them, its
+sessions end, the command does its work, and each window opens again at its address, whether the new version went in or
+not. With `--dry-run --json`, `ends` lists what would end and not come back.
+
+Run inside an app's session, the command can't end that session and go on, so it hands itself to the Launcher. It asks on
+the Launcher's socket (`launcher.sock`, the request lines of paperboat-control/0, beside `open`):
+
+- `job` `{args}`: run `paperboat <args>` as one of the Launcher's jobs, outside every session, its window showing it.
+- `close` `{app}`: close each window on a server of `app`, as its × does. The answer is `{closed, windows}`: the addresses
+  of the windows that closed, and `closed` false when one was kept open, at which the command stops and opens the others
+  again.
+
+What closed is written in `<home>/reopen` until the windows are back. A command that is killed leaves it, and the next
+`app open` (or the Launcher's `app list`) takes back or finishes what it was putting in and opens them.
+
 ## Events
 
 `running.changed` (no fields): the list of [what runs](#what-runs) has other entries; ask for it again. A holder also

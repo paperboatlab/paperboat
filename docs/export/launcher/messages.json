@@ -17,6 +17,18 @@
       "fix": "Nothing to do; the toast says how it ended."
     },
     {
+      "id": "launcher.msg.app-reopens",
+      "level": "info",
+      "from": "page",
+      "title": "App updated while open",
+      "detail": "It opens again when this is done.",
+      "params": {
+        "title": "what is done, such as \"Updating Julix\""
+      },
+      "meaning": "An app asked to be updated while it was open: its windows were closed, and the Launcher updates it.",
+      "fix": "Nothing to do; the windows open again when it is done."
+    },
+    {
       "id": "launcher.msg.package-has-it",
       "level": "info",
       "from": "page",

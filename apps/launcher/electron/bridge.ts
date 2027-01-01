@@ -90,6 +90,8 @@ export interface Bridge {
   /** `fn` with a toast the main process says (an id of src/messages.ts and its values: a results file it couldn't
    *  open); returns stop. */
   onSay(fn: (id: string, values: Record<string, string>) => void): () => void;
+  /** `fn` with a --reopen command an app handed over, to run as a job; returns stop. */
+  onJob(fn: (words: string[]) => void): () => void;
   /** `fn` when a session this Launcher stopped (an app's last window closed) has ended; returns stop. */
   onSessions(fn: () => void): () => void;
   /** `fn` with settings.json as it is, each time it changes (any app, the Launcher, a hand edit); returns stop. */
@@ -159,10 +161,10 @@ export interface WindowControls {
    *  the app closes its hub as its own Close hub does. Returns stop. */
   onCloseHub?(run: () => void): () => void;
   /** An app's page only: the names of its files with unsaved work, each time they change (none: nothing is unsaved, or
-   *  it was given up), and how to save them all. A window closed with some is asked about by name: Save calls `save`,
-   *  which resolves once they are written and rejects with the reason a person reads. The page takes its beforeunload
-   *  and its names back as soon as they are written. */
-  unsaved?(files: string[], save?: () => Promise<unknown>): void;
+   *  it was given up), how to save them all, and whether closing this window also stops something running. A window
+   *  closed with some is asked about by name: Save calls `save`, which resolves once they are written and rejects with
+   *  the reason a person reads. The page takes its beforeunload and its names back as soon as they are written. */
+  unsaved?(files: string[], save?: () => Promise<unknown>, running?: boolean): void;
   /** An app's page only: the page as a PDF, as it prints (its print styles), on the paper of this computer's country.
    *  Called at the click or key that asks, and at most once for it: `ready` then draws what goes on the paper, however
    *  long that takes. Null without such a press, or when `ready` gives false. */

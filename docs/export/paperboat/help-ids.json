@@ -149,6 +149,51 @@
       "title": "{app} is running; paperboat app stop {app} first"
     },
     {
+      "id": "paperboat.msg.reopen-kept",
+      "kind": "message",
+      "title": "{app} was kept open: nothing was updated"
+    },
+    {
+      "id": "paperboat.msg.reopen-browser",
+      "kind": "message",
+      "title": "{app} is open in a browser, which Paperboat can't close: close it, then try again"
+    },
+    {
+      "id": "paperboat.msg.reopen-no-launcher",
+      "kind": "message",
+      "title": "this needs the Paperboat Launcher, up to date: update Paperboat, or close the app and update it in the Launcher"
+    },
+    {
+      "id": "paperboat.msg.reopen-handed",
+      "kind": "message",
+      "title": "Paperboat does this in the Launcher, and opens the app again when it is done"
+    },
+    {
+      "id": "paperboat.msg.reopen-first",
+      "kind": "message",
+      "title": "{command} takes {flag} only with --reopen"
+    },
+    {
+      "id": "paperboat.msg.reopen-ends-run",
+      "kind": "message",
+      "title": "{app} is running {run}; it is ended and not started again"
+    },
+    {
+      "id": "paperboat.msg.reopen-ends-server",
+      "kind": "message",
+      "title": "{app}'s server on {folder} was started by hand; it is stopped and not started again"
+    },
+    {
+      "id": "paperboat.msg.reopen-ends-person",
+      "kind": "message",
+      "title": "1 person is in {hub}; what runs there ends"
+    },
+    {
+      "id": "paperboat.msg.reopen-ends-people",
+      "kind": "message",
+      "title": "{count} people are in {hub}; what runs there ends"
+    },
+    {
       "id": "paperboat.msg.no-app-toml",
       "kind": "message",
       "title": "{folder} has no app.toml"

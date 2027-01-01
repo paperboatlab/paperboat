@@ -225,3 +225,31 @@ test("what a page says is text: one line each, short, and nothing that isn't a n
   assert.equal(readWhy(''), 'the app gave no reason');
   assert.equal(readWhy('no\r\nroom'), 'no room');
 });
+
+test('a running calculation is shown in the same question and does not ask twice after Save', () => {
+  const r = rig();
+  r.state.holds = true;
+  r.closes.declare(1, ['model.mo'], true);
+  r.w.close();
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo'], running: true});
+  r.closes.answer(1, 'save');
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo'], running: true, saving: true});
+  r.closes.declare(1, [], true);
+  r.closes.saved(1, 1);
+  assert.deepEqual(r.log.slice(-1), ['closed']);
+});
+
+test('running state updates live while the question is open and clears on forget', () => {
+  const r = rig();
+  r.closes.declare(1, ['model.mo'], false);
+  r.w.close();
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo']});
+  r.closes.declare(1, ['model.mo'], true);
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo'], running: true});
+  r.closes.declare(1, ['model.mo'], false);
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo']});
+  r.closes.forget(1);
+  r.closes.declare(1, ['model.mo']);
+  r.w.close();
+  assert.deepEqual(r.closes.question(1), {files: ['model.mo']});
+});

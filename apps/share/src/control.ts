@@ -2,7 +2,8 @@
 // who is there. `paperboat share` asks the running service there (src/cli/share.cpp):
 //
 //   GET /                    {version: 1, paperboat, service: systemd | terminal,
-//                             hubs: [{id, name, folder, open, address, running, error?}]}
+//                             hubs: [{id, name, folder, open, address, running, here?, error?}]}
+//                             `here`: how many others are in the hub now, left out where nobody is
 //   POST /address            {open, name}: one step further towards the address of hubs open to `open`, the node named
 //                             after the hub `name`; asked again until it is there. {state: starting}, {state: signin |
 //                             approve | allow, url} (a page for the person to open) or {state: ready, address, account}.

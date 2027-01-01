@@ -60,9 +60,9 @@ export function unsavedWork(): Required<Pick<WindowControls, 'unsaved'>> {
     }
   });
   return {
-    unsaved(files, fn) {
+    unsaved(files, fn, running) {
       save = fn;
-      ipcRenderer.send('win:unsaved', files, keysAt());
+      ipcRenderer.send('win:unsaved', files, keysAt(), !!running);
     },
   };
 }

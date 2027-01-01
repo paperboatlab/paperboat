@@ -19312,6 +19312,264 @@ TEST_CASE("package install: where nothing would work until an app is updated, on
   empty_home();
 }
 
+TEST_CASE("package install: the app's update and the package are one: a step that fails or is cut short leaves both as they were", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data";
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  const auto run = [&](std::vector<std::string> args) { return cli(std::move(args), data, web()); };
+  const auto as_it_was = [&] {
+    CHECK(app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"] == "1.0.0");
+    CHECK(package_named(json::parse(run({"package", "status", "--json"}).stdout_text)["packages"], "behind").is_null());
+    CHECK(json::parse(run({"package", "doctor", "--json"}).stdout_text)["problems"] == json::array());
+  };
+
+  // the package's kit doesn't build: the app, updated for it, goes back
+  std::ofstream(kHome / "demoapp-refuses") << "blink\n";
+  auto t = cli_tty({"package", "install", "behind"}, data, "y\n");
+  INFO(t.stdout_text);
+  CHECK(t.exit_code != 0);
+  as_it_was();
+
+  // killed at the first change, or once the app is in: the app's note is there from before, which whatever opens the app
+  // waits for, and the next command that changes packages takes both back
+  fs::remove(kHome / "demoapp-refuses");
+  for (const char* at : {"install-out", "install-each"}) {
+    INFO(at);
+    ::setenv("PAPERBOAT_TEST_DIE_AFTER", at, 1);
+    t = cli_tty({"package", "install", "behind"}, data, "y\n");
+    ::unsetenv("PAPERBOAT_TEST_DIE_AFTER");
+    INFO(t.stdout_text);
+    CHECK(t.exit_code == 137);
+    CHECK(fs::exists(kHome / "packages" / "unfinished" / "demoapp.toml"));
+    const auto fixed = run({"package", "doctor", "--fix"});
+    INFO(fixed.stdout_text << fixed.stderr_text);
+    REQUIRE(fixed.ok());
+    as_it_was();
+    CHECK(fs::is_empty(kHome / "packages" / "unfinished"));
+  }
+  empty_home();
+}
+
+namespace {
+// A Launcher on its socket: it writes down what it is asked, and answers each op with what `say` has set for it.
+struct FakeLauncher {
+  const fs::path dir = kHome / "fake", sock = dir / "launcher.sock", log = dir / "asked", answers = dir / "answers";
+  int pid = 0;
+  FakeLauncher() {
+    fs::create_directories(dir);
+    fs::remove(sock), fs::remove(log), fs::remove(answers);
+    std::ofstream(dir / "launcher.py") << "import json, os, socket, sys\n"
+                                          "s = socket.socket(socket.AF_UNIX)\ns.bind(sys.argv[1])\ns.listen()\nwhile True:\n"
+                                          "  c, _ = s.accept()\n  for line in c.makefile():\n    r = json.loads(line)\n"
+                                          "    open(sys.argv[2], 'a').write(line)\n"
+                                          "    told = json.load(open(sys.argv[3])) if os.path.exists(sys.argv[3]) else {}\n"
+                                          "    c.sendall((json.dumps({'id': r['id'], 'ok': True, 'result': told.get(r['op'], {})}) + '\\n').encode())\n";
+    pid = ProcessRunner::run_detached({"python3", (dir / "launcher.py").string(), sock.string(), log.string(), answers.string()});
+    for (int i = 0; i < 50 && !fs::exists(sock); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  ~FakeLauncher() { ProcessRunner::kill_pgid(pid); }
+  void say(const json& by_op) const { std::ofstream(answers) << by_op.dump(); }
+  std::vector<json> asked() const {
+    std::vector<json> out;
+    std::ifstream in(log);
+    for (std::string line; std::getline(in, line);) out.push_back(json::parse(line));
+    return out;
+  }
+  std::vector<std::pair<std::string, std::string>> env() const {
+    auto e = web();
+    e.emplace_back("PAPERBOAT_LAUNCHER_SOCKET", sock.string());
+    return e;
+  }
+};
+}  // namespace
+
+TEST_CASE("--reopen: an open app is closed once everything is here, updated, and its window opened where it was", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data", project = kHome / "flows";
+  fs::create_directories(project);
+  const FakeLauncher launcher;
+  const auto run = [&](std::vector<std::string> args, std::vector<std::pair<std::string, std::string>> more = {}) {
+    auto env = launcher.env();
+    env.insert(env.end(), more.begin(), more.end());
+    return cli(std::move(args), data, env);
+  };
+  const auto app_version = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"]; };
+  const auto sessions = [&] { return json::parse(run({"session", "list", "--json"}).stdout_text); };
+  const auto ops = [&] {
+    std::vector<std::string> out;
+    for (const auto& r : launcher.asked()) out.push_back(r["op"]);
+    return out;
+  };
+  // opened for a window, as the Launcher opens it
+  REQUIRE(run({"app", "open", "demoapp", project.string(), "--no-open"}, {{"PAPERBOAT_FROM", "launcher"}}).ok());
+  const std::string url = sessions()[0]["url"];
+  kit_app_entry(lab, "1.1.0");
+  const json closes = {{"close", {{"closed", true}, {"windows", {url + "?open=a.psf"}}}}};
+
+  // inside the app's own session the command is handed to the Launcher, and nothing changes here
+  auto r = run({"app", "update", "demoapp", "--reopen", "--json"}, {{"PAPERBOAT_SESSION", "demoapp-1-abc"}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(json::parse(r.stdout_text) == json{{"handed", true}});
+  REQUIRE(ops() == std::vector<std::string>{"job"});
+  CHECK(launcher.asked()[0]["args"]["args"] == json{"app", "update", "demoapp", "--reopen"});
+  CHECK(app_version() == "1.0.0");
+  fs::remove(launcher.log);
+
+  // a window kept open: nothing was updated, and the app still runs
+  launcher.say({{"close", {{"closed", false}, {"windows", json::array()}}}});
+  r = run({"app", "update", "demoapp", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("was kept open: nothing was updated"));
+  CHECK(app_version() == "1.0.0");
+  CHECK(sessions().size() == 1);
+  CHECK(ops() == std::vector<std::string>{"close"});
+  fs::remove(launcher.log);
+
+  // closed, updated, and open again at its address
+  launcher.say(closes);
+  r = run({"app", "update", "demoapp", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(app_version() == "1.1.0");
+  REQUIRE(ops() == std::vector<std::string>{"close", "open"});
+  CHECK(launcher.asked()[0]["args"] == json{{"app", "demoapp"}});
+  REQUIRE(sessions().size() == 1);
+  CHECK(sessions()[0]["project"] == project.string());
+  CHECK(launcher.asked()[1]["args"]["url"] == sessions()[0]["url"].get<std::string>() + "?open=a.psf");
+  CHECK(fs::is_empty(kHome / "reopen"));
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+  empty_home();
+}
+
+TEST_CASE("--reopen: a step that fails or is cut short leaves the old version, and the window comes back", "[cli][app][index-apps][package-install]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data", project = kHome / "flows";
+  fs::create_directories(project);
+  const FakeLauncher launcher;
+  const auto run = [&](std::vector<std::string> args, std::vector<std::pair<std::string, std::string>> more = {}) {
+    auto env = launcher.env();
+    env.insert(env.end(), more.begin(), more.end());
+    return cli(std::move(args), data, env);
+  };
+  const auto app_version = [&] { return app_named(json::parse(run({"app", "list", "--json"}).stdout_text), "demoapp")["installed"]["version"]; };
+  const auto sessions = [&] { return json::parse(run({"session", "list", "--json"}).stdout_text); };
+  const auto asked = [&](const std::string& op) {
+    std::vector<json> out;
+    for (const auto& r : launcher.asked())
+      if (r["op"] == op) out.push_back(r["args"]);
+    return out;
+  };
+  const auto open_one = [&] {
+    REQUIRE(run({"app", "open", "demoapp", project.string(), "--no-open"}, {{"PAPERBOAT_FROM", "launcher"}}).ok());
+    launcher.say({{"close", {{"closed", true}, {"windows", {sessions()[0]["url"].get<std::string>() + "?open=a.psf"}}}}});
+    fs::remove(launcher.log);
+  };
+  kit_package_entry(lab, "2.0.0", ">=1.1.0");
+  kit_app_entry(lab, "1.1.0");
+  open_one();
+
+  // the plan says what would end; nothing, for a window
+  json plan = json::parse(run({"package", "install", "behind", "--reopen", "--dry-run", "--json"}).stdout_text);
+  CHECK(plan["app_updates"].size() == 1);
+  CHECK(plan["ends"] == json::array());
+
+  // the network cut in the middle of the app's download: nothing closes
+  const fs::path file = kWeb / "example.org" / "demoapp-1.1.0.tar.gz";
+  const std::string whole = slurp(file);
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << whole.substr(0, whole.size() / 2);
+  auto r = run({"package", "install", "behind", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK(asked("close").empty());
+  CHECK(sessions().size() == 1);
+  CHECK(app_version() == "1.0.0");
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << whole;
+
+  // the package's kit doesn't build: the old version is back, and the window with it
+  std::ofstream(kHome / "demoapp-refuses") << "blink\n";
+  r = run({"package", "install", "behind", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK(asked("close").size() == 1);
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(asked("open").size() == 1);
+  CHECK(asked("open")[0]["url"] == sessions()[0]["url"].get<std::string>() + "?open=a.psf");
+  fs::remove(kHome / "demoapp-refuses");
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+
+  // killed once the app is in: the Launcher's next look takes it back and opens the window
+  open_one();
+  r = run({"package", "install", "behind", "--reopen"}, {{"PAPERBOAT_TEST_DIE_AFTER", "install-each"}});
+  CHECK(r.exit_code == 137);
+  CHECK(asked("open").empty());
+  r = run({"app", "list", "--json"}, {{"PAPERBOAT_FROM", "launcher"}});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(app_version() == "1.0.0");
+  REQUIRE(asked("open").size() == 1);
+  CHECK_THAT(asked("open")[0]["url"].get<std::string>(), ContainsSubstring("?open=a.psf"));
+  CHECK(fs::is_empty(kHome / "reopen"));
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+
+  // and it goes in
+  open_one();
+  r = run({"package", "install", "behind", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.ok());
+  CHECK(app_version() == "1.1.0");
+  CHECK(asked("open").size() == 1);
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+  empty_home();
+}
+
+TEST_CASE("--reopen: with no Launcher to close its window the app stays as it is, and a server started by hand is named", "[cli][app][index-apps]") {
+  const fs::path lab = demoapp_installed(), data = kHome / "data", project = kHome / "flows";
+  fs::create_directories(project);
+  const auto run = [&](std::vector<std::string> args, std::vector<std::pair<std::string, std::string>> more = {}) {
+    auto env = web();
+    env.insert(env.end(), more.begin(), more.end());
+    return cli(std::move(args), data, env);
+  };
+  const auto sessions = [&] { return json::parse(run({"session", "list", "--json"}).stdout_text); };
+  kit_app_entry(lab, "1.1.0");
+  REQUIRE(run({"app", "open", "demoapp", project.string(), "--no-open"}, {{"PAPERBOAT_FROM", "launcher"}}).ok());
+  auto r = run({"app", "update", "demoapp", "--reopen"});
+  INFO(r.stdout_text << r.stderr_text);
+  CHECK(r.exit_code != 0);
+  CHECK_THAT(r.stderr_text, ContainsSubstring("demoapp is running"));
+  CHECK(sessions().size() == 1);
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+
+  REQUIRE(run({"app", "open", "demoapp", project.string(), "--no-open"}).ok());
+  r = run({"app", "update", "demoapp", "--reopen", "--dry-run", "--json"});
+  INFO(r.stdout_text << r.stderr_text);
+  const json said = json::parse(r.stdout_text);
+  REQUIRE(said["ends"].size() == 1);
+  CHECK(said["ends"][0]["kind"] == "server");
+  CHECK_THAT(said["ends"][0]["words"].get<std::string>(), ContainsSubstring("started by hand"));
+  CHECK(run({"app", "update", "demoapp", "--dry-run"}).exit_code == 2);  // only with --reopen
+  REQUIRE(run({"session", "stop", sessions()[0]["id"].get<std::string>()}).ok());
+
+  // somebody else is in a hub that the share's service serves: said too
+  fs::create_directories(kHome / "run");
+  std::ofstream(kHome / "share.py") << "import http.server, json, os, socketserver, sys\n"
+                                       "class H(http.server.BaseHTTPRequestHandler):\n"
+                                       "  def log_message(self, *a): pass\n"
+                                       "  def do_GET(self):\n"
+                                       "    body = json.dumps({'version': 1, 'service': 'systemd', 'hubs': [{'name': 'Lab', 'here': 2}, {'name': 'Empty'}]}).encode()\n"
+                                       "    self.send_response(200)\n    self.send_header('Content-Length', str(len(body)))\n    self.end_headers()\n    self.wfile.write(body)\n"
+                                       "socketserver.ThreadingUnixStreamServer(sys.argv[1], H).serve_forever()\n";
+  const int share = ProcessRunner::run_detached({"python3", (kHome / "share.py").string(), (kHome / "run" / "share.sock").string()});
+  for (int i = 0; i < 50 && !fs::exists(kHome / "run" / "share.sock"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  r = run({"app", "update", "demoapp", "--reopen", "--dry-run", "--json"});
+  ProcessRunner::kill_pgid(share);
+  INFO(r.stdout_text << r.stderr_text);
+  const json people = json::parse(r.stdout_text)["ends"];
+  REQUIRE(people.size() == 1);
+  CHECK(people[0]["kind"] == "people");
+  CHECK(people[0]["words"] == "2 people are in Lab; what runs there ends");
+  empty_home();
+}
+
 TEST_CASE("package install: an app update that needs a newer Paperboat is named as the first step", "[cli][app][index-apps][package-install]") {
   const fs::path lab = demoapp_installed(), data = kHome / "data";
   kit_package_entry(lab, "2.0.0", ">=1.1.0");

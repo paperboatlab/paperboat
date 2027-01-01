@@ -63,17 +63,17 @@ void find_runtime_dir() {
 
 // ── the socket (control.ts) ──
 
-httplib::Client over_socket() {
+httplib::Client over_socket(std::chrono::seconds wait = std::chrono::minutes(5)) {  // a hub is answered for once its apps serve it
   httplib::Client http((paths::runtime_dir() / "share.sock").string());
   http.set_address_family(AF_UNIX);
   http.set_socket_options([](socket_t s) { posix::cloexec_nosigpipe(s); });  // a service that went: no answer, not SIGPIPE
-  http.set_read_timeout(std::chrono::minutes(5));  // a hub is answered for once its apps serve it
+  http.set_read_timeout(wait);
   return http;
 }
 
 /** What the running service says of itself and its hubs; nothing when none answers. */
-std::optional<json> status() {
-  const auto reply = over_socket().Get("/");
+std::optional<json> status(std::chrono::seconds wait = std::chrono::minutes(5)) {
+  const auto reply = over_socket(wait).Get("/");
   if (!reply || reply->status != 200) return std::nullopt;
   json said = json::parse(reply->body, nullptr, false);
   if (!said.is_object() || !said.contains("hubs") || !said["hubs"].is_array()) return std::nullopt;
@@ -911,6 +911,16 @@ void apps_updated(const fs::path& script, const std::string& apps) {
               << std::endl;
   }
   if (terminal) std::cerr << "paperboat: " << said::words("paperboat.msg.share-apps-terminal", {{"apps", apps}}) << std::endl;
+}
+
+std::vector<std::pair<std::string, int>> people_here() {
+  std::vector<std::pair<std::string, int>> out;
+  find_runtime_dir();
+  const auto said = status(2s);  // an update doesn't wait on a service that doesn't answer
+  if (!said || said->value("service", "") != "systemd") return out;
+  for (const json& hub : (*said)["hubs"])
+    if (const int here = hub.value("here", 0); here > 0) out.emplace_back(hub.value("name", ""), here);
+  return out;
 }
 
 int share(const fs::path& script, const Asked& asked) {
