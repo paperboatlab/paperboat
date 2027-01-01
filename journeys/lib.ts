@@ -250,12 +250,15 @@ async function ready(page: Page) {
   // opened the search, up to ~0.5 s after the bar): two frames drawn are the page taking keys. A page that goes on
   // to its next one meanwhile (Simplicial's example) is waited for in that one.
   const drawn = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-  await drawn().catch(async e => {
-    if (!/context was destroyed|navigat/i.test(e.message)) throw e;
-    await page.waitForLoadState();
-    await bar();
-    await drawn();
-  });
+  for (let gone = 0; ; gone++)
+    try {
+      await drawn();
+      break;
+    } catch (e: any) {
+      if (gone === 3 || !/context was destroyed|navigat/i.test(e.message)) throw e;
+      await page.waitForLoadState();
+      await bar();
+    }
   // An Articula that offers the library: answered from here on, for every window a journey opens
   if (offersMsl()) {
     void declineMsl(page);
