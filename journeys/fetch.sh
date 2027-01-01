@@ -19,8 +19,9 @@ ask() {
 for repo in paperboat simplicial julix malachite articula; do
   v=$(for a in "$@"; do case $a in ("$repo="*) echo "${a#*=}" ;; esac; done)
   tag=${v:+v$v}
-  [ -n "$tag" ] || tag=$(ask release list -R "paperboatlab/$repo" -L 30 --json tagName,isDraft,createdAt \
-    -q '[.[] | select(.isDraft | not)] | sort_by(.createdAt) | last | .tagName')
+  # break createdAt ties by publishedAt so a stable release published after a same-commit nightly wins
+  [ -n "$tag" ] || tag=$(ask release list -R "paperboatlab/$repo" -L 30 --json tagName,isDraft,createdAt,publishedAt \
+    -q '[.[] | select(.isDraft | not)] | sort_by(.createdAt, .publishedAt) | last | .tagName')
   case $repo in paperboat) old='paperboat-*.x86_64.rpm' ;; *) old="$repo-*.tar.gz" ;; esac
   rm -f "$dir"/$old
   pat=$old

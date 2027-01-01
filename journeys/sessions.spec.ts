@@ -24,17 +24,22 @@ import {
 } from './lib.ts';
 import {alive, grace, list, marked, running, steady} from './running.ts';
 
-/** The apps whose servers don't hold their session yet: the pull request that makes one hold takes it off here. */
-const NOT_YET: App[] = ['julix', 'malachite', 'articula'];
+/** The last version before each app's server held its session. */
+const BEFORE_HOLD: Record<App, string> = {
+  simplicial: '0.18.999',
+  julix: '0.15.999',
+  malachite: '0.23.999',
+  articula: '0.16.999',
+};
 
 const app = () => test.info().project.metadata.app as App;
 
 test.beforeEach(() => {
   test.setTimeout(900_000);
-  test.skip(NOT_YET.includes(app()), `${label(app())} doesn't hold its session yet`);
   // a release's journeys run against the newest releases of the others, which may be from before the list
   test.skip(atMost(versionOf('paperboat'), '0.20.999'), 'Paperboat 0.20 and before keep no list of what runs');
-  test.skip(app() === 'simplicial' && atMost(versionOf('simplicial'), '0.18.999'), 'Simplicial 0.18 and before hold nothing');
+  const before = BEFORE_HOLD[app()];
+  test.skip(atMost(versionOf(app()), before), `${label(app())} ${before.replace(/\.999$/, '')} and before hold nothing`);
 });
 
 test.afterEach(async ({launcher}) => {
