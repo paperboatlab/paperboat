@@ -17,12 +17,13 @@ const listening = (port: number) =>
   });
 
 test("a package's example station connects, runs, and ends with its window", async ({launcher}, info) => {
-  test.skip(atMost(versionOf('simplicial'), '0.18.999'), 'Simplicial 0.18 and before leave a station running');
+  test.skip(atMost(versionOf('simplicial'), '0.19.0'), 'arduino 0.3.0 needs Simplicial 0.19.1 or newer');
+  test.skip(atMost(versionOf('paperboat'), '0.21.0'), 'arduino 0.3.0 needs Paperboat 0.21.1 or newer');
   test.setTimeout(10 * 60_000);
-  sh(['package', 'install', 'arduino@0.2.0'], 300_000);
+  sh(['package', 'install', 'arduino@0.3.0'], 300_000);
   const since = browserLog().length,
     old = new Set(launcher.windows());
-  sh(['example', 'open', 'arduino/motor-rig-station'], 120_000);
+  sh(['example', 'open', 'arduino/motor-current'], 120_000);
   const {page} = await windowAt(launcher, /127\.0\.0\.1:\d+/, {since, title: 'Simplicial', timeout: 90_000, old});
   let port = 0;
   // whatever fails here, the window is closed: left open, its station runs into the journeys after this one
@@ -38,11 +39,10 @@ test("a package's example station connects, runs, and ends with its window", asy
       await menubar.getByRole('menuitem', {name: 'Run', exact: true}).click();
       await page.getByRole('menu').getByRole('menuitem', {name: item}).click();
     };
-    // the example's flow is for an Uno: here it runs on this computer, with the station's model in the motor's place
+    // the example's flow defaults to this computer, with the station's model in the motor's place
     await run(/^Run settings/);
     const settings = page.getByRole('dialog', {name: /^Run settings/});
-    await settings.getByText('Arduino Uno R3', {exact: true}).click();
-    await page.getByText('This computer', {exact: true}).click();
+    await expect(settings.getByRole('button', {name: 'Runs on'})).toContainText('This computer');
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
     await run(/^Run(?! settings| controls)/);
