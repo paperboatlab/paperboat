@@ -8,13 +8,13 @@
 # (cosign keyless: the image workflow on main) is checked in CI when the digest is pinned (runtime-signers), and kept
 # here for audit; a user's machine never runs cosign (pb#357).
 name     = "wasm-build"
-version  = "0.19.0"  # the engine's (simplicial) version its SDK is built from: v0.19.0 (3f3ae519; images.toml)
+version  = "0.19.1"  # the engine's (simplicial) version its SDK is built from: v0.19.1 (345b4f50; images.toml)
 protocol = "paperboat-runtime/0"
 modes    = ["exec"]
 
 [image]
-ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.19.0-r1"
-digest = "sha256:672dddfa73d6aeb163387a28363ab8b1b975a221dd14539339690e566c894343"  # the multi-arch index
+ref    = "ghcr.io/paperboatlab/paperboat-runtime-wasm-build:0.19.1-r1"
+digest = "sha256:3865c37d4043cc2842cb2d38a6b0e2a1dd8d4431de9272006b1af36e26ec275e"  # the multi-arch index
 arch   = ["amd64", "arm64"]
 signer = "^https://github\\.com/paperboatlab/paperboat/\\.github/workflows/runtime-image\\.yml@refs/heads/main$"
 
