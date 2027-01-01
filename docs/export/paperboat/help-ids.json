@@ -1,7 +1,7 @@
 {
   "schema": "paperboat-help-ids/1",
   "app": "paperboat",
-  "version": "0.21.2",
+  "version": "0.22.0",
   "ids": [
     {
       "id": "paperboat.msg.no-command",
